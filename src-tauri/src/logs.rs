@@ -1,0 +1,965 @@
+//! Visor de registros grandes en solo lectura.
+//!
+//! Se indexan los inicios de línea (8 bytes por línea) y solo se lee del disco
+//! lo que se ve. Los registros remotos se descargan a la caché local y, en
+//! «Seguir el final», se piden solo los bytes nuevos por SFTP.
+
+use crate::error::{CmdResult, E};
+use crate::profiles::{self, Group};
+use crate::sftp::Sftp;
+use memchr::memchr_iter;
+use serde::Serialize;
+use std::collections::HashMap;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
+
+const MAX_LINE_SHOWN: usize = 4000;
+const MAX_HITS_PER_GROUP: usize = 20000;
+
+pub struct Filter {
+    pub matches: Vec<u32>,
+    re: regex::bytes::Regex,
+    invert: bool,
+}
+
+pub struct Session {
+    pub file: PathBuf,
+    pub offsets: Vec<u64>,
+    pub size: u64,
+    pub remote: Option<(String, String, u64)>, // (conn, ruta, bytes ya traídos)
+    pub filter: Option<Filter>,
+    pub utf16: bool,
+    pub display: String,
+}
+
+#[derive(Default)]
+pub struct Logs {
+    pub sessions: Mutex<HashMap<u64, Session>>,
+    next: AtomicU64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LogInfo {
+    pub id: u64,
+    pub lines: usize,
+    pub size: u64,
+    pub display: String,
+    pub ms: u128,
+}
+
+#[derive(Serialize)]
+pub struct Line {
+    pub n: u32,
+    pub text: String,
+}
+
+/// Índice de inicios de línea a partir de `start`, leyendo hasta el final.
+fn index_from(path: &Path, start: u64, offsets: &mut Vec<u64>) -> std::io::Result<u64> {
+    let mut f = std::fs::File::open(path)?;
+    f.seek(SeekFrom::Start(start))?;
+    let mut buf = vec![0u8; 1 << 20];
+    let mut pos = start;
+    loop {
+        let n = f.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        for i in memchr_iter(b'\n', &buf[..n]) {
+            offsets.push(pos + i as u64 + 1);
+        }
+        pos += n as u64;
+    }
+    Ok(pos)
+}
+
+/// Prepara el índice. `offsets` siempre empieza en 0; la última entrada
+/// puede ser el final del archivo (línea vacía) y se descarta al contar.
+fn build_index(path: &Path) -> std::io::Result<(Vec<u64>, u64)> {
+    let mut offsets = vec![0u64];
+    let size = index_from(path, 0, &mut offsets)?;
+    Ok((offsets, size))
+}
+
+fn line_count(s: &Session) -> usize {
+    let n = s.offsets.len();
+    if n > 0 && *s.offsets.last().unwrap() >= s.size { n - 1 } else { n }
+}
+
+fn decode_line(b: &[u8]) -> String {
+    let b = b.strip_suffix(b"\n").unwrap_or(b);
+    let b = b.strip_suffix(b"\r").unwrap_or(b);
+    let s = match std::str::from_utf8(b) {
+        Ok(s) => s.to_string(),
+        Err(_) => encoding_rs::WINDOWS_1252.decode(b).0.into_owned(),
+    };
+    if s.len() > MAX_LINE_SHOWN {
+        let mut cut = MAX_LINE_SHOWN;
+        while !s.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        format!("{}… [línea cortada, {} caracteres]", &s[..cut], s.len())
+    } else {
+        s
+    }
+}
+
+fn read_lines(s: &Session, line_nums: &[u32]) -> std::io::Result<Vec<Line>> {
+    let mut f = std::fs::File::open(&s.file)?;
+    let total = line_count(s);
+    let mut out = Vec::with_capacity(line_nums.len());
+    let mut buf = Vec::new();
+    for &n in line_nums {
+        let i = n as usize;
+        if i >= total {
+            continue;
+        }
+        let a = s.offsets[i];
+        let b = s.offsets.get(i + 1).copied().unwrap_or(s.size).min(a + 64 * 1024);
+        buf.resize((b - a) as usize, 0);
+        f.seek(SeekFrom::Start(a))?;
+        f.read_exact(&mut buf)?;
+        out.push(Line { n: n + 1, text: decode_line(&buf) });
+    }
+    Ok(out)
+}
+
+/// Recorre todas las líneas desde `from` llamando a `cb(índice, bytes)`.
+fn scan(s: &Session, from: usize, mut cb: impl FnMut(usize, &[u8])) -> std::io::Result<()> {
+    let total = line_count(s);
+    if from >= total {
+        return Ok(());
+    }
+    let mut f = std::fs::File::open(&s.file)?;
+    f.seek(SeekFrom::Start(s.offsets[from]))?;
+    let mut r = std::io::BufReader::with_capacity(1 << 20, f);
+    let mut line = Vec::with_capacity(512);
+    let mut i = from;
+    use std::io::BufRead;
+    while i < total {
+        line.clear();
+        if r.read_until(b'\n', &mut line)? == 0 {
+            break;
+        }
+        cb(i, &line);
+        i += 1;
+    }
+    Ok(())
+}
+
+/// Los registros UTF-16 (habituales en servidores Windows, p. ej. MiCC) se
+/// pasan a UTF-8 en la caché para poder indexarlos.
+fn maybe_transcode(path: &Path, display: &str) -> std::io::Result<(PathBuf, bool)> {
+    let mut head = [0u8; 2];
+    let mut f = std::fs::File::open(path)?;
+    let n = f.read(&mut head)?;
+    // .gz: se descomprime a la caché y se trata como un registro normal.
+    if n == 2 && head == [0x1f, 0x8b] {
+        // Se descomprime por bloques directamente al disco: un .gz enorme no
+        // pasa nunca entero por la memoria.
+        let out = crate::store::cache_dir().join(format!("gz-{}.log", short_hash(display)));
+        {
+            let src = std::io::BufReader::new(std::fs::File::open(path)?);
+            let mut dec = flate2::read::MultiGzDecoder::new(src);
+            let mut dst = std::io::BufWriter::new(std::fs::File::create(&out)?);
+            std::io::copy(&mut dec, &mut dst)?;
+            use std::io::Write;
+            dst.flush()?;
+        }
+        return maybe_transcode(&out, &format!("{display}#gz")).map(|(p, _)| (p, true));
+    }
+    if n == 2 && (head == [0xFF, 0xFE] || head == [0xFE, 0xFF]) {
+        let bytes = std::fs::read(path)?;
+        let d = crate::encoding::decode(&bytes);
+        let out = crate::store::cache_dir().join(format!("utf8-{}.log", short_hash(display)));
+        std::fs::write(&out, d.text.as_bytes())?;
+        return Ok((out, true));
+    }
+    Ok((path.to_path_buf(), false))
+}
+
+fn short_hash(s: &str) -> String {
+    use sha2::{Digest, Sha256};
+    hex::encode(&Sha256::digest(s.as_bytes())[..8])
+}
+
+fn open_session(logs: &Logs, file: PathBuf, display: String, remote: Option<(String, String, u64)>) -> CmdResult<LogInfo> {
+    let t0 = std::time::Instant::now();
+    let (file, utf16) = maybe_transcode(&file, &display).map_err(|e| E::io(&display, e))?;
+    let (offsets, size) = build_index(&file).map_err(|e| E::io(&display, e))?;
+    let s = Session { file, offsets, size, remote, filter: None, utf16, display: display.clone() };
+    let lines = line_count(&s);
+    let id = logs.next.fetch_add(1, Ordering::SeqCst) + 1;
+    logs.sessions.lock().unwrap().insert(id, s);
+    Ok(LogInfo { id, lines, size, display, ms: t0.elapsed().as_millis() })
+}
+
+#[tauri::command]
+pub async fn log_open_local(state: tauri::State<'_, Logs>, path: String) -> CmdResult<LogInfo> {
+    open_session(&state, PathBuf::from(&path), path.clone(), None)
+}
+
+#[tauri::command]
+pub async fn log_open_remote(
+    logs: tauri::State<'_, Logs>,
+    sftp: tauri::State<'_, Sftp>,
+    id: String,
+    path: String,
+) -> CmdResult<LogInfo> {
+    let l = sftp.get(&id).await?;
+    let display = format!("{}:{}", l.conn.name, path);
+    let cache = crate::store::cache_dir().join(format!("remoto-{}.log", short_hash(&format!("{id}:{path}"))));
+    let size = crate::sftp::remote_size(&l, &path).await?;
+    // Descarga por bloques hacia la caché.
+    {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let mut fin = l.sftp()?.open(path.clone()).await.map_err(|e| E::msg(format!("«{path}»: {e}")))?;
+        let mut fout = tokio::fs::File::create(&cache).await?;
+        let mut buf = vec![0u8; 256 * 1024];
+        let mut got = 0u64;
+        loop {
+            let n = fin.read(&mut buf).await.map_err(|e| E::msg(format!("«{path}»: {e}")))?;
+            if n == 0 {
+                break;
+            }
+            fout.write_all(&buf[..n]).await?;
+            got += n as u64;
+            if got >= size.max(1) * 4 {
+                break; // el archivo crece sin parar: suficiente por ahora
+            }
+        }
+        fout.flush().await?;
+        let _ = got;
+    }
+    let fetched = std::fs::metadata(&cache).map(|m| m.len()).unwrap_or(0);
+    open_session(&logs, cache, display, Some((id, path, fetched)))
+}
+
+#[tauri::command]
+pub async fn log_close(state: tauri::State<'_, Logs>, id: u64) -> CmdResult<()> {
+    state.sessions.lock().unwrap().remove(&id);
+    Ok(())
+}
+
+/// Líneas `start..start+count` (índices base 0), del archivo o del filtro activo.
+#[tauri::command]
+pub async fn log_lines(state: tauri::State<'_, Logs>, id: u64, start: usize, count: usize, filtered: bool) -> CmdResult<Vec<Line>> {
+    let map = state.sessions.lock().unwrap();
+    let s = map.get(&id).ok_or_else(|| E::msg("Registro cerrado"))?;
+    let nums: Vec<u32> = match (&s.filter, filtered) {
+        (Some(f), true) => f.matches.iter().skip(start).take(count).copied().collect(),
+        _ => {
+            let total = line_count(s);
+            (start..(start + count).min(total)).map(|n| n as u32).collect()
+        }
+    };
+    read_lines(s, &nums).map_err(|e| E::io(&s.display, e))
+}
+
+/// Líneas alrededor de `line` (base 1) para el contexto de un fallo.
+#[tauri::command]
+pub async fn log_context(state: tauri::State<'_, Logs>, id: u64, line: usize, before: usize, after: usize) -> CmdResult<Vec<Line>> {
+    let map = state.sessions.lock().unwrap();
+    let s = map.get(&id).ok_or_else(|| E::msg("Registro cerrado"))?;
+    let i = line.saturating_sub(1);
+    let total = line_count(s);
+    let nums: Vec<u32> = (i.saturating_sub(before)..(i + after + 1).min(total)).map(|n| n as u32).collect();
+    read_lines(s, &nums).map_err(|e| E::io(&s.display, e))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FilterInfo {
+    pub matched: usize,
+    pub total: usize,
+    pub errors: usize,
+    pub warnings: usize,
+    pub ms: u128,
+}
+
+fn level_regexes() -> (regex::bytes::Regex, regex::bytes::Regex) {
+    (
+        regex::bytes::Regex::new(r"(?i)\b(error|err|crit|critical|fatal|alert|emerg)\b").unwrap(),
+        regex::bytes::Regex::new(r"(?i)\b(warn|warning)\b").unwrap(),
+    )
+}
+
+pub fn build_filter_regex(pattern: &str, is_regex: bool, case: bool) -> CmdResult<regex::bytes::Regex> {
+    let p = if is_regex { pattern.to_string() } else { regex::escape(pattern) };
+    Ok(regex::bytes::RegexBuilder::new(&p).case_insensitive(!case).size_limit(50 << 20).build()?)
+}
+
+#[tauri::command]
+pub async fn log_filter(
+    state: tauri::State<'_, Logs>,
+    id: u64,
+    pattern: String,
+    is_regex: bool,
+    case: bool,
+    invert: bool,
+) -> CmdResult<FilterInfo> {
+    let t0 = std::time::Instant::now();
+    let mut map = state.sessions.lock().unwrap();
+    let s = map.get_mut(&id).ok_or_else(|| E::msg("Registro cerrado"))?;
+    let total = line_count(s);
+    if pattern.is_empty() {
+        s.filter = None;
+        let (er, wr) = level_regexes();
+        let (mut e, mut w) = (0, 0);
+        scan(s, 0, |_, b| {
+            if er.is_match(b) {
+                e += 1
+            } else if wr.is_match(b) {
+                w += 1
+            }
+        })
+        .map_err(|e| E::io(&s.display, e))?;
+        return Ok(FilterInfo { matched: total, total, errors: e, warnings: w, ms: t0.elapsed().as_millis() });
+    }
+    let re = build_filter_regex(&pattern, is_regex, case)?;
+    let (er, wr) = level_regexes();
+    let mut matches = Vec::new();
+    let (mut e, mut w) = (0, 0);
+    scan(s, 0, |i, b| {
+        if re.is_match(b) != invert {
+            matches.push(i as u32);
+            if er.is_match(b) {
+                e += 1
+            } else if wr.is_match(b) {
+                w += 1
+            }
+        }
+    })
+    .map_err(|er| E::io(&s.display, er))?;
+    let matched = matches.len();
+    s.filter = Some(Filter { matches, re, invert });
+    Ok(FilterInfo { matched, total, errors: e, warnings: w, ms: t0.elapsed().as_millis() })
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RefreshInfo {
+    pub lines: usize,
+    pub matched: usize,
+    pub size: u64,
+    pub grew: bool,
+    pub rotated: bool,
+}
+
+fn extend_after_growth(s: &mut Session, old_size: u64) -> std::io::Result<()> {
+    // La última línea podía estar incompleta: se reindexa desde su inicio.
+    let old_lines = line_count(s);
+    let last_start = if old_lines > 0 { s.offsets[old_lines - 1] } else { 0 };
+    let _ = old_size;
+    s.offsets.truncate(old_lines.max(1));
+    if s.offsets.is_empty() {
+        s.offsets.push(0);
+    }
+    s.size = index_from(&s.file, *s.offsets.last().unwrap_or(&0), &mut s.offsets)?;
+    // index_from empieza en el último inicio conocido; ese inicio ya está en offsets.
+    let new_total = line_count(s);
+    if let Some(f) = &mut s.filter {
+        let from = old_lines.saturating_sub(1);
+        f.matches.retain(|&m| (m as usize) < from);
+        let re = f.re.clone();
+        let invert = f.invert;
+        let mut add = Vec::new();
+        let tmp = Session {
+            file: s.file.clone(),
+            offsets: s.offsets.clone(),
+            size: s.size,
+            remote: None,
+            filter: None,
+            utf16: false,
+            display: String::new(),
+        };
+        scan(&tmp, from, |i, b| {
+            if re.is_match(b) != invert {
+                add.push(i as u32)
+            }
+        })?;
+        if let Some(f) = &mut s.filter {
+            f.matches.extend(add);
+        }
+    }
+    let _ = (last_start, new_total);
+    Ok(())
+}
+
+fn reindex_all(s: &mut Session) -> std::io::Result<()> {
+    let (o, size) = build_index(&s.file)?;
+    s.offsets = o;
+    s.size = size;
+    if let Some(f) = &mut s.filter {
+        let re = f.re.clone();
+        let invert = f.invert;
+        let mut m = Vec::new();
+        let tmp = Session { file: s.file.clone(), offsets: s.offsets.clone(), size: s.size, remote: None, filter: None, utf16: false, display: String::new() };
+        scan(&tmp, 0, |i, b| {
+            if re.is_match(b) != invert {
+                m.push(i as u32)
+            }
+        })?;
+        if let Some(f) = &mut s.filter {
+            f.matches = m;
+        }
+    }
+    Ok(())
+}
+
+/// Comprueba si el registro creció («Seguir el final»).
+#[tauri::command]
+pub async fn log_refresh(logs: tauri::State<'_, Logs>, sftp: tauri::State<'_, Sftp>, id: u64) -> CmdResult<RefreshInfo> {
+    let (remote, file, utf16, display) = {
+        let map = logs.sessions.lock().unwrap();
+        let s = map.get(&id).ok_or_else(|| E::msg("Registro cerrado"))?;
+        (s.remote.clone(), s.file.clone(), s.utf16, s.display.clone())
+    };
+    let mut rotated = false;
+    if let Some((conn, rpath, fetched)) = remote {
+        let l = sftp.get(&conn).await?;
+        let rsize = crate::sftp::remote_size(&l, &rpath).await?;
+        if rsize < fetched {
+            // Rotado o truncado: se descarga de nuevo desde el principio.
+            let bytes = crate::sftp::read_from(&l, &rpath, 0, 1 << 34).await?;
+            std::fs::write(&file, &bytes)?;
+            rotated = true;
+            let mut map = logs.sessions.lock().unwrap();
+            if let Some(s) = map.get_mut(&id) {
+                s.remote = Some((conn, rpath, bytes.len() as u64));
+            }
+        } else if rsize > fetched {
+            let bytes = crate::sftp::read_from(&l, &rpath, fetched, rsize - fetched).await?;
+            use std::io::Write;
+            let mut f = std::fs::OpenOptions::new().append(true).open(&file)?;
+            f.write_all(&bytes)?;
+            let mut map = logs.sessions.lock().unwrap();
+            if let Some(s) = map.get_mut(&id) {
+                s.remote = Some((conn, rpath, fetched + bytes.len() as u64));
+            }
+        }
+    } else if utf16 {
+        // Local UTF-16: se vuelve a convertir entero si cambió.
+        let _ = maybe_transcode(Path::new(&display), &display);
+    }
+
+    let mut map = logs.sessions.lock().unwrap();
+    let s = map.get_mut(&id).ok_or_else(|| E::msg("Registro cerrado"))?;
+    let now = std::fs::metadata(&s.file).map(|m| m.len()).unwrap_or(0);
+    let old_size = s.size;
+    let mut grew = false;
+    if now < old_size || rotated {
+        reindex_all(s).map_err(|e| E::io(&s.display, e))?;
+        rotated = true;
+        grew = true;
+    } else if now > old_size {
+        extend_after_growth(s, old_size).map_err(|e| E::io(&s.display, e))?;
+        grew = true;
+    }
+    let lines = line_count(s);
+    let matched = s.filter.as_ref().map(|f| f.matches.len()).unwrap_or(lines);
+    Ok(RefreshInfo { lines, matched, size: s.size, grew, rotated })
+}
+
+// ---------- Buscar fallos ----------
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FaultGroup {
+    pub name: String,
+    pub severity: String,
+    pub next_step: String,
+    pub origin: String,
+    pub count: usize,
+    pub last_line: u32,
+    pub last_time: String,
+    pub sample: String,
+    /// Números de línea (base 1), como mucho 20.000.
+    pub lines: Vec<u32>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FaultReport {
+    pub groups: Vec<FaultGroup>,
+    pub lines_with_faults: usize,
+    pub scanned: usize,
+    pub reference_time: String,
+    pub ms: u128,
+}
+
+const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/// Extrae la fecha y hora de una línea: syslog («Nov 24 21:39:51»),
+/// ISO («2026-11-24T21:39:51» / «2026-11-24 21:39:51») o «24/11/2026 21:39:51».
+/// Devuelve segundos en un calendario aproximado (sirve para comparar).
+pub fn parse_time(line: &[u8], year: i64) -> Option<i64> {
+    let s = std::str::from_utf8(&line[..line.len().min(40)]).ok()?;
+    let secs = |y: i64, mo: i64, d: i64, h: i64, mi: i64, se: i64| -> i64 {
+        ((((y * 12 + (mo - 1)) * 31 + (d - 1)) * 24 + h) * 60 + mi) * 60 + se
+    };
+    let hms = |t: &str| -> Option<(i64, i64, i64)> {
+        let mut it = t.split(':');
+        let h = it.next()?.parse().ok()?;
+        let m = it.next()?.parse().ok()?;
+        let sec: String = it.next()?.chars().take_while(|c| c.is_ascii_digit()).collect();
+        Some((h, m, sec.parse().ok()?))
+    };
+    // syslog
+    if s.len() >= 15 {
+        if let Some(mo) = MONTHS.iter().position(|m| s.starts_with(m)) {
+            let rest = s[3..].trim_start();
+            let mut parts = rest.splitn(3, ' ').filter(|p| !p.is_empty());
+            let d: i64 = parts.next()?.parse().ok()?;
+            let (h, mi, se) = hms(parts.next()?)?;
+            return Some(secs(year, mo as i64 + 1, d, h, mi, se));
+        }
+    }
+    let b = s.as_bytes();
+    // ISO
+    if b.len() >= 19 && b[4] == b'-' && b[7] == b'-' && (b[10] == b'T' || b[10] == b' ') {
+        let y = s[0..4].parse().ok()?;
+        let mo = s[5..7].parse().ok()?;
+        let d = s[8..10].parse().ok()?;
+        let (h, mi, se) = hms(&s[11..19])?;
+        return Some(secs(y, mo, d, h, mi, se));
+    }
+    // dd/mm/yyyy hh:mm:ss
+    if b.len() >= 19 && b[2] == b'/' && b[5] == b'/' {
+        let d = s[0..2].parse().ok()?;
+        let mo = s[3..5].parse().ok()?;
+        let y = s[6..10].parse().ok()?;
+        let (h, mi, se) = hms(s[11..].split(' ').next()?)?;
+        return Some(secs(y, mo, d, h, mi, se));
+    }
+    None
+}
+
+fn time_label(line: &str) -> String {
+    // HH:MM de la marca de tiempo, si se reconoce.
+    let head: String = line.chars().take(40).collect();
+    let re = regex::Regex::new(r"\b(\d{2}:\d{2})(:\d{2})?\b").unwrap();
+    re.captures(&head).map(|c| c[1].to_string()).unwrap_or_default()
+}
+
+pub fn find_faults_in(s: &Session, groups: &[Group], period_secs: Option<i64>) -> CmdResult<FaultReport> {
+    let t0 = std::time::Instant::now();
+    let regs = profiles::compile_group_list(groups)?;
+    let set = regex::bytes::RegexSet::new(regs.iter().map(|r| r.as_str())).map_err(|e| E::msg(e.to_string()))?;
+    let year = chrono::Datelike::year(&chrono::Local::now()) as i64;
+
+    // 1.ª pasada (solo si hay periodo): la hora de referencia es la más reciente del log.
+    let mut reference: Option<i64> = None;
+    let mut start_line = 0usize;
+    if let Some(p) = period_secs {
+        let total = line_count(s);
+        // Busca la última marca de tiempo desde el final.
+        let tail: Vec<u32> = (total.saturating_sub(500)..total).rev().map(|n| n as u32).collect();
+        for l in read_lines(s, &tail).map_err(|e| E::io(&s.display, e))? {
+            if let Some(t) = parse_time(l.text.as_bytes(), year) {
+                reference = Some(t);
+                break;
+            }
+        }
+        if let Some(r) = reference {
+            // Búsqueda binaria aproximada de la primera línea dentro del periodo.
+            let (mut lo, mut hi) = (0usize, total);
+            let limit = r - p;
+            while lo < hi {
+                let mid = (lo + hi) / 2;
+                let probe: Vec<u32> = (mid..(mid + 50).min(total)).map(|n| n as u32).collect();
+                let t = read_lines(s, &probe)
+                    .map_err(|e| E::io(&s.display, e))?
+                    .iter()
+                    .find_map(|l| parse_time(l.text.as_bytes(), year));
+                match t {
+                    Some(t) if t < limit => lo = mid + 1,
+                    Some(_) => hi = mid,
+                    None => break,
+                }
+            }
+            start_line = lo;
+        }
+    }
+
+    let mut hits: Vec<Vec<u32>> = vec![Vec::new(); groups.len()];
+    let mut counts = vec![0usize; groups.len()];
+    let mut lines_with = 0usize;
+    let mut scanned = 0usize;
+    scan(s, start_line, |i, b| {
+        scanned += 1;
+        let m = set.matches(b);
+        if m.matched_any() {
+            lines_with += 1;
+            for gi in m.iter() {
+                counts[gi] += 1;
+                if hits[gi].len() < MAX_HITS_PER_GROUP {
+                    hits[gi].push(i as u32 + 1);
+                }
+            }
+        }
+    })
+    .map_err(|e| E::io(&s.display, e))?;
+
+    let mut out = Vec::new();
+    for (gi, gr) in groups.iter().enumerate() {
+        if counts[gi] == 0 {
+            continue;
+        }
+        let last = *hits[gi].last().unwrap_or(&0);
+        let last_text = read_lines(s, &[last.saturating_sub(1)])
+            .ok()
+            .and_then(|v| v.into_iter().next())
+            .map(|l| l.text)
+            .unwrap_or_default();
+        let sample = regs[gi]
+            .find(last_text.as_bytes())
+            .map(|m| String::from_utf8_lossy(m.as_bytes()).trim().to_string())
+            .unwrap_or_default();
+        out.push(FaultGroup {
+            name: gr.name.clone(),
+            severity: gr.severity.clone(),
+            next_step: gr.next_step.clone(),
+            origin: gr.origin.clone(),
+            count: counts[gi],
+            last_line: last,
+            last_time: time_label(&last_text),
+            sample,
+            lines: std::mem::take(&mut hits[gi]),
+        });
+    }
+    Ok(FaultReport {
+        groups: out,
+        lines_with_faults: lines_with,
+        scanned,
+        reference_time: reference.map(|_| "la última línea del registro".to_string()).unwrap_or_default(),
+        ms: t0.elapsed().as_millis(),
+    })
+}
+
+#[tauri::command]
+pub async fn log_find_faults(state: tauri::State<'_, Logs>, id: u64, groups: Vec<Group>, period: String) -> CmdResult<FaultReport> {
+    let map = state.sessions.lock().unwrap();
+    let s = map.get(&id).ok_or_else(|| E::msg("Registro cerrado"))?;
+    let p = match period.as_str() {
+        "1h" => Some(3600),
+        "24h" => Some(86400),
+        "7d" => Some(7 * 86400),
+        _ => None,
+    };
+    find_faults_in(s, &groups, p)
+}
+
+// ---------- línea de tiempo, comparar, buscar, fusionar ----------
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Bucket {
+    /// «24/11 21 h»
+    pub label: String,
+    pub first_line: u32,
+    pub total: usize,
+    pub errors: usize,
+    pub warnings: usize,
+}
+
+fn hour_label(t: i64) -> String {
+    let h = (t / 3600) % 24;
+    let d = (t / 86400) % 31 + 1;
+    let mo = (t / (86400 * 31)) % 12 + 1;
+    format!("{d:02}/{mo:02} {h:02} h")
+}
+
+pub fn timeline_of(s: &Session) -> std::io::Result<Vec<Bucket>> {
+    let year = chrono::Datelike::year(&chrono::Local::now()) as i64;
+    let (er, wr) = level_regexes();
+    let mut out: Vec<Bucket> = Vec::new();
+    let mut key: Option<i64> = None;
+    scan(s, 0, |i, b| {
+        if let Some(t) = parse_time(b, year) {
+            let k = t / 3600;
+            if key != Some(k) {
+                key = Some(k);
+                out.push(Bucket { label: hour_label(t), first_line: i as u32 + 1, total: 0, errors: 0, warnings: 0 });
+            }
+        }
+        if let Some(bk) = out.last_mut() {
+            bk.total += 1;
+            if er.is_match(b) {
+                bk.errors += 1
+            } else if wr.is_match(b) {
+                bk.warnings += 1
+            }
+        }
+    })?;
+    // Si las horas no van en orden (logs mezclados), se agrupan igualmente por etiqueta.
+    let mut merged: Vec<Bucket> = Vec::new();
+    for b in out {
+        if let Some(m) = merged.iter_mut().find(|m| m.label == b.label) {
+            m.total += b.total;
+            m.errors += b.errors;
+            m.warnings += b.warnings;
+        } else {
+            merged.push(b);
+        }
+    }
+    Ok(merged)
+}
+
+/// Errores y avisos por hora, para ver cuándo empezó un problema.
+#[tauri::command]
+pub async fn log_timeline(state: tauri::State<'_, Logs>, id: u64) -> CmdResult<Vec<Bucket>> {
+    let map = state.sessions.lock().unwrap();
+    let s = map.get(&id).ok_or_else(|| E::msg("Registro cerrado"))?;
+    timeline_of(s).map_err(|e| E::io(&s.display, e))
+}
+
+/// Quita la marca de tiempo y cambia los números por # para comparar «el mismo tipo de mensaje».
+pub fn normalize(line: &[u8]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let txt = String::from_utf8_lossy(line);
+    let t = txt.trim_end();
+    // salta la marca de tiempo inicial (syslog, ISO o dd/mm/aaaa hh:mm:ss)
+    let skip = {
+        let re = regex::Regex::new(r"^(?:[A-Z][a-z]{2}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}|\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?(?:Z|[+-]\d{2}:?\d{2})?|\d{2}/\d{2}/\d{4}\s+\d{2}:\d{2}:\d{2})\s*").unwrap();
+        re.find(t).map(|m| m.end()).unwrap_or(0)
+    };
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    let mut in_num = false;
+    for c in t[skip..].chars() {
+        if c.is_ascii_hexdigit() && c.is_ascii_digit() || (in_num && c.is_ascii_hexdigit()) {
+            if !in_num {
+                '#'.hash(&mut h);
+                in_num = true;
+            }
+        } else {
+            in_num = false;
+            c.hash(&mut h);
+        }
+    }
+    h.finish()
+}
+
+/// Deja visibles solo las líneas de `id` cuyo tipo de mensaje no aparece en `base_id`.
+#[tauri::command]
+pub async fn log_only_new(state: tauri::State<'_, Logs>, id: u64, base_id: u64) -> CmdResult<FilterInfo> {
+    let t0 = std::time::Instant::now();
+    let mut map = state.sessions.lock().unwrap();
+    let mut seen = std::collections::HashSet::new();
+    {
+        let b = map.get(&base_id).ok_or_else(|| E::msg("El registro de referencia está cerrado"))?;
+        scan(b, 0, |_, l| {
+            seen.insert(normalize(l));
+        })
+        .map_err(|e| E::io(&b.display, e))?;
+    }
+    let s = map.get_mut(&id).ok_or_else(|| E::msg("Registro cerrado"))?;
+    let total = line_count(s);
+    let (er, wr) = level_regexes();
+    let (mut e, mut w) = (0, 0);
+    let mut matches = Vec::new();
+    let mut new_kinds = std::collections::HashSet::new();
+    scan(s, 0, |i, l| {
+        let k = normalize(l);
+        if !seen.contains(&k) {
+            matches.push(i as u32);
+            new_kinds.insert(k);
+            if er.is_match(l) {
+                e += 1
+            } else if wr.is_match(l) {
+                w += 1
+            }
+        }
+    })
+    .map_err(|er| E::io(&s.display, er))?;
+    let matched = matches.len();
+    // Expresión que nunca coincide: al seguir el final no se añaden líneas al filtro.
+    let never = regex::bytes::Regex::new(r"[^\s\S]").unwrap();
+    s.filter = Some(Filter { matches, re: never, invert: false });
+    Ok(FilterInfo { matched, total, errors: e, warnings: w, ms: t0.elapsed().as_millis() })
+}
+
+#[derive(Serialize)]
+pub struct SearchHits {
+    pub count: usize,
+    pub lines: Vec<Line>,
+}
+
+/// Busca sin tocar el filtro de la pestaña (para «Seguir un número»).
+#[tauri::command]
+pub async fn log_search(state: tauri::State<'_, Logs>, id: u64, pattern: String, is_regex: bool, limit: usize) -> CmdResult<SearchHits> {
+    let map = state.sessions.lock().unwrap();
+    let s = map.get(&id).ok_or_else(|| E::msg("Registro cerrado"))?;
+    let re = build_filter_regex(&pattern, is_regex, false)?;
+    let mut nums = Vec::new();
+    let mut count = 0;
+    scan(s, 0, |i, b| {
+        if re.is_match(b) {
+            count += 1;
+            if nums.len() < limit {
+                nums.push(i as u32);
+            }
+        }
+    })
+    .map_err(|e| E::io(&s.display, e))?;
+    let lines = read_lines(s, &nums).map_err(|e| E::io(&s.display, e))?;
+    Ok(SearchHits { count, lines })
+}
+
+/// Fusiona varios registros abiertos ordenando las líneas por hora.
+/// Cada línea lleva delante la etiqueta de su origen: «[MX-ONE] …».
+#[tauri::command]
+pub async fn log_open_merged(state: tauri::State<'_, Logs>, ids: Vec<u64>, labels: Vec<String>) -> CmdResult<LogInfo> {
+    let year = chrono::Datelike::year(&chrono::Local::now()) as i64;
+    let mut sources: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut displays = Vec::new();
+    {
+        let map = state.sessions.lock().unwrap();
+        let mut total = 0u64;
+        for (k, id) in ids.iter().enumerate() {
+            let s = map.get(id).ok_or_else(|| E::msg("Uno de los registros está cerrado"))?;
+            total += s.size;
+            if total > 600 << 20 {
+                return Err(E::msg("Los registros juntos pasan de 600 MB; filtra o recorta antes de fusionarlos"));
+            }
+            let bytes = std::fs::read(&s.file).map_err(|e| E::io(&s.display, e))?;
+            let label = labels.get(k).cloned().unwrap_or_else(|| format!("{}", k + 1));
+            displays.push(label.clone());
+            sources.push((label, bytes));
+        }
+    }
+    // (hora, origen, inicio, fin): las líneas sin hora heredan la anterior.
+    let mut rows: Vec<(i64, usize, usize, usize)> = Vec::new();
+    for (si, (_, bytes)) in sources.iter().enumerate() {
+        let mut last = i64::MIN;
+        let mut start = 0usize;
+        for end in memchr_iter(b'\n', bytes).map(|i| i + 1).chain(std::iter::once(bytes.len())) {
+            if end <= start {
+                continue;
+            }
+            let line = &bytes[start..end];
+            if let Some(t) = parse_time(line, year) {
+                last = t;
+            }
+            rows.push((last, si, start, end));
+            start = end;
+        }
+    }
+    rows.sort_by_key(|r| r.0); // estable: dentro de la misma hora se respeta el orden
+    let width = displays.iter().map(|d| d.chars().count()).max().unwrap_or(0);
+    let out_path = crate::store::cache_dir().join(format!("fusion-{}.log", short_hash(&format!("{ids:?}{}", chrono::Local::now()))));
+    {
+        use std::io::Write;
+        let mut w = std::io::BufWriter::new(std::fs::File::create(&out_path)?);
+        for (_, si, a, b) in rows {
+            let (label, bytes) = &sources[si];
+            write!(w, "[{label:<width$}] ")?;
+            w.write_all(&bytes[a..b])?;
+            if !bytes[a..b].ends_with(b"\n") {
+                w.write_all(b"\n")?;
+            }
+        }
+        w.flush()?;
+    }
+    let display = format!("Fusión: {}", displays.join(" + "));
+    open_session(&state, out_path, display, None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_new_and_timeline() {
+        let (_a, base) = session_for("Nov 24 10:00:01 mx sip: register ok ext 2001\nNov 24 10:05:00 mx board 3 ok\n");
+        let (_b, s) = session_for("Nov 25 10:00:01 mx sip: register ok ext 2044\nNov 25 11:00:00 mx error: LIM 2 down\nNov 25 11:10:00 mx board 3 ok\n");
+        let seen: std::collections::HashSet<u64> = {
+            let mut h = std::collections::HashSet::new();
+            scan(&base, 0, |_, l| {
+                h.insert(normalize(l));
+            })
+            .unwrap();
+            h
+        };
+        let mut new = vec![];
+        scan(&s, 0, |i, l| {
+            if !seen.contains(&normalize(l)) {
+                new.push(i)
+            }
+        })
+        .unwrap();
+        assert_eq!(new, vec![1]);
+        let tl = timeline_of(&s).unwrap();
+        assert_eq!(tl.len(), 2);
+        assert_eq!(tl[1].errors, 1);
+        assert_eq!(tl[0].label, "25/11 10 h");
+    }
+
+    fn session_for(text: &str) -> (tempfile::TempDir, Session) {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("messages");
+        std::fs::write(&p, text).unwrap();
+        let (offsets, size) = build_index(&p).unwrap();
+        (dir, Session { file: p, offsets, size, remote: None, filter: None, utf16: false, display: "t".into() })
+    }
+
+    #[test]
+    fn index_and_read() {
+        let (_d, s) = session_for("uno\ndos\r\ntres");
+        assert_eq!(line_count(&s), 3);
+        let l = read_lines(&s, &[0, 1, 2]).unwrap();
+        assert_eq!(l[1].text, "dos");
+        assert_eq!(l[2].text, "tres");
+        let (_d, s) = session_for("a\nb\n");
+        assert_eq!(line_count(&s), 2);
+    }
+
+    #[test]
+    fn growth_is_indexed() {
+        let (_d, mut s) = session_for("a\nb");
+        let mut f = std::fs::OpenOptions::new().append(true).open(&s.file).unwrap();
+        use std::io::Write;
+        f.write_all(b"c\nd\n").unwrap();
+        let old = s.size;
+        extend_after_growth(&mut s, old).unwrap();
+        assert_eq!(line_count(&s), 3);
+        let l = read_lines(&s, &[1, 2]).unwrap();
+        assert_eq!(l[0].text, "bc");
+        assert_eq!(l[1].text, "d");
+    }
+
+    #[test]
+    fn faults_grouped_with_period() {
+        let log = "Nov 23 10:00:00 mx alarma 0:34 LIM OUT OF ORDER UNIT 1\n\
+                   Nov 24 21:39:51 mx supervision LIM 2: sin respuesta\n\
+                   Nov 24 21:40:10 mx alarma 0:34 LIM OUT OF ORDER UNIT 2\n\
+                   Nov 24 21:41:09 mx alarma 0:73 LIM RESTARTED UNIT 2\n\
+                   Nov 24 21:46:03 mx sip: connection refused\n";
+        let (_d, s) = session_for(log);
+        let groups = crate::profiles::defaults()[0].groups.clone();
+        let all = find_faults_in(&s, &groups, None).unwrap();
+        let lim = all.groups.iter().find(|g| g.name == "LIM fuera de servicio").unwrap();
+        assert_eq!(lim.count, 2);
+        assert_eq!(lim.last_line, 3);
+        assert_eq!(lim.last_time, "21:40");
+        let day = find_faults_in(&s, &groups, Some(86400)).unwrap();
+        let lim = day.groups.iter().find(|g| g.name == "LIM fuera de servicio").unwrap();
+        assert_eq!(lim.count, 1);
+        assert!(day.groups.iter().any(|g| g.name == "Reinicios"));
+        assert!(day.groups.iter().any(|g| g.name == "Errores genéricos"));
+    }
+
+    #[test]
+    fn time_parsing() {
+        assert!(parse_time(b"Nov 24 21:39:51 host x", 2026).is_some());
+        assert!(parse_time(b"Nov  4 01:02:03 host x", 2026).is_some());
+        assert!(parse_time(b"2026-11-24T21:39:51.123Z x", 2026).is_some());
+        assert!(parse_time(b"24/11/2026 21:39:51 x", 2026).is_some());
+        assert!(parse_time(b"sin fecha", 2026).is_none());
+        let a = parse_time(b"Nov 24 21:39:51", 2026).unwrap();
+        let b = parse_time(b"Nov 24 22:39:51", 2026).unwrap();
+        assert_eq!(b - a, 3600);
+    }
+}

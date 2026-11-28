@@ -1,0 +1,132 @@
+// Ajustes del usuario y archivos/carpetas recientes.
+import { api } from "./api";
+import { debounce } from "./util";
+
+export interface Settings {
+  theme: "light" | "dark" | "system";
+  mica: boolean;
+  fontSize: number;
+  wrap: boolean;
+  tabSize: number;
+  insertSpaces: boolean;
+  sidebar: boolean;
+  showHidden: boolean;
+  logFollowSeconds: number;
+  defaultEol: "auto" | "CRLF" | "LF";
+  /** Carpeta portátil de fragmentos; vacío = Documentos\nodo-fragmentos */
+  snippetsDir: string;
+  /** Nombre para {{nombre}} en las plantillas; vacío = usuario de Windows */
+  userName: string;
+  /** Keepalive SSH en segundos */
+  keepAlive: number;
+  /** Registro automático de las sesiones de terminal */
+  sessionLog: boolean;
+  /** Carpeta de los registros; vacío = Documentos\Nodo\registros */
+  sessionLogDir: string;
+  /** Terminal: seleccionar copia y clic derecho pega (como PuTTY) */
+  puttyMouse: boolean;
+  /** Preguntar antes de pegar varias líneas en la terminal */
+  confirmPaste: boolean;
+  /** Usuario por defecto según el tipo de equipo */
+  userByKind: Record<string, string>;
+  /** Carpetas plegadas del árbol de conexiones */
+  connFolded: string[];
+}
+
+export const defaults: Settings = {
+  theme: "light",
+  mica: true,
+  fontSize: 13,
+  wrap: false,
+  tabSize: 4,
+  insertSpaces: true,
+  sidebar: true,
+  showHidden: false,
+  logFollowSeconds: 2,
+  defaultEol: "auto",
+  snippetsDir: "",
+  userName: "",
+  keepAlive: 30,
+  sessionLog: false,
+  sessionLogDir: "",
+  puttyMouse: true,
+  confirmPaste: true,
+  userByKind: {},
+  connFolded: [],
+};
+
+export interface Recent {
+  path: string;
+  /** "folder" | "file" | "remote" */
+  kind: string;
+  connId?: string;
+  connName?: string;
+  at: number;
+}
+
+export const settings: Settings = { ...defaults };
+export let recents: Recent[] = [];
+
+const listeners: (() => void)[] = [];
+export function onSettingsChange(fn: () => void) {
+  listeners.push(fn);
+}
+
+const persist = debounce(() => api.saveStore("settings", settings).catch(() => {}), 300);
+const persistRecents = debounce(() => api.saveStore("recents", recents).catch(() => {}), 300);
+
+export async function loadSettings() {
+  try {
+    const s = await api.loadStore<Partial<Settings>>("settings");
+    if (s && typeof s === "object") Object.assign(settings, s);
+  } catch {}
+  try {
+    const r = await api.loadStore<Recent[]>("recents");
+    if (Array.isArray(r)) recents = r;
+  } catch {}
+  applyTheme();
+}
+
+export function update(patch: Partial<Settings>) {
+  Object.assign(settings, patch);
+  persist();
+  applyTheme();
+  listeners.forEach((f) => f());
+}
+
+const media = window.matchMedia("(prefers-color-scheme: dark)");
+media.addEventListener("change", () => {
+  if (settings.theme === "system") {
+    applyTheme();
+    listeners.forEach((f) => f());
+  }
+});
+
+export function isDark() {
+  return settings.theme === "dark" || (settings.theme === "system" && media.matches);
+}
+
+let micaActive = false;
+export async function applyTheme() {
+  const root = document.documentElement;
+  root.classList.toggle("dark", isDark());
+  root.style.setProperty("--editor-size", `${settings.fontSize}px`);
+  try {
+    micaActive = await api.setMica(settings.mica, isDark());
+  } catch {
+    micaActive = false;
+  }
+  root.classList.toggle("mica", micaActive);
+}
+
+export function addRecent(r: Omit<Recent, "at">) {
+  recents = recents.filter((x) => !(x.path === r.path && x.kind === r.kind && (x.connId || "") === (r.connId || "")));
+  recents.unshift({ ...r, at: Date.now() });
+  recents = recents.slice(0, 40);
+  persistRecents();
+}
+
+export function removeRecent(r: Recent) {
+  recents = recents.filter((x) => x !== r);
+  persistRecents();
+}

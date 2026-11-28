@@ -1,0 +1,801 @@
+//! Conexiones SFTP (russh + russh-sftp, Rust puro, sin OpenSSL).
+//!
+//! - Las conexiones se guardan en connections.json sin secretos.
+//! - La contraseña (o la frase de paso de la clave) se pide cada vez y no se
+//!   guarda (ver secrets.rs). Una sola sesión SSH por conexión sirve para
+//!   archivos (SFTP) y terminales.
+//! - Huella del servidor: se pide confirmación la primera vez y se recuerda en
+//!   known_hosts.json; si cambia, se avisa.
+
+use crate::encoding::{self, Encoding, Eol};
+use crate::error::{CmdResult, E};
+use crate::{secrets, store};
+use russh::client;
+use russh::keys::{HashAlg, PrivateKeyWithHashAlg, PublicKeyOrCertificate};
+use russh_sftp::client::SftpSession;
+use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Conn {
+    #[serde(default)]
+    pub id: String,
+    pub name: String,
+    pub host: String,
+    #[serde(default = "default_port")]
+    pub port: u16,
+    pub user: String,
+    /// "password" | "key"
+    #[serde(default = "default_auth")]
+    pub auth: String,
+    #[serde(default)]
+    pub key_path: String,
+    #[serde(default)]
+    pub remote_dir: String,
+    /// "generic" | "mxone" | "micollab" | "micc"
+    #[serde(default = "default_kind")]
+    pub kind: String,
+    /// Grupo o sede para ordenar la lista (opcional).
+    #[serde(default)]
+    pub group: String,
+    /// Proveedor de la contraseña: "ask" (preguntar cada vez).
+    #[serde(default)]
+    pub secret_source: String,
+    /// Referencia al elemento del gestor de contraseñas (para el futuro).
+    #[serde(default)]
+    pub secret_ref: String,
+    /// Comandos guardados para la terminal.
+    #[serde(default)]
+    pub commands: Vec<String>,
+    /// "ssh" | "rdp" | "web" | "cred" (credenciales: solo usuario y nota).
+    #[serde(default = "default_protocol")]
+    pub protocol: String,
+    /// Túneles que se abren al conectar y se cierran al desconectar.
+    #[serde(default)]
+    pub tunnels: Vec<crate::tunnels::Tunnel>,
+    /// Bastión: id de otra conexión SSH por la que se salta para llegar a esta.
+    #[serde(default)]
+    pub jump: String,
+    /// RDP: id de la conexión SSH del cliente por la que pasa (túnel automático).
+    #[serde(default)]
+    pub via: String,
+    /// Web: dirección que se abre en el navegador.
+    #[serde(default)]
+    pub url: String,
+    /// Nota libre (sin contraseñas).
+    #[serde(default)]
+    pub notes: String,
+}
+
+fn default_protocol() -> String {
+    "ssh".into()
+}
+
+fn default_port() -> u16 {
+    22
+}
+fn default_auth() -> String {
+    "password".into()
+}
+fn default_kind() -> String {
+    "generic".into()
+}
+
+pub struct Live {
+    pub handle: client::Handle<Client>,
+    /// Destinos de los túneles remotos (-R): puerto en el servidor → equipo local.
+    pub forwards: Forwards,
+    /// None si el equipo no ofrece SFTP (algunos switches): solo terminal.
+    pub sftp_session: Option<SftpSession>,
+    pub conn: Conn,
+}
+
+impl Live {
+    pub fn sftp(&self) -> CmdResult<&SftpSession> {
+        self.sftp_session
+            .as_ref()
+            .ok_or_else(|| E::code("no_sftp", "Este equipo no ofrece SFTP; solo se puede usar la terminal"))
+    }
+}
+
+#[derive(Default)]
+pub struct Sftp {
+    pub live: tokio::sync::Mutex<HashMap<String, Arc<Live>>>,
+    /// Contraseñas en memoria mientras Nodo está abierto, solo para volver a
+    /// conectar una sesión que se cayó. Nunca se escriben en disco y se
+    /// olvidan al desconectar a mano o al cerrar Nodo.
+    secrets: Mutex<HashMap<String, String>>,
+}
+
+pub type Forwards = Arc<Mutex<HashMap<u32, (String, u16)>>>;
+
+impl Sftp {
+    pub async fn get(&self, id: &str) -> CmdResult<Arc<Live>> {
+        let map = self.live.lock().await;
+        match map.get(id) {
+            Some(l) if !l.handle.is_closed() => Ok(l.clone()),
+            _ => Err(E::code("not_connected", "La conexión no está abierta")),
+        }
+    }
+}
+
+// ---------- huellas de servidor ----------
+
+fn known_hosts() -> HashMap<String, String> {
+    store::read_json("known_hosts.json").unwrap_or_default()
+}
+
+fn remember_host(key: &str, fp: &str) {
+    let mut m = known_hosts();
+    m.insert(key.to_string(), fp.to_string());
+    let _ = store::write_json("known_hosts.json", &m);
+}
+
+#[derive(Default, Clone)]
+struct HostCheck {
+    seen: Option<String>,
+    known: Option<String>,
+}
+
+pub struct Client {
+    host_key: String,
+    accept: Option<String>,
+    check: Arc<Mutex<HostCheck>>,
+    forwards: Forwards,
+}
+
+impl client::Handler for Client {
+    type Error = russh::Error;
+
+    async fn check_server_key(&mut self, key: &PublicKeyOrCertificate) -> Result<bool, Self::Error> {
+        let pk = match key {
+            PublicKeyOrCertificate::PublicKey { key, .. } => key.clone(),
+            PublicKeyOrCertificate::Certificate(c) => c.public_key().clone().into(),
+        };
+        let fp = pk.fingerprint(HashAlg::Sha256).to_string();
+        let known = known_hosts().get(&self.host_key).cloned();
+        {
+            let mut c = self.check.lock().unwrap();
+            c.seen = Some(fp.clone());
+            c.known = known.clone();
+        }
+        if known.as_deref() == Some(fp.as_str()) {
+            return Ok(true);
+        }
+        if self.accept.as_deref() == Some(fp.as_str()) {
+            remember_host(&self.host_key, &fp);
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    /// Conexión entrante por un túnel remoto (-R): se une con el equipo local.
+    async fn server_channel_open_forwarded_tcpip(
+        &mut self,
+        channel: russh::Channel<client::Msg>,
+        connected_address: &str,
+        connected_port: u32,
+        _originator_address: &str,
+        _originator_port: u32,
+        reply: client::ChannelOpenHandle,
+        _session: &mut client::Session,
+    ) -> Result<(), Self::Error> {
+        let target = self.forwards.lock().unwrap().get(&connected_port).cloned();
+        let Some((host, port)) = target else {
+            let _ = connected_address;
+            reply.reject(russh::ChannelOpenFailure::ConnectFailed).await;
+            return Ok(());
+        };
+        reply.accept().await;
+        tokio::spawn(async move {
+            if let Ok(mut sock) = tokio::net::TcpStream::connect((host.as_str(), port)).await {
+                let mut st = channel.into_stream();
+                let _ = tokio::io::copy_bidirectional(&mut sock, &mut st).await;
+            }
+        });
+        Ok(())
+    }
+}
+
+fn ssh_config(keepalive: u64) -> client::Config {
+    use russh::{cipher, kex, mac};
+    // Orden seguro primero; al final algoritmos antiguos para equipos con SSH viejo
+    // (algunas centralitas y pasarelas no tienen otra cosa).
+    let mut kexs: Vec<kex::Name> = russh::Preferred::DEFAULT.kex.to_vec();
+    kexs.extend([kex::ECDH_SHA2_NISTP256, kex::ECDH_SHA2_NISTP384, kex::ECDH_SHA2_NISTP521, kex::DH_G14_SHA1, kex::DH_GEX_SHA1, kex::DH_G1_SHA1]);
+    let mut ciphers: Vec<cipher::Name> = russh::Preferred::DEFAULT.cipher.to_vec();
+    ciphers.extend([cipher::AES_128_GCM, cipher::AES_256_CBC, cipher::AES_192_CBC, cipher::AES_128_CBC]);
+    let mut macs: Vec<mac::Name> = russh::Preferred::DEFAULT.mac.to_vec();
+    macs.extend([mac::HMAC_SHA1_ETM, mac::HMAC_SHA1]);
+    client::Config {
+        // Keepalive: un mensaje cada N s para que cortafuegos y equipos no corten
+        // la sesión por inactividad; tras 4 sin respuesta se da por caída.
+        keepalive_interval: Some(Duration::from_secs(keepalive.clamp(5, 600))),
+        keepalive_max: 4,
+        inactivity_timeout: None,
+        preferred: russh::Preferred {
+            kex: Cow::Owned(kexs),
+            cipher: Cow::Owned(ciphers),
+            mac: Cow::Owned(macs),
+            ..russh::Preferred::DEFAULT
+        },
+        ..Default::default()
+    }
+}
+
+/// Opciones de conexión que no van en la conexión guardada.
+#[derive(Clone, Default)]
+pub struct OpenOpts {
+    pub keepalive: u64,
+    /// Sesión del bastión ya abierta (salto).
+    pub jump: Option<Arc<Live>>,
+}
+
+/// Abre SSH + subsistema SFTP. `secret` es la contraseña o la frase de paso de la clave.
+#[allow(dead_code)]
+pub async fn open(conn: &Conn, secret: Option<String>, accept: Option<String>, need_sftp: bool) -> CmdResult<Live> {
+    open_with(conn, secret, accept, need_sftp, OpenOpts { keepalive: 30, jump: None }).await
+}
+
+pub async fn open_with(conn: &Conn, secret: Option<String>, accept: Option<String>, need_sftp: bool, opts: OpenOpts) -> CmdResult<Live> {
+    let host_key = format!("{}:{}", conn.host, conn.port);
+    let check = Arc::new(Mutex::new(HostCheck::default()));
+    let forwards: Forwards = Arc::default();
+    let handler = Client { host_key, accept, check: check.clone(), forwards: forwards.clone() };
+    let config = Arc::new(ssh_config(if opts.keepalive == 0 { 30 } else { opts.keepalive }));
+    let res = if let Some(j) = &opts.jump {
+        // Salto por bastión: un canal direct-tcpip del bastión hasta el equipo final.
+        let ch = j
+            .handle
+            .channel_open_direct_tcpip(conn.host.clone(), conn.port as u32, "127.0.0.1", 0)
+            .await
+            .map_err(|e| E::code("connect", format!("El bastión {} no pudo llegar a {}:{}: {e}", j.conn.name, conn.host, conn.port)))?;
+        tokio::time::timeout(Duration::from_secs(20), client::connect_stream(config, ch.into_stream(), handler)).await
+    } else {
+        let addr = (conn.host.as_str(), conn.port);
+        tokio::time::timeout(Duration::from_secs(20), client::connect(config, addr, handler)).await
+    };
+    let res = res.map_err(|_| E::code("timeout", format!("Sin respuesta de {}:{} en 20 s", conn.host, conn.port)))?;
+    let mut handle = match res {
+        Ok(h) => h,
+        Err(e) => {
+            let c = check.lock().unwrap().clone();
+            if let Some(seen) = c.seen {
+                if c.known.as_deref() != Some(seen.as_str()) {
+                    return Err(match c.known {
+                        None => E::code("hostkey_unknown", seen),
+                        Some(old) => E::code("hostkey_changed", format!("{seen}|{old}")),
+                    });
+                }
+            }
+            return Err(E::code("connect", format!("No se pudo conectar con {}:{}: {e}", conn.host, conn.port)));
+        }
+    };
+
+    let ok = if conn.auth == "key" {
+        let path = conn.key_path.trim();
+        if path.is_empty() {
+            return Err(E::msg("Falta el archivo de clave"));
+        }
+        let key = match russh::keys::load_secret_key(path, secret.as_deref()) {
+            Ok(k) => k,
+            Err(russh::keys::Error::KeyIsEncrypted) => {
+                return Err(E::code("need_secret", "La clave está protegida: escribe su frase de paso"))
+            }
+            Err(e) => {
+                if secret.is_some() {
+                    return Err(E::code("need_secret", format!("No se pudo abrir la clave (¿frase de paso incorrecta?): {e}")));
+                }
+                return Err(E::msg(format!("No se pudo leer la clave «{path}»: {e}")));
+            }
+        };
+        let hash = handle.best_supported_rsa_hash().await.ok().flatten().flatten();
+        let r = handle
+            .authenticate_publickey(conn.user.clone(), PrivateKeyWithHashAlg::new(Arc::new(key), hash))
+            .await
+            .map_err(|e| E::msg(format!("Error de autenticación: {e}")))?;
+        r.success()
+    } else {
+        let Some(pw) = secret else {
+            return Err(E::code("need_secret", "Escribe la contraseña"));
+        };
+        let r = handle
+            .authenticate_password(conn.user.clone(), pw)
+            .await
+            .map_err(|e| E::msg(format!("Error de autenticación: {e}")))?;
+        r.success()
+    };
+    if !ok {
+        return Err(E::code("auth_failed", "Usuario, contraseña o clave no aceptados por el servidor"));
+    }
+
+    let sftp = open_sftp(&handle).await;
+    if sftp.is_none() && need_sftp {
+        return Err(E::msg("El servidor no ofrece SFTP"));
+    }
+    Ok(Live { handle, forwards, sftp_session: sftp, conn: conn.clone() })
+}
+
+async fn open_sftp(handle: &client::Handle<Client>) -> Option<SftpSession> {
+    let channel = handle.channel_open_session().await.ok()?;
+    channel.request_subsystem(true, "sftp").await.ok()?;
+    let sftp = tokio::time::timeout(Duration::from_secs(10), SftpSession::new(channel.into_stream())).await.ok()?.ok()?;
+    sftp.set_timeout(60);
+    Some(sftp)
+}
+
+// ---------- conexiones guardadas ----------
+
+pub fn load_conns() -> Vec<Conn> {
+    store::read_json("connections.json").unwrap_or_default()
+}
+
+fn save_conns(v: &[Conn]) -> CmdResult<()> {
+    store::write_json("connections.json", &v)
+}
+
+fn new_id() -> String {
+    use sha2::{Digest, Sha256};
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    let h = Sha256::digest(format!("{:?}{}", now, std::process::id()).as_bytes());
+    hex::encode(&h[..6])
+}
+
+#[tauri::command]
+pub async fn conn_list() -> CmdResult<Vec<Conn>> {
+    Ok(load_conns())
+}
+
+#[tauri::command]
+pub async fn conn_save(mut conn: Conn) -> CmdResult<Conn> {
+    if conn.host.trim().is_empty() {
+        return Err(E::msg("Falta el servidor"));
+    }
+    if conn.name.trim().is_empty() {
+        conn.name = conn.host.clone();
+    }
+    let mut all = load_conns();
+    if conn.id.is_empty() {
+        conn.id = new_id();
+        all.push(conn.clone());
+    } else if let Some(c) = all.iter_mut().find(|c| c.id == conn.id) {
+        *c = conn.clone();
+    } else {
+        all.push(conn.clone());
+    }
+    save_conns(&all)?;
+    Ok(conn)
+}
+
+#[tauri::command]
+pub async fn conn_delete(id: String) -> CmdResult<()> {
+    let all: Vec<Conn> = load_conns().into_iter().filter(|c| c.id != id).collect();
+    save_conns(&all)
+}
+
+#[tauri::command]
+pub async fn sftp_test(state: tauri::State<'_, Sftp>, conn: Conn, secret: Option<String>, accept: Option<String>) -> CmdResult<String> {
+    let secret = secret.filter(|s| !s.is_empty()).or_else(|| secrets::lookup(&conn));
+    let jump = jump_for(&state, &conn).await?;
+    let live = open_with(&conn, secret, accept, false, OpenOpts { keepalive: 30, jump }).await?;
+    let home = match live.sftp() {
+        Ok(s) => {
+            let h = s.canonicalize(".").await.unwrap_or_else(|_| "/".into());
+            let _ = s.close().await;
+            h
+        }
+        Err(_) => "(sin SFTP: solo terminal)".into(),
+    };
+    let _ = live.handle.disconnect(russh::Disconnect::ByApplication, "", "es").await;
+    Ok(home)
+}
+
+#[derive(Serialize)]
+pub struct Connected {
+    pub id: String,
+    pub home: String,
+    /// Estado de los túneles (uno por línea, p. ej. «Local 127.0.0.1:8443 → 10.1.1.5:443»).
+    pub tunnels: Vec<crate::tunnels::TunnelState>,
+}
+
+/// La sesión del bastión, si la conexión salta por uno. Si no está abierta se
+/// devuelve el error «need_jump» con su id para que la interfaz la abra antes.
+async fn jump_for(state: &Sftp, conn: &Conn) -> CmdResult<Option<Arc<Live>>> {
+    let j = conn.jump.trim();
+    if j.is_empty() {
+        return Ok(None);
+    }
+    if j == conn.id {
+        return Err(E::msg("Una conexión no puede ser su propio bastión"));
+    }
+    match state.get(j).await {
+        Ok(l) => Ok(Some(l)),
+        Err(_) => Err(E::code("need_jump", j.to_string())),
+    }
+}
+
+#[tauri::command]
+pub async fn sftp_connect(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Sftp>,
+    id: String,
+    secret: Option<String>,
+    accept: Option<String>,
+    keepalive: Option<u64>,
+) -> CmdResult<Connected> {
+    if let Ok(l) = state.get(&id).await {
+        let home = start_dir(&l).await;
+        let tunnels = crate::tunnels::states(&app, &id);
+        return Ok(Connected { id, home, tunnels });
+    }
+    let conn = load_conns().into_iter().find(|c| c.id == id).ok_or_else(|| E::msg("Conexión no encontrada"))?;
+    let typed = secret.filter(|s| !s.is_empty());
+    let remembered = state.secrets.lock().unwrap().get(&id).cloned();
+    let secret = typed.clone().or(remembered).or_else(|| secrets::lookup(&conn));
+    let jump = jump_for(&state, &conn).await?;
+    let live = match open_with(&conn, secret, accept, false, OpenOpts { keepalive: keepalive.unwrap_or(30), jump }).await {
+        Ok(l) => l,
+        Err(e) => {
+            if e.code == "auth_failed" || e.code == "need_secret" {
+                state.secrets.lock().unwrap().remove(&id);
+            }
+            return Err(e);
+        }
+    };
+    if let Some(s) = typed {
+        state.secrets.lock().unwrap().insert(id.clone(), s);
+    }
+    let live = Arc::new(live);
+    let home = start_dir(&live).await;
+    state.live.lock().await.insert(id.clone(), live.clone());
+    let tunnels = crate::tunnels::start_for(&app, &live).await;
+    Ok(Connected { id, home, tunnels })
+}
+
+async fn start_dir(l: &Live) -> String {
+    let Ok(s) = l.sftp() else { return "/".into() };
+    if !l.conn.remote_dir.trim().is_empty() {
+        if let Ok(p) = s.canonicalize(l.conn.remote_dir.trim()).await {
+            return p;
+        }
+    }
+    s.canonicalize(".").await.unwrap_or_else(|_| "/".into())
+}
+
+#[tauri::command]
+pub async fn sftp_disconnect(app: tauri::AppHandle, state: tauri::State<'_, Sftp>, id: String) -> CmdResult<()> {
+    state.secrets.lock().unwrap().remove(&id);
+    crate::tunnels::stop_for(&app, &id).await;
+    if let Some(l) = state.live.lock().await.remove(&id) {
+        if let Ok(s) = l.sftp() {
+            let _ = s.close().await;
+        }
+        let _ = l.handle.disconnect(russh::Disconnect::ByApplication, "", "es").await;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn sftp_connected(state: tauri::State<'_, Sftp>) -> CmdResult<Vec<String>> {
+    let map = state.live.lock().await;
+    Ok(map.iter().filter(|(_, l)| !l.handle.is_closed()).map(|(k, _)| k.clone()).collect())
+}
+
+fn sftp_err(path: &str, e: impl std::fmt::Display) -> E {
+    E::msg(format!("«{path}»: {e}"))
+}
+
+pub fn join(dir: &str, name: &str) -> String {
+    if dir.ends_with('/') { format!("{dir}{name}") } else { format!("{dir}/{name}") }
+}
+
+#[tauri::command]
+pub async fn sftp_list(state: tauri::State<'_, Sftp>, id: String, path: String) -> CmdResult<Vec<crate::fsops::Entry>> {
+    let l = state.get(&id).await?;
+    list(&l, &path).await
+}
+
+pub async fn list(l: &Live, path: &str) -> CmdResult<Vec<crate::fsops::Entry>> {
+    let rd = l.sftp()?.read_dir(path).await.map_err(|e| sftp_err(path, e))?;
+    let mut out = Vec::new();
+    for ent in rd {
+        let name = ent.file_name();
+        if name == "." || name == ".." {
+            continue;
+        }
+        let meta = ent.metadata();
+        let mut dir = meta.is_dir();
+        if meta.is_symlink() {
+            // Sigue el enlace para saber si es carpeta.
+            if let Ok(m) = l.sftp()?.metadata(join(path, &name)).await {
+                dir = m.is_dir();
+            }
+        }
+        out.push(crate::fsops::Entry {
+            hidden: name.starts_with('.'),
+            path: join(path, &name),
+            name,
+            dir,
+            size: if dir { 0 } else { meta.size.unwrap_or(0) },
+            modified: meta.mtime.unwrap_or(0) as i64,
+        });
+    }
+    crate::fsops::sort_entries(&mut out);
+    Ok(out)
+}
+
+#[derive(Serialize)]
+pub struct RemoteDoc {
+    pub path: String,
+    pub text: String,
+    pub encoding: Encoding,
+    pub eol: Eol,
+    pub binary: bool,
+    pub size: u64,
+    pub modified: i64,
+}
+
+#[tauri::command]
+pub async fn sftp_read_text(state: tauri::State<'_, Sftp>, id: String, path: String) -> CmdResult<RemoteDoc> {
+    let l = state.get(&id).await?;
+    let meta = l.sftp()?.metadata(path.clone()).await.map_err(|e| sftp_err(&path, e))?;
+    let size = meta.size.unwrap_or(0);
+    if path.to_lowercase().ends_with(".gz") {
+        return Err(E::code("too_big", "Los .gz del servidor se abren en el visor de registros."));
+    }
+    if size > crate::fsops::BIG_FILE {
+        return Err(E::code("too_big", format!("El archivo pesa {} MB. Ábrelo en el visor de registros.", size / 1024 / 1024)));
+    }
+    let bytes = read_all(&l, &path).await?;
+    let d = encoding::decode(&bytes);
+    Ok(RemoteDoc {
+        path,
+        text: d.text,
+        encoding: d.encoding,
+        eol: d.eol,
+        binary: d.binary,
+        size,
+        modified: meta.mtime.unwrap_or(0) as i64,
+    })
+}
+
+pub async fn read_all(l: &Live, path: &str) -> CmdResult<Vec<u8>> {
+    let mut f = l.sftp()?.open(path).await.map_err(|e| sftp_err(path, e))?;
+    let mut buf = Vec::new();
+    f.read_to_end(&mut buf).await.map_err(|e| sftp_err(path, e))?;
+    Ok(buf)
+}
+
+/// Lee desde `offset` hasta el final (para seguir un registro en vivo).
+pub async fn read_from(l: &Live, path: &str, offset: u64, max: u64) -> CmdResult<Vec<u8>> {
+    let mut f = l.sftp()?.open(path).await.map_err(|e| sftp_err(path, e))?;
+    f.seek(std::io::SeekFrom::Start(offset)).await.map_err(|e| sftp_err(path, e))?;
+    let mut buf = Vec::new();
+    (&mut f).take(max).read_to_end(&mut buf).await.map_err(|e| sftp_err(path, e))?;
+    Ok(buf)
+}
+
+pub async fn remote_size(l: &Live, path: &str) -> CmdResult<u64> {
+    let m = l.sftp()?.metadata(path).await.map_err(|e| sftp_err(path, e))?;
+    Ok(m.size.unwrap_or(0))
+}
+
+#[tauri::command]
+pub async fn sftp_write_text(
+    state: tauri::State<'_, Sftp>,
+    id: String,
+    path: String,
+    text: String,
+    encoding: Encoding,
+    eol: Eol,
+) -> CmdResult<i64> {
+    let l = state.get(&id).await?;
+    let bytes = encoding::encode(&text, encoding, eol);
+    write_all(&l, &path, &bytes).await?;
+    let m = l.sftp()?.metadata(path.clone()).await.map_err(|e| sftp_err(&path, e))?;
+    Ok(m.mtime.unwrap_or(0) as i64)
+}
+
+/// Sobrescribe el archivo conservando sus permisos (no cambia el propietario).
+pub async fn write_all(l: &Live, path: &str, bytes: &[u8]) -> CmdResult<()> {
+    use russh_sftp::protocol::OpenFlags;
+    let mut f = l
+        .sftp()?
+        .open_with_flags(path, OpenFlags::CREATE | OpenFlags::TRUNCATE | OpenFlags::WRITE)
+        .await
+        .map_err(|e| sftp_err(path, e))?;
+    f.write_all(bytes).await.map_err(|e| sftp_err(path, e))?;
+    f.flush().await.map_err(|e| sftp_err(path, e))?;
+    f.shutdown().await.map_err(|e| sftp_err(path, e))?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn sftp_mkdir(state: tauri::State<'_, Sftp>, id: String, path: String) -> CmdResult<()> {
+    let l = state.get(&id).await?;
+    l.sftp()?.create_dir(path.clone()).await.map_err(|e| sftp_err(&path, e))
+}
+
+#[tauri::command]
+pub async fn sftp_create_file(state: tauri::State<'_, Sftp>, id: String, path: String) -> CmdResult<()> {
+    let l = state.get(&id).await?;
+    if l.sftp()?.try_exists(path.clone()).await.unwrap_or(false) {
+        return Err(E::msg(format!("Ya existe «{path}»")));
+    }
+    write_all(&l, &path, b"").await
+}
+
+#[tauri::command]
+pub async fn sftp_rename(state: tauri::State<'_, Sftp>, id: String, from: String, to: String) -> CmdResult<()> {
+    let l = state.get(&id).await?;
+    l.sftp()?.rename(from.clone(), to).await.map_err(|e| sftp_err(&from, e))
+}
+
+#[tauri::command]
+pub async fn sftp_remove(state: tauri::State<'_, Sftp>, id: String, path: String, dir: bool) -> CmdResult<()> {
+    let l = state.get(&id).await?;
+    if dir {
+        remove_tree(&l, &path).await
+    } else {
+        l.sftp()?.remove_file(path.clone()).await.map_err(|e| sftp_err(&path, e))
+    }
+}
+
+async fn remove_tree(l: &Live, path: &str) -> CmdResult<()> {
+    // Recorrido iterativo: primero se vacían las carpetas, luego se borran de dentro afuera.
+    let mut dirs = vec![path.to_string()];
+    let mut order = Vec::new();
+    while let Some(d) = dirs.pop() {
+        for e in list(l, &d).await? {
+            if e.dir {
+                dirs.push(e.path.clone());
+            } else {
+                l.sftp()?.remove_file(e.path.clone()).await.map_err(|er| sftp_err(&e.path, er))?;
+            }
+        }
+        order.push(d);
+    }
+    for d in order.into_iter().rev() {
+        l.sftp()?.remove_dir(d.clone()).await.map_err(|e| sftp_err(&d, e))?;
+    }
+    Ok(())
+}
+
+#[derive(Serialize)]
+pub struct ExecOut {
+    pub code: Option<u32>,
+    pub output: String,
+}
+
+/// Ejecuta un comando corto en el servidor (p. ej. instalar la clave pública).
+#[tauri::command]
+pub async fn ssh_exec(state: tauri::State<'_, Sftp>, id: String, command: String) -> CmdResult<ExecOut> {
+    let l = state.get(&id).await?;
+    let mut ch = l.handle.channel_open_session().await.map_err(|e| E::msg(format!("No se pudo abrir un canal: {e}")))?;
+    ch.exec(true, command.as_bytes()).await.map_err(|e| E::msg(format!("El servidor no aceptó el comando: {e}")))?;
+    let mut out = Vec::new();
+    let mut code = None;
+    let fut = async {
+        while let Some(m) = ch.wait().await {
+            match m {
+                russh::ChannelMsg::Data { data } | russh::ChannelMsg::ExtendedData { data, .. } => out.extend_from_slice(&data),
+                russh::ChannelMsg::ExitStatus { exit_status } => code = Some(exit_status),
+                russh::ChannelMsg::Close => break,
+                _ => {}
+            }
+        }
+    };
+    let _ = tokio::time::timeout(Duration::from_secs(30), fut).await;
+    Ok(ExecOut { code, output: String::from_utf8_lossy(&out).into_owned() })
+}
+
+#[derive(Serialize)]
+pub struct RStat {
+    pub exists: bool,
+    pub dir: bool,
+    pub size: u64,
+    pub modified: i64,
+}
+
+#[tauri::command]
+pub async fn sftp_stat(state: tauri::State<'_, Sftp>, id: String, path: String) -> CmdResult<RStat> {
+    let l = state.get(&id).await?;
+    Ok(match l.sftp()?.metadata(path).await {
+        Ok(m) => RStat { exists: true, dir: m.is_dir(), size: m.size.unwrap_or(0), modified: m.mtime.unwrap_or(0) as i64 },
+        Err(_) => RStat { exists: false, dir: false, size: 0, modified: 0 },
+    })
+}
+
+#[tauri::command]
+pub async fn sftp_realpath(state: tauri::State<'_, Sftp>, id: String, path: String) -> CmdResult<String> {
+    let l = state.get(&id).await?;
+    l.sftp()?.canonicalize(path.clone()).await.map_err(|e| sftp_err(&path, e))
+}
+
+/// Prueba contra un servidor SSH real. Se ejecuta con:
+/// NODO_TEST_HOST=127.0.0.1 NODO_TEST_PORT=2222 NODO_TEST_USER=u NODO_TEST_PASS=p
+/// NODO_TEST_KEY=/ruta/clave NODO_TEST_KEYPASS=frase cargo test -- --ignored sftp_real
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn env(k: &str) -> String {
+        std::env::var(k).unwrap_or_default()
+    }
+
+    async fn connect_with(conn: &Conn, secret: &str) -> Live {
+        // Primera vez: la huella es desconocida y se acepta.
+        match open(conn, Some(secret.to_string()), None, true).await {
+            Ok(l) => l,
+            Err(e) if e.code == "hostkey_unknown" => open(conn, Some(secret.to_string()), Some(e.message.clone()), true).await.expect("conectar aceptando huella"),
+            Err(e) => panic!("{e}"),
+        }
+    }
+
+    #[tokio::test]
+    #[ignore]
+    async fn sftp_real() {
+        let mut conn = Conn {
+            id: "prueba".into(),
+            name: "prueba".into(),
+            host: env("NODO_TEST_HOST"),
+            port: env("NODO_TEST_PORT").parse().unwrap_or(22),
+            user: env("NODO_TEST_USER"),
+            auth: "password".into(),
+            ..Default::default()
+        };
+        // contraseña incorrecta
+        let bad = open(&conn, Some("mala".into()), None, true).await;
+        let bad = match bad {
+            Err(e) if e.code == "hostkey_unknown" => open(&conn, Some("mala".into()), Some(e.message), true).await,
+            other => other,
+        };
+        assert_eq!(bad.err().map(|e| e.code), Some("auth_failed".to_string()));
+
+        let l = connect_with(&conn, &env("NODO_TEST_PASS")).await;
+        let home = l.sftp().unwrap().canonicalize(".").await.unwrap();
+        let dir = join(&home, "nodo-prueba");
+        let _ = remove_tree(&l, &dir).await;
+        l.sftp().unwrap().create_dir(dir.clone()).await.unwrap();
+        // UTF-16 LE + CRLF de ida y vuelta
+        let p = join(&dir, "script.ps1");
+        let bytes = encoding::encode("param(\n  $Ruta = \"C:\\Logs\"\n)\nWrite-Host \"ñ\"", Encoding::Utf16Le, Eol::Crlf);
+        write_all(&l, &p, &bytes).await.unwrap();
+        let back = read_all(&l, &p).await.unwrap();
+        assert_eq!(back, bytes);
+        let d = encoding::decode(&back);
+        assert_eq!(d.encoding, Encoding::Utf16Le);
+        assert_eq!(d.eol, Eol::Crlf);
+        // sobrescribir más corto trunca
+        write_all(&l, &p, b"corto").await.unwrap();
+        assert_eq!(read_all(&l, &p).await.unwrap(), b"corto");
+        // lectura desde un desplazamiento (seguir el final)
+        let lp = join(&dir, "messages");
+        write_all(&l, &lp, b"linea 1\nlinea 2\n").await.unwrap();
+        assert_eq!(read_from(&l, &lp, 8, 100).await.unwrap(), b"linea 2\n");
+        assert_eq!(remote_size(&l, &lp).await.unwrap(), 16);
+        // listado, renombrar, borrar
+        let names: Vec<String> = list(&l, &dir).await.unwrap().into_iter().map(|e| e.name).collect();
+        assert_eq!(names, vec!["messages", "script.ps1"]);
+        l.sftp().unwrap().rename(lp.clone(), join(&dir, "messages.1")).await.unwrap();
+        l.sftp().unwrap().create_dir(join(&dir, "sub")).await.unwrap();
+        write_all(&l, &join(&dir, "sub/a.txt"), b"x").await.unwrap();
+        remove_tree(&l, &dir).await.unwrap();
+        assert!(!l.sftp().unwrap().try_exists(dir.clone()).await.unwrap());
+
+        // clave ed25519 con frase de paso
+        if !env("NODO_TEST_KEY").is_empty() {
+            conn.auth = "key".into();
+            conn.key_path = env("NODO_TEST_KEY");
+            let need = open(&conn, None, None, true).await.err().unwrap();
+            assert!(need.code == "need_secret" || need.code == "hostkey_unknown", "{}", need.code);
+            let lk = connect_with(&conn, &env("NODO_TEST_KEYPASS")).await;
+            assert!(!lk.sftp().unwrap().canonicalize(".").await.unwrap().is_empty());
+        }
+    }
+}

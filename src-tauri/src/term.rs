@@ -1,0 +1,379 @@
+//! Terminales como pestañas:
+//! - SSH: un canal con PTY sobre la misma sesión SSH que usa SFTP. Con
+//!   `command` se ejecuta ese comando en vez de la consola (p. ej. `tail -F`
+//!   para ver un log en directo sin descargarlo).
+//! - Local: PowerShell de este equipo (ConPTY en Windows, vía portable-pty).
+//!
+//! La salida llega a la interfaz como eventos «term» (bytes en base64) y la
+//! entrada se escribe con term_write. Si se pide, cada sesión se apunta en un
+//! registro con la hora en cada línea (ver `SessionLog`).
+
+use crate::error::{CmdResult, E};
+use crate::sftp::Sftp;
+use base64::Engine;
+use russh::ChannelMsg;
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::io::Write;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use tauri::{AppHandle, Emitter, State};
+use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
+
+#[derive(Default)]
+pub struct Terms {
+    next: AtomicU64,
+    map: tokio::sync::Mutex<HashMap<u64, UnboundedSender<Cmd>>>,
+}
+
+enum Cmd {
+    Data(Vec<u8>),
+    Resize(u32, u32),
+    Close,
+}
+
+#[derive(Serialize, Clone)]
+struct TermEvent {
+    id: u64,
+    /// "data" | "closed"
+    kind: &'static str,
+    data: String,
+    code: Option<u32>,
+    /// Al cerrarse: true si se cortó la conexión (no fue «exit»).
+    dropped: bool,
+}
+
+/// Registro automático de la sesión: <carpeta>\<cliente>\<equipo>\<fecha>.log
+#[derive(Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct LogSpec {
+    pub dir: String,
+    pub client: String,
+    pub host: String,
+}
+
+fn safe(name: &str) -> String {
+    let s: String = name
+        .chars()
+        .map(|c| if c.is_control() || "\\/:*?\"<>|".contains(c) { '_' } else { c })
+        .collect();
+    let s = s.trim().trim_matches('.').to_string();
+    if s.is_empty() { "sin-nombre".into() } else { s }
+}
+
+pub fn log_path(spec: &LogSpec) -> PathBuf {
+    let date = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let client = if spec.client.trim().is_empty() { "Sin cliente".to_string() } else { spec.client.replace('/', " - ") };
+    PathBuf::from(&spec.dir).join(safe(&client)).join(safe(&spec.host)).join(format!("{date}.log"))
+}
+
+/// Quita los códigos de color/cursor y escribe línea a línea con la hora.
+pub struct SessionLog {
+    out: std::io::BufWriter<std::fs::File>,
+    line: Vec<u8>,
+    state: u8, // 0 normal, 1 ESC, 2 CSI, 3 OSC, 4 OSC+ESC, 5 ESC con intermedio
+    pub path: PathBuf,
+}
+
+impl SessionLog {
+    pub fn open(spec: &LogSpec, title: &str) -> std::io::Result<Self> {
+        let path = log_path(spec);
+        if let Some(p) = path.parent() {
+            std::fs::create_dir_all(p)?;
+        }
+        let f = std::fs::OpenOptions::new().create(true).append(true).open(&path)?;
+        let mut me = SessionLog { out: std::io::BufWriter::new(f), line: Vec::new(), state: 0, path };
+        let now = chrono::Local::now().format("%H:%M:%S");
+        writeln!(me.out, "[{now}] ===== Sesión abierta: {title} =====")?;
+        me.out.flush()?;
+        Ok(me)
+    }
+
+    pub fn feed(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            match self.state {
+                1 => {
+                    self.state = match b {
+                        b'[' => 2,
+                        b']' => 3,
+                        0x20..=0x2f => 5,
+                        _ => 0,
+                    };
+                }
+                2 => {
+                    if (0x40..=0x7e).contains(&b) {
+                        self.state = 0;
+                    }
+                }
+                3 => {
+                    if b == 0x07 {
+                        self.state = 0;
+                    } else if b == 0x1b {
+                        self.state = 4;
+                    }
+                }
+                4 => self.state = if b == b'\\' { 0 } else { 3 },
+                5 => {
+                    if !(0x20..=0x2f).contains(&b) {
+                        self.state = 0;
+                    }
+                }
+                _ => match b {
+                    0x1b => self.state = 1,
+                    b'\n' => self.flush_line(),
+                    b'\r' | 0x07 => {}
+                    0x08 => {
+                        // Retroceso: quita el último carácter (UTF-8 completo).
+                        while let Some(c) = self.line.pop() {
+                            if c & 0xC0 != 0x80 {
+                                break;
+                            }
+                        }
+                    }
+                    b'\t' => self.line.push(b),
+                    0..=0x1f => {}
+                    _ => self.line.push(b),
+                },
+            }
+        }
+    }
+
+    fn flush_line(&mut self) {
+        let now = chrono::Local::now().format("%H:%M:%S");
+        let text = String::from_utf8_lossy(&self.line).into_owned();
+        let _ = writeln!(self.out, "[{now}] {}", text.trim_end());
+        let _ = self.out.flush();
+        self.line.clear();
+    }
+
+    pub fn close(&mut self) {
+        if !self.line.is_empty() {
+            self.flush_line();
+        }
+        let now = chrono::Local::now().format("%H:%M:%S");
+        let _ = writeln!(self.out, "[{now}] ===== Sesión cerrada =====");
+        let _ = self.out.flush();
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Opened {
+    pub id: u64,
+    /// Ruta del registro de la sesión (vacía si no se registra).
+    pub log: String,
+}
+
+fn open_log(log: &Option<LogSpec>, title: &str) -> Option<SessionLog> {
+    log.as_ref().and_then(|l| SessionLog::open(l, title).ok())
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn term_open(
+    app: AppHandle,
+    sftp: State<'_, Sftp>,
+    terms: State<'_, Terms>,
+    conn_id: String,
+    cols: u32,
+    rows: u32,
+    command: Option<String>,
+    log: Option<LogSpec>,
+) -> CmdResult<Opened> {
+    let live = sftp.get(&conn_id).await?;
+    let ch = live
+        .handle
+        .channel_open_session()
+        .await
+        .map_err(|e| E::msg(format!("No se pudo abrir la terminal: {e}")))?;
+    ch.request_pty(true, "xterm-256color", cols.max(20), rows.max(5), 0, 0, &[])
+        .await
+        .map_err(|e| E::msg(format!("El servidor no aceptó la terminal: {e}")))?;
+    match &command {
+        Some(c) if !c.trim().is_empty() => ch
+            .exec(true, c.as_bytes())
+            .await
+            .map_err(|e| E::msg(format!("El servidor no aceptó el comando: {e}")))?,
+        _ => ch
+            .request_shell(true)
+            .await
+            .map_err(|e| E::msg(format!("El servidor no abrió la consola: {e}")))?,
+    }
+    let id = terms.next.fetch_add(1, Ordering::Relaxed) + 1;
+    let (tx, mut rx) = unbounded_channel::<Cmd>();
+    terms.map.lock().await.insert(id, tx);
+    let title = format!("{} ({}@{}:{})", live.conn.name, live.conn.user, live.conn.host, live.conn.port);
+    let mut slog = if command.is_some() { None } else { open_log(&log, &title) };
+    let log_file = slog.as_ref().map(|l| l.path.to_string_lossy().to_string()).unwrap_or_default();
+    let b64 = base64::engine::general_purpose::STANDARD;
+    let mut ch = ch;
+    let handle_closed = live.clone();
+    tokio::spawn(async move {
+        let mut code = None;
+        let mut by_user = false;
+        loop {
+            tokio::select! {
+                msg = ch.wait() => match msg {
+                    Some(ChannelMsg::Data { data }) | Some(ChannelMsg::ExtendedData { data, .. }) => {
+                        if let Some(l) = slog.as_mut() {
+                            l.feed(&data);
+                        }
+                        let _ = app.emit("term", TermEvent { id, kind: "data", data: b64.encode(&data[..]), code: None, dropped: false });
+                    }
+                    Some(ChannelMsg::ExitStatus { exit_status }) => code = Some(exit_status),
+                    Some(ChannelMsg::Close) | None => break,
+                    Some(_) => {}
+                },
+                cmd = rx.recv() => match cmd {
+                    Some(Cmd::Data(d)) => {
+                        if ch.data(&d[..]).await.is_err() {
+                            break;
+                        }
+                    }
+                    Some(Cmd::Resize(c, r)) => {
+                        let _ = ch.window_change(c, r, 0, 0).await;
+                    }
+                    Some(Cmd::Close) | None => {
+                        by_user = true;
+                        let _ = ch.eof().await;
+                        let _ = ch.close().await;
+                        break;
+                    }
+                },
+            }
+        }
+        if let Some(l) = slog.as_mut() {
+            l.close();
+        }
+        // Se cortó si no hubo código de salida y la sesión SSH ya no está viva.
+        let dropped = !by_user && code.is_none() && handle_closed.handle.is_closed();
+        let _ = app.emit("term", TermEvent { id, kind: "closed", data: String::new(), code, dropped });
+    });
+    Ok(Opened { id, log: log_file })
+}
+
+/// Terminal local (PowerShell en Windows; la consola del sistema en otros).
+#[tauri::command]
+pub async fn term_open_local(app: AppHandle, terms: State<'_, Terms>, cols: u32, rows: u32, cwd: Option<String>, log: Option<LogSpec>) -> CmdResult<Opened> {
+    use portable_pty::{native_pty_system, CommandBuilder, PtySize};
+    let pty = native_pty_system();
+    let size = PtySize { rows: rows.max(5) as u16, cols: cols.max(20) as u16, pixel_width: 0, pixel_height: 0 };
+    let pair = pty.openpty(size).map_err(|e| E::msg(format!("No se pudo crear la consola: {e}")))?;
+    let mut cmd = if cfg!(windows) {
+        let mut c = CommandBuilder::new("powershell.exe");
+        c.arg("-NoLogo");
+        c
+    } else {
+        CommandBuilder::new(std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into()))
+    };
+    let dir = cwd.filter(|d| std::path::Path::new(d).is_dir()).or_else(|| dirs::home_dir().map(|h| h.to_string_lossy().to_string()));
+    if let Some(d) = dir {
+        cmd.cwd(d);
+    }
+    cmd.env("TERM", "xterm-256color");
+    let mut child = pair.slave.spawn_command(cmd).map_err(|e| E::msg(format!("No se pudo abrir PowerShell: {e}")))?;
+    drop(pair.slave);
+    let mut reader = pair.master.try_clone_reader().map_err(|e| E::msg(e.to_string()))?;
+    let mut writer = pair.master.take_writer().map_err(|e| E::msg(e.to_string()))?;
+    let master = pair.master;
+    let id = terms.next.fetch_add(1, Ordering::Relaxed) + 1;
+    let (tx, mut rx) = unbounded_channel::<Cmd>();
+    terms.map.lock().await.insert(id, tx);
+    let slog = std::sync::Arc::new(std::sync::Mutex::new(open_log(&log, "PowerShell (este equipo)")));
+    let log_file = slog.lock().unwrap().as_ref().map(|l| l.path.to_string_lossy().to_string()).unwrap_or_default();
+    let mut killer = child.clone_killer();
+
+    // Lectura (hilo propio: la API es bloqueante).
+    let app2 = app.clone();
+    let slog2 = slog.clone();
+    std::thread::spawn(move || {
+        let b64 = base64::engine::general_purpose::STANDARD;
+        let mut buf = vec![0u8; 16 * 1024];
+        loop {
+            match std::io::Read::read(&mut reader, &mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    if let Some(l) = slog2.lock().unwrap().as_mut() {
+                        l.feed(&buf[..n]);
+                    }
+                    let _ = app2.emit("term", TermEvent { id, kind: "data", data: b64.encode(&buf[..n]), code: None, dropped: false });
+                }
+            }
+        }
+        let code = child.wait().ok().map(|s| s.exit_code());
+        if let Some(l) = slog2.lock().unwrap().as_mut() {
+            l.close();
+        }
+        let _ = app2.emit("term", TermEvent { id, kind: "closed", data: String::new(), code, dropped: false });
+    });
+    // Escritura y tamaño.
+    std::thread::spawn(move || {
+        while let Some(cmd) = rx.blocking_recv() {
+            match cmd {
+                Cmd::Data(d) => {
+                    if writer.write_all(&d).is_err() {
+                        break;
+                    }
+                    let _ = writer.flush();
+                }
+                Cmd::Resize(c, r) => {
+                    let _ = master.resize(PtySize { rows: r as u16, cols: c as u16, pixel_width: 0, pixel_height: 0 });
+                }
+                Cmd::Close => {
+                    let _ = killer.kill();
+                    break;
+                }
+            }
+        }
+    });
+    Ok(Opened { id, log: log_file })
+}
+
+async fn send(terms: &Terms, id: u64, cmd: Cmd) -> CmdResult<()> {
+    let map = terms.map.lock().await;
+    let tx = map.get(&id).ok_or_else(|| E::code("not_connected", "La terminal está cerrada"))?;
+    tx.send(cmd).map_err(|_| E::code("not_connected", "La terminal está cerrada"))
+}
+
+#[tauri::command]
+pub async fn term_write(terms: State<'_, Terms>, id: u64, data: String) -> CmdResult<()> {
+    send(&terms, id, Cmd::Data(data.into_bytes())).await
+}
+
+#[tauri::command]
+pub async fn term_resize(terms: State<'_, Terms>, id: u64, cols: u32, rows: u32) -> CmdResult<()> {
+    send(&terms, id, Cmd::Resize(cols.max(20), rows.max(5))).await
+}
+
+#[tauri::command]
+pub async fn term_close(terms: State<'_, Terms>, id: u64) -> CmdResult<()> {
+    if let Some(tx) = terms.map.lock().await.remove(&id) {
+        let _ = tx.send(Cmd::Close);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn session_log_strips_colors_and_stamps() {
+        let dir = tempfile::tempdir().unwrap();
+        let spec = LogSpec { dir: dir.path().to_string_lossy().to_string(), client: "CLIENTE EJEMPLO/MX-ONE".into(), host: "mx1: 10.0.0.1".into() };
+        let mut l = SessionLog::open(&spec, "prueba").unwrap();
+        l.feed(b"\x1b[1;32muser@mx1\x1b[0m:~$ ls\r\n");
+        l.feed(b"\x1b]0;titulo\x07abc\x08d\r\n");
+        l.feed("ñandú".as_bytes());
+        l.close();
+        let p = l.path.clone();
+        assert!(p.to_string_lossy().contains("CLIENTE EJEMPLO - MX-ONE"));
+        assert!(p.to_string_lossy().contains("mx1_ 10.0.0.1"));
+        let text = std::fs::read_to_string(p).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        assert!(lines[1].ends_with("] user@mx1:~$ ls"), "{}", lines[1]);
+        assert!(lines[2].ends_with("] abd"), "{}", lines[2]);
+        assert!(lines[3].ends_with("] ñandú"));
+        assert!(lines[1].starts_with('['));
+    }
+}

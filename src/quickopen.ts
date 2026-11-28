@@ -1,0 +1,185 @@
+// Abrir rápido (Ctrl+P, maqueta 11): archivos recientes, de la carpeta abierta, conexiones y carpetas.
+import { api } from "./api";
+import { app } from "./app";
+import { recents } from "./settings";
+import { basename, clear, dirname, fmtAgo, fuzzy, h, marked, remoteParent } from "./util";
+
+interface Item {
+  section: string;
+  name: string;
+  meta: string;
+  right: string;
+  run: (side: boolean) => void;
+  dot?: "on" | "off";
+}
+
+let walkCache: { root: string; files: string[]; at: number } | null = null;
+
+export async function quickOpen() {
+  const input = h("input", { placeholder: "Buscar archivo, carpeta o conexión", "aria-label": "Buscar archivo, carpeta o conexión", spellcheck: false }) as HTMLInputElement;
+  const list = h("div.ql", { role: "listbox" });
+  const box = h("div.qo", { role: "dialog", "aria-label": "Abrir rápido" },
+    h("div.qi", null, input, h("span.k", null, "Ctrl P")),
+    list,
+    h("div.qf", null, h("span", null, h("b", null, "↑ ↓"), " moverse"), h("span", null, h("b", null, "Intro"), " abrir"), h("span", null, h("b", null, "Ctrl Intro"), " abrir al lado"), h("span", null, h("b", null, "Esc"), " cerrar")),
+  );
+  const scrim = h("div.qo-scrim", null, box);
+  const close = () => {
+    scrim.remove();
+    document.removeEventListener("keydown", onKey, true);
+  };
+  scrim.addEventListener("mousedown", (e) => {
+    if (e.target === scrim) close();
+  });
+  document.body.appendChild(scrim);
+  input.focus();
+
+  // Fuentes
+  const base: Item[] = [];
+  for (const r of recents.filter((r) => r.kind === "file" || r.kind === "remote").slice(0, 25)) {
+    const remote = r.kind === "remote";
+    base.push({
+      section: "Archivos recientes",
+      name: basename(r.path),
+      meta: remote ? `${r.connName} · ${remoteParent(r.path)}` : dirname(r.path),
+      right: fmtAgo(r.at),
+      run: async (side) => {
+        close();
+        if (side && app.ws.groups.length === 1) app.ws.toggleSplit();
+        if (remote && r.connId) {
+          if (await app.remote.ensureConnected(r.connId)) await app.ws.openRemote(r.connId, r.connName || "", r.path);
+        } else await app.ws.openLocal(r.path, side ? { group: app.ws.groups[app.ws.groups.length - 1] } : {});
+      },
+    });
+  }
+  for (const c of app.remote.conns) {
+    const on = app.remote.connected.has(c.id);
+    base.push({
+      section: "Conexiones guardadas",
+      name: c.name,
+      meta: `${c.user ? c.user + "@" : ""}${c.host}`,
+      right: "Terminal",
+      dot: on ? "on" : "off",
+      run: async () => {
+        close();
+        import("./terminal").then((m) => m.openTerminal(c.id));
+      },
+    });
+  }
+  for (const r of recents.filter((r) => r.kind === "folder" || r.kind === "remote-folder").slice(0, 10)) {
+    base.push({
+      section: "Carpetas",
+      name: basename(r.path) || r.path,
+      meta: r.connName ? `${r.connName} · ${r.path}` : r.path,
+      right: "",
+      run: () => {
+        close();
+        app.sidebar.openRecent(r);
+      },
+    });
+  }
+
+  let folderFiles: string[] = [];
+  const root = app.sidebar.localRoot();
+  if (root) {
+    if (walkCache && walkCache.root === root && Date.now() - walkCache.at < 60_000) folderFiles = walkCache.files;
+    else {
+      api.walkFiles(root, 30000).then((f) => {
+        walkCache = { root, files: f, at: Date.now() };
+        folderFiles = f;
+        render();
+      }).catch(() => {});
+    }
+  }
+
+  let items: Item[] = [];
+  let active = 0;
+
+  const render = () => {
+    const q = input.value.trim();
+    const scored: { it: Item; score: number; marks: number[] }[] = [];
+    for (const it of base) {
+      const f = fuzzy(q, it.name);
+      if (f.score >= 0) scored.push({ it, score: f.score, marks: f.marks });
+    }
+    if (q && root) {
+      const seen = new Set(base.map((b) => b.meta + b.name));
+      for (const p of folderFiles) {
+        const name = basename(p);
+        const f = fuzzy(q, name);
+        if (f.score < 0) continue;
+        const rel = dirname(p).slice(root.length).replace(/^[\\/]/, "") || basename(root);
+        if (seen.has(dirname(p) + name)) continue;
+        scored.push({ it: { section: `En ${basename(root)}`, name, meta: rel, right: "", run: async (side) => {
+          close();
+          if (side && app.ws.groups.length === 1) app.ws.toggleSplit();
+          await app.ws.openLocal(p, side ? { group: app.ws.groups[app.ws.groups.length - 1] } : {});
+        } }, score: f.score - 1, marks: f.marks });
+        if (scored.length > 400) break;
+      }
+    }
+    // Agrupar por sección conservando el orden de secciones
+    const order = ["Archivos recientes", ...(root ? [`En ${basename(root)}`] : []), "Conexiones guardadas", "Carpetas"];
+    const bySec = new Map<string, typeof scored>();
+    for (const s of scored) {
+      if (!bySec.has(s.it.section)) bySec.set(s.it.section, []);
+      bySec.get(s.it.section)!.push(s);
+    }
+    clear(list);
+    items = [];
+    for (const sec of order) {
+      const arr = bySec.get(sec);
+      if (!arr || !arr.length) continue;
+      if (q) arr.sort((a, b) => b.score - a.score);
+      list.appendChild(h("div.qsec", null, sec));
+      for (const s of arr.slice(0, q ? 12 : 6)) {
+        const idx = items.length;
+        items.push(s.it);
+        list.appendChild(h(`button.qrow${idx === active ? ".active" : ""}`, {
+          role: "option",
+          onmousemove: () => {
+            if (active !== idx) {
+              active = idx;
+              highlightActive();
+            }
+          },
+          onclick: (e: MouseEvent) => s.it.run(e.ctrlKey),
+        },
+          s.it.dot ? h(`span.dot${s.it.dot === "on" ? ".on" : ""}`) : null,
+          h("span.qn", null, marked(s.it.name, s.marks)),
+          h("span.qm", null, s.it.meta),
+          h("span.qr", null, s.it.right)));
+      }
+    }
+    if (!items.length) list.appendChild(h("div.side-note", { style: { padding: "16px" } }, q ? "Sin resultados" : "Abre archivos o carpetas y aparecerán aquí."));
+    active = Math.min(active, Math.max(0, items.length - 1));
+    highlightActive();
+  };
+
+  const highlightActive = () => {
+    list.querySelectorAll(".qrow").forEach((el, i) => el.classList.toggle("active", i === active));
+    list.querySelectorAll(".qrow")[active]?.scrollIntoView({ block: "nearest" });
+  };
+
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key === "Escape") {
+      close();
+    } else if (e.key === "ArrowDown") {
+      active = Math.min(items.length - 1, active + 1);
+      highlightActive();
+    } else if (e.key === "ArrowUp") {
+      active = Math.max(0, active - 1);
+      highlightActive();
+    } else if (e.key === "Enter") {
+      items[active]?.run(e.ctrlKey);
+    } else return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  document.addEventListener("keydown", onKey, true);
+  input.addEventListener("input", () => {
+    active = 0;
+    render();
+  });
+  render();
+}

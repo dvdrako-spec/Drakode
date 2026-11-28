@@ -1,0 +1,633 @@
+// Terminales como pestañas (1.2):
+// - SSH: usa la misma sesión que los archivos (Ctrl+Tab cambia y sigue viva).
+// - Local: PowerShell de este equipo.
+// - En directo: «tail -F» de un log del servidor, sin descargarlo.
+import { Terminal } from "@xterm/xterm";
+import { FitAddon } from "@xterm/addon-fit";
+import { SearchAddon } from "@xterm/addon-search";
+import "@xterm/xterm/css/xterm.css";
+import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
+import { api, Conn, LogSpec } from "./api";
+import { app } from "./app";
+import { I } from "./icons";
+import { isDark, onSettingsChange, settings } from "./settings";
+import { ask, confirm, contextMenu, iconButton, MenuItem, prompt, toast } from "./ui";
+import { basename, clear, errMsg, h, joinLocal, svg } from "./util";
+import { CustomTab, StatusItem } from "./workspace";
+
+interface TermEvent { id: number; kind: "data" | "closed"; data: string; code: number | null; dropped: boolean }
+
+export type TermMode = "ssh" | "local" | "tail";
+
+const live = new Map<number, TerminalTab>();
+listen<TermEvent>("term", (e) => live.get(e.payload.id)?.onEvent(e.payload));
+
+function theme() {
+  // Selección bien visible en los dos temas (en la 1.1 casi no se veía en oscuro).
+  return isDark()
+    ? { background: "#1c1c1e", foreground: "#e6e6e9", cursor: "#e6e6e9", selectionBackground: "#2f6fd6", selectionForeground: "#ffffff", selectionInactiveBackground: "#3b4f75", black: "#1c1c1e", brightBlack: "#6e6e73" }
+    : { background: "#ffffff", foreground: "#1d1d1f", cursor: "#1d1d1f", selectionBackground: "#9cc3ff", selectionForeground: "#000000", selectionInactiveBackground: "#d3e3fb", black: "#1d1d1f", brightBlack: "#6e6e73",
+      white: "#c7c7cc", brightWhite: "#8e8e93", yellow: "#946200", brightYellow: "#7a5200", green: "#1a7f4b", brightGreen: "#13663b" };
+}
+
+function stamp(): string {
+  const d = new Date();
+  const p = (x: number) => String(x).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}`;
+}
+
+/** Carpeta de los registros de sesión. */
+export async function sessionLogDir(): Promise<string> {
+  if (settings.sessionLogDir.trim()) return settings.sessionLogDir.trim();
+  return joinLocal(joinLocal(await api.documentsDir(), "Nodo"), "registros");
+}
+
+const LOCAL_CONN: Conn = { id: "", name: "PowerShell", host: "este equipo", port: 0, user: "", auth: "password", keyPath: "", remoteDir: "", kind: "generic", group: "", commands: [], protocol: "ssh", tunnels: [], jump: "", via: "", url: "", notes: "" };
+
+export class TerminalTab extends CustomTab {
+  type = "terminal" as const;
+  el: HTMLElement;
+  private host: HTMLElement;
+  private cmdBar: HTMLElement;
+  private banner: HTMLElement;
+  private findBar: HTMLElement;
+  private findInput: HTMLInputElement;
+  term: Terminal;
+  private fit = new FitAddon();
+  private search = new SearchAddon();
+  termId = 0;
+  state: "connecting" | "open" | "closed" = "connecting";
+  private ro: ResizeObserver;
+  private n: number;
+  private logFile = "";
+  private static count = 0;
+
+  constructor(public conn: Conn, public mode: TermMode = "ssh", public tailPath = "", private cwd = "") {
+    super();
+    this.n = ++TerminalTab.count;
+    this.term = new Terminal({
+      fontFamily: '"JetBrains Mono Variable", "JetBrains Mono", Consolas, monospace',
+      fontSize: 13,
+      lineHeight: 1.2,
+      cursorBlink: mode !== "tail",
+      scrollback: 20000,
+      allowProposedApi: true,
+      theme: theme(),
+      wordSeparator: " ()[]{}',\"`;|<>",
+      rightClickSelectsWord: false,
+    });
+    this.term.loadAddon(this.fit);
+    this.term.loadAddon(this.search);
+    this.host = h("div.term-host");
+    this.banner = h("div.term-banner");
+    this.cmdBar = h("div.term-cmds");
+    this.findInput = h("input.input.small", { placeholder: "Buscar en la terminal", "aria-label": "Buscar en la terminal", spellcheck: false }) as HTMLInputElement;
+    this.findBar = this.makeFindBar();
+    this.el = h("div.term-tab", null, this.viewBar(), this.banner, this.findBar, this.host, mode === "ssh" ? this.cmdBar : null);
+    this.term.open(this.host);
+    this.term.onData((d) => this.onInput(d));
+    this.term.onBinary((d) => this.send(d));
+    this.term.onResize(({ cols, rows }) => {
+      if (this.state === "open") api.termResize(this.termId, cols, rows).catch(() => {});
+      app.ws.renderStatus();
+    });
+    this.term.attachCustomKeyEventHandler((e) => this.keys(e));
+    // Estilo PuTTY: seleccionar copia; clic derecho pega. Ctrl+clic derecho (o ⋯) abre el menú.
+    this.host.addEventListener("mouseup", (e) => {
+      if (e.button === 0 && settings.puttyMouse && this.term.hasSelection()) {
+        navigator.clipboard.writeText(this.term.getSelection()).catch(() => {});
+      }
+    });
+    this.host.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      if (settings.puttyMouse && !e.ctrlKey && !e.shiftKey) {
+        this.paste();
+        return;
+      }
+      this.menu(e.clientX, e.clientY);
+    });
+    this.ro = new ResizeObserver(() => this.onResize());
+    this.ro.observe(this.host);
+    onSettingsChange(() => (this.term.options.theme = theme()));
+    this.renderCmds();
+  }
+
+  title() {
+    if (this.mode === "local") return `PowerShell${this.n > 1 ? ` (${this.n})` : ""}`;
+    if (this.mode === "tail") return `En directo · ${basename(this.tailPath)}`;
+    return `Terminal · ${this.conn.name}${this.n > 1 ? ` (${this.n})` : ""}`;
+  }
+  subtitle() {
+    return this.mode === "tail" ? this.conn.name : "";
+  }
+  color() {
+    return this.state === "open" ? (this.mode === "local" ? "#2f6fc2" : "#1a7f4b") : "#9a9aa0";
+  }
+  key() {
+    return `term:${this.id}`;
+  }
+
+  private where(): string {
+    if (this.mode === "local") return "PowerShell · este equipo";
+    const at = `${this.conn.user ? this.conn.user + "@" : ""}${this.conn.host}:${this.conn.port}`;
+    return this.mode === "tail" ? `tail -F ${this.tailPath} · ${at}` : at;
+  }
+
+  private viewBar(): HTMLElement {
+    const seg = (label: string, fn: () => void, on: () => boolean) => {
+      const b = h("button", { onclick: () => { fn(); sync(); } }, label);
+      (b as any)._on = on;
+      return b;
+    };
+    const btns = [
+      seg("Pestaña", () => { if (app.ws.groups.length > 1) app.ws.toggleSplit(); setFull(false); }, () => app.ws.groups.length === 1 && !isFull()),
+      seg("Dividida", async () => {
+        setFull(false);
+        // Sola en su grupo: pone los archivos de la misma conexión a la izquierda.
+        if (this.mode === "ssh" && app.ws.groups.length === 1 && this.group && this.group.tabs.length === 1) {
+          const m = await import("./filestab");
+          await m.openFiles(this.conn.id);
+        }
+        app.ws.splitWith(this);
+        app.ws.activate(this);
+        sync();
+      }, () => app.ws.groups.length > 1 && !isFull()),
+      seg("Pantalla completa", () => setFull(true), () => isFull()),
+    ];
+    const sync = () => btns.forEach((b) => b.setAttribute("aria-pressed", String((b as any)._on())));
+    const bar = h("div.term-bar", null,
+      h("span.dot", { class: "dot" }),
+      h("span.term-where", null, this.where()),
+      h("span.grow"),
+      h("div.segmented", { role: "group", "aria-label": "Vista de la terminal" }, ...btns),
+      iconButton(I.search, "Buscar en la terminal", "Ctrl+F", () => this.openFind(), "icon-btn"),
+      this.mode === "ssh" ? iconButton(I.servers, "Abrir los archivos de esta conexión", "Ctrl+E", () => import("./filestab").then((m) => m.openFiles(this.conn.id)), "icon-btn") : null,
+      iconButton(I.more, "Más opciones (también Ctrl+clic derecho)", null, (e) => {
+        const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+        this.menu(r.left - 180, r.bottom + 4);
+      }, "icon-btn"),
+    );
+    setTimeout(sync, 0);
+    document.addEventListener("nodo-view-change", sync);
+    return bar;
+  }
+
+  private makeFindBar(): HTMLElement {
+    const opts = { caseSensitive: false, regex: false };
+    const count = h("span.find-count");
+    const decorations = { matchBackground: "#ffd60a66", activeMatchBackground: "#ff9f0a", matchOverviewRuler: "#ffd60a", activeMatchColorOverviewRuler: "#ff9f0a" };
+    const go = (back = false) => {
+      const q = this.findInput.value;
+      if (!q) {
+        this.search.clearDecorations();
+        count.textContent = "";
+        return;
+      }
+      const o = { ...opts, decorations, incremental: !back };
+      const found = back ? this.search.findPrevious(q, o) : this.search.findNext(q, o);
+      if (!found) count.textContent = "Sin resultados";
+    };
+    this.search.onDidChangeResults((r) => {
+      if (!this.findInput.value) return;
+      count.textContent = r.resultCount ? `${r.resultIndex + 1} de ${r.resultCount}` : "Sin resultados";
+    });
+    this.findInput.addEventListener("input", () => go());
+    this.findInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); go(e.shiftKey); }
+      if (e.key === "Escape") { e.preventDefault(); this.closeFind(); }
+    });
+    const chip = (label: string, k: keyof typeof opts, tip: string) => {
+      const b = h("button.chip", { "aria-pressed": "false", "data-tip": tip, onclick: () => { opts[k] = !opts[k]; b.setAttribute("aria-pressed", String(opts[k])); go(); } }, label);
+      return b;
+    };
+    return h("div.term-find", { style: { display: "none" } },
+      svg(I.search), this.findInput, chip("Aa", "caseSensitive", "Distinguir mayúsculas"), chip(".*", "regex", "Expresión regular"), count, h("span.grow"),
+      iconButton(I.up(12), "Anterior", "Mayús+Intro", () => go(true), "icon-btn"),
+      iconButton(I.down(12), "Siguiente", "Intro", () => go(), "icon-btn"),
+      iconButton(I.x, "Cerrar", "Esc", () => this.closeFind(), "icon-btn"));
+  }
+
+  openFind() {
+    this.findBar.style.display = "";
+    const sel = this.term.getSelection();
+    if (sel && !sel.includes("\n")) this.findInput.value = sel;
+    this.findInput.focus();
+    this.findInput.select();
+    this.onResize();
+  }
+
+  closeFind() {
+    this.findBar.style.display = "none";
+    this.search.clearDecorations();
+    this.term.focus();
+    this.onResize();
+  }
+
+  private setBanner(text: string, kind: "info" | "error" | "" = "info", action?: [string, () => void]) {
+    clear(this.banner);
+    this.banner.className = `term-banner ${kind}`;
+    if (!text) return;
+    this.banner.append(h("span.grow", null, text));
+    if (action) this.banner.append(h("button.btn.small", { onclick: action[1] }, action[0]));
+  }
+
+  private async logSpec(): Promise<LogSpec | null> {
+    if (!settings.sessionLog || this.mode === "tail") return null;
+    return { dir: await sessionLogDir(), client: this.mode === "local" ? "Este equipo" : this.conn.group || "", host: this.mode === "local" ? "PowerShell" : this.conn.name };
+  }
+
+  async start() {
+    this.state = "connecting";
+    this.setBanner(this.mode === "local" ? "Abriendo PowerShell…" : `Conectando con ${this.conn.host}:${this.conn.port}…`);
+    if (this.mode !== "local") {
+      const ok = await app.remote.ensureConnected(this.conn.id);
+      if (!ok) {
+        this.state = "closed";
+        this.setBanner("No se ha conectado. Pulsa Intro aquí o «Reintentar».", "error", ["Reintentar", () => this.start()]);
+        this.group?.renderTabs();
+        return;
+      }
+    }
+    try {
+      this.fit.fit();
+      const log = await this.logSpec();
+      let r: { id: number; log: string };
+      if (this.mode === "local") r = await api.termOpenLocal(this.term.cols, this.term.rows, this.cwd || app.sidebar.localRoot(), log);
+      else if (this.mode === "tail") r = await api.termOpen(this.conn.id, this.term.cols, this.term.rows, `tail -n 500 -F '${this.tailPath.replace(/'/g, "'\\''")}'`, null);
+      else r = await api.termOpen(this.conn.id, this.term.cols, this.term.rows, undefined, log);
+      this.termId = r.id;
+      this.logFile = r.log;
+      live.set(this.termId, this);
+      this.state = "open";
+      const msg = this.mode === "local" ? "PowerShell de este equipo" : this.mode === "tail" ? `Siguiendo ${this.tailPath} en directo (no se descarga). Ctrl+C lo para.` : `Conectado a ${this.conn.host}:${this.conn.port}`;
+      this.setBanner(`${msg}${this.logFile ? " · se registra la sesión" : ""}`, "info");
+      setTimeout(() => {
+        if (this.state === "open") this.setBanner("", "");
+      }, 4000);
+      this.term.focus();
+    } catch (e) {
+      this.state = "closed";
+      this.setBanner(errMsg(e), "error", ["Reintentar", () => this.start()]);
+    }
+    this.group?.renderTabs();
+    app.ws.changed();
+  }
+
+  onEvent(ev: TermEvent) {
+    if (ev.kind === "data") {
+      const bin = atob(ev.data);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      this.term.write(bytes);
+    } else {
+      live.delete(ev.id);
+      this.state = "closed";
+      if (ev.dropped) {
+        this.term.write("\r\n\x1b[33m[se cortó la conexión · pulsa Intro para reconectar]\x1b[0m\r\n");
+        this.setBanner("Se cortó la conexión con el servidor.", "error", ["Reconectar (Intro)", () => this.restart()]);
+      } else if (this.mode === "tail") {
+        this.term.write("\r\n\x1b[90m[seguimiento terminado · Intro para volver a empezar]\x1b[0m\r\n");
+        this.setBanner("El seguimiento terminó.", "info", ["Volver a empezar", () => this.restart()]);
+      } else {
+        this.term.write("\r\n\x1b[90m[sesión terminada · pulsa Intro para abrirla otra vez]\x1b[0m\r\n");
+        this.setBanner("La sesión de terminal se cerró.", "info", ["Abrir otra vez", () => this.restart()]);
+      }
+      this.group?.renderTabs();
+      app.ws.changed();
+    }
+  }
+
+  /** Vuelve a abrir en la misma pestaña (reconecta si la sesión SSH se cayó). */
+  private restart() {
+    if (this.state === "connecting") return;
+    this.term.write("\r\n");
+    this.start();
+  }
+
+  private onInput(d: string) {
+    if (this.state === "closed") {
+      if (d.includes("\r")) this.restart();
+      return;
+    }
+    this.send(d);
+  }
+
+  private send(d: string) {
+    if (this.state !== "open") return;
+    api.termWrite(this.termId, d).catch(() => {});
+  }
+
+  /** Ctrl+C copia si hay selección; Ctrl+V o Ctrl+Mayús+V pegan; Ctrl+F busca. */
+  private keys(e: KeyboardEvent): boolean {
+    if (e.type !== "keydown") return true;
+    const k = e.key.toLowerCase();
+    if (e.ctrlKey && k === "c" && (e.shiftKey || this.term.hasSelection())) {
+      navigator.clipboard.writeText(this.term.getSelection()).catch(() => {});
+      this.term.clearSelection();
+      e.preventDefault();
+      return false;
+    }
+    if (e.ctrlKey && k === "v") {
+      e.preventDefault();
+      this.paste();
+      return false;
+    }
+    if (e.ctrlKey && !e.shiftKey && !e.altKey && k === "f") {
+      e.preventDefault();
+      this.openFind();
+      return false;
+    }
+    // Atajos de Nodo que la terminal no debe tragarse.
+    if ((e.ctrlKey && e.key === "Tab") || e.key === "F11" || (e.ctrlKey && e.shiftKey && (k === "w" || k === "t" || k === "d"))) return false;
+    return true;
+  }
+
+  /** Pegar. Con varias líneas pregunta antes: se ejecutarían nada más pegarlas. */
+  async paste() {
+    let t = "";
+    try {
+      t = await navigator.clipboard.readText();
+    } catch {
+      toast("No se pudo leer el portapapeles", "error");
+      return;
+    }
+    if (!t) return;
+    const lines = t.replace(/\r\n/g, "\n").replace(/\n+$/, "").split("\n");
+    if (settings.confirmPaste && lines.length > 1 && this.mode !== "local") {
+      const preview = lines.slice(0, 8).join("\n") + (lines.length > 8 ? `\n… (${lines.length - 8} más)` : "");
+      const r = await ask(`¿Pegar ${lines.length} líneas en ${this.conn.name}?`, `Cada línea se ejecuta al pegarla:\n\n${preview}`, [
+        { label: "Cancelar", value: "no" },
+        { label: "Pegar en una línea", value: "one" },
+        { label: "Pegar y ejecutar", value: "yes", primary: true },
+      ], "no");
+      if (r === "no") { this.term.focus(); return; }
+      if (r === "one") t = lines.join(" ");
+    }
+    this.term.paste(t);
+    this.term.focus();
+  }
+
+  // ----- clic derecho sobre una ruta: abrir en Nodo, buscar fallos, descargar -----
+
+  private guessCwd(): string {
+    const buf = this.term.buffer.active;
+    for (let y = buf.cursorY + buf.viewportY; y >= Math.max(0, buf.length - 2000); y--) {
+      const line = buf.getLine(y)?.translateToString(true) || "";
+      const m = /[@:\s]([~/][^\s>$#]*)\s*[>$#]\s*\S/.exec(line);
+      if (m) return m[1];
+    }
+    return "~";
+  }
+
+  private async resolvePath(sel: string): Promise<string | null> {
+    let p = sel.trim().replace(/[:,;]+$/, "");
+    if (!p) return null;
+    if (!p.startsWith("/")) {
+      const cwd = this.guessCwd();
+      p = `${cwd.replace(/\/$/, "")}/${p}`;
+    }
+    if (p.startsWith("~")) {
+      try {
+        const home = (await api.sftpConnect(this.conn.id)).home;
+        p = home.replace(/\/$/, "") + p.slice(1);
+      } catch {}
+    }
+    return p;
+  }
+
+  private menu(x: number, y: number) {
+    const sel = this.term.getSelection().trim();
+    const items: MenuItem[] = [];
+    if (sel) items.push({ label: "Copiar", key: "Ctrl+C", action: () => navigator.clipboard.writeText(sel) });
+    items.push({ label: "Pegar", key: settings.puttyMouse ? "Clic derecho" : "Ctrl+V", action: () => this.paste() });
+    items.push({ label: "Buscar…", key: "Ctrl+F", action: () => this.openFind() });
+    if (this.mode === "ssh" && sel && !sel.includes("\n") && sel.length < 400) {
+      items.push({ separator: true, label: "" });
+      items.push({ title: true, label: basename(sel) });
+      const go = async (fn: (p: string) => Promise<unknown>) => {
+        const p = await this.resolvePath(sel);
+        if (!p) return;
+        const st = await api.sftpStat(this.conn.id, p).catch(() => null);
+        let path = p;
+        if (!st?.exists) {
+          const typed = await prompt("Ruta en el servidor", "No la encuentro así; escribe la ruta completa", p, { okLabel: "Abrir" });
+          if (!typed) return;
+          path = typed;
+        }
+        try {
+          await fn(path);
+        } catch (e) {
+          toast(errMsg(e), "error");
+        }
+      };
+      items.push({ label: "Abrir en una pestaña de Nodo", action: () => go((p) => app.ws.openRemote(this.conn.id, this.conn.name, p)) });
+      items.push({ label: "Ver en directo (tail -F)", action: () => go(async (p) => openTail(this.conn.id, p)) });
+      items.push({ label: "Buscar fallos (perfil del log)", action: () => go(async (p) => {
+        const m = await import("./logview");
+        const t = await m.openLogRemote(this.conn.id, this.conn.name, p);
+        if (t) setTimeout(() => t.toggleFaults(true), 300);
+      }) });
+      items.push({ label: "Descargar a…", action: () => go(async (p) => {
+        const dir = await openDialog({ directory: true, title: "Descargar en la carpeta" });
+        if (typeof dir !== "string") return;
+        await api.transferEnqueue([{ connId: this.conn.id, direction: "down", local: dir, remote: p }]);
+        toast(`Descargando ${basename(p)} en ${dir}`);
+      }) });
+      items.push({ label: "Copiar ruta completa", action: () => go(async (p) => navigator.clipboard.writeText(p)) });
+    }
+    items.push({ separator: true, label: "" });
+    if (this.mode !== "tail") items.push({ label: "Duplicar la sesión", key: "Ctrl+Mayús+D", action: () => this.duplicate() });
+    items.push({ label: "Guardar la salida en un archivo…", action: () => this.saveOutput() });
+    if (this.logFile) items.push({ label: "Abrir el registro de esta sesión", action: () => app.ws.openLocal(this.logFile, { asText: true }) });
+    items.push({ label: "Limpiar la pantalla", action: () => this.term.clear() });
+    contextMenu(x, y, items);
+  }
+
+  /** Otra pestaña con la misma conexión (otro canal de la misma sesión SSH). */
+  duplicate() {
+    if (this.mode === "local") return openLocalTerminal(this.cwd);
+    if (this.mode === "tail") return;
+    openTerminal(this.conn.id);
+  }
+
+  /** Todo el texto de la terminal a un archivo con la fecha y el nombre del equipo. */
+  async saveOutput() {
+    const buf = this.term.buffer.active;
+    const lines: string[] = [];
+    for (let i = 0; i < buf.length; i++) lines.push(buf.getLine(i)?.translateToString(true) || "");
+    while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+    const safe = (this.mode === "local" ? "PowerShell" : this.conn.name).replace(/[\\/:*?"<>|]+/g, "_");
+    const dir = joinLocal(await api.documentsDir(), "Nodo");
+    await api.createDir(dir).catch(() => {});
+    const path = await saveDialog({ title: "Guardar la salida", defaultPath: joinLocal(dir, `${safe}_${stamp()}.txt`) });
+    if (!path) return;
+    try {
+      await api.writeText(path, lines.join("\n") + "\n", "utf-8", "CRLF");
+      toast(`Salida guardada en ${basename(path)}`);
+    } catch (e) {
+      toast(errMsg(e), "error");
+    }
+  }
+
+  // ----- comandos guardados -----
+
+  private renderCmds() {
+    clear(this.cmdBar);
+    this.cmdBar.append(h("span.term-cmds-title", null, "Comandos guardados"));
+    for (const c of this.conn.commands || []) {
+      this.cmdBar.append(h("button.chip.mono", {
+        "data-tip": `Enviar «${c}»`,
+        onclick: () => {
+          this.send(c + "\r");
+          this.term.focus();
+        },
+        oncontextmenu: (e: MouseEvent) => {
+          e.preventDefault();
+          contextMenu(e.clientX, e.clientY, [
+            { label: "Escribir sin enviar", action: () => { this.send(c); this.term.focus(); } },
+            { label: "Quitar de la lista", action: () => this.saveCmds((this.conn.commands || []).filter((x) => x !== c)) },
+          ]);
+        },
+      }, c));
+    }
+    this.cmdBar.append(iconButton(I.plus, "Guardar un comando", null, async () => {
+      const sel = this.term.getSelection().trim();
+      const c = await prompt("Guardar comando", "Comando", sel.includes("\n") ? "" : sel, { okLabel: "Guardar" });
+      if (c) this.saveCmds([...(this.conn.commands || []), c]);
+    }, "icon-btn"));
+    this.cmdBar.append(h("span.grow"), h("span.term-hint", null, settings.puttyMouse ? "Seleccionar copia · clic derecho pega · Ctrl+clic derecho: menú" : "Clic derecho en una ruta: abrir en Nodo o descargar"));
+  }
+
+  private async saveCmds(list: string[]) {
+    this.conn.commands = list;
+    try {
+      const saved = await api.connSave(this.conn);
+      const i = app.remote.conns.findIndex((c) => c.id === saved.id);
+      if (i >= 0) app.remote.conns[i] = { ...app.remote.conns[i], commands: saved.commands };
+    } catch (e) {
+      toast(errMsg(e), "error");
+    }
+    this.renderCmds();
+  }
+
+  // ----- pestaña -----
+
+  onShow() {
+    requestAnimationFrame(() => {
+      this.onResize();
+      this.term.focus();
+    });
+  }
+
+  onResize() {
+    if (!this.host.isConnected || !this.host.clientWidth) return;
+    try {
+      this.fit.fit();
+    } catch {}
+  }
+
+  status(): StatusItem[] {
+    const items: StatusItem[] = [];
+    if (this.mode === "local") items.push({ text: "PowerShell · este equipo" });
+    else items.push({ text: `${this.conn.name} · ${this.conn.host}:${this.conn.port}` });
+    items.push({ text: this.state === "open" ? (this.mode === "tail" ? "En directo" : "Conectada") : this.state === "connecting" ? "Conectando…" : "Desconectada · Intro para reabrir" });
+    if (this.logFile) items.push({ text: "Registrando", tip: this.logFile, onClick: () => app.ws.openLocal(this.logFile, { asText: true }) });
+    items.push({ text: `${this.term.cols} × ${this.term.rows}` });
+    items.push({ text: this.mode === "local" ? "Local" : "SSH", strong: true });
+    return items;
+  }
+
+  async beforeClose() {
+    if (this.state !== "open" || this.mode === "tail") return true;
+    return confirm("¿Cerrar la terminal?", this.mode === "local" ? "Se cierra PowerShell." : `Se cierra la sesión de terminal con ${this.conn.name}. Los archivos abiertos de esa conexión siguen conectados.`, "Cerrar");
+  }
+
+  dispose() {
+    this.ro.disconnect();
+    if (this.termId) {
+      live.delete(this.termId);
+      api.termClose(this.termId).catch(() => {});
+    }
+    this.term.dispose();
+  }
+}
+
+// ----- pantalla completa (F11) -----
+
+let hideTimer = 0;
+export function isFull() {
+  return document.body.classList.contains("term-full");
+}
+
+export function setFull(on: boolean) {
+  if (isFull() === on) return;
+  document.body.classList.toggle("term-full", on);
+  getCurrentWindow().setFullscreen(on).catch(() => {});
+  const show = () => {
+    document.body.classList.add("show-tabs");
+    clearTimeout(hideTimer);
+    hideTimer = window.setTimeout(() => document.body.classList.remove("show-tabs"), 3000);
+  };
+  if (on) {
+    show();
+    document.addEventListener("mousemove", onMove);
+    toast("Pantalla completa: F11 para salir. Ctrl+Tab cambia de pestaña.");
+  } else {
+    document.removeEventListener("mousemove", onMove);
+    document.body.classList.remove("show-tabs");
+  }
+  function onMove(e: MouseEvent) {
+    if (e.clientY < 60) show();
+  }
+  document.dispatchEvent(new Event("nodo-view-change"));
+  setTimeout(() => app.ws.groups.forEach((g) => (g.active as any)?.onResize?.()), 100);
+}
+
+export async function openTerminal(connId?: string, group?: import("./workspace").Group) {
+  if (!connId) {
+    const conns = app.remote.sshConns();
+    const r = document.querySelector('[aria-label="Nueva terminal"]')?.getBoundingClientRect();
+    contextMenu(r ? r.left : 200, r ? r.bottom + 4 : 120, [
+      { title: true, label: "Abrir terminal en…" },
+      { label: "PowerShell (este equipo)", key: "Ctrl+Alt+T", action: () => openLocalTerminal() },
+      ...(conns.length ? [{ separator: true, label: "" }] : []),
+      ...conns.map((c) => ({ label: `${c.name}  ·  ${c.host}`, action: () => openTerminal(c.id) })),
+      { separator: true, label: "" },
+      { label: "Nueva conexión…", action: () => app.remote.editConnection() },
+    ]);
+    return;
+  }
+  const c = app.remote.conns.find((x) => x.id === connId);
+  if (!c) return;
+  if ((c.protocol || "ssh") !== "ssh") {
+    (await import("./connections")).openConn(c);
+    return;
+  }
+  const t = new TerminalTab({ ...c, commands: [...(c.commands || [])] });
+  app.ws.addTab(t, group);
+  await t.start();
+  return t;
+}
+
+export async function openLocalTerminal(cwd = "") {
+  const t = new TerminalTab({ ...LOCAL_CONN }, "local", "", cwd);
+  app.ws.addTab(t);
+  await t.start();
+  return t;
+}
+
+/** Ver un log del servidor en directo (tail -F) sin descargarlo. */
+export async function openTail(connId: string, path: string) {
+  const c = app.remote.conns.find((x) => x.id === connId);
+  if (!c) return;
+  const t = new TerminalTab({ ...c, commands: [] }, "tail", path);
+  app.ws.addTab(t);
+  await t.start();
+  return t;
+}
+
+export function terminalIcon() {
+  return svg(I.terminal);
+}

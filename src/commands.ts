@@ -1,0 +1,166 @@
+// Comandos y atajos de teclado.
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { app } from "./app";
+import { settings, update } from "./settings";
+import { closeMenu, isDialogOpen } from "./ui";
+import { CustomTab, TextTab } from "./workspace";
+import { filesActive } from "./filestab";
+
+export const commands = {
+  async openFile() {
+    const r = await openDialog({ multiple: true, title: "Abrir archivo" });
+    const list = Array.isArray(r) ? r : r ? [r] : [];
+    for (const p of list) await app.ws.openLocal(p);
+  },
+  toggleSidebar() {
+    app.sidebar.toggle();
+  },
+  find(replace: boolean) {
+    app.ws.openFind(replace);
+  },
+  toggleWrap() {
+    update({ wrap: !settings.wrap });
+    app.ws.applySettings();
+  },
+  toggleMdPreview() {
+    const t = app.ws.active;
+    if (t instanceof TextTab && t.lang.id === "markdown") app.ws.setMdMode(t.mdMode === "editor" ? "split" : "editor");
+  },
+  setFontSize(n: number) {
+    update({ fontSize: Math.max(9, Math.min(32, n)) });
+    app.ws.applySettings();
+  },
+  async compare() {
+    const t = app.ws.active;
+    if (!(t instanceof TextTab)) return;
+    const m = await import("./compare");
+    const btn = app.toolbar.el.querySelector('[aria-label="Comparar archivos"]') as HTMLElement | null;
+    const r = btn?.getBoundingClientRect();
+    m.compareMenu(t, r ? r.left : 200, r ? r.bottom + 4 : 80);
+  },
+  async openSettings(section?: string) {
+    const m = await import("./settingsview");
+    m.openSettings(section);
+  },
+  async quickOpen() {
+    const m = await import("./quickopen");
+    m.quickOpen();
+  },
+};
+
+function logTab(): any {
+  const t = app.ws.active;
+  return t instanceof CustomTab && t.type === "log" ? t : null;
+}
+
+function activeText(): TextTab | null {
+  const t = app.ws.active;
+  return t instanceof TextTab ? t : null;
+}
+
+function isTerminal() {
+  const t = app.ws.active;
+  return t instanceof CustomTab && t.type === "terminal";
+}
+
+async function duplicateTerminal() {
+  const t = app.ws.active as any;
+  if (isTerminal() && typeof t.duplicate === "function") await t.duplicate();
+}
+
+async function localTerminal() {
+  (await import("./terminal")).openLocalTerminal(app.sidebar.localRoot() || "");
+}
+
+/** F11: pantalla completa en la terminal; modo concentración en el editor. */
+export async function toggleF11() {
+  const t = app.ws.active;
+  const term = await import("./terminal");
+  if (term.isFull() || (t instanceof CustomTab && t.type === "terminal")) {
+    term.setFull(!term.isFull());
+    return;
+  }
+  toggleFocusMode();
+}
+
+export function toggleFocusMode() {
+  const on = !document.body.classList.contains("focus-mode");
+  document.body.classList.toggle("focus-mode", on);
+  if (on) {
+    import("./ui").then(({ toast }) => toast("Modo concentración: F11 para salir"));
+  }
+  setTimeout(() => app.ws.groups.forEach((g) => g.view?.requestMeasure()), 50);
+}
+
+/** Atajos globales (fase de captura, antes que el editor). */
+export function installShortcuts() {
+  window.addEventListener("keydown", (e) => {
+    if (isDialogOpen() || document.querySelector(".qo-scrim")) return;
+    const ctrl = e.ctrlKey || e.metaKey;
+    const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    let handled = true;
+    const files = filesActive();
+    const inTerm = !!(e.target as HTMLElement)?.closest?.(".xterm");
+    const text = activeText();
+
+    // Dentro de la terminal casi todas las teclas son del servidor (Ctrl+W, Ctrl+E, Ctrl+R…).
+    if (inTerm) {
+      if (ctrl && k === "Tab") app.ws.cycleTab(e.shiftKey ? -1 : 1);
+      else if (k === "F11") toggleF11();
+      else if (ctrl && e.shiftKey && k === "w") { if (app.ws.active) app.ws.closeTab(app.ws.active); }
+      else if (ctrl && e.shiftKey && k === "t") app.ws.reopenLast();
+      else if (ctrl && e.shiftKey && k === "d") duplicateTerminal();
+      else if (ctrl && e.altKey && k === "t") localTerminal();
+      else handled = false;
+    } else if (ctrl && e.shiftKey && k === "o") app.sidebar.pickFolder();
+    else if (ctrl && e.shiftKey && k === "s") app.ws.save(app.ws.active, true);
+    else if (ctrl && e.shiftKey && k === "v") commands.toggleMdPreview();
+    else if (ctrl && e.shiftKey && k === "h") app.ws.toggleHistory();
+    else if (ctrl && e.shiftKey && k === "l" && logTab()) logTab().focusFilter();
+    else if (ctrl && e.shiftKey && k === "t") app.ws.reopenLast();
+    else if (ctrl && e.altKey && k === "t") localTerminal();
+    else if (ctrl && e.shiftKey && k === "d" && isTerminal()) duplicateTerminal();
+    else if (ctrl && e.shiftKey && k === "f") app.sidebar.setView("search");
+    else if (ctrl && e.shiftKey && k === "e") app.sidebar.setView("files");
+    else if (ctrl && e.shiftKey && k === "i") app.sidebar.setView("snippets");
+    else if (ctrl && e.shiftKey && k === "k") app.sidebar.setView("conns");
+    else if (e.shiftKey && e.altKey && !ctrl && k === "f" && text) import("./lint").then((m) => m.formatDocument(text));
+    else if (ctrl && !e.shiftKey && !e.altKey && k === "n") app.ws.newFile();
+    else if (ctrl && !e.shiftKey && k === "o") commands.openFile();
+    else if (ctrl && !e.shiftKey && k === "s") app.ws.save();
+    else if (ctrl && !e.shiftKey && k === "p") commands.quickOpen();
+    else if (ctrl && !e.shiftKey && k === "w") {
+      if (app.ws.active) app.ws.closeTab(app.ws.active);
+    } else if (ctrl && k === "Tab") app.ws.cycleTab(e.shiftKey ? -1 : 1);
+    else if (ctrl && !e.shiftKey && k === "f" && !files) {
+      if (logTab()) logTab().focusFilter();
+      else commands.find(false);
+    } else if (ctrl && !e.shiftKey && k === "h" && !files) commands.find(true);
+    else if (ctrl && !e.shiftKey && k === "g" && !files) app.ws.askGoToLine();
+    else if (ctrl && !e.shiftKey && k === "d" && !files) commands.compare();
+    else if (ctrl && !e.shiftKey && k === "j" && text) import("./runner").then((m) => m.toggleOutput());
+    else if (ctrl && k === "\\") app.ws.toggleSplit();
+    else if (ctrl && !e.shiftKey && k === "e") app.setMode(files ? "editor" : "remote");
+    else if (ctrl && !e.shiftKey && k === "b") commands.toggleSidebar();
+    else if (ctrl && k === ",") commands.openSettings();
+    else if (ctrl && (k === "+" || k === "=")) commands.setFontSize(settings.fontSize + 1);
+    else if (ctrl && k === "-") commands.setFontSize(settings.fontSize - 1);
+    else if (ctrl && k === "0") commands.setFontSize(13);
+    else if (e.altKey && !ctrl && k === "z") commands.toggleWrap();
+    else if (k === "F11") toggleF11();
+    else if (k === "F8" && logTab()) logTab().toggleFaults();
+    else if (ctrl && k === "F2" && logTab()) logTab().toggleBookmark();
+    else if (k === "F2" && !ctrl && logTab()) logTab().nextBookmark(e.shiftKey ? -1 : 1);
+    else if (k === "F5" && !files && text && !ctrl) import("./runner").then((m) => (e.shiftKey ? m.stopRun() : m.runActive()));
+    else if (k === "Escape" && !files && app.ws.focused.find) app.ws.closeFind();
+    else if (files && app.remote.handleKey(e)) {
+      /* gestionado por la vista de archivos */
+    } else handled = false;
+
+    if (handled) {
+      e.preventDefault();
+      e.stopPropagation();
+      closeMenu();
+    }
+  }, true);
+}

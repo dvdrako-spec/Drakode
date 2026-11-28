@@ -1,0 +1,483 @@
+// Ajustes (Ctrl+,) y editor de perfiles de logs (maqueta 13).
+import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
+import { api, Group, Profile, slowCalls } from "./api";
+import { app } from "./app";
+import { invalidateProfiles, LogTab } from "./logview";
+import { settings, update } from "./settings";
+import { ask, confirm, toast } from "./ui";
+import { clear, errMsg, fmtNum, h } from "./util";
+import { CustomTab, StatusItem } from "./workspace";
+import { KIND_LABEL, PROTO_LABEL } from "./conndialog";
+
+const SEVERITIES = ["Crítica", "Mayor", "Menor", "Aviso"];
+
+class SettingsTab extends CustomTab {
+  type = "settings" as const;
+  el: HTMLElement;
+  private nav: HTMLElement;
+  private body: HTMLElement;
+  section = "general";
+  private profiles: Profile[] = [];
+  private selProfile = 0;
+  private dirtyProfiles = false;
+  path = "";
+
+  constructor() {
+    super();
+    this.nav = h("nav.snav");
+    this.body = h("div.sbody");
+    this.el = h("div.settings", null, this.nav, this.body);
+  }
+  title() {
+    return this.section === "perfiles" ? "Ajustes — Perfiles de logs" : "Ajustes";
+  }
+  key() {
+    return "settings";
+  }
+  color() {
+    return "#6e6e73";
+  }
+  isDirty() {
+    return this.dirtyProfiles;
+  }
+  status(): StatusItem[] {
+    return [];
+  }
+
+  async beforeClose() {
+    if (!this.dirtyProfiles) return true;
+    return confirm("Hay cambios en los perfiles sin guardar", "Si cierras, se pierden.", "Cerrar sin guardar", true);
+  }
+
+  async show(section?: string) {
+    if (section) this.section = section;
+    if (this.section === "perfiles" && !this.profiles.length) {
+      this.profiles = await api.profilesLoad().catch(() => []);
+    }
+    this.render();
+  }
+
+  private render() {
+    clear(this.nav);
+    const item = (id: string, label: string) =>
+      this.nav.appendChild(h(`button.conn-item${this.section === id ? ".active" : ""}`, { onclick: () => this.show(id) }, h("span.cn", null, h("span", null, label))));
+    item("general", "General");
+    item("editor", "Editor");
+    item("conexiones", "Conexiones");
+    item("perfiles", "Perfiles de logs");
+    item("acerca", "Acerca de Nodo");
+    if (this.section === "perfiles") {
+      this.nav.appendChild(h("div.side-section", null, "Perfiles"));
+      this.profiles.forEach((p, i) => {
+        const verified = p.groups.filter((g) => g.origin === "Manual").length;
+        const meta = p.groups.length ? `${p.groups.length} grupos · ${verified} verificados` : p.description.split(".")[0];
+        this.nav.appendChild(h(`button.conn-item${i === this.selProfile ? ".active" : ""}`, { onclick: () => { this.selProfile = i; this.render(); } },
+          h("span.cn", null, h("span", null, p.name), h("span.meta", null, meta))));
+      });
+      this.nav.appendChild(h("div", { style: { display: "flex", gap: "6px", flexWrap: "wrap", padding: "10px 4px" } },
+        h("button.btn.small", { onclick: () => this.newProfile() }, "Nuevo perfil"),
+        h("button.btn.small", { onclick: () => this.importProfiles() }, "Importar"),
+        h("button.btn.small", { onclick: () => this.exportProfiles() }, "Exportar")));
+    }
+    clear(this.body);
+    if (this.section === "general") this.general();
+    else if (this.section === "editor") this.editorSection();
+    else if (this.section === "conexiones") this.connections();
+    else if (this.section === "perfiles") this.profileEditor();
+    else this.about();
+    this.group?.renderTabs();
+  }
+
+  private row(label: string, desc: string, control: HTMLElement) {
+    this.body.appendChild(h("div.srow", null, h("div.sl", null, h("b", null, label), desc ? h("span", null, desc) : null), control));
+  }
+
+  private select<T extends string | number>(value: T, options: [T, string][], onChange: (v: T) => void) {
+    const s = h("select.input", { style: { width: "200px" } }, ...options.map(([v, l]) => h("option", { value: String(v), selected: v === value }, l))) as HTMLSelectElement;
+    s.onchange = () => onChange((typeof value === "number" ? Number(s.value) : s.value) as T);
+    return s;
+  }
+
+  private toggle(value: boolean, onChange: (v: boolean) => void) {
+    const c = h("input", { type: "checkbox", checked: value, style: { width: "18px", height: "18px", accentColor: "var(--accent)" } }) as HTMLInputElement;
+    c.onchange = () => onChange(c.checked);
+    return c;
+  }
+
+  private general() {
+    this.body.append(h("h2", null, "General"), h("p.desc", null, "Aspecto de Nodo."));
+    this.row("Tema", "Claro, oscuro o el de Windows.", this.select(settings.theme, [["light", "Claro"], ["dark", "Oscuro"], ["system", "Como Windows"]], (v) => update({ theme: v })));
+    this.row("Efecto Mica", "Fondo translúcido de Windows 11 en la barra lateral y la de título. En Windows 10 no hace nada.", this.toggle(settings.mica, (v) => update({ mica: v })));
+    this.row("Barra lateral", "También con Ctrl+B.", this.toggle(settings.sidebar, (v) => { update({ sidebar: v }); app.sidebar.setVisible(v); }));
+    this.row("Mostrar archivos ocultos", "Archivos ocultos y de sistema en el explorador.", this.toggle(settings.showHidden, (v) => { update({ showHidden: v }); app.sidebar.refresh(); }));
+    this.row("Seguir el final cada", "Con qué frecuencia se mira si el registro creció.", this.select(settings.logFollowSeconds, [[1, "1 segundo"], [2, "2 segundos"], [5, "5 segundos"], [10, "10 segundos"]], (v) => update({ logFollowSeconds: v })));
+    this.row("Carpeta de datos", "Ajustes, conexiones (sin contraseñas), perfiles e historial local.", h("button.btn.small", { onclick: async () => {
+      const d = await api.appDataDir();
+      import("@tauri-apps/plugin-opener").then(({ openPath }) => openPath(d)).catch(() => toast(d));
+    } }, "Abrir carpeta"));
+    const menuToggle = this.toggle(false, async (v) => {
+      try {
+        await api.contextMenuSet(v);
+        toast(v ? "Añadido «Abrir con Nodo» al clic derecho del Explorador (en Windows 11, dentro de «Mostrar más opciones»)." : "Quitado del menú del Explorador", "info", 6000);
+      } catch (e) {
+        toast(errMsg(e), "error");
+        menuToggle.checked = !v;
+      }
+    });
+    api.contextMenuStatus().then((on) => (menuToggle.checked = on)).catch(() => {});
+    this.row("«Abrir con Nodo» en el Explorador", "Clic derecho en archivos y carpetas. El instalador ya lo añade; aquí puedes quitarlo o volver a ponerlo.", menuToggle);
+    const name = h("input.input", { value: settings.userName, placeholder: "Tu usuario de Windows", style: { width: "220px" } }) as HTMLInputElement;
+    name.onchange = () => update({ userName: name.value.trim() });
+    this.row("Tu nombre", "Se usa en las plantillas ({{nombre}}).", name);
+    this.row("Carpeta de fragmentos", settings.snippetsDir || "Documentos\\nodo-fragmentos (por defecto). Puedes llevarla a tus VMs.", h("button.btn.small", { onclick: async () => {
+      const d = await openDialog({ directory: true, title: "Carpeta de fragmentos" });
+      if (typeof d === "string") { update({ snippetsDir: d }); this.render(); }
+    } }, "Cambiar…"));
+  }
+
+  private editorSection() {
+    this.body.append(h("h2", null, "Editor"), h("p.desc", null, "Se aplica a todas las pestañas."));
+    this.row("Tamaño de letra", "También con Ctrl+más y Ctrl+menos.", this.select(settings.fontSize, [11, 12, 13, 14, 15, 16, 18, 20].map((n) => [n, `${n} px`] as [number, string]), (v) => { update({ fontSize: v }); app.ws.applySettings(); }));
+    this.row("Ajuste de línea", "Parte las líneas largas (Alt+Z).", this.toggle(settings.wrap, (v) => { update({ wrap: v }); app.ws.applySettings(); }));
+    this.row("Sangría", "Al pulsar Tab.", this.select(settings.insertSpaces ? "spaces" : "tabs", [["spaces", "Espacios"], ["tabs", "Tabulaciones"]], (v) => { update({ insertSpaces: v === "spaces" }); app.ws.applySettings(); }));
+    this.row("Tamaño de la sangría", "", this.select(settings.tabSize, [[2, "2"], [4, "4"], [8, "8"]], (v) => { update({ tabSize: v }); app.ws.applySettings(); }));
+    this.row("Final de línea de archivos nuevos", "Los archivos existentes conservan el suyo (CRLF o LF).", this.select(settings.defaultEol, [["auto", "Como Windows (CRLF)"], ["CRLF", "CRLF"], ["LF", "LF (Linux)"]], (v) => update({ defaultEol: v })));
+  }
+
+  private connections() {
+    this.body.append(h("h2", null, "Conexiones"), h("p.desc", null, "Nodo guarda nombre, IP, puerto, usuario, carpeta y túneles. La contraseña se pide al conectar y no se guarda en disco; mientras Nodo está abierto se recuerda en memoria para reconectar con Enter, y se olvida al desconectar."));
+    this.row("Mantener viva la sesión", "Manda un aviso al servidor cada cierto tiempo para que no corte la conexión por inactividad.", this.select(settings.keepAlive, [[0, "No"], [15, "Cada 15 s"], [30, "Cada 30 s"], [60, "Cada minuto"], [120, "Cada 2 minutos"]], (v) => update({ keepAlive: v })));
+    this.row("Ratón como PuTTY", "En la terminal, seleccionar copia y el clic derecho pega. El menú queda en Ctrl+clic derecho y en el botón ⋯.", this.toggle(settings.puttyMouse, (v) => update({ puttyMouse: v })));
+    this.row("Avisar antes de pegar varias líneas", "Para no lanzar varios comandos sin querer.", this.toggle(settings.confirmPaste, (v) => update({ confirmPaste: v })));
+    this.row("Registro de sesión", "Guarda todo lo que pasa en cada terminal: un archivo por cliente, equipo y día, con la hora en cada línea.", this.toggle(settings.sessionLog, (v) => { update({ sessionLog: v }); this.render(); }));
+    if (settings.sessionLog) {
+      const where = h("span", null, "…");
+      import("./terminal").then((m) => m.sessionLogDir()).then((d) => (where.textContent = d)).catch(() => {});
+      this.row("Carpeta de los registros", "", h("div", { style: { display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap", justifyContent: "flex-end", maxWidth: "420px" } },
+        h("span.meta.mono", { style: { fontSize: "11.5px" } }, where),
+        h("button.btn.small", { onclick: async () => {
+          const d = await import("./terminal").then((m) => m.sessionLogDir());
+          await api.createDir(d).catch(() => {});
+          import("@tauri-apps/plugin-opener").then(({ openPath }) => openPath(d)).catch(() => toast(d));
+        } }, "Abrir"),
+        h("button.btn.small", { onclick: async () => {
+          const d = await openDialog({ directory: true, title: "Carpeta de los registros de sesión" });
+          if (typeof d === "string") { update({ sessionLogDir: d }); this.render(); }
+        } }, "Cambiar…")));
+    }
+
+    this.body.append(h("h3.sh3", null, "Usuario por tipo de equipo"),
+      h("p.desc", null, "Al crear una conexión, el usuario se rellena solo según el tipo (por ejemplo, todas las MX-ONE con el mismo)."));
+    for (const [kind, label] of Object.entries(KIND_LABEL)) {
+      const inp = h("input.input", { value: settings.userByKind[kind] || "", placeholder: "sin usuario por defecto", style: { width: "220px" }, spellcheck: false }) as HTMLInputElement;
+      inp.onchange = () => {
+        const m = { ...settings.userByKind };
+        if (inp.value.trim()) m[kind] = inp.value.trim();
+        else delete m[kind];
+        update({ userByKind: m });
+      };
+      this.row(label, "", inp);
+    }
+
+    this.body.append(h("h3.sh3", null, "Tus conexiones"));
+    this.body.appendChild(h("div", { style: { display: "flex", gap: "8px", margin: "0 0 10px" } },
+      h("button.btn", { onclick: async () => { await app.remote.editConnection(); this.render(); } }, "Nueva conexión"),
+      h("button.btn", { onclick: async () => { const m = await import("./connections"); await m.importConns(); this.render(); } }, "Importar…"),
+      h("button.btn", { onclick: async () => { const m = await import("./connections"); await m.exportConns(); } }, "Exportar…")));
+    const box = h("div.box");
+    if (!app.remote.conns.length) box.appendChild(h("div.side-note", null, "Aún no hay conexiones."));
+    for (const c of app.remote.conns) {
+      const proto = c.protocol || "ssh";
+      const detail = proto === "web" ? c.url : proto === "cred" ? c.user : `${c.user ? c.user + "@" : ""}${c.host}${c.port ? ":" + c.port : ""}`;
+      box.appendChild(h("div", { style: { display: "flex", alignItems: "center", gap: "10px" } },
+        h(`span.dot${app.remote.connected.has(c.id) ? ".on" : ""}`),
+        h("div", { style: { flexGrow: "1", display: "flex", flexDirection: "column", minWidth: "0" } }, h("b", null, c.name),
+          h("span", { style: { fontSize: "12px", color: "var(--muted)" } }, `${c.group ? c.group + " · " : ""}${PROTO_LABEL[proto]} · ${detail}`)),
+        h("button.btn.small", { onclick: async () => { await app.remote.editConnection(c); this.render(); } }, "Editar")));
+    }
+    this.body.appendChild(box);
+  }
+
+  private async about() {
+    const v = await api.version().catch(() => "1.0.0");
+    this.body.append(
+      h("h2", null, `Nodo ${v}`),
+      h("p.desc", null, "Editor ligero con archivos remotos SFTP, historial local y visor de registros con perfiles Mitel."),
+      h("div.box", null,
+        h("b", null, "Atajos principales"),
+        h("div", { style: { display: "grid", gridTemplateColumns: "180px 1fr", gap: "6px 12px", fontSize: "12.5px" } },
+          ...[
+            ["Ctrl+P", "Abrir rápido"], ["Ctrl+E", "Archivos remotos / volver al editor"], ["Ctrl+S", "Guardar (y subir si es remoto)"],
+            ["Ctrl+F / Ctrl+H", "Buscar / reemplazar"], ["Ctrl+D", "Comparar con…"], ["Ctrl+Mayús+H", "Historial local"],
+            ["Ctrl+\\", "Dividir el editor"], ["Ctrl+Mayús+V", "Vista previa de Markdown"], ["Ctrl+Mayús+L", "Filtrar líneas (registros)"],
+            ["F8", "Buscar fallos (registros)"], ["Alt+Z", "Ajuste de línea"], ["Ctrl+G", "Ir a la línea"],
+            ["F5 / F6 / F7 / F2 / Supr", "Subir / bajar / carpeta / renombrar / eliminar (archivos remotos)"],
+            ["F5 / Mayús+F5 / Ctrl+J", "Ejecutar script / detener / panel de salida"],
+            ["Ctrl+Mayús+F", "Buscar y reemplazar en la carpeta"], ["Ctrl+Mayús+I", "Fragmentos y plantillas"],
+            ["Ctrl+Mayús+K", "Conexiones"], ["Ctrl+Mayús+T", "Reabrir la pestaña cerrada"],
+            ["Mayús+Alt+F", "Formatear JSON, YAML o XML"], ["F11", "Pantalla completa (terminal) / modo concentración"],
+            ["Ctrl+F2 / F2", "Marcador en el log / siguiente marcador"],
+            ["Ctrl+B", "Plegar o abrir el panel lateral"], ["Ctrl+Alt+T", "Terminal PowerShell"],
+            ["Ctrl+Mayús+D", "Duplicar la terminal"], ["Ctrl+F (terminal)", "Buscar en la terminal"],
+          ].flatMap(([k, d]) => [h("code", null, k), h("span", null, d)]))),
+      this.placesBox(),
+      h("div.box", null,
+        h("b", null, "Diagnóstico"),
+        h("p.desc", { style: { margin: "0" } }, "Si algo va lento, Nodo anota aquí las operaciones que tardaron más de 1,5 s. Mándame este archivo si vuelve a pasar."),
+        h("div", { style: { fontSize: "12.5px" } }, app.startup
+          ? `Arranque de esta vez: ventana lista en ${fmtNum(app.startup.total)} ms (objetivo: menos de 1 s).`
+          : "Arranque: aún midiendo…"),
+        h("div", { class: "mono", style: { whiteSpace: "pre-wrap", fontSize: "12px" } }, slowCalls.length ? slowCalls.slice(-10).join("\n") : "Nada lento en esta sesión."),
+        h("div", null, h("button.btn.small", { onclick: async () => {
+          const p = await api.diagPath();
+          const st = await api.stat(p).catch(() => null);
+          if (!st?.exists) return toast("Aún no hay nada anotado");
+          import("@tauri-apps/plugin-opener").then(({ revealItemInDir }) => revealItemInDir(p)).catch(() => toast(p));
+        } }, "Mostrar el archivo de diagnóstico"))),
+    );
+  }
+
+  /** Dónde guarda Nodo sus cosas y el modo portable. */
+  private placesBox() {
+    const box = h("div.box", null, h("b", null, "Dónde guarda Nodo sus datos"));
+    const grid = h("div", { style: { display: "grid", gridTemplateColumns: "150px 1fr auto", gap: "6px 12px", fontSize: "12.5px", alignItems: "center" } });
+    box.appendChild(grid);
+    const open = (p: string) => import("@tauri-apps/plugin-opener").then(({ openPath }) => openPath(p)).catch(() => toast(p));
+    api.appPaths().then((p) => {
+      const line = (label: string, path: string) => grid.append(h("span", null, label), h("code", { style: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }, title: path }, path), h("button.btn.small", { onclick: () => open(path) }, "Abrir"));
+      line("Ajustes y conexiones", p.data);
+      line("Copias de seguridad", p.backups);
+      line("Caché (se limpia sola)", p.cache);
+      box.appendChild(h("p.desc", { style: { margin: "4px 0 0" } }, p.portable
+        ? "Estás usando Nodo en modo portable: todo se guarda en la carpeta «datos» junto al programa."
+        : "La caché se borra sola a los 3 días y las copias de seguridad a los 60."));
+      if (!p.portable) {
+        box.appendChild(h("div", null, h("button.btn.small", { onclick: () => this.makePortable() }, "Crear copia portable…")));
+      }
+    }).catch(() => {});
+    return box;
+  }
+
+  private async makePortable() {
+    const dir = await openDialog({ directory: true, title: "Carpeta para Nodo portable (por ejemplo, un USB)" });
+    if (typeof dir !== "string") return;
+    const copy = await ask<boolean | null>("¿Llevar también tus ajustes y conexiones?", "Se copian los ajustes, las conexiones (sin contraseñas) y los perfiles. El historial y las copias de seguridad no.",
+      [{ label: "Cancelar", value: null }, { label: "Solo el programa", value: false }, { label: "Sí, copiarlos", value: true, primary: true }], null);
+    if (copy === null) return;
+    try {
+      const exe = await api.portableCreate(dir, copy);
+      toast(`Listo: ${exe}. Ábrelo desde ahí y guardará todo en la carpeta «datos» de al lado.`, "info", 9000);
+      import("@tauri-apps/plugin-opener").then(({ revealItemInDir }) => revealItemInDir(exe)).catch(() => {});
+    } catch (e) {
+      toast(errMsg(e), "error");
+    }
+  }
+
+  // ----- perfiles -----
+
+  private markDirty() {
+    this.dirtyProfiles = true;
+    this.group?.renderTabs();
+  }
+
+  private newProfile() {
+    this.profiles.push({ id: `p${Date.now().toString(36)}`, name: "Perfil nuevo", description: "", rules: { paths: [], connKinds: [] }, groups: [] });
+    this.selProfile = this.profiles.length - 1;
+    this.markDirty();
+    this.render();
+  }
+
+  private async importProfiles() {
+    const p = await openDialog({ filters: [{ name: "Perfiles de Nodo", extensions: ["json"] }] });
+    if (typeof p !== "string") return;
+    try {
+      const doc = await api.readText(p);
+      const data = JSON.parse(doc.text);
+      const list: Profile[] = Array.isArray(data) ? data : [data];
+      for (const np of list) {
+        if (!np.name || !Array.isArray(np.groups)) throw new Error("El archivo no tiene el formato de perfiles de Nodo");
+        np.rules = np.rules || { paths: [], connKinds: [] };
+        const i = this.profiles.findIndex((x) => x.id === np.id);
+        if (i >= 0) this.profiles[i] = np;
+        else this.profiles.push(np);
+      }
+      this.markDirty();
+      this.render();
+      toast(`Importados ${list.length} perfiles. Pulsa «Guardar perfil» para conservarlos.`);
+    } catch (e) {
+      toast(errMsg(e), "error");
+    }
+  }
+
+  private async exportProfiles() {
+    const path = await saveDialog({ defaultPath: "perfiles-nodo.json", filters: [{ name: "JSON", extensions: ["json"] }] });
+    if (!path) return;
+    try {
+      await api.writeText(path, JSON.stringify(this.profiles, null, 2), "utf-8", "CRLF");
+      toast("Perfiles exportados");
+    } catch (e) {
+      toast(errMsg(e), "error");
+    }
+  }
+
+  private profileEditor() {
+    const p = this.profiles[this.selProfile];
+    if (!p) {
+      this.body.appendChild(h("p", null, "No hay perfiles."));
+      return;
+    }
+    const name = h("input.input", { value: p.name, style: { fontSize: "18px", fontWeight: "600", height: "40px", maxWidth: "520px" } }) as HTMLInputElement;
+    name.oninput = () => { p.name = name.value; this.markDirty(); };
+    const desc = h("input.input", { value: p.description, placeholder: "Para qué sirve este perfil" }) as HTMLInputElement;
+    desc.oninput = () => { p.description = desc.value; this.markDirty(); };
+
+    this.body.append(
+      h("div", { style: { display: "flex", gap: "8px", alignItems: "center", marginBottom: "8px" } }, name, h("span.grow"),
+        h("button.btn.small", { onclick: () => {
+          const copy: Profile = JSON.parse(JSON.stringify(p));
+          copy.id = `p${Date.now().toString(36)}`;
+          copy.name = `${p.name} (copia)`;
+          this.profiles.push(copy);
+          this.selProfile = this.profiles.length - 1;
+          this.markDirty();
+          this.render();
+        } }, "Duplicar"),
+        h("button.btn.small.danger", { onclick: async () => {
+          if (!(await confirm(`¿Borrar el perfil «${p.name}»?`, "", "Borrar", true))) return;
+          this.profiles.splice(this.selProfile, 1);
+          this.selProfile = 0;
+          this.markDirty();
+          this.render();
+        } }, "Borrar")),
+      h("div", { style: { marginBottom: "16px" } }, desc),
+    );
+
+    // Cuándo se usa
+    const rules = h("div.box", { "aria-label": "Cuándo se usa" }, h("h3", null, "Cuándo se usa este perfil"));
+    const paths = h("div.chips");
+    const renderPaths = () => {
+      clear(paths);
+      p.rules.paths.forEach((g, i) => {
+        if (i) paths.appendChild(h("span", { style: { color: "var(--muted)", fontSize: "12px" } }, "o"));
+        paths.appendChild(h("span.tag", null, g, h("button", { "aria-label": "Quitar", onclick: () => { p.rules.paths.splice(i, 1); this.markDirty(); renderPaths(); } }, "×")));
+      });
+      const add = h("input.input.mono", { placeholder: "/var/log/messages*  o  *alarm*.txt", style: { width: "260px", height: "26px" } }) as HTMLInputElement;
+      add.onkeydown = (e) => {
+        if (e.key === "Enter" && add.value.trim()) {
+          p.rules.paths.push(add.value.trim());
+          this.markDirty();
+          renderPaths();
+        }
+      };
+      paths.appendChild(add);
+    };
+    renderPaths();
+    const kinds = h("div.chips");
+    for (const [k, l] of [["mxone", "MX-ONE"], ["micollab", "MiCollab"], ["micc", "MiContact Center"], ["generic", "Genérico"]]) {
+      const on = p.rules.connKinds.includes(k);
+      kinds.appendChild(h("button.chip", { "aria-pressed": String(on), onclick: () => {
+        p.rules.connKinds = on ? p.rules.connKinds.filter((x) => x !== k) : [...p.rules.connKinds, k];
+        this.markDirty();
+        this.render();
+      } }, l));
+    }
+    rules.append(
+      h("div", { style: { display: "flex", gap: "10px", alignItems: "center" } }, h("span", { style: { width: "150px", fontSize: "12px", color: "var(--muted)" } }, "Ruta es (Intro para añadir)"), paths),
+      h("div", { style: { display: "flex", gap: "10px", alignItems: "center" } }, h("span", { style: { width: "150px", fontSize: "12px", color: "var(--muted)" } }, "y la conexión es tipo"), kinds),
+    );
+    this.body.appendChild(rules);
+
+    // Grupos
+    const groups = h("div.box", { "aria-label": "Grupos de fallos" },
+      h("div", { style: { display: "flex", alignItems: "center", gap: "12px" } }, h("h3", { style: { flexGrow: "1" } }, "Grupos de fallos"),
+        h("div.legend-row", null, h("span.origin.Manual", null, "Manual"), "Texto del manual de Mitel", h("span.origin.Supuesto", null, "Supuesto"), "Confirmar con un log real")));
+    const table = h("table.ptable", null,
+      h("thead", null, h("tr", null, ...["Nombre", "Patrón (uno por línea)", "Tipo", "Gravedad", "Siguiente paso", "Origen", ""].map((x) => h("th", null, x)))));
+    const tbody = h("tbody");
+    p.groups.forEach((g, i) => tbody.appendChild(this.groupRow(p, g, i)));
+    table.appendChild(tbody);
+    groups.appendChild(table);
+    groups.appendChild(h("div", null, h("button.btn.small", { onclick: () => {
+      p.groups.push({ name: "Grupo nuevo", patterns: [""], regex: false, severity: "Mayor", nextStep: "", origin: "Supuesto" });
+      this.markDirty();
+      this.render();
+    } }, "Añadir grupo")));
+    this.body.appendChild(groups);
+
+    // Probar y guardar
+    const logs = app.ws.allTabs().filter((t) => t instanceof LogTab) as LogTab[];
+    const sel = h("select.input", { style: { width: "280px" } }, ...(logs.length ? logs.map((l, i) => h("option", { value: String(i) }, l.display)) : [h("option", null, "Abre un registro para probar")])) as HTMLSelectElement;
+    const result = h("span", { style: { fontSize: "12.5px", color: "var(--text-3)" } });
+    this.body.appendChild(h("div", { style: { display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" } },
+      h("span", null, "Probar con"), sel,
+      h("button.btn", { disabled: !logs.length, onclick: async () => {
+        const l = logs[Number(sel.value)];
+        if (!l?.info) return;
+        try {
+          const r = await api.logFindFaults(l.info.id, p.groups, "all");
+          result.textContent = `${l.display}: ${fmtNum(r.linesWithFaults)} líneas en ${r.groups.length} grupos (${r.groups.map((g) => `${g.name}: ${g.count}`).join(", ") || "ninguno"}).`;
+        } catch (e) {
+          result.textContent = errMsg(e);
+        }
+      } }, "Probar"),
+      result,
+      h("span.grow"),
+      h("button.btn", { onclick: async () => {
+        if (!(await confirm("¿Restaurar los perfiles de fábrica?", "Se sustituyen todos los perfiles por los que trae Nodo.", "Restaurar", true))) return;
+        this.profiles = await api.profilesDefaults();
+        this.selProfile = 0;
+        this.markDirty();
+        this.render();
+      } }, "Restaurar de fábrica"),
+      h("button.btn.primary", { onclick: () => this.saveProfiles() }, "Guardar perfil"),
+    ));
+  }
+
+  private groupRow(p: Profile, g: Group, i: number): HTMLElement {
+    const inp = (v: string, on: (s: string) => void, mono = false) => {
+      const x = h(`input${mono ? ".mono" : ""}`, { value: v }) as HTMLInputElement;
+      x.oninput = () => { on(x.value); this.markDirty(); };
+      return x;
+    };
+    const pats = h("textarea", { rows: String(Math.max(1, g.patterns.length)) }) as HTMLTextAreaElement;
+    pats.value = g.patterns.join("\n");
+    pats.oninput = () => { g.patterns = pats.value.split("\n"); this.markDirty(); };
+    const typ = h("select", null, h("option", { value: "t", selected: !g.regex }, "Texto"), h("option", { value: "r", selected: g.regex }, "Regex")) as HTMLSelectElement;
+    typ.onchange = () => { g.regex = typ.value === "r"; this.markDirty(); };
+    const sev = h("select", null, ...SEVERITIES.map((s) => h("option", { selected: s === g.severity }, s))) as HTMLSelectElement;
+    sev.onchange = () => { g.severity = sev.value; this.markDirty(); };
+    const org = h("select", null, ...["Manual", "Supuesto"].map((s) => h("option", { selected: s === g.origin }, s))) as HTMLSelectElement;
+    org.onchange = () => { g.origin = org.value as Group["origin"]; this.markDirty(); };
+    return h("tr", null,
+      h("td", { style: { width: "18%" } }, inp(g.name, (s) => (g.name = s))),
+      h("td", { style: { width: "34%" } }, pats),
+      h("td", { style: { width: "80px" } }, typ),
+      h("td", { style: { width: "96px" } }, sev),
+      h("td", null, inp(g.nextStep, (s) => (g.nextStep = s), true)),
+      h("td", { style: { width: "100px" } }, org),
+      h("td", { style: { width: "30px" } }, h("button.btn-sq.plain", { "aria-label": "Quitar grupo", onclick: () => { p.groups.splice(i, 1); this.markDirty(); this.render(); } }, "×")),
+    );
+  }
+
+  private async saveProfiles() {
+    for (const p of this.profiles) p.groups.forEach((g) => (g.patterns = g.patterns.map((x) => x.trim()).filter(Boolean)));
+    try {
+      await api.profilesSave(this.profiles);
+      this.dirtyProfiles = false;
+      invalidateProfiles();
+      toast("Perfiles guardados");
+      this.render();
+    } catch (e) {
+      toast(errMsg(e), "error");
+    }
+  }
+}
+
+export async function openSettings(section?: string) {
+  let t = app.ws.find("settings") as SettingsTab | undefined;
+  if (!t) {
+    t = new SettingsTab();
+    app.ws.addTab(t);
+  } else app.ws.activate(t);
+  await t.show(section);
+}

@@ -1,0 +1,282 @@
+//! Nodo: editor ligero con archivos remotos SFTP y visor de registros.
+
+mod secrets;
+mod encoding;
+mod error;
+mod fsops;
+mod history;
+mod logs;
+mod profiles;
+mod run;
+mod search;
+mod sftp;
+mod sshconfig;
+mod store;
+mod term;
+mod tools;
+mod transfers;
+mod tunnels;
+
+use std::sync::Arc;
+use tauri::{Emitter, Manager};
+
+/// Aplica Mica (Windows 11) o lo quita. En Windows 10 no hace nada.
+#[tauri::command]
+fn set_mica(window: tauri::WebviewWindow, enabled: bool, dark: bool) -> Result<bool, String> {
+    #[cfg(windows)]
+    {
+        use tauri::window::{Effect, EffectsBuilder};
+        let _ = window.set_theme(Some(if dark { tauri::Theme::Dark } else { tauri::Theme::Light }));
+        if enabled && windows_build() >= 22000 {
+            window
+                .set_effects(EffectsBuilder::new().effect(Effect::Mica).build())
+                .map_err(|e| e.to_string())?;
+            return Ok(true);
+        }
+        let _ = window.set_effects(None);
+        Ok(false)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (window, enabled, dark);
+        Ok(false)
+    }
+}
+
+/// Número de compilación de Windows (Windows 11 es >= 22000), leído una sola
+/// vez del registro. En 1.0 se lanzaba «cmd /C ver» en cada cambio de tema.
+#[cfg(windows)]
+fn windows_build() -> u32 {
+    static BUILD: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *BUILD.get_or_init(|| {
+        use winreg::enums::HKEY_LOCAL_MACHINE;
+        winreg::RegKey::predef(HKEY_LOCAL_MACHINE)
+            .open_subkey(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion")
+            .and_then(|k| k.get_value::<String, _>("CurrentBuildNumber"))
+            .ok()
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or(0)
+    })
+}
+
+fn args_paths(args: &[String]) -> Vec<String> {
+    args.iter().skip(1).filter(|a| !a.starts_with('-')).cloned().collect()
+}
+
+/// Rutas pasadas al abrir Nodo («Abrir con…» o arrastrar sobre el icono).
+#[tauri::command]
+async fn startup_paths() -> Result<Vec<String>, String> {
+    Ok(args_paths(&std::env::args().collect::<Vec<_>>()))
+}
+
+#[tauri::command]
+async fn app_version() -> Result<String, String> {
+    Ok(env!("CARGO_PKG_VERSION").to_string())
+}
+
+/// Registro de diagnóstico: la interfaz anota aquí las operaciones lentas.
+#[tauri::command]
+async fn diag_log(text: String) -> Result<String, String> {
+    use std::io::Write;
+    let p = store::cache_dir().join("diagnostico.log");
+    // Se recorta si crece demasiado.
+    if std::fs::metadata(&p).map(|m| m.len() > 512 * 1024).unwrap_or(false) {
+        let _ = std::fs::remove_file(&p);
+    }
+    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&p).map_err(|e| e.to_string())?;
+    let now = chrono::Local::now().format("%Y-%m-%d %H:%M:%S");
+    for line in text.lines() {
+        let _ = writeln!(f, "{now} {line}");
+    }
+    Ok(p.to_string_lossy().to_string())
+}
+
+static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
+/// Milisegundos desde que arrancó el proceso (para medir el arranque).
+#[tauri::command]
+fn startup_ms() -> u64 {
+    START.get().map(|t| t.elapsed().as_millis() as u64).unwrap_or(0)
+}
+
+#[tauri::command]
+async fn diag_path() -> Result<String, String> {
+    Ok(store::cache_dir().join("diagnostico.log").to_string_lossy().to_string())
+}
+
+// ---------- «Abrir con Nodo» en el menú contextual del Explorador ----------
+
+#[cfg(windows)]
+const MENU_KEYS: [(&str, &str); 3] = [
+    (r"Software\Classes\*\shell\Nodo", "%1"),
+    (r"Software\Classes\Directory\shell\Nodo", "%1"),
+    (r"Software\Classes\Directory\Background\shell\Nodo", "%V"),
+];
+
+#[tauri::command]
+async fn context_menu_status() -> Result<bool, String> {
+    #[cfg(windows)]
+    {
+        use winreg::enums::HKEY_CURRENT_USER;
+        let hk = winreg::RegKey::predef(HKEY_CURRENT_USER);
+        Ok(hk.open_subkey(MENU_KEYS[0].0).is_ok())
+    }
+    #[cfg(not(windows))]
+    Ok(false)
+}
+
+#[tauri::command]
+async fn context_menu_set(enable: bool) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use winreg::enums::HKEY_CURRENT_USER;
+        let hk = winreg::RegKey::predef(HKEY_CURRENT_USER);
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?.to_string_lossy().to_string();
+        for (key, arg) in MENU_KEYS {
+            if enable {
+                let (k, _) = hk.create_subkey(key).map_err(|e| e.to_string())?;
+                k.set_value("", &"Abrir con Nodo").map_err(|e| e.to_string())?;
+                k.set_value("Icon", &format!("\"{exe}\",0")).map_err(|e| e.to_string())?;
+                let (c, _) = k.create_subkey("command").map_err(|e| e.to_string())?;
+                c.set_value("", &format!("\"{exe}\" \"{arg}\"")).map_err(|e| e.to_string())?;
+            } else {
+                let _ = hk.delete_subkey_all(key);
+            }
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = enable;
+        Err("Solo en Windows".into())
+    }
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let _ = START.set(std::time::Instant::now());
+    tauri::Builder::default()
+        // Una sola ventana: «Abrir con Nodo» con Nodo ya abierto pasa la ruta
+        // a la ventana existente (casi instantáneo) en vez de arrancar otro Nodo.
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            let paths = args_paths(&argv);
+            let _ = app.emit("open-paths", paths);
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.unminimize();
+                let _ = w.set_focus();
+            }
+        }))
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .manage(sftp::Sftp::default())
+        .manage(logs::Logs::default())
+        .manage(Arc::new(transfers::Transfers::default()))
+        .manage(term::Terms::default())
+        .manage(run::Runs::default())
+        .manage(tunnels::Tunnels::default())
+        .setup(|app| {
+            transfers::spawn_worker(app.handle().clone());
+            // Limpieza de caché y restos de la 1.1, sin retrasar el arranque.
+            std::thread::spawn(store::cleanup);
+            // La ventana se crea aquí para poder llevar WebView2 a la carpeta
+            // portable. Se enseña desde la interfaz tras el primer pintado
+            // (sin parpadeo en blanco); por si acaso, a los 2 s se enseña igual.
+            if let Some(cfg) = app.config().app.windows.first().cloned() {
+                let mut b = tauri::WebviewWindowBuilder::from_config(app.handle(), &cfg)?;
+                if let Some(dir) = store::webview_dir() {
+                    b = b.data_directory(dir);
+                }
+                let w = b.build()?;
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(2));
+                    if !w.is_visible().unwrap_or(true) {
+                        let _ = w.show();
+                    }
+                });
+            }
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            set_mica,
+            startup_paths,
+            app_version,
+            diag_log,
+            diag_path,
+            startup_ms,
+            context_menu_status,
+            context_menu_set,
+            fsops::documents_dir,
+            search::folder_search,
+            search::folder_replace,
+            run::run_script,
+            run::run_stop,
+            run::run_input,
+            store::app_paths,
+            store::portable_create,
+            search::folder_replace_undo,
+            tunnels::tunnel_local,
+            tunnels::tunnel_states,
+            tools::ssh_keygen,
+            tools::ssh_pubkey,
+            tools::rdp_open,
+            sftp::ssh_exec,
+            term::term_open_local,
+            term::term_open,
+            term::term_write,
+            term::term_resize,
+            term::term_close,
+            logs::log_timeline,
+            logs::log_only_new,
+            logs::log_search,
+            logs::log_open_merged,
+            fsops::read_text_file,
+            fsops::write_text_file,
+            fsops::list_dir,
+            fsops::stat_path,
+            fsops::create_file,
+            fsops::create_dir,
+            fsops::rename_path,
+            fsops::delete_path,
+            fsops::home_dir,
+            fsops::walk_files,
+            fsops::read_for_compare,
+            store::load_store,
+            store::save_store,
+            store::app_data_dir,
+            sshconfig::import_ssh_config,
+            sftp::conn_list,
+            sftp::conn_save,
+            sftp::conn_delete,
+            sftp::sftp_test,
+            sftp::sftp_connect,
+            sftp::sftp_disconnect,
+            sftp::sftp_connected,
+            sftp::sftp_list,
+            sftp::sftp_read_text,
+            sftp::sftp_write_text,
+            sftp::sftp_mkdir,
+            sftp::sftp_create_file,
+            sftp::sftp_rename,
+            sftp::sftp_remove,
+            sftp::sftp_stat,
+            sftp::sftp_realpath,
+            transfers::transfer_enqueue,
+            transfers::transfer_cancel,
+            history::history_add,
+            history::history_list,
+            history::history_read,
+            logs::log_open_local,
+            logs::log_open_remote,
+            logs::log_close,
+            logs::log_lines,
+            logs::log_context,
+            logs::log_filter,
+            logs::log_refresh,
+            logs::log_find_faults,
+            profiles::profiles_load,
+            profiles::profiles_save,
+            profiles::profiles_defaults,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error al iniciar Nodo");
+}

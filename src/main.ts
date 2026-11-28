@@ -1,0 +1,244 @@
+// Arranque de Nodo: monta la ventana y conecta las piezas.
+import "./styles.css";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { listen } from "@tauri-apps/api/event";
+import { api } from "./api";
+import { app } from "./app";
+import { commands, installShortcuts } from "./commands";
+import { installHistoryPanel } from "./historyview";
+import { I } from "./icons";
+import { RemoteView } from "./remote";
+import { FilesTab, filesActive, openFiles } from "./filestab";
+import { loadSettings, onSettingsChange, settings } from "./settings";
+import { Sidebar } from "./sidebar";
+import { titlebar, Toolbar } from "./toolbar";
+import { initTooltips, toast } from "./ui";
+import { clear, errMsg, h, svg } from "./util";
+import { TextTab, Workspace } from "./workspace";
+
+function welcome(): HTMLElement {
+  const action = (icon: string, label: string, key: string, fn: () => void, primary = false) =>
+    h(`button.action${primary ? ".primary" : ""}`, { onclick: fn }, svg(icon), h("span", { style: { flexGrow: "1" } }, label), h("span.k", null, key));
+  return h("main.welcome", null,
+    svg(I.logo(72, 3)),
+    h("div", { style: { display: "flex", flexDirection: "column", alignItems: "center", gap: "6px" } },
+      h("h1", null, "Nodo"),
+      h("p", null, "Abre una carpeta o un archivo para empezar.")),
+    h("div.actions", null,
+      action(I.folder, "Abrir carpeta…", "Ctrl Mayús O", () => app.sidebar.pickFolder(), true),
+      action(I.openFile, "Abrir archivo…", "Ctrl O", () => commands.openFile()),
+      action(I.plus, "Nuevo archivo", "Ctrl N", () => app.ws.newFile()),
+      action(I.servers, "Conexiones…", "Ctrl Mayús K", () => app.sidebar.setView("conns")),
+      action(I.powershell, "Terminal PowerShell", "Ctrl Alt T", async () => (await import("./terminal")).openLocalTerminal(app.sidebar.localRoot() || "")),
+    ),
+    closedBlock,
+    h("p.hint", null, "También puedes arrastrar archivos o carpetas a esta ventana. Ctrl+P abre rápido lo reciente."),
+  );
+}
+
+const closedBlock = h("div.closed-list");
+function renderClosed() {
+  clear(closedBlock);
+  const list = app.ws.closed.slice(0, 5);
+  if (!list.length) return;
+  closedBlock.append(h("div.side-section", null, "Cerrados recientemente"),
+    ...list.map((r) => h("button.recent", { onclick: () => app.ws.reopen(r), title: r.path },
+      h("span.rname", null, r.title), h("span.rpath", null, r.connName ? `${r.connName} · ${r.path}` : r.path))));
+}
+
+const t0 = performance.now();
+
+async function main() {
+  await loadSettings();
+  initTooltips();
+
+  const root = document.getElementById("app")!;
+  const tb = titlebar();
+  const ws = new Workspace();
+  const sidebar = new Sidebar();
+  const toolbar = new Toolbar();
+  const remote = new RemoteView();
+  app.ws = ws;
+  app.sidebar = sidebar;
+  app.toolbar = toolbar;
+  app.remote = remote;
+  installHistoryPanel();
+
+  const welcomeEl = welcome();
+  ws.welcome = welcomeEl;
+  const main = h("div.main", null, ws.el, welcomeEl);
+  const editorBody = h("div.body", null, sidebar.el, main);
+  const toolbarSlot = h("div");
+  const bodySlot = h("div", { style: { flexGrow: "1", display: "flex", flexDirection: "column", minHeight: "0" } });
+  const statusSlot = h("div");
+  const dropOverlay = h("div.drop-overlay", null, "Suelta para abrir");
+  root.append(tb.el, toolbarSlot, bodySlot, statusSlot, dropOverlay);
+
+  // Segmentado Editor / Dividido / Vista previa en la barra de título (Markdown)
+  const refreshTitleCenter = () => {
+    clear(tb.center);
+    const t = ws.active;
+    if (t instanceof TextTab && t.lang.id === "markdown") {
+      const seg = h("div.segmented", { role: "group", "aria-label": "Modo de vista" },
+        ...([["editor", "Editor"], ["split", "Dividido"], ["preview", "Vista previa"]] as const).map(([m, l]) =>
+          h("button", { "aria-pressed": String(t.mdMode === m), onclick: () => ws.setMdMode(m) }, l)));
+      tb.center.appendChild(seg);
+    }
+  };
+
+  app.setTitle = tb.setTitle;
+  const computeTitle = () => {
+    const t = ws.active;
+    if (!t) return "";
+    let where = "";
+    if (t instanceof TextTab && t.source.kind === "remote") where = `${t.source.connName} (servidor)`;
+    else if (t instanceof TextTab && t.source.kind === "local" && sidebar.root.kind === "local") where = sidebar.root.path.split(/[\\/]/).filter(Boolean).pop() || "";
+    else if (sidebar.root.kind === "remote") where = sidebar.root.connName;
+    return `${t.isDirty() ? "● " : ""}${t.title()}${where ? " — " + where : ""}`;
+  };
+  const syncChrome = () => {
+    toolbar.render();
+    refreshTitleCenter();
+    tb.setTitle(computeTitle());
+    // La pestaña de archivos lleva su propia barra de herramientas y de estado.
+    const files = filesActive();
+    toolbarSlot.style.display = files ? "none" : "";
+    statusSlot.style.display = files ? "none" : "";
+    if (ws.isEmpty()) renderClosed();
+  };
+  app.refreshChrome = () => {
+    syncChrome();
+    sidebar.render();
+  };
+  ws.onChange = syncChrome;
+
+  toolbarSlot.appendChild(toolbar.el);
+  bodySlot.appendChild(editorBody);
+  statusSlot.appendChild(ws.statusbar);
+  // «remote» abre la pestaña de archivos; «editor» vuelve a la última pestaña que no sea esa.
+  app.setMode = (m) => {
+    app.mode = "editor";
+    if (m === "remote") {
+      openFiles();
+      return;
+    }
+    if (filesActive()) {
+      const g = ws.focused;
+      const other = g.tabs.filter((t) => !(t instanceof FilesTab)).pop();
+      if (other) ws.activate(other);
+    }
+    ws.groups.forEach((g) => g.view?.requestMeasure());
+  };
+
+  onSettingsChange(() => {
+    sidebar.setVisible(settings.sidebar);
+    app.refreshChrome();
+  });
+  sidebar.setVisible(settings.sidebar);
+  ws.showWelcome();
+  app.refreshChrome();
+  installShortcuts();
+  remote.init().catch(() => {});
+  remote.onConnChange = () => sidebar.connsChanged();
+  ws.restoreSession().then(() => {
+    if (ws.isEmpty()) renderClosed();
+  }).catch(() => {});
+  // Otra ventana de Nodo (p. ej. «Abrir con Nodo») nos pasa sus rutas.
+  listen<string[]>("open-paths", async (e) => {
+    for (const p of e.payload) await openPath(p);
+  }).catch(() => {});
+
+  // Arrastrar y soltar: encima de una carpeta del servidor se sube por SFTP; en el resto, se abre.
+  const uploadTarget = (pos: { x: number; y: number }) => {
+    const dpr = window.devicePixelRatio || 1;
+    const el = document.elementFromPoint(pos.x / dpr, pos.y / dpr);
+    return remote.dropTarget(el) || sidebar.dropTarget(el);
+  };
+  let dropHi: Element | null = null;
+  const highlight = (pos: { x: number; y: number } | null) => {
+    dropHi?.classList.remove("drop-up");
+    dropHi = null;
+    if (!pos) return;
+    const dpr = window.devicePixelRatio || 1;
+    const el = document.elementFromPoint(pos.x / dpr, pos.y / dpr);
+    const row = el?.closest("[data-dir]") || el?.closest(".tree, .pane");
+    if (row) {
+      row.classList.add("drop-up");
+      dropHi = row;
+    }
+  };
+  getCurrentWebview().onDragDropEvent(async (e) => {
+    const p = e.payload;
+    if (p.type === "enter" || p.type === "over") {
+      const up = uploadTarget(p.position);
+      dropOverlay.textContent = up ? `Suelta para subir a ${up.dir}` : "Suelta para abrir";
+      dropOverlay.classList.toggle("upload", !!up);
+      dropOverlay.classList.add("show");
+      highlight(up ? p.position : null);
+    } else if (p.type === "leave") {
+      dropOverlay.classList.remove("show");
+      highlight(null);
+    } else if (p.type === "drop") {
+      dropOverlay.classList.remove("show");
+      highlight(null);
+      const up = uploadTarget(p.position);
+      if (up) {
+        await remote.uploadPaths(up.connId, p.paths, up.dir);
+        sidebar.afterUpload(up.connId);
+        return;
+      }
+      for (const path of p.paths) await openPath(path);
+    }
+  }).catch(() => {});
+
+  // Cerrar la ventana: preguntar por cambios sin guardar
+  const win = getCurrentWindow();
+  win.onCloseRequested(async (ev) => {
+    ev.preventDefault();
+    const ok = (await remote.confirmQuit()) && (await ws.confirmQuit());
+    if (ok) ws.saveSession();
+    if (ok) await win.destroy();
+  });
+
+  window.addEventListener("focus", () => ws.checkExternalChanges());
+  // Evita el menú contextual del navegador fuera de campos de texto
+  document.addEventListener("contextmenu", (e) => {
+    const t = e.target as HTMLElement;
+    if (!t.closest("input, textarea, .cm-content, .md-preview, .log-scroll")) e.preventDefault();
+  });
+  // Evita que soltar un archivo abra la página
+  window.addEventListener("dragover", (e) => e.preventDefault());
+  window.addEventListener("drop", (e) => e.preventDefault());
+
+  // La ventana nace escondida y se enseña ya pintada (sin parpadeo blanco).
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    win.show().catch(() => {});
+    const ui = Math.round(performance.now() - t0);
+    api.startupMs().then((total) => {
+      app.startup = { total, ui };
+      api.diagLog(`arranque: ventana lista en ${total} ms (interfaz ${ui} ms)`).catch(() => {});
+    }).catch(() => {});
+  }));
+
+  // Archivos pasados por línea de comandos («Abrir con Nodo»)
+  try {
+    for (const p of await api.startupPaths()) await openPath(p);
+  } catch {}
+}
+
+async function openPath(path: string) {
+  try {
+    const st = await api.stat(path);
+    if (!st.exists) return;
+    if (st.dir) await app.sidebar.openLocalFolder(path);
+    else await app.ws.openLocal(path);
+  } catch (e) {
+    toast(errMsg(e), "error");
+  }
+}
+
+main().catch((e) => {
+  console.error(e);
+  document.body.textContent = `Error al iniciar Nodo: ${errMsg(e)}`;
+});
