@@ -39,3 +39,7 @@ cargo test
 ```
 
 La prueba SFTP real está marcada `#[ignore]`. Para lanzarla contra un servidor de pruebas, define `NODO_TEST_HOST`, `NODO_TEST_PORT`, `NODO_TEST_USER` y `NODO_TEST_PASS`, y ejecuta `cargo test -- --ignored`.
+
+## Licencia
+
+MIT. Ver [LICENSE](LICENSE).

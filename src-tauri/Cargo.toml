@@ -3,6 +3,7 @@ name = "nodo"
 version = "1.2.0"
 description = "Nodo: editor ligero con archivos remotos SFTP y visor de logs"
 authors = ["Dany"]
+license = "MIT"
 edition = "2021"
 rust-version = "1.85"
 
