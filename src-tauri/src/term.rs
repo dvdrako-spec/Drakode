@@ -43,6 +43,81 @@ struct TermEvent {
     dropped: bool,
 }
 
+// ---------- salida agrupada ----------
+//
+// Con mucha salida (un «cat» largo, un log que corre) mandar un evento por
+// cada trozo satura la interfaz. Se agrupa: el primer trozo tras un rato en
+// silencio sale enseguida (el eco al escribir no se retrasa); si llegan más
+// seguidos, se juntan y se mandan como mucho cada BATCH_WAIT o al llegar a
+// BATCH_MAX bytes.
+
+const BATCH_WAIT: std::time::Duration = std::time::Duration::from_millis(30);
+const BATCH_MAX: usize = 16 * 1024;
+
+/// Lo que sale de una terminal hacia la interfaz, en orden.
+pub enum Out {
+    Data(Vec<u8>),
+    Closed { code: Option<u32>, dropped: bool },
+}
+
+fn spawn_batcher(id: u64, sink: impl Fn(TermEvent) + Send + Sync + 'static) -> UnboundedSender<Out> {
+    let (tx, mut rx) = unbounded_channel::<Out>();
+    tauri::async_runtime::spawn(async move {
+        use tokio::time::{timeout_at, Instant};
+        let b64 = base64::engine::general_purpose::STANDARD;
+        let data = |buf: &mut Vec<u8>| {
+            if !buf.is_empty() {
+                sink(TermEvent { id, kind: "data", data: b64.encode(&buf[..]), code: None, dropped: false });
+                buf.clear();
+            }
+        };
+        let mut buf: Vec<u8> = Vec::with_capacity(BATCH_MAX);
+        let mut last = Instant::now() - BATCH_WAIT;
+        let mut closed: Option<(Option<u32>, bool)> = None;
+        'outer: while let Some(first) = rx.recv().await {
+            match first {
+                Out::Data(d) => buf.extend_from_slice(&d),
+                Out::Closed { code, dropped } => {
+                    closed = Some((code, dropped));
+                    break;
+                }
+            }
+            // Se junta lo que llegue hasta que pase BATCH_WAIT desde el último envío.
+            let deadline = last + BATCH_WAIT;
+            while buf.len() < BATCH_MAX {
+                let next = match rx.try_recv() {
+                    Ok(m) => Some(m),
+                    Err(_) if Instant::now() >= deadline => break,
+                    Err(_) => match timeout_at(deadline, rx.recv()).await {
+                        Ok(m) => m,
+                        Err(_) => break,
+                    },
+                };
+                match next {
+                    Some(Out::Data(d)) => buf.extend_from_slice(&d),
+                    Some(Out::Closed { code, dropped }) => {
+                        closed = Some((code, dropped));
+                        break 'outer;
+                    }
+                    None => break 'outer,
+                }
+            }
+            data(&mut buf);
+            last = Instant::now();
+        }
+        data(&mut buf);
+        let (code, dropped) = closed.unwrap_or((None, false));
+        sink(TermEvent { id, kind: "closed", data: String::new(), code, dropped });
+    });
+    tx
+}
+
+fn app_sink(app: AppHandle) -> impl Fn(TermEvent) + Send + Sync + 'static {
+    move |ev| {
+        let _ = app.emit("term", ev);
+    }
+}
+
 /// Registro automático de la sesión: <carpeta>\<cliente>\<equipo>\<fecha>.log
 #[derive(Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -196,7 +271,7 @@ pub async fn term_open(
     let title = format!("{} ({}@{}:{})", live.conn.name, live.conn.user, live.conn.host, live.conn.port);
     let mut slog = if command.is_some() { None } else { open_log(&log, &title) };
     let log_file = slog.as_ref().map(|l| l.path.to_string_lossy().to_string()).unwrap_or_default();
-    let b64 = base64::engine::general_purpose::STANDARD;
+    let out = spawn_batcher(id, app_sink(app));
     let mut ch = ch;
     let handle_closed = live.clone();
     tokio::spawn(async move {
@@ -209,7 +284,7 @@ pub async fn term_open(
                         if let Some(l) = slog.as_mut() {
                             l.feed(&data);
                         }
-                        let _ = app.emit("term", TermEvent { id, kind: "data", data: b64.encode(&data[..]), code: None, dropped: false });
+                        let _ = out.send(Out::Data(data.to_vec()));
                     }
                     Some(ChannelMsg::ExitStatus { exit_status }) => code = Some(exit_status),
                     Some(ChannelMsg::Close) | None => break,
@@ -238,7 +313,7 @@ pub async fn term_open(
         }
         // Se cortó si no hubo código de salida y la sesión SSH ya no está viva.
         let dropped = !by_user && code.is_none() && handle_closed.handle.is_closed();
-        let _ = app.emit("term", TermEvent { id, kind: "closed", data: String::new(), code, dropped });
+        let _ = out.send(Out::Closed { code, dropped });
     });
     Ok(Opened { id, log: log_file })
 }
@@ -275,10 +350,9 @@ pub async fn term_open_local(app: AppHandle, terms: State<'_, Terms>, cols: u32,
     let mut killer = child.clone_killer();
 
     // Lectura (hilo propio: la API es bloqueante).
-    let app2 = app.clone();
+    let out = spawn_batcher(id, app_sink(app));
     let slog2 = slog.clone();
     std::thread::spawn(move || {
-        let b64 = base64::engine::general_purpose::STANDARD;
         let mut buf = vec![0u8; 16 * 1024];
         loop {
             match std::io::Read::read(&mut reader, &mut buf) {
@@ -287,7 +361,7 @@ pub async fn term_open_local(app: AppHandle, terms: State<'_, Terms>, cols: u32,
                     if let Some(l) = lock(&slog2).as_mut() {
                         l.feed(&buf[..n]);
                     }
-                    let _ = app2.emit("term", TermEvent { id, kind: "data", data: b64.encode(&buf[..n]), code: None, dropped: false });
+                    let _ = out.send(Out::Data(buf[..n].to_vec()));
                 }
             }
         }
@@ -295,7 +369,7 @@ pub async fn term_open_local(app: AppHandle, terms: State<'_, Terms>, cols: u32,
         if let Some(l) = lock(&slog2).as_mut() {
             l.close();
         }
-        let _ = app2.emit("term", TermEvent { id, kind: "closed", data: String::new(), code, dropped: false });
+        let _ = out.send(Out::Closed { code, dropped: false });
     });
     // Escritura y tamaño.
     std::thread::spawn(move || {
@@ -347,6 +421,31 @@ pub async fn term_close(terms: State<'_, Terms>, id: u64) -> CmdResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn output_is_batched_in_order() {
+        let got = std::sync::Arc::new(std::sync::Mutex::new(Vec::<(String, String)>::new()));
+        let g = got.clone();
+        let tx = spawn_batcher(7, move |ev| lock(&g).push((ev.kind.to_string(), ev.data)));
+        let b64 = base64::engine::general_purpose::STANDARD;
+        // Eco al escribir: sale enseguida, sin esperar.
+        tx.send(Out::Data(b"a".to_vec())).unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        assert_eq!(lock(&got).len(), 1);
+        // Una ráfaga de 1000 trozos se junta en pocos eventos.
+        for _ in 0..1000 {
+            tx.send(Out::Data(b"0123456789".to_vec())).unwrap();
+        }
+        tx.send(Out::Closed { code: Some(0), dropped: false }).unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        let v = lock(&got).clone();
+        assert_eq!(v.last().unwrap().0, "closed");
+        let datas: Vec<&(String, String)> = v.iter().filter(|e| e.0 == "data").collect();
+        assert!(datas.len() <= 5, "{} eventos", datas.len());
+        let all: Vec<u8> = datas.iter().flat_map(|e| b64.decode(&e.1).unwrap()).collect();
+        assert_eq!(all.len(), 1 + 10_000);
+        assert_eq!(all[0], b'a');
+    }
 
     #[test]
     fn session_log_strips_colors_and_stamps() {
