@@ -10,6 +10,12 @@ pub struct E {
 
 pub type CmdResult<T> = Result<T, E>;
 
+/// Toma un candado aunque otro hilo haya fallado con él cogido: los datos
+/// siguen siendo válidos para leer, y así un fallo no tumba toda la app.
+pub fn lock<T>(m: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 impl E {
     pub fn msg(m: impl Into<String>) -> Self {
         E { code: "error".into(), message: m.into() }
