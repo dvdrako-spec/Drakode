@@ -1,0 +1,23 @@
+name: Proponer una mejora
+description: Una función nueva o un cambio en una existente.
+labels: ["mejora"]
+body:
+  - type: textarea
+    id: problema
+    attributes:
+      label: Qué problema resuelve
+      description: Describe la situación de trabajo real, no la solución.
+      placeholder: Cuando reviso las alarmas de varias centralitas tengo que…
+    validations:
+      required: true
+  - type: textarea
+    id: propuesta
+    attributes:
+      label: Propuesta
+      description: Cómo te imaginas que funcione. Capturas o bocetos ayudan.
+    validations:
+      required: true
+  - type: textarea
+    id: alternativas
+    attributes:
+      label: Alternativas que has probado

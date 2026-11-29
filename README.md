@@ -1,55 +1,247 @@
-# Nodo 1.3
+<div align="center">
 
-Editor ligero para Windows con terminal SSH, archivos remotos SFTP, historial local, comparador y visor de logs grandes con perfiles Mitel (MX-ONE, MiCollab, MiCC).
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.webp">
+  <img alt="Drakode" src="docs/assets/banner-light.webp" width="840">
+</picture>
 
-- Tauri 2 (Rust) + CodeMirror 6 + xterm.js + TypeScript sin framework.
-- SSH/SFTP en Rust puro (russh), sin OpenSSL. La contraseña se pide al conectar y no se guarda (`src-tauri/src/secrets.rs` deja el hueco para un gestor de contraseñas propio).
+<p>
+  <a href="https://github.com/dvdrako-spec/Drakode/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/dvdrako-spec/Drakode/ci.yml?branch=main&style=flat-square&label=CI"></a>
+  <a href="https://github.com/dvdrako-spec/Drakode/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/dvdrako-spec/Drakode?style=flat-square&color=0a5fcc"></a>
+  <a href="LICENSE"><img alt="Licencia MIT" src="https://img.shields.io/badge/licencia-MIT-1d1d1f?style=flat-square"></a>
+  <img alt="Windows 10/11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-1d1d1f?style=flat-square">
+  <img alt="Tauri 2" src="https://img.shields.io/badge/Tauri-2-1d1d1f?style=flat-square">
+  <img alt="Rust" src="https://img.shields.io/badge/Rust-stable-1d1d1f?style=flat-square">
+</p>
 
-**Instalar**: descarga el instalador `Nodo_x.y.z_x64-setup.exe` de la [última release](https://github.com/dvdrako-spec/Drakode/releases/latest). No hace falta compilar.
+<p>
+  <a href="https://github.com/dvdrako-spec/Drakode/releases/latest"><b>Descargar</b></a> ·
+  <a href="#funciones">Funciones</a> ·
+  <a href="#compilar-desde-el-código">Compilar</a> ·
+  <a href="#arquitectura">Arquitectura</a> ·
+  <a href="#hoja-de-ruta">Hoja de ruta</a> ·
+  <a href="CHANGELOG.md">Cambios</a>
+</p>
 
-Para compilar a mano, sigue [GUIA-INSTALACION.md](GUIA-INSTALACION.md).
+</div>
 
-## Estructura
+<br>
 
-- `src/`: interfaz.
-  - Editor y pestañas: `workspace.ts`.
-  - Explorador y paneles laterales: `sidebar.ts`, `foldersearch.ts`, `snippets.ts`, `connections.ts`.
-  - Remoto: `remote.ts`, `filestab.ts`, `terminal.ts` (SSH, PowerShell local y tail -F).
-  - Conexiones en árbol y su diálogo: `connections.ts`, `conndialog.ts`.
-  - Logs: `logview.ts`.
-  - JSON/YAML/XML: `lint.ts`.
-  - Ejecutar scripts: `runner.ts`.
-  - Convertir texto: `transform.ts`.
-- `src-tauri/src/`: backend.
-  - Archivos, codificaciones y .gz: `fsops.rs`.
-  - SFTP, conexiones, bastión y keepalive: `sftp.rs`.
-  - Túneles local, remoto y SOCKS: `tunnels.rs`.
-  - Terminal SSH y PowerShell local, registro de sesión: `term.rs`.
-  - Claves SSH y Escritorio remoto (mstsc): `tools.rs`.
-  - Carpetas de datos, modo portable y limpieza de caché: `store.rs`.
-  - Logs: `logs.rs`.
-  - Buscar y reemplazar en carpeta: `search.rs`.
-  - Ejecutar scripts: `run.rs`.
-  - Historial, perfiles y ssh config.
-- `src-tauri/windows/hooks.nsh`: el instalador añade «Abrir con Nodo» al clic derecho del Explorador.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-dark.webp">
+  <img alt="Drakode: editor con explorador de carpetas y un script de PowerShell abierto" src="docs/assets/hero-light.webp">
+</picture>
 
-## Publicar una versión
+## Qué es
 
-1. Sube la versión en `package.json`, `src-tauri/Cargo.toml` y `src-tauri/tauri.conf.json` (y escribe las notas en `.github/notas/vX.Y.Z.md`).
-2. Crea y sube la etiqueta: `git tag v1.3.0 && git push origin v1.3.0`.
-3. GitHub Actions compila en Windows y publica la release con el instalador (`.github/workflows/release.yml`).
+Drakode reúne en una sola ventana lo que normalmente piden tres programas: **un editor de texto, una terminal SSH y un cliente SFTP**. Está pensado para quien mantiene equipos remotos a diario (centralitas, servidores Linux, appliances) y necesita abrir un log de cientos de MB, cambiar un archivo de configuración en el servidor y lanzar un comando, sin saltar entre aplicaciones.
 
-Cada push y cada PR pasan por la CI (`.github/workflows/ci.yml`): `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test` y `npm run build`.
+- **Ligero de verdad.** Tauri 2 y Rust: instalador de 4 MB, sin un Chromium propio a cuestas; usa el WebView2 que ya trae Windows.
+- **SSH en Rust puro.** [russh](https://github.com/Eugeny/russh) con `ring`, sin OpenSSL. Las contraseñas no se escriben en disco y se borran de memoria (`zeroize`) al terminar.
+- **Hecho para el trabajo real.** Perfiles de logs para Mitel MX-ONE, MiCollab y MiCC, conexiones en árbol por cliente, túneles y bastión.
 
-## Pruebas
+> [!NOTE]
+> El proyecto se llama **Drakode**; la aplicación instalada aparece como **Nodo** (nombre interno del código).
+
+## Funciones
+
+<table>
+<tr>
+<td width="50%" valign="top">
+
+### Terminal y conexiones
+- Terminal SSH y PowerShell local como pestañas, en panel dividido o a pantalla completa.
+- Conexiones en árbol por cliente y tipo de equipo, con iconos para SSH, RDP, web y credenciales.
+- Túneles local, remoto y SOCKS por conexión; salto por bastión.
+- Abrir todas las conexiones de una carpeta de golpe, cada una en su panel.
+- Reconectar con <kbd>Enter</kbd>, keepalive y duplicar sesión.
+- Ratón estilo PuTTY: seleccionar copia, clic derecho pega.
+- Registro de sesión automático por cliente, equipo y fecha.
+- Escritorio remoto (mstsc), también a través del túnel SSH del cliente.
+
+</td>
+<td width="50%" valign="top">
+
+### Editor y archivos
+- CodeMirror 6 con resaltado para PowerShell, Python, JSON, YAML, XML, Markdown y más.
+- Archivos remotos por SFTP: abrir, editar y guardar en el servidor; arrastrar desde el Explorador de Windows.
+- Buscar y reemplazar en toda una carpeta, con vista previa y copia de seguridad.
+- Comparador en vista dividida, local contra remoto o entre dos equipos.
+- Historial local de cada archivo remoto (50 versiones).
+- Validación en vivo y formateo de JSON, YAML y XML.
+- Fragmentos y plantillas en una carpeta portátil.
+- Borrador de emergencia si la app se cierra de golpe.
+
+</td>
+</tr>
+</table>
+
+### Visor de logs grandes
+
+Abre logs de cientos de MB sin congelar la interfaz: solo se lee del disco lo que está en pantalla y el filtrado, la búsqueda de fallos y la línea de tiempo van en un hilo aparte. También sigue un log remoto en directo (`tail -F`) sin descargarlo.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logs-dark.webp">
+  <img alt="Visor de logs filtrando 1,2 millones de líneas por MAJOR|CRITICAL con la gráfica de errores por hora" src="docs/assets/logs-light.webp">
+</picture>
+
+Filtros con expresiones regulares, errores por hora, marcadores con notas, comparar dos logs, fusionar varios por hora y exportar un informe.
+
+### Terminal SSH
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/terminal-dark.webp">
+  <img alt="Terminal SSH conectada a un equipo de CLIENTE EJEMPLO con el árbol de conexiones a la izquierda" src="docs/assets/terminal-light.webp">
+</picture>
+
+## Instalación
+
+1. Descarga **`Nodo_x.y.z_x64-setup.exe`** de la [última release](https://github.com/dvdrako-spec/Drakode/releases/latest).
+2. Ábrelo. Se instala encima de la versión anterior y conserva ajustes, conexiones e historial.
+
+| Archivo | Para qué |
+|---|---|
+| `Nodo_x.y.z_x64-setup.exe` | Instalador recomendado (NSIS). Añade «Abrir con Nodo» al menú contextual. |
+| `Nodo_x.y.z_x64_*.msi` | El mismo programa como paquete MSI, para despliegues gestionados. |
+| `Nodo_x.y.z_x64_portable.exe` | Sin instalar. Crea un `portable.txt` a su lado y guarda todo en su carpeta. |
+| `SHA256SUMS.txt` | Huellas para comprobar la descarga. |
+
+> [!IMPORTANT]
+> El instalador todavía no está firmado. Windows SmartScreen puede mostrar «Windows protegió su PC»: pulsa **Más información › Ejecutar de todas formas**. Puedes verificar el archivo con `Get-FileHash .\Nodo_x.y.z_x64-setup.exe` y compararlo con `SHA256SUMS.txt`.
+
+**Requisitos:** Windows 10 u 11 de 64 bits con WebView2 (ya incluido en Windows 11; el instalador lo descarga si falta).
+
+## Compilar desde el código
+
+Necesitas [Rust](https://rustup.rs) estable (toolchain MSVC), [Node.js](https://nodejs.org) 20 o superior y Visual Studio Build Tools 2022 con «Desarrollo para el escritorio con C++».
+
+```powershell
+git clone https://github.com/dvdrako-spec/Drakode.git
+cd Drakode
+npm ci
+npm run tauri dev      # modo desarrollo con recarga en caliente
+npm run tauri build    # instalador en src-tauri\target\release\bundle
+```
+
+Pruebas y comprobaciones, las mismas que pasa la CI en cada push:
 
 ```powershell
 cd src-tauri
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-La prueba SFTP real está marcada `#[ignore]`. Para lanzarla contra un servidor de pruebas, define `NODO_TEST_HOST`, `NODO_TEST_PORT`, `NODO_TEST_USER` y `NODO_TEST_PASS`, y ejecuta `cargo test -- --ignored`.
+La prueba SFTP contra un servidor real está marcada `#[ignore]`. Para lanzarla define `NODO_TEST_HOST`, `NODO_TEST_PORT`, `NODO_TEST_USER` y `NODO_TEST_PASS` y ejecuta `cargo test -- --ignored`.
+
+La guía paso a paso, con problemas frecuentes y la lista completa de atajos, está en [GUIA-INSTALACION.md](GUIA-INSTALACION.md).
+
+## Arquitectura
+
+```mermaid
+flowchart LR
+  subgraph UI["Interfaz · WebView2"]
+    direction TB
+    WS["Editor y pestañas<br/><sub>CodeMirror 6</sub>"]
+    TT["Terminal<br/><sub>xterm.js</sub>"]
+    LV["Visor de logs"]
+    CN["Conexiones y SFTP"]
+  end
+  subgraph Core["Núcleo · Rust"]
+    direction TB
+    SSH["SSH / SFTP<br/><sub>russh · russh-sftp</sub>"]
+    TUN["Túneles y bastión"]
+    PTY["PTY local<br/><sub>portable-pty · ConPTY</sub>"]
+    LOG["Índice de logs<br/><sub>memchr · regex</sub>"]
+    FS["Archivos, historial<br/>y codificaciones"]
+  end
+  UI <-- "invoke / eventos IPC" --> Core
+  SSH --> R[("Equipos remotos")]
+  TUN --> R
+```
+
+- **Interfaz** en TypeScript sin framework (`src/`), empaquetada con Vite. Cada vista es un módulo pequeño y la comunicación con Rust pasa por un único punto, [`src/api.ts`](src/api.ts).
+- **Núcleo** en Rust (`src-tauri/src/`) sobre Tokio. El trabajo de disco y red nunca bloquea la interfaz: los logs se indexan por desplazamiento de línea y solo se leen las páginas visibles.
+- **Tolerante a fallos.** Cada log abierto tiene su propio `Arc<Mutex<…>>` y el trabajo pesado va a `spawn_blocking`; los bloqueos envenenados se recuperan y un pánico queda en `diagnostico.log` en lugar de cerrar la app.
+
+<details>
+<summary><b>Mapa del código</b></summary>
+
+| Ruta | Responsabilidad |
+|---|---|
+| `src/workspace.ts` | Editor, pestañas, paneles divididos, borrador de emergencia |
+| `src/terminal.ts` | Terminales SSH, PowerShell y `tail -F` |
+| `src/connections.ts`, `src/conndialog.ts` | Árbol de conexiones y su diálogo |
+| `src/remote.ts`, `src/filestab.ts` | Explorador y transferencias SFTP |
+| `src/logview.ts` | Visor de logs, filtros, línea de tiempo, marcadores |
+| `src/sidebar.ts`, `src/foldersearch.ts`, `src/snippets.ts` | Panel lateral, búsqueda en carpeta, fragmentos |
+| `src-tauri/src/sftp.rs` | Conexiones SSH/SFTP, bastión, keepalive, algoritmos antiguos opcionales |
+| `src-tauri/src/tunnels.rs` | Túneles local, remoto y SOCKS |
+| `src-tauri/src/term.rs` | PTY remoto y local, registro de sesión |
+| `src-tauri/src/logs.rs` | Índice y filtrado de logs grandes y `.gz` |
+| `src-tauri/src/secrets.rs` | Secretos con `zeroize`; punto de enganche para un gestor de contraseñas |
+| `src-tauri/src/store.rs` | Carpetas de datos, modo portable, limpieza de caché |
+| `src-tauri/windows/hooks.nsh` | «Abrir con Nodo» en el Explorador |
+
+</details>
+
+## Seguridad y privacidad
+
+- Las contraseñas se piden al conectar y **no se guardan en disco**. Se borran de memoria al desconectar o al fallar la autenticación.
+- Las huellas de los servidores se guardan y **un cambio bloquea la conexión** hasta que lo aceptas.
+- Los algoritmos antiguos (SHA1, CBC) solo se usan en las conexiones marcadas como «Servidor antiguo».
+- Sin telemetría. La app no se conecta a nada que no le pidas.
+
+Para informar de una vulnerabilidad, sigue [SECURITY.md](SECURITY.md).
+
+<details>
+<summary><b>Dónde guarda los datos</b></summary>
+
+| Qué | Dónde |
+|---|---|
+| Ajustes, conexiones, perfiles, huellas | `%APPDATA%\Nodo\` |
+| Historial de archivos remotos | `%APPDATA%\Nodo\history\` |
+| Caché de logs remotos y `.gz` | `%LOCALAPPDATA%\es.dany.nodo\cache\` |
+| Registros de sesión | `Documentos\Nodo\registros\<cliente>\<equipo>\<fecha>.log` |
+| Modo portable | Carpeta `datos` junto al ejecutable |
+
+</details>
+
+<details>
+<summary><b>Atajos principales</b></summary>
+
+| Atajo | Acción |
+|---|---|
+| <kbd>Ctrl</kbd>+<kbd>P</kbd> | Abrir rápido: recientes, archivos y conexiones |
+| <kbd>Ctrl</kbd>+<kbd>Mayús</kbd>+<kbd>K</kbd> | Panel de conexiones |
+| <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>T</kbd> | Terminal PowerShell local |
+| <kbd>Ctrl</kbd>+<kbd>E</kbd> | Archivos remotos (SFTP) |
+| <kbd>Ctrl</kbd>+<kbd>\\</kbd> | Dividir la vista |
+| <kbd>Ctrl</kbd>+<kbd>Mayús</kbd>+<kbd>F</kbd> | Buscar y reemplazar en la carpeta |
+| <kbd>Ctrl</kbd>+<kbd>D</kbd> | Comparar archivos |
+| <kbd>F5</kbd> | Ejecutar el script (.py, .ps1, .bat, .cmd) |
+| <kbd>F8</kbd> | En un log: buscar fallos |
+| <kbd>F11</kbd> | Terminal a pantalla completa / modo concentración |
+
+La lista completa está en [GUIA-INSTALACION.md](GUIA-INSTALACION.md#7-atajos-principales).
+
+</details>
+
+## Hoja de ruta
+
+- [ ] Firmar el instalador para que SmartScreen no avise.
+- [ ] Generar los tipos de TypeScript desde Rust (`ts-rs` o `specta`) para que la interfaz y el núcleo no se desincronicen.
+- [ ] Dividir `workspace.ts` y `logview.ts` en módulos más pequeños.
+- [ ] Gestor de contraseñas propio, conectado a través de `secrets.rs`.
+- [x] Releases automáticas con instalador, MSI, portable y SHA-256.
+- [x] CI en Windows: formato, clippy, pruebas y build de la interfaz.
+
+Las versiones publicadas y sus cambios están en el [CHANGELOG](CHANGELOG.md).
+
+## Contribuir
+
+Las propuestas y los fallos se gestionan con [issues](https://github.com/dvdrako-spec/Drakode/issues/new/choose). Antes de abrir un pull request, lee [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Licencia
 
-MIT. Ver [LICENSE](LICENSE).
+[MIT](LICENSE) © 2026 Dany. Construido con [Tauri](https://tauri.app), [CodeMirror](https://codemirror.net), [xterm.js](https://xtermjs.org) y [russh](https://github.com/Eugeny/russh).
