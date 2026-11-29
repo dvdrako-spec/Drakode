@@ -1,4 +1,4 @@
-// Arranque de Nodo: monta la ventana y conecta las piezas.
+// Arranque de Drakode: monta la ventana y conecta las piezas.
 import "./styles.css";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -23,7 +23,7 @@ function welcome(): HTMLElement {
   return h("main.welcome", null,
     svg(I.logo(72, 3)),
     h("div", { style: { display: "flex", flexDirection: "column", alignItems: "center", gap: "6px" } },
-      h("h1", null, "Nodo"),
+      h("h1", null, "Drakode"),
       h("p", null, "Abre una carpeta o un archivo para empezar.")),
     h("div.actions", null,
       action(I.folder, "Abrir carpeta…", "Ctrl Mayús O", () => app.sidebar.pickFolder(), true),
@@ -145,7 +145,7 @@ async function main() {
     await ws.offerRecovery().catch(() => {});
     if (ws.isEmpty()) renderClosed();
   }).catch(() => {});
-  // Otra ventana de Nodo (p. ej. «Abrir con Nodo») nos pasa sus rutas.
+  // Otra ventana de Drakode (p. ej. «Abrir con Drakode») nos pasa sus rutas.
   listen<string[]>("open-paths", async (e) => {
     for (const p of e.payload) await openPath(p);
   }).catch(() => {});
@@ -223,7 +223,12 @@ async function main() {
     }).catch(() => {});
   }));
 
-  // Archivos pasados por línea de comandos («Abrir con Nodo»)
+  // Primera vez tras el cambio de nombre: se han traído los datos de Nodo.
+  api.appPaths().then((p) => {
+    if (p.migrated) toast("Drakode es el nuevo nombre de Nodo. Se han copiado tus conexiones, ajustes, fragmentos y registros; las carpetas de Nodo siguen intactas.", "info", 9000);
+  }).catch(() => {});
+
+  // Archivos pasados por línea de comandos («Abrir con Drakode»)
   try {
     for (const p of await api.startupPaths()) await openPath(p);
   } catch {}
@@ -242,5 +247,5 @@ async function openPath(path: string) {
 
 main().catch((e) => {
   console.error(e);
-  document.body.textContent = `Error al iniciar Nodo: ${errMsg(e)}`;
+  document.body.textContent = `Error al iniciar Drakode: ${errMsg(e)}`;
 });

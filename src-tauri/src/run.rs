@@ -30,9 +30,9 @@ pub fn ps_wrapper(quoted_path: &str) -> String {
         r#"[Console]::OutputEncoding=[System.Text.Encoding]::UTF8
 [Console]::InputEncoding=[System.Text.Encoding]::UTF8
 $OutputEncoding=[System.Text.Encoding]::UTF8
-$global:__nodoFallo = $false
-function __nodoError($r) {{
-  $global:__nodoFallo = $true
+$global:__drakodeFallo = $false
+function __drakodeError($r) {{
+  $global:__drakodeFallo = $true
   [Console]::Error.WriteLine($r.ToString())
   $m = [regex]::Match([string]$r.ScriptStackTrace, ',\s*(.+?\.ps1):\s*\S+\s+(\d+)')
   if ($m.Success) {{
@@ -43,12 +43,12 @@ function __nodoError($r) {{
 }}
 $LASTEXITCODE = 0
 try {{
-  & '{quoted_path}' 2>&1 | ForEach-Object {{ if ($_ -is [System.Management.Automation.ErrorRecord]) {{ __nodoError $_ }} else {{ $_ }} }}
+  & '{quoted_path}' 2>&1 | ForEach-Object {{ if ($_ -is [System.Management.Automation.ErrorRecord]) {{ __drakodeError $_ }} else {{ $_ }} }}
 }} catch {{
-  __nodoError $_
+  __drakodeError $_
 }}
 if ($LASTEXITCODE -is [int] -and $LASTEXITCODE -ne 0) {{ exit $LASTEXITCODE }}
-if ($global:__nodoFallo) {{ exit 1 }}
+if ($global:__drakodeFallo) {{ exit 1 }}
 exit 0
 "#
     )

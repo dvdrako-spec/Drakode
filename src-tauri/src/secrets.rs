@@ -1,6 +1,6 @@
 //! De dónde salen las contraseñas de las conexiones.
 //!
-//! En Nodo 1.1 la contraseña (o la frase de paso de la clave) se pide cada vez
+//! En la 1.1 la contraseña (o la frase de paso de la clave) se pide cada vez
 //! que se abre la conexión y no se guarda en ningún sitio: solo vive en memoria
 //! mientras dura la sesión SSH.
 //!

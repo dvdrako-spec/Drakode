@@ -1,19 +1,25 @@
-//! Dónde guarda Nodo sus datos.
+//! Dónde guarda Drakode sus datos.
 //!
 //! Instalado (normal):
-//! - Ajustes, conexiones, perfiles, historial y respaldos: %APPDATA%\Nodo
+//! - Ajustes, conexiones, perfiles, historial y respaldos: %APPDATA%\Drakode
 //! - Caché (logs descargados, .gz descomprimidos, diagnóstico):
-//!   %LOCALAPPDATA%\es.dany.nodo\cache. Se limpia sola (archivos de más de 3 días).
+//!   %LOCALAPPDATA%\es.dany.drakode\cache. Se limpia sola (archivos de más de 3 días).
 //!
-//! En la 1.1 la caché y los respaldos iban a %LOCALAPPDATA%\Nodo, que es
-//! también la carpeta donde se instala nodo.exe. Al arrancar se mueven los
+//! Hasta la 1.3.0 la app se llamaba «Nodo» y guardaba todo en %APPDATA%\Nodo,
+//! Documentos\Nodo y Documentos\nodo-fragmentos. La primera vez que arranca
+//! Drakode copia esas carpetas a las nuevas (sin borrar las antiguas), así que
+//! no se pierden conexiones, ajustes, perfiles, historial, fragmentos ni registros.
+//!
+//! En la 1.1 la caché y los respaldos iban a %LOCALAPPDATA%\Nodo, que era
+//! también la carpeta donde se instalaba nodo.exe. Al arrancar se mueven los
 //! respaldos y se borra la caché antigua de ahí (solo esos archivos).
 //!
-//! Portable: si junto a nodo.exe hay un archivo «portable» o «portable.txt»,
+//! Portable: si junto a drakode.exe hay un archivo «portable» o «portable.txt»,
 //! todo (incluido WebView2) se guarda en la carpeta «datos» de al lado.
 
 use crate::error::{CmdResult, E};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 use std::time::{Duration, SystemTime};
 
@@ -41,11 +47,74 @@ pub fn is_portable() -> bool {
     portable_root().is_some()
 }
 
-pub fn app_dir() -> PathBuf {
-    let d = match portable_root() {
-        Some(p) => p,
-        None => dirs::config_dir().unwrap_or_else(|| PathBuf::from(".")).join("Nodo"),
+/// Nombre de la app hasta la 1.3.0.
+const OLD_NAME: &str = "Nodo";
+
+/// true si en este arranque se han copiado los datos de Nodo.
+static MIGRATED: AtomicBool = AtomicBool::new(false);
+
+/// ¿La carpeta existe y tiene algo dentro?
+fn has_content(p: &Path) -> bool {
+    std::fs::read_dir(p).map(|mut rd| rd.next().is_some()).unwrap_or(false)
+}
+
+/// Copia `old` a `new` si `new` todavía no tiene nada. Copia primero a una
+/// carpeta temporal y la renombra al final: si se corta a medias, la próxima
+/// vez se vuelve a intentar desde cero. Las carpetas antiguas no se tocan.
+/// Devuelve false si había algo que copiar y no se pudo.
+fn migrate_dir(old: &Path, new: &Path) -> bool {
+    if has_content(new) || !old.is_dir() || !has_content(old) {
+        return true;
+    }
+    let tmp = new.with_file_name(format!("{}.migrando", new.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let ok = copy_tree(old, &tmp).is_ok() && {
+        // Si `new` existe pero vacía (p. ej. creada por otro arranque), se quita antes.
+        let _ = std::fs::remove_dir(new);
+        std::fs::rename(&tmp, new).is_ok()
     };
+    if ok {
+        MIGRATED.store(true, Ordering::Relaxed);
+    } else {
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+    ok
+}
+
+/// Copia las carpetas de Documentos de Nodo a las de Drakode. Se llama al
+/// arrancar, antes de crear la ventana.
+pub fn migrate_documents() {
+    if is_portable() {
+        return;
+    }
+    let Some(docs) = dirs::document_dir() else { return };
+    migrate_dir(&docs.join(OLD_NAME), &docs.join("Drakode"));
+    migrate_dir(&docs.join("nodo-fragmentos"), &docs.join("drakode-fragmentos"));
+}
+
+/// ¿Se han traído en este arranque los datos de Nodo?
+pub fn migrated() -> bool {
+    MIGRATED.load(Ordering::Relaxed)
+}
+
+pub fn app_dir() -> PathBuf {
+    static D: OnceLock<PathBuf> = OnceLock::new();
+    let d = D
+        .get_or_init(|| match portable_root() {
+            Some(p) => p,
+            None => {
+                let base = dirs::config_dir().unwrap_or_else(|| PathBuf::from("."));
+                let new = base.join("Drakode");
+                let old = base.join(OLD_NAME);
+                // Si no se pudo copiar, se sigue usando la carpeta de Nodo antes que empezar vacío.
+                if migrate_dir(&old, &new) {
+                    new
+                } else {
+                    old
+                }
+            }
+        })
+        .clone();
     let _ = std::fs::create_dir_all(&d);
     d
 }
@@ -53,7 +122,7 @@ pub fn app_dir() -> PathBuf {
 pub fn cache_dir() -> PathBuf {
     let d = match portable_root() {
         Some(p) => p.join("cache"),
-        None => dirs::cache_dir().unwrap_or_else(std::env::temp_dir).join("es.dany.nodo").join("cache"),
+        None => dirs::cache_dir().unwrap_or_else(std::env::temp_dir).join("es.dany.drakode").join("cache"),
     };
     let _ = std::fs::create_dir_all(&d);
     d
@@ -104,8 +173,8 @@ pub fn cleanup() {
     if is_portable() {
         return;
     }
-    // Restos de la 1.1 en %LOCALAPPDATA%\Nodo (carpeta del programa).
-    let Some(old) = dirs::cache_dir().map(|d| d.join("Nodo")) else { return };
+    // Restos de la 1.1 en %LOCALAPPDATA%\Nodo (carpeta del programa de entonces).
+    let Some(old) = dirs::cache_dir().map(|d| d.join(OLD_NAME)) else { return };
     if !old.is_dir() {
         return;
     }
@@ -193,6 +262,8 @@ pub struct Paths {
     pub cache: String,
     pub backups: String,
     pub portable: bool,
+    /// En este arranque se han copiado los datos de Nodo.
+    pub migrated: bool,
 }
 
 #[tauri::command]
@@ -202,18 +273,19 @@ pub async fn app_paths() -> CmdResult<Paths> {
         cache: cache_dir().to_string_lossy().to_string(),
         backups: backups_dir().to_string_lossy().to_string(),
         portable: is_portable(),
+        migrated: migrated(),
     })
 }
 
-/// Crea una copia portable: nodo.exe + «portable.txt» (+ los ajustes y conexiones actuales).
+/// Crea una copia portable: drakode.exe + «portable.txt» (+ los ajustes y conexiones actuales).
 #[tauri::command]
 pub async fn portable_create(dir: String, copy_data: bool) -> CmdResult<String> {
     let exe = std::env::current_exe().map_err(|e| E::msg(e.to_string()))?;
     let dst = PathBuf::from(&dir);
     std::fs::create_dir_all(&dst).map_err(|e| E::io(&dir, e))?;
-    let name = exe.file_name().map(|n| n.to_os_string()).unwrap_or_else(|| "nodo.exe".into());
+    let name = exe.file_name().map(|n| n.to_os_string()).unwrap_or_else(|| "drakode.exe".into());
     std::fs::copy(&exe, dst.join(&name)).map_err(|e| E::io(&dir, e))?;
-    std::fs::write(dst.join("portable.txt"), "Nodo en modo portable: los ajustes se guardan en la carpeta «datos» de al lado.\r\n")
+    std::fs::write(dst.join("portable.txt"), "Drakode en modo portable: los ajustes se guardan en la carpeta «datos» de al lado.\r\n")
         .map_err(|e| E::io(&dir, e))?;
     if copy_data {
         let data = dst.join("datos");
@@ -236,11 +308,42 @@ mod tests {
     use super::*;
 
     #[test]
+    fn migrate_copies_once() {
+        let t = tempfile::tempdir().unwrap();
+        let old = t.path().join("Nodo");
+        let new = t.path().join("Drakode");
+        std::fs::create_dir_all(old.join("history")).unwrap();
+        std::fs::write(old.join("connections.json"), "[1]").unwrap();
+        std::fs::write(old.join("history").join("a.txt"), "x").unwrap();
+        assert!(migrate_dir(&old, &new));
+        assert_eq!(std::fs::read_to_string(new.join("connections.json")).unwrap(), "[1]");
+        assert!(new.join("history").join("a.txt").is_file());
+        assert!(old.join("connections.json").is_file(), "lo antiguo no se borra");
+        assert!(!t.path().join("Drakode.migrando").exists());
+        // Si ya hay datos nuevos, no se pisan.
+        std::fs::write(new.join("connections.json"), "[2]").unwrap();
+        assert!(migrate_dir(&old, &new));
+        assert_eq!(std::fs::read_to_string(new.join("connections.json")).unwrap(), "[2]");
+    }
+
+    #[test]
+    fn migrate_into_empty_dir() {
+        let t = tempfile::tempdir().unwrap();
+        let old = t.path().join("Nodo");
+        let new = t.path().join("Drakode");
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::create_dir_all(&new).unwrap();
+        std::fs::write(old.join("settings.json"), "{}").unwrap();
+        assert!(migrate_dir(&old, &new));
+        assert!(new.join("settings.json").is_file());
+    }
+
+    #[test]
     fn cache_names() {
         assert!(is_cache_file("gz-0123.log"));
         assert!(is_cache_file("remoto-ab.log"));
         assert!(is_cache_file("diagnostico.log"));
-        assert!(!is_cache_file("nodo.exe"));
+        assert!(!is_cache_file("drakode.exe"));
         assert!(!is_cache_file("uninstall.exe"));
         assert!(!is_cache_file("gz-x.txt"));
     }

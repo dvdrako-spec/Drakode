@@ -11,7 +11,7 @@ body:
     id: version
     attributes:
       label: Versión
-      description: Ajustes › Acerca de Nodo.
+      description: Ajustes › Acerca de Drakode.
       placeholder: "1.3.0"
     validations:
       required: true
@@ -49,7 +49,7 @@ body:
     id: diagnostico
     attributes:
       label: Registro de diagnóstico
-      description: Contenido relevante de `%LOCALAPPDATA%\es.dany.nodo\cache\diagnostico.log`, si existe.
+      description: Contenido relevante de `%LOCALAPPDATA%\es.dany.drakode\cache\diagnostico.log`, si existe.
       render: text
   - type: input
     id: windows

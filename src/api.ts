@@ -197,7 +197,7 @@ export const api = {
     invoke<{ id: number; log: string }>("term_open", { connId, cols, rows, command: command || null, log: log || null }),
   termOpenLocal: (cols: number, rows: number, cwd?: string | null, log?: LogSpec | null) =>
     invoke<{ id: number; log: string }>("term_open_local", { cols, rows, cwd: cwd || null, log: log || null }),
-  appPaths: () => invoke<{ data: string; cache: string; backups: string; portable: boolean }>("app_paths"),
+  appPaths: () => invoke<{ data: string; cache: string; backups: string; portable: boolean; migrated: boolean }>("app_paths"),
   portableCreate: (dir: string, copyData: boolean) => invoke<string>("portable_create", { dir, copyData }),
   tunnelLocal: (connId: string, host: string, port: number) => invoke<number>("tunnel_local", { connId, host, port }),
   tunnelStates: (connId: string) => invoke<TunnelState[]>("tunnel_states", { connId }),

@@ -41,7 +41,7 @@ function stamp(): string {
 /** Carpeta de los registros de sesión. */
 export async function sessionLogDir(): Promise<string> {
   if (settings.sessionLogDir.trim()) return settings.sessionLogDir.trim();
-  return joinLocal(joinLocal(await api.documentsDir(), "Nodo"), "registros");
+  return joinLocal(joinLocal(await api.documentsDir(), "Drakode"), "registros");
 }
 
 const LOCAL_CONN: Conn = { id: "", name: "PowerShell", host: "este equipo", port: 0, user: "", auth: "password", keyPath: "", remoteDir: "", kind: "generic", group: "", commands: [], protocol: "ssh", tunnels: [], jump: "", via: "", url: "", notes: "" };
@@ -173,7 +173,7 @@ export class TerminalTab extends CustomTab {
       }, "icon-btn"),
     );
     setTimeout(sync, 0);
-    document.addEventListener("nodo-view-change", sync);
+    document.addEventListener("drakode-view-change", sync);
     return bar;
   }
 
@@ -342,7 +342,7 @@ export class TerminalTab extends CustomTab {
       this.openFind();
       return false;
     }
-    // Atajos de Nodo que la terminal no debe tragarse.
+    // Atajos de Drakode que la terminal no debe tragarse.
     if ((e.ctrlKey && e.key === "Tab") || e.key === "F11" || (e.ctrlKey && e.shiftKey && (k === "w" || k === "t" || k === "d"))) return false;
     return true;
   }
@@ -372,7 +372,7 @@ export class TerminalTab extends CustomTab {
     this.term.focus();
   }
 
-  // ----- clic derecho sobre una ruta: abrir en Nodo, buscar fallos, descargar -----
+  // ----- clic derecho sobre una ruta: abrir en Drakode, buscar fallos, descargar -----
 
   private guessCwd(): string {
     const buf = this.term.buffer.active;
@@ -425,7 +425,7 @@ export class TerminalTab extends CustomTab {
           toast(errMsg(e), "error");
         }
       };
-      items.push({ label: "Abrir en una pestaña de Nodo", action: () => go((p) => app.ws.openRemote(this.conn.id, this.conn.name, p)) });
+      items.push({ label: "Abrir en una pestaña de Drakode", action: () => go((p) => app.ws.openRemote(this.conn.id, this.conn.name, p)) });
       items.push({ label: "Ver en directo (tail -F)", action: () => go(async (p) => openTail(this.conn.id, p)) });
       items.push({ label: "Buscar fallos (perfil del log)", action: () => go(async (p) => {
         const m = await import("./logview");
@@ -462,7 +462,7 @@ export class TerminalTab extends CustomTab {
     for (let i = 0; i < buf.length; i++) lines.push(buf.getLine(i)?.translateToString(true) || "");
     while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
     const safe = (this.mode === "local" ? "PowerShell" : this.conn.name).replace(/[\\/:*?"<>|]+/g, "_");
-    const dir = joinLocal(await api.documentsDir(), "Nodo");
+    const dir = joinLocal(await api.documentsDir(), "Drakode");
     await api.createDir(dir).catch(() => {});
     const path = await saveDialog({ title: "Guardar la salida", defaultPath: joinLocal(dir, `${safe}_${stamp()}.txt`) });
     if (!path) return;
@@ -500,7 +500,7 @@ export class TerminalTab extends CustomTab {
       const c = await prompt("Guardar comando", "Comando", sel.includes("\n") ? "" : sel, { okLabel: "Guardar" });
       if (c) this.saveCmds([...(this.conn.commands || []), c]);
     }, "icon-btn"));
-    this.cmdBar.append(h("span.grow"), h("span.term-hint", null, settings.puttyMouse ? "Seleccionar copia · clic derecho pega · Ctrl+clic derecho: menú" : "Clic derecho en una ruta: abrir en Nodo o descargar"));
+    this.cmdBar.append(h("span.grow"), h("span.term-hint", null, settings.puttyMouse ? "Seleccionar copia · clic derecho pega · Ctrl+clic derecho: menú" : "Clic derecho en una ruta: abrir en Drakode o descargar"));
   }
 
   private async saveCmds(list: string[]) {
@@ -584,7 +584,7 @@ export function setFull(on: boolean) {
   function onMove(e: MouseEvent) {
     if (e.clientY < 60) show();
   }
-  document.dispatchEvent(new Event("nodo-view-change"));
+  document.dispatchEvent(new Event("drakode-view-change"));
   setTimeout(() => app.ws.groups.forEach((g) => (g.active as any)?.onResize?.()), 100);
 }
 

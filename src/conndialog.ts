@@ -42,8 +42,8 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
     let proto: Protocol = c.protocol;
     const name = inp(c.name);
     const group = inp(c.group || "", false, "text", "Opcional: CLIENTE/MX-ONE");
-    group.setAttribute("list", "nodo-groups");
-    const groupList = h("datalist", { id: "nodo-groups" }, ...folderPaths(rv.conns).map((g) => h("option", { value: g })));
+    group.setAttribute("list", "drakode-groups");
+    const groupList = h("datalist", { id: "drakode-groups" }, ...folderPaths(rv.conns).map((g) => h("option", { value: g })));
     const host = inp(c.host, true);
     const port = inp(c.port, false, "number");
     const user = inp(c.user);
@@ -163,9 +163,9 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
       if (proto === "rdp" && (port.value === "22" || !port.value)) port.value = "3389";
       if (proto === "ssh" && port.value === "3389") port.value = "22";
       note.textContent = proto === "ssh"
-        ? "Nodo guarda el nombre, la IP, el puerto y el usuario. La contraseña se pide al conectar y no se guarda en disco."
+        ? "Drakode guarda el nombre, la IP, el puerto y el usuario. La contraseña se pide al conectar y no se guarda en disco."
         : proto === "rdp" ? "Se abre con el Escritorio remoto de Windows (mstsc). La contraseña la pide Windows."
-        : proto === "web" ? "Se abre en tu navegador. Si pasa por el SSH del cliente, Nodo abre el túnel y cambia la dirección."
+        : proto === "web" ? "Se abre en tu navegador. Si pasa por el SSH del cliente, Drakode abre el túnel y cambia la dirección."
         : "Guarda un usuario y una nota para tenerlos a mano (copiar con clic derecho). Nunca la contraseña.";
       submitBtn.textContent = existing ? "Guardar" : proto === "ssh" ? "Guardar y conectar" : "Guardar";
     };
@@ -307,13 +307,13 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
 /** Genera una clave Ed25519 (con frase de paso opcional) y devuelve su ruta. */
 export async function generateKey(hint: string): Promise<string | null> {
   const home = await api.homeDir();
-  const safe = (hint || "nodo").toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "nodo";
+  const safe = (hint || "drakode").toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "drakode";
   const path = await saveDialog({ title: "Guardar la clave privada", defaultPath: joinLocal(joinLocal(home, ".ssh"), `id_ed25519_${safe}`) });
   if (!path) return null;
   const pass = await prompt("Frase de paso", "Opcional pero recomendable. Vacía = sin frase.", "", { password: true, okLabel: "Generar" });
   if (pass === null) return null;
   try {
-    const k = await api.sshKeygen(path, pass, `${settings.userName || "nodo"}@${safe}`);
+    const k = await api.sshKeygen(path, pass, `${settings.userName || "drakode"}@${safe}`);
     await navigator.clipboard.writeText(k.public).catch(() => {});
     toast(`Clave creada: ${basename(k.privatePath)}. La pública está copiada: pégala en authorized_keys (o usa «Instalar mi clave» en la conexión).`, "info", 8000);
     return k.privatePath;
@@ -342,14 +342,14 @@ export async function installPublicKey(c: Conn) {
   if (!(await confirm(`¿Instalar la clave en ${c.name}?`, `Se añade «${pub.slice(0, 40)}…» a ~/.ssh/authorized_keys de ${c.user || "tu usuario"}@${c.host}.`, "Instalar"))) return;
   if (!(await app.remote.ensureConnected(c.id))) return;
   const q = pub.replace(/'/g, "'\\''");
-  const cmd = `umask 077; mkdir -p ~/.ssh && touch ~/.ssh/authorized_keys && (grep -qxF '${q}' ~/.ssh/authorized_keys || echo '${q}' >> ~/.ssh/authorized_keys) && chmod 700 ~/.ssh && chmod 600 ~/.ssh/authorized_keys && echo NODO-OK`;
+  const cmd = `umask 077; mkdir -p ~/.ssh && touch ~/.ssh/authorized_keys && (grep -qxF '${q}' ~/.ssh/authorized_keys || echo '${q}' >> ~/.ssh/authorized_keys) && chmod 700 ~/.ssh && chmod 600 ~/.ssh/authorized_keys && echo DRAKODE-OK`;
   try {
     const r = await api.sshExec(c.id, cmd);
-    if (r.timedOut && !r.output.includes("NODO-OK")) {
+    if (r.timedOut && !r.output.includes("DRAKODE-OK")) {
       toast(`${c.name} no respondió en 30 s; no se sabe si la clave quedó instalada.`, "error");
-    } else if (r.output.includes("NODO-OK")) {
+    } else if (r.output.includes("DRAKODE-OK")) {
       toast(`Clave instalada en ${c.name}. La próxima vez puedes entrar con la clave.`);
-      if (c.auth !== "key" && (await confirm("¿Usar la clave en esta conexión?", "A partir de ahora Nodo entrará con la clave en vez de la contraseña.", "Usar la clave"))) {
+      if (c.auth !== "key" && (await confirm("¿Usar la clave en esta conexión?", "A partir de ahora Drakode entrará con la clave en vez de la contraseña.", "Usar la clave"))) {
         await api.connSave({ ...c, auth: "key", keyPath: keyFile });
         await app.remote.reloadConns();
       }

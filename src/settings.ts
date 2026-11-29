@@ -13,7 +13,7 @@ export interface Settings {
   showHidden: boolean;
   logFollowSeconds: number;
   defaultEol: "auto" | "CRLF" | "LF";
-  /** Carpeta portátil de fragmentos; vacío = Documentos\nodo-fragmentos */
+  /** Carpeta portátil de fragmentos; vacío = Documentos\drakode-fragmentos */
   snippetsDir: string;
   /** Nombre para {{nombre}} en las plantillas; vacío = usuario de Windows */
   userName: string;
@@ -21,7 +21,7 @@ export interface Settings {
   keepAlive: number;
   /** Registro automático de las sesiones de terminal */
   sessionLog: boolean;
-  /** Carpeta de los registros; vacío = Documentos\Nodo\registros */
+  /** Carpeta de los registros; vacío = Documentos\Drakode\registros */
   sessionLogDir: string;
   /** Terminal: seleccionar copia y clic derecho pega (como PuTTY) */
   puttyMouse: boolean;

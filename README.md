@@ -41,7 +41,7 @@ Drakode reúne en una sola ventana lo que normalmente piden tres programas: **un
 - **Hecho para el trabajo real.** Perfiles de logs para Mitel MX-ONE, MiCollab y MiCC, conexiones en árbol por cliente, túneles y bastión.
 
 > [!NOTE]
-> El proyecto se llama **Drakode**; la aplicación instalada aparece como **Nodo** (nombre interno del código).
+> Hasta la 1.3.0 la app se llamaba **Nodo**. Desde la 1.3.1 se llama **Drakode** y, la primera vez que se abre, copia los datos de Nodo (conexiones, ajustes, fragmentos y registros). Pasos en la [guía de instalación](GUIA-INSTALACION.md#pasar-de-nodo-a-drakode-131).
 
 ## Funciones
 
@@ -96,18 +96,18 @@ Filtros con expresiones regulares, errores por hora, marcadores con notas, compa
 
 ## Instalación
 
-1. Descarga **`Nodo_x.y.z_x64-setup.exe`** de la [última release](https://github.com/dvdrako-spec/Drakode/releases/latest).
-2. Ábrelo. Se instala encima de la versión anterior y conserva ajustes, conexiones e historial.
+1. Descarga **`Drakode_x.y.z_x64-setup.exe`** de la [última release](https://github.com/dvdrako-spec/Drakode/releases/latest).
+2. Ábrelo. Se instala encima de la versión anterior de Drakode y conserva ajustes, conexiones e historial. Si vienes de Nodo, mira la [guía](GUIA-INSTALACION.md#pasar-de-nodo-a-drakode-131).
 
 | Archivo | Para qué |
 |---|---|
-| `Nodo_x.y.z_x64-setup.exe` | Instalador recomendado (NSIS). Añade «Abrir con Nodo» al menú contextual. |
-| `Nodo_x.y.z_x64_*.msi` | El mismo programa como paquete MSI, para despliegues gestionados. |
-| `Nodo_x.y.z_x64_portable.exe` | Sin instalar. Crea un `portable.txt` a su lado y guarda todo en su carpeta. |
+| `Drakode_x.y.z_x64-setup.exe` | Instalador recomendado (NSIS). Añade «Abrir con Drakode» al menú contextual. |
+| `Drakode_x.y.z_x64_*.msi` | El mismo programa como paquete MSI, para despliegues gestionados. |
+| `Drakode_x.y.z_x64_portable.exe` | Sin instalar. Crea un `portable.txt` a su lado y guarda todo en su carpeta. |
 | `SHA256SUMS.txt` | Huellas para comprobar la descarga. |
 
 > [!IMPORTANT]
-> El instalador todavía no está firmado. Windows SmartScreen puede mostrar «Windows protegió su PC»: pulsa **Más información › Ejecutar de todas formas**. Puedes verificar el archivo con `Get-FileHash .\Nodo_x.y.z_x64-setup.exe` y compararlo con `SHA256SUMS.txt`.
+> El instalador todavía no está firmado. Windows SmartScreen puede mostrar «Windows protegió su PC»: pulsa **Más información › Ejecutar de todas formas**. Puedes verificar el archivo con `Get-FileHash .\Drakode_x.y.z_x64-setup.exe` y compararlo con `SHA256SUMS.txt`.
 
 **Requisitos:** Windows 10 u 11 de 64 bits con WebView2 (ya incluido en Windows 11; el instalador lo descarga si falta).
 
@@ -132,7 +132,7 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-La prueba SFTP contra un servidor real está marcada `#[ignore]`. Para lanzarla define `NODO_TEST_HOST`, `NODO_TEST_PORT`, `NODO_TEST_USER` y `NODO_TEST_PASS` y ejecuta `cargo test -- --ignored`.
+La prueba SFTP contra un servidor real está marcada `#[ignore]`. Para lanzarla define `DRAKODE_TEST_HOST`, `DRAKODE_TEST_PORT`, `DRAKODE_TEST_USER` y `DRAKODE_TEST_PASS` y ejecuta `cargo test -- --ignored`.
 
 La guía paso a paso, con problemas frecuentes y la lista completa de atajos, está en [GUIA-INSTALACION.md](GUIA-INSTALACION.md).
 
@@ -181,7 +181,7 @@ flowchart LR
 | `src-tauri/src/logs.rs` | Índice y filtrado de logs grandes y `.gz` |
 | `src-tauri/src/secrets.rs` | Secretos con `zeroize`; punto de enganche para un gestor de contraseñas |
 | `src-tauri/src/store.rs` | Carpetas de datos, modo portable, limpieza de caché |
-| `src-tauri/windows/hooks.nsh` | «Abrir con Nodo» en el Explorador |
+| `src-tauri/windows/hooks.nsh` | «Abrir con Drakode» en el Explorador |
 
 </details>
 
@@ -199,10 +199,10 @@ Para informar de una vulnerabilidad, sigue [SECURITY.md](SECURITY.md).
 
 | Qué | Dónde |
 |---|---|
-| Ajustes, conexiones, perfiles, huellas | `%APPDATA%\Nodo\` |
-| Historial de archivos remotos | `%APPDATA%\Nodo\history\` |
-| Caché de logs remotos y `.gz` | `%LOCALAPPDATA%\es.dany.nodo\cache\` |
-| Registros de sesión | `Documentos\Nodo\registros\<cliente>\<equipo>\<fecha>.log` |
+| Ajustes, conexiones, perfiles, huellas | `%APPDATA%\Drakode\` |
+| Historial de archivos remotos | `%APPDATA%\Drakode\history\` |
+| Caché de logs remotos y `.gz` | `%LOCALAPPDATA%\es.dany.drakode\cache\` |
+| Registros de sesión | `Documentos\Drakode\registros\<cliente>\<equipo>\<fecha>.log` |
 | Modo portable | Carpeta `datos` junto al ejecutable |
 
 </details>

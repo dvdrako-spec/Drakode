@@ -119,9 +119,9 @@ impl Live {
 #[derive(Default)]
 pub struct Sftp {
     pub live: tokio::sync::Mutex<HashMap<String, Arc<Live>>>,
-    /// Contraseñas en memoria mientras Nodo está abierto, solo para volver a
+    /// Contraseñas en memoria mientras Drakode está abierto, solo para volver a
     /// conectar una sesión que se cayó. Nunca se escriben en disco y se
-    /// olvidan al desconectar a mano o al cerrar Nodo. Al olvidarlas se
+    /// olvidan al desconectar a mano o al cerrar Drakode. Al olvidarlas se
     /// borran con ceros (Zeroizing).
     secrets: Mutex<HashMap<String, Secret>>,
 }
@@ -783,8 +783,8 @@ mod legacy_tests {
 }
 
 /// Prueba contra un servidor SSH real. Se ejecuta con:
-/// NODO_TEST_HOST=127.0.0.1 NODO_TEST_PORT=2222 NODO_TEST_USER=u NODO_TEST_PASS=p
-/// NODO_TEST_KEY=/ruta/clave NODO_TEST_KEYPASS=frase cargo test -- --ignored sftp_real
+/// DRAKODE_TEST_HOST=127.0.0.1 DRAKODE_TEST_PORT=2222 DRAKODE_TEST_USER=u DRAKODE_TEST_PASS=p
+/// DRAKODE_TEST_KEY=/ruta/clave DRAKODE_TEST_KEYPASS=frase cargo test -- --ignored sftp_real
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -810,9 +810,9 @@ mod tests {
         let mut conn = Conn {
             id: "prueba".into(),
             name: "prueba".into(),
-            host: env("NODO_TEST_HOST"),
-            port: env("NODO_TEST_PORT").parse().unwrap_or(22),
-            user: env("NODO_TEST_USER"),
+            host: env("DRAKODE_TEST_HOST"),
+            port: env("DRAKODE_TEST_PORT").parse().unwrap_or(22),
+            user: env("DRAKODE_TEST_USER"),
             auth: "password".into(),
             ..Default::default()
         };
@@ -824,9 +824,9 @@ mod tests {
         };
         assert_eq!(bad.err().map(|e| e.code), Some("auth_failed".to_string()));
 
-        let l = connect_with(&conn, &env("NODO_TEST_PASS")).await;
+        let l = connect_with(&conn, &env("DRAKODE_TEST_PASS")).await;
         let home = l.sftp().unwrap().canonicalize(".").await.unwrap();
-        let dir = join(&home, "nodo-prueba");
+        let dir = join(&home, "drakode-prueba");
         let _ = remove_tree(&l, &dir).await;
         l.sftp().unwrap().create_dir(dir.clone()).await.unwrap();
         // UTF-16 LE + CRLF de ida y vuelta
@@ -856,12 +856,12 @@ mod tests {
         assert!(!l.sftp().unwrap().try_exists(dir.clone()).await.unwrap());
 
         // clave ed25519 con frase de paso
-        if !env("NODO_TEST_KEY").is_empty() {
+        if !env("DRAKODE_TEST_KEY").is_empty() {
             conn.auth = "key".into();
-            conn.key_path = env("NODO_TEST_KEY");
+            conn.key_path = env("DRAKODE_TEST_KEY");
             let need = open(&conn, None, None, true).await.err().unwrap();
             assert!(need.code == "need_secret" || need.code == "hostkey_unknown", "{}", need.code);
-            let lk = connect_with(&conn, &env("NODO_TEST_KEYPASS")).await;
+            let lk = connect_with(&conn, &env("DRAKODE_TEST_KEYPASS")).await;
             assert!(!lk.sftp().unwrap().canonicalize(".").await.unwrap().is_empty());
         }
     }

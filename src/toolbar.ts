@@ -17,7 +17,7 @@ export function titlebar(): { el: HTMLElement; setTitle: (t: string) => void; ce
   const center = h("div", { style: { display: "flex", justifyContent: "center", flexGrow: "1" }, "data-tauri-drag-region": "" });
   const brand = h("div.brand", { "data-tauri-drag-region": "" },
     svg(I.logo()),
-    h("span.name", { "data-tauri-drag-region": "" }, "Nodo"),
+    h("span.name", { "data-tauri-drag-region": "" }, "Drakode"),
     iconButton(I.sidebar, "Plegar o abrir el panel lateral", "Ctrl+B", () => commands.toggleSidebar(), "icon-btn"),
   );
   const maxBtn = h("button", { "aria-label": "Maximizar", onclick: () => win.toggleMaximize() }, svg(I.max));
@@ -40,7 +40,7 @@ export function titlebar(): { el: HTMLElement; setTitle: (t: string) => void; ce
     setTitle: (t: string) => {
       title.textContent = t;
       title.style.display = center.childElementCount ? "none" : "";
-      document.title = t ? `${t} · Nodo` : "Nodo";
+      document.title = t ? `${t} · Drakode` : "Drakode";
     },
   };
 }

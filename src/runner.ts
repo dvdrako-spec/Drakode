@@ -200,8 +200,8 @@ function appendLine(text: string, err: boolean, typed = false) {
     const i = m.index;
     row.append(text.slice(0, i), link(file, `${basename(file)}: línea ${line}`, +line, +col), text.slice(i + all.length));
   } else if (PS_LINE.test(text)) {
-    // «En línea: 1 Carácter: 57» es la posición dentro del envoltorio de Nodo, no de tu
-    // script: no se enlaza. Nodo añade debajo «En C:\…\script.ps1:N», que sí lleva a la línea.
+    // «En línea: 1 Carácter: 57» es la posición dentro del envoltorio de Drakode, no de tu
+    // script: no se enlaza. Drakode añade debajo «En C:\…\script.ps1:N», que sí lleva a la línea.
     row.textContent = text;
     row.classList.add("dim");
   } else row.textContent = text;

@@ -122,11 +122,11 @@ export class ConnPanel implements SidePanel {
       }
     });
     this.list.addEventListener("dragover", (e) => {
-      if (e.target === this.list && e.dataTransfer?.types.includes("text/nodo-conn")) e.preventDefault();
+      if (e.target === this.list && e.dataTransfer?.types.includes("text/drakode-conn")) e.preventDefault();
     });
     this.list.addEventListener("drop", (e) => {
       if (e.target !== this.list) return;
-      const id = e.dataTransfer?.getData("text/nodo-conn");
+      const id = e.dataTransfer?.getData("text/drakode-conn");
       if (id) this.moveTo(id, "");
     });
     this.el = h("div.side-pane", null,
@@ -203,7 +203,7 @@ export class ConnPanel implements SidePanel {
         this.folderMenu(f, e.clientX, e.clientY);
       },
       ondragover: (e: DragEvent) => {
-        if (e.dataTransfer?.types.includes("text/nodo-conn")) {
+        if (e.dataTransfer?.types.includes("text/drakode-conn")) {
           e.preventDefault();
           el.classList.add("drop");
         }
@@ -211,7 +211,7 @@ export class ConnPanel implements SidePanel {
       ondragleave: () => el.classList.remove("drop"),
       ondrop: (e: DragEvent) => {
         el.classList.remove("drop");
-        const id = e.dataTransfer?.getData("text/nodo-conn");
+        const id = e.dataTransfer?.getData("text/drakode-conn");
         if (id) this.moveTo(id, f.path);
       },
     },
@@ -239,7 +239,7 @@ export class ConnPanel implements SidePanel {
         el.classList.add("selected");
       },
       ondblclick: () => openConn(c),
-      ondragstart: (e: DragEvent) => e.dataTransfer?.setData("text/nodo-conn", c.id),
+      ondragstart: (e: DragEvent) => e.dataTransfer?.setData("text/drakode-conn", c.id),
       oncontextmenu: (e: MouseEvent) => {
         e.preventDefault();
         this.connMenu(c, e.clientX, e.clientY);
@@ -361,7 +361,7 @@ export class ConnPanel implements SidePanel {
       { label: "Importar conexiones…", action: () => importConns().then(() => this.render()) },
       { label: "Exportar conexiones…", action: () => exportConns() },
       { separator: true, label: "" },
-      { label: "Generar una clave SSH…", action: () => import("./conndialog").then((m) => m.generateKey("nodo")) },
+      { label: "Generar una clave SSH…", action: () => import("./conndialog").then((m) => m.generateKey("drakode")) },
       { label: "Usuario por tipo de equipo…", action: () => import("./settingsview").then((m) => m.openSettings("conexiones")) },
     ]);
   }
@@ -377,11 +377,11 @@ function today() {
 
 /** Exporta las conexiones (sin contraseñas) a un .json para otro PC. */
 export async function exportConns() {
-  const dir = joinLocal(await api.documentsDir(), "Nodo");
+  const dir = joinLocal(await api.documentsDir(), "Drakode");
   await api.createDir(dir).catch(() => {});
-  const path = await saveDialog({ title: "Exportar conexiones", defaultPath: joinLocal(dir, `nodo-conexiones-${today()}.json`), filters: [{ name: "Conexiones de Nodo", extensions: ["json"] }] });
+  const path = await saveDialog({ title: "Exportar conexiones", defaultPath: joinLocal(dir, `drakode-conexiones-${today()}.json`), filters: [{ name: "Conexiones de Drakode", extensions: ["json"] }] });
   if (!path) return;
-  const data = { app: "Nodo", tipo: "conexiones", version: 2, exportado: new Date().toISOString(), usuariosPorTipo: settings.userByKind || {}, conexiones: app.remote.conns };
+  const data = { app: "Drakode", tipo: "conexiones", version: 2, exportado: new Date().toISOString(), usuariosPorTipo: settings.userByKind || {}, conexiones: app.remote.conns };
   try {
     await api.writeText(path, JSON.stringify(data, null, 2) + "\n", "utf-8", "LF");
     toast(`Exportadas ${app.remote.conns.length} conexiones a ${basename(path)} (sin contraseñas)`);
@@ -390,9 +390,9 @@ export async function exportConns() {
   }
 }
 
-/** Importa un .json exportado por Nodo (o el connections.json de otro PC). Las repetidas se saltan. */
+/** Importa un .json exportado por Drakode (o el connections.json de otro PC). Las repetidas se saltan. */
 export async function importConns() {
-  const path = await openDialog({ title: "Importar conexiones", filters: [{ name: "Conexiones de Nodo", extensions: ["json"] }] });
+  const path = await openDialog({ title: "Importar conexiones", filters: [{ name: "Conexiones de Drakode", extensions: ["json"] }] });
   if (typeof path !== "string") return;
   let list: Partial<Conn>[] = [];
   let users: Record<string, string> | null = null;

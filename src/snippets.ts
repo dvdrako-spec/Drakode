@@ -1,5 +1,5 @@
 // Fragmentos y plantillas (maqueta 17). Se guardan como archivos normales en
-// una carpeta portátil (por defecto Documentos\nodo-fragmentos): cada
+// una carpeta portátil (por defecto Documentos\drakode-fragmentos): cada
 // subcarpeta es un grupo y cada archivo un fragmento.
 //
 // En el texto:  ${1:hueco}  → se rellena y Tab salta al siguiente
@@ -116,7 +116,7 @@ alarm
 export async function snippetsDir(): Promise<string> {
   if (settings.snippetsDir) return settings.snippetsDir;
   const docs = await api.documentsDir();
-  return joinLocal(docs, "nodo-fragmentos");
+  return joinLocal(docs, "drakode-fragmentos");
 }
 
 async function ensureDefaults(dir: string) {

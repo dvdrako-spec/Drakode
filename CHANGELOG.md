@@ -1,9 +1,18 @@
 # Cambios
 
-Todos los cambios relevantes de Drakode (la app **Nodo**) se anotan aquí.
+Todos los cambios relevantes de Drakode (hasta la 1.3.0, **Nodo**) se anotan aquí.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y las versiones, [Versionado Semántico](https://semver.org/lang/es/).
 
-## [Sin publicar]
+## [1.3.1] - 2026-11-29
+
+### Cambiado
+- La app pasa a llamarse **Drakode** en todas partes: ventana, instalador (`Drakode_1.3.1_x64-setup.exe`), ejecutable (`drakode.exe`), identificador (`es.dany.drakode`), menú «Abrir con Drakode» y variables de prueba `DRAKODE_TEST_*`.
+- Carpetas nuevas: `%APPDATA%\Drakode`, `%LOCALAPPDATA%\es.dany.drakode\cache`, `Documentos\Drakode` y `Documentos\drakode-fragmentos`.
+
+### Añadido
+- Al primer arranque se copian los datos de Nodo (`%APPDATA%\Nodo`, `Documentos\Nodo`, `Documentos\nodo-fragmentos`) a las carpetas nuevas, sin borrar las antiguas ni pisar datos que ya tenga Drakode. Un aviso lo confirma.
+- Se quita la entrada antigua «Abrir con Nodo» del menú del Explorador.
+- «Deshacer reemplazo» sigue funcionando con las copias de seguridad hechas con Nodo.
 
 ### Documentación
 - README nuevo con capturas en tema claro y oscuro, arquitectura y hoja de ruta.
