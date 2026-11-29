@@ -59,7 +59,14 @@ fn g(name: &str, pats: &[&str], regex: bool, sev: &str, next: &str, origin: &str
 
 fn mxone_groups() -> Vec<Group> {
     vec![
-        g("LIM fuera de servicio", &[r"(?:^|[^0-9:])0:34(?:[^0-9]|$)", r"LIM OUT OF ORDER"], true, "Crítica", "status -system y revisar también localmessages", "Manual"),
+        g(
+            "LIM fuera de servicio",
+            &[r"(?:^|[^0-9:])0:34(?:[^0-9]|$)", r"LIM OUT OF ORDER"],
+            true,
+            "Crítica",
+            "status -system y revisar también localmessages",
+            "Manual",
+        ),
         g("Placas", &["DEVICE BOARD FAULTY OR MISSING", "NO CONNECTION WITH DEVICE BOARDS"], false, "Crítica", "board_list", "Manual"),
         g("Copias de seguridad", &["BACKUP OF EXCHANGE DATA HAS FAILED", "NOT HAVE AN ACCESSIBLE BACKUP"], false, "Mayor", "data_backup", "Manual"),
         g("Licencias", &["HARDWARE ID DOES NOT MATCH", "LICENSE SERVER OUT OF ORDER", "TRIAL PERIOD LEFT"], false, "Mayor", "license_status", "Manual"),

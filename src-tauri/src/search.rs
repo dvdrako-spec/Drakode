@@ -196,13 +196,7 @@ pub async fn folder_search(root: String, query: Query) -> CmdResult<SearchResult
                 let col = line[..m.start()].chars().count();
                 let len = m.as_str().chars().count();
                 let shown: String = line.chars().take(400).collect();
-                hits.push(Hit {
-                    line: i + 1,
-                    col,
-                    len,
-                    text: shown,
-                    after: rep.as_ref().map(|r| apply(&re, &query, line, r).chars().take(400).collect()),
-                });
+                hits.push(Hit { line: i + 1, col, len, text: shown, after: rep.as_ref().map(|r| apply(&re, &query, line, r).chars().take(400).collect()) });
             } else {
                 truncated = true;
             }
@@ -212,7 +206,7 @@ pub async fn folder_search(root: String, query: Query) -> CmdResult<SearchResult
         let rel = path.strip_prefix(&rootp).map(|r| r.to_string_lossy().to_string()).unwrap_or_else(|_| p.clone());
         files.push(FileHits { gz, path: p, rel, count, hits });
     }
-    skipped.sort_by(|a, b| b.1.cmp(&a.1));
+    skipped.sort_by_key(|b| std::cmp::Reverse(b.1));
     Ok(SearchResult { files, skipped, total, scanned, truncated, ms: t0.elapsed().as_millis() })
 }
 

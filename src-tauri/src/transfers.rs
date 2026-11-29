@@ -65,11 +65,7 @@ pub async fn transfer_enqueue(app: AppHandle, items: Vec<JobReq>) -> CmdResult<V
         let mut q = t.queue.lock().await;
         for req in items {
             let id = t.next.fetch_add(1, Ordering::SeqCst) + 1;
-            let (name, dest) = if req.direction == "up" {
-                (name_of(&req.local), req.remote.clone())
-            } else {
-                (name_of(&req.remote), req.local.clone())
-            };
+            let (name, dest) = if req.direction == "up" { (name_of(&req.local), req.remote.clone()) } else { (name_of(&req.remote), req.local.clone()) };
             emit(&app, &Progress { id, name, direction: req.direction.clone(), dest, state: "queued".into(), done: 0, total: 0, message: String::new() });
             q.push_back(Job { id, req });
             ids.push(id);
@@ -143,7 +139,10 @@ async fn run_job(app: &AppHandle, t: &Transfers, job: Job) {
 const CHUNK: usize = 256 * 1024;
 
 /// Lista de (origen, destino, tamaño) para un árbol local.
-fn local_tree(root: &Path, remote_root: &str) -> std::io::Result<(Vec<String>, Vec<(PathBuf, String, u64)>)> {
+/// (carpetas remotas que crear, archivos: (local, remoto, bytes)).
+type LocalTree = (Vec<String>, Vec<(PathBuf, String, u64)>);
+
+fn local_tree(root: &Path, remote_root: &str) -> std::io::Result<LocalTree> {
     let mut dirs = vec![remote_root.to_string()];
     let mut files = Vec::new();
     let mut stack = vec![(root.to_path_buf(), remote_root.to_string())];

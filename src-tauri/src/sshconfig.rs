@@ -91,20 +91,20 @@ pub fn parse(text: &str, home: &str) -> Vec<SshHost> {
 
 fn expand_home(p: &str, home: &str) -> String {
     let p = p.replace("%d", home);
-    let expanded = if let Some(rest) = p.strip_prefix("~/").or_else(|| p.strip_prefix("~\\")) {
-        format!("{home}{}{rest}", std::path::MAIN_SEPARATOR)
+    let expanded =
+        if let Some(rest) = p.strip_prefix("~/").or_else(|| p.strip_prefix("~\\")) { format!("{home}{}{rest}", std::path::MAIN_SEPARATOR) } else { p };
+    if cfg!(windows) {
+        expanded.replace('/', "\\")
     } else {
-        p
-    };
-    if cfg!(windows) { expanded.replace('/', "\\") } else { expanded }
+        expanded
+    }
 }
 
 #[tauri::command]
 pub async fn import_ssh_config() -> crate::error::CmdResult<Vec<SshHost>> {
     let home = dirs::home_dir().unwrap_or_default();
     let path = home.join(".ssh").join("config");
-    let text = std::fs::read_to_string(&path)
-        .map_err(|e| crate::error::E::io(&path.to_string_lossy(), e))?;
+    let text = std::fs::read_to_string(&path).map_err(|e| crate::error::E::io(&path.to_string_lossy(), e))?;
     Ok(parse(&text, &home.to_string_lossy()))
 }
 

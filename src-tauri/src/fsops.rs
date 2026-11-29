@@ -40,11 +40,7 @@ pub struct Stat {
 }
 
 pub fn modified_secs(m: &std::fs::Metadata) -> i64 {
-    m.modified()
-        .ok()
-        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
+    m.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64).unwrap_or(0)
 }
 
 #[tauri::command]
@@ -54,10 +50,7 @@ pub async fn read_text_file(path: String) -> CmdResult<TextDoc> {
         return Err(E::msg(format!("«{path}» es una carpeta")));
     }
     if meta.len() > BIG_FILE {
-        return Err(E::code("too_big", format!(
-            "El archivo pesa {} MB. Ábrelo en el visor de registros (solo lectura).",
-            meta.len() / 1024 / 1024
-        )));
+        return Err(E::code("too_big", format!("El archivo pesa {} MB. Ábrelo en el visor de registros (solo lectura).", meta.len() / 1024 / 1024)));
     }
     let mut bytes = std::fs::read(&path).map_err(|e| E::io(&path, e))?;
     let gz = is_gz(&path, &bytes);
@@ -66,11 +59,14 @@ pub async fn read_text_file(path: String) -> CmdResult<TextDoc> {
             Ok(b) => b,
             // Grande al descomprimir: se ofrece el visor de registros (no carga todo en memoria).
             Err(e) if e.kind() == std::io::ErrorKind::FileTooLarge => {
-                return Err(E::code("too_big", format!(
-                    "«{}» descomprimido ocupa más de {} MB. Se abre en el visor de registros.",
-                    std::path::Path::new(&path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
-                    BIG_FILE / 1024 / 1024
-                )))
+                return Err(E::code(
+                    "too_big",
+                    format!(
+                        "«{}» descomprimido ocupa más de {} MB. Se abre en el visor de registros.",
+                        std::path::Path::new(&path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
+                        BIG_FILE / 1024 / 1024
+                    ),
+                ))
             }
             Err(e) => return Err(E::msg(format!("No se pudo descomprimir «{path}»: {e}"))),
         };

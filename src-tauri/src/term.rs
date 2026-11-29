@@ -53,12 +53,13 @@ pub struct LogSpec {
 }
 
 fn safe(name: &str) -> String {
-    let s: String = name
-        .chars()
-        .map(|c| if c.is_control() || "\\/:*?\"<>|".contains(c) { '_' } else { c })
-        .collect();
+    let s: String = name.chars().map(|c| if c.is_control() || "\\/:*?\"<>|".contains(c) { '_' } else { c }).collect();
     let s = s.trim().trim_matches('.').to_string();
-    if s.is_empty() { "sin-nombre".into() } else { s }
+    if s.is_empty() {
+        "sin-nombre".into()
+    } else {
+        s
+    }
 }
 
 pub fn log_path(spec: &LogSpec) -> PathBuf {
@@ -181,23 +182,13 @@ pub async fn term_open(
     log: Option<LogSpec>,
 ) -> CmdResult<Opened> {
     let live = sftp.get(&conn_id).await?;
-    let ch = live
-        .handle
-        .channel_open_session()
-        .await
-        .map_err(|e| E::msg(format!("No se pudo abrir la terminal: {e}")))?;
+    let ch = live.handle.channel_open_session().await.map_err(|e| E::msg(format!("No se pudo abrir la terminal: {e}")))?;
     ch.request_pty(true, "xterm-256color", cols.max(20), rows.max(5), 0, 0, &[])
         .await
         .map_err(|e| E::msg(format!("El servidor no aceptó la terminal: {e}")))?;
     match &command {
-        Some(c) if !c.trim().is_empty() => ch
-            .exec(true, c.as_bytes())
-            .await
-            .map_err(|e| E::msg(format!("El servidor no aceptó el comando: {e}")))?,
-        _ => ch
-            .request_shell(true)
-            .await
-            .map_err(|e| E::msg(format!("El servidor no abrió la consola: {e}")))?,
+        Some(c) if !c.trim().is_empty() => ch.exec(true, c.as_bytes()).await.map_err(|e| E::msg(format!("El servidor no aceptó el comando: {e}")))?,
+        _ => ch.request_shell(true).await.map_err(|e| E::msg(format!("El servidor no abrió la consola: {e}")))?,
     }
     let id = terms.next.fetch_add(1, Ordering::Relaxed) + 1;
     let (tx, mut rx) = unbounded_channel::<Cmd>();

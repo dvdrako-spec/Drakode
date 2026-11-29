@@ -122,7 +122,9 @@ async fn probe(program: &str, args: &[&str]) -> Option<String> {
     Some(decode(&out.stdout).trim().to_string())
 }
 
-static PY_CACHE: std::sync::OnceLock<tokio::sync::Mutex<Option<(String, Vec<String>, String)>>> = std::sync::OnceLock::new();
+/// (programa, argumentos, versión) del intérprete de Python encontrado.
+type PyFound = (String, Vec<String>, String);
+static PY_CACHE: std::sync::OnceLock<tokio::sync::Mutex<Option<PyFound>>> = std::sync::OnceLock::new();
 
 /// (programa, argumentos previos, descripción)
 async fn python() -> CmdResult<(String, Vec<String>, String)> {
@@ -132,11 +134,8 @@ async fn python() -> CmdResult<(String, Vec<String>, String)> {
         return Ok(v);
     }
     let code = "import sys;print('Python %d.%d (%s)' % (sys.version_info[0], sys.version_info[1], sys.executable))";
-    let candidates: &[(&str, &[&str])] = if cfg!(windows) {
-        &[("py", &["-3"]), ("python", &[]), ("python3", &[])]
-    } else {
-        &[("python3", &[]), ("python", &[])]
-    };
+    let candidates: &[(&str, &[&str])] =
+        if cfg!(windows) { &[("py", &["-3"]), ("python", &[]), ("python3", &[])] } else { &[("python3", &[]), ("python", &[])] };
     for (prog, pre) in candidates {
         let mut args: Vec<&str> = pre.to_vec();
         args.extend(["-c", code]);

@@ -1,6 +1,5 @@
 //! Nodo: editor ligero con archivos remotos SFTP y visor de registros.
 
-mod secrets;
 mod encoding;
 mod error;
 mod fsops;
@@ -9,6 +8,7 @@ mod logs;
 mod profiles;
 mod run;
 mod search;
+mod secrets;
 mod sftp;
 mod sshconfig;
 mod store;
@@ -28,9 +28,7 @@ fn set_mica(window: tauri::WebviewWindow, enabled: bool, dark: bool) -> Result<b
         use tauri::window::{Effect, EffectsBuilder};
         let _ = window.set_theme(Some(if dark { tauri::Theme::Dark } else { tauri::Theme::Light }));
         if enabled && windows_build() >= 22000 {
-            window
-                .set_effects(EffectsBuilder::new().effect(Effect::Mica).build())
-                .map_err(|e| e.to_string())?;
+            window.set_effects(EffectsBuilder::new().effect(Effect::Mica).build()).map_err(|e| e.to_string())?;
             return Ok(true);
         }
         let _ = window.set_effects(None);
@@ -107,11 +105,8 @@ async fn diag_path() -> Result<String, String> {
 // ---------- «Abrir con Nodo» en el menú contextual del Explorador ----------
 
 #[cfg(windows)]
-const MENU_KEYS: [(&str, &str); 3] = [
-    (r"Software\Classes\*\shell\Nodo", "%1"),
-    (r"Software\Classes\Directory\shell\Nodo", "%1"),
-    (r"Software\Classes\Directory\Background\shell\Nodo", "%V"),
-];
+const MENU_KEYS: [(&str, &str); 3] =
+    [(r"Software\Classes\*\shell\Nodo", "%1"), (r"Software\Classes\Directory\shell\Nodo", "%1"), (r"Software\Classes\Directory\Background\shell\Nodo", "%V")];
 
 #[tauri::command]
 async fn context_menu_status() -> Result<bool, String> {

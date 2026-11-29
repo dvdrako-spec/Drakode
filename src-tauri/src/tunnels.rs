@@ -132,9 +132,8 @@ async fn start_remote(live: &Arc<Live>, t: &Tunnel) -> Result<(Option<tokio::tas
 }
 
 async fn start_listener(app: &AppHandle, conn_id: &str, t: &Tunnel, socks: bool) -> Result<(Option<tokio::task::JoinHandle<()>>, u16), String> {
-    let listener = TcpListener::bind(("127.0.0.1", t.bind_port))
-        .await
-        .map_err(|e| format!("No se pudo abrir el puerto {} en este equipo: {e}", t.bind_port))?;
+    let listener =
+        TcpListener::bind(("127.0.0.1", t.bind_port)).await.map_err(|e| format!("No se pudo abrir el puerto {} en este equipo: {e}", t.bind_port))?;
     let port = listener.local_addr().map(|a| a.port()).unwrap_or(t.bind_port);
     let app = app.clone();
     let id = conn_id.to_string();
@@ -186,11 +185,8 @@ async fn socks_handshake(sock: &mut TcpStream) -> anyhow::Result<(String, u16, u
         let mut ip = [0u8; 4];
         sock.read_exact(&mut ip).await?;
         read_cstr(sock).await?;
-        let host = if ip[0] == 0 && ip[1] == 0 && ip[2] == 0 && ip[3] != 0 {
-            read_cstr(sock).await?
-        } else {
-            format!("{}.{}.{}.{}", ip[0], ip[1], ip[2], ip[3])
-        };
+        let host =
+            if ip[0] == 0 && ip[1] == 0 && ip[2] == 0 && ip[3] != 0 { read_cstr(sock).await? } else { format!("{}.{}.{}.{}", ip[0], ip[1], ip[2], ip[3]) };
         if cmd != 1 {
             sock.write_all(&[0, 0x5b, 0, 0, 0, 0, 0, 0]).await?;
             anyhow::bail!("SOCKS4: solo CONNECT");

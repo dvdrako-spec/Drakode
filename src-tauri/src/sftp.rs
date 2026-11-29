@@ -97,9 +97,7 @@ pub struct Live {
 
 impl Live {
     pub fn sftp(&self) -> CmdResult<&SftpSession> {
-        self.sftp_session
-            .as_ref()
-            .ok_or_else(|| E::code("no_sftp", "Este equipo no ofrece SFTP; solo se puede usar la terminal"))
+        self.sftp_session.as_ref().ok_or_else(|| E::code("no_sftp", "Este equipo no ofrece SFTP; solo se puede usar la terminal"))
     }
 }
 
@@ -218,12 +216,7 @@ fn ssh_config(keepalive: u64) -> client::Config {
         keepalive_interval: Some(Duration::from_secs(keepalive.clamp(5, 600))),
         keepalive_max: 4,
         inactivity_timeout: None,
-        preferred: russh::Preferred {
-            kex: Cow::Owned(kexs),
-            cipher: Cow::Owned(ciphers),
-            mac: Cow::Owned(macs),
-            ..russh::Preferred::DEFAULT
-        },
+        preferred: russh::Preferred { kex: Cow::Owned(kexs), cipher: Cow::Owned(ciphers), mac: Cow::Owned(macs), ..russh::Preferred::DEFAULT },
         ..Default::default()
     }
 }
@@ -284,9 +277,7 @@ pub async fn open_with(conn: &Conn, secret: Option<String>, accept: Option<Strin
         }
         let key = match russh::keys::load_secret_key(path, secret.as_deref()) {
             Ok(k) => k,
-            Err(russh::keys::Error::KeyIsEncrypted) => {
-                return Err(E::code("need_secret", "La clave está protegida: escribe su frase de paso"))
-            }
+            Err(russh::keys::Error::KeyIsEncrypted) => return Err(E::code("need_secret", "La clave está protegida: escribe su frase de paso")),
             Err(e) => {
                 if secret.is_some() {
                     return Err(E::code("need_secret", format!("No se pudo abrir la clave (¿frase de paso incorrecta?): {e}")));
@@ -304,10 +295,7 @@ pub async fn open_with(conn: &Conn, secret: Option<String>, accept: Option<Strin
         let Some(pw) = secret else {
             return Err(E::code("need_secret", "Escribe la contraseña"));
         };
-        let r = handle
-            .authenticate_password(conn.user.clone(), pw)
-            .await
-            .map_err(|e| E::msg(format!("Error de autenticación: {e}")))?;
+        let r = handle.authenticate_password(conn.user.clone(), pw).await.map_err(|e| E::msg(format!("Error de autenticación: {e}")))?;
         r.success()
     };
     if !ok {
@@ -491,7 +479,11 @@ fn sftp_err(path: &str, e: impl std::fmt::Display) -> E {
 }
 
 pub fn join(dir: &str, name: &str) -> String {
-    if dir.ends_with('/') { format!("{dir}{name}") } else { format!("{dir}/{name}") }
+    if dir.ends_with('/') {
+        format!("{dir}{name}")
+    } else {
+        format!("{dir}/{name}")
+    }
 }
 
 #[tauri::command]
@@ -553,15 +545,7 @@ pub async fn sftp_read_text(state: tauri::State<'_, Sftp>, id: String, path: Str
     }
     let bytes = read_all(&l, &path).await?;
     let d = encoding::decode(&bytes);
-    Ok(RemoteDoc {
-        path,
-        text: d.text,
-        encoding: d.encoding,
-        eol: d.eol,
-        binary: d.binary,
-        size,
-        modified: meta.mtime.unwrap_or(0) as i64,
-    })
+    Ok(RemoteDoc { path, text: d.text, encoding: d.encoding, eol: d.eol, binary: d.binary, size, modified: meta.mtime.unwrap_or(0) as i64 })
 }
 
 pub async fn read_all(l: &Live, path: &str) -> CmdResult<Vec<u8>> {
@@ -586,14 +570,7 @@ pub async fn remote_size(l: &Live, path: &str) -> CmdResult<u64> {
 }
 
 #[tauri::command]
-pub async fn sftp_write_text(
-    state: tauri::State<'_, Sftp>,
-    id: String,
-    path: String,
-    text: String,
-    encoding: Encoding,
-    eol: Eol,
-) -> CmdResult<i64> {
+pub async fn sftp_write_text(state: tauri::State<'_, Sftp>, id: String, path: String, text: String, encoding: Encoding, eol: Eol) -> CmdResult<i64> {
     let l = state.get(&id).await?;
     let bytes = encoding::encode(&text, encoding, eol);
     write_all(&l, &path, &bytes).await?;
@@ -604,11 +581,7 @@ pub async fn sftp_write_text(
 /// Sobrescribe el archivo conservando sus permisos (no cambia el propietario).
 pub async fn write_all(l: &Live, path: &str, bytes: &[u8]) -> CmdResult<()> {
     use russh_sftp::protocol::OpenFlags;
-    let mut f = l
-        .sftp()?
-        .open_with_flags(path, OpenFlags::CREATE | OpenFlags::TRUNCATE | OpenFlags::WRITE)
-        .await
-        .map_err(|e| sftp_err(path, e))?;
+    let mut f = l.sftp()?.open_with_flags(path, OpenFlags::CREATE | OpenFlags::TRUNCATE | OpenFlags::WRITE).await.map_err(|e| sftp_err(path, e))?;
     f.write_all(bytes).await.map_err(|e| sftp_err(path, e))?;
     f.flush().await.map_err(|e| sftp_err(path, e))?;
     f.shutdown().await.map_err(|e| sftp_err(path, e))?;
@@ -732,7 +705,9 @@ mod tests {
         // Primera vez: la huella es desconocida y se acepta.
         match open(conn, Some(secret.to_string()), None, true).await {
             Ok(l) => l,
-            Err(e) if e.code == "hostkey_unknown" => open(conn, Some(secret.to_string()), Some(e.message.clone()), true).await.expect("conectar aceptando huella"),
+            Err(e) if e.code == "hostkey_unknown" => {
+                open(conn, Some(secret.to_string()), Some(e.message.clone()), true).await.expect("conectar aceptando huella")
+            }
             Err(e) => panic!("{e}"),
         }
     }

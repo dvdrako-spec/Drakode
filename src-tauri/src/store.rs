@@ -72,18 +72,12 @@ pub fn webview_dir() -> Option<PathBuf> {
 }
 
 fn older_than(p: &Path, age: Duration) -> bool {
-    std::fs::metadata(p)
-        .and_then(|m| m.modified())
-        .ok()
-        .and_then(|t| SystemTime::now().duration_since(t).ok())
-        .map(|d| d > age)
-        .unwrap_or(false)
+    std::fs::metadata(p).and_then(|m| m.modified()).ok().and_then(|t| SystemTime::now().duration_since(t).ok()).map(|d| d > age).unwrap_or(false)
 }
 
 fn is_cache_file(name: &str) -> bool {
     let n = name.to_lowercase();
-    (n.starts_with("gz-") || n.starts_with("utf8-") || n.starts_with("remoto-") || n.starts_with("fusion-")) && n.ends_with(".log")
-        || n == "diagnostico.log"
+    (n.starts_with("gz-") || n.starts_with("utf8-") || n.starts_with("remoto-") || n.starts_with("fusion-")) && n.ends_with(".log") || n == "diagnostico.log"
 }
 
 /// Limpieza al arrancar (en segundo plano): caché vieja y restos de la 1.1.

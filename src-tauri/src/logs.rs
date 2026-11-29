@@ -85,7 +85,11 @@ fn build_index(path: &Path) -> std::io::Result<(Vec<u64>, u64)> {
 
 fn line_count(s: &Session) -> usize {
     let n = s.offsets.len();
-    if n > 0 && *s.offsets.last().unwrap() >= s.size { n - 1 } else { n }
+    if n > 0 && *s.offsets.last().unwrap() >= s.size {
+        n - 1
+    } else {
+        n
+    }
 }
 
 fn decode_line(b: &[u8]) -> String {
@@ -202,12 +206,7 @@ pub async fn log_open_local(state: tauri::State<'_, Logs>, path: String) -> CmdR
 }
 
 #[tauri::command]
-pub async fn log_open_remote(
-    logs: tauri::State<'_, Logs>,
-    sftp: tauri::State<'_, Sftp>,
-    id: String,
-    path: String,
-) -> CmdResult<LogInfo> {
+pub async fn log_open_remote(logs: tauri::State<'_, Logs>, sftp: tauri::State<'_, Sftp>, id: String, path: String) -> CmdResult<LogInfo> {
     let l = sftp.get(&id).await?;
     let display = format!("{}:{}", l.conn.name, path);
     let cache = crate::store::cache_dir().join(format!("remoto-{}.log", short_hash(&format!("{id}:{path}"))));
@@ -280,10 +279,7 @@ pub struct FilterInfo {
 }
 
 fn level_regexes() -> (regex::bytes::Regex, regex::bytes::Regex) {
-    (
-        regex::bytes::Regex::new(r"(?i)\b(error|err|crit|critical|fatal|alert|emerg)\b").unwrap(),
-        regex::bytes::Regex::new(r"(?i)\b(warn|warning)\b").unwrap(),
-    )
+    (regex::bytes::Regex::new(r"(?i)\b(error|err|crit|critical|fatal|alert|emerg)\b").unwrap(), regex::bytes::Regex::new(r"(?i)\b(warn|warning)\b").unwrap())
 }
 
 pub fn build_filter_regex(pattern: &str, is_regex: bool, case: bool) -> CmdResult<regex::bytes::Regex> {
@@ -292,14 +288,7 @@ pub fn build_filter_regex(pattern: &str, is_regex: bool, case: bool) -> CmdResul
 }
 
 #[tauri::command]
-pub async fn log_filter(
-    state: tauri::State<'_, Logs>,
-    id: u64,
-    pattern: String,
-    is_regex: bool,
-    case: bool,
-    invert: bool,
-) -> CmdResult<FilterInfo> {
+pub async fn log_filter(state: tauri::State<'_, Logs>, id: u64, pattern: String, is_regex: bool, case: bool, invert: bool) -> CmdResult<FilterInfo> {
     let t0 = std::time::Instant::now();
     let mut map = state.sessions.lock().unwrap();
     let s = map.get_mut(&id).ok_or_else(|| E::msg("Registro cerrado"))?;
@@ -366,15 +355,7 @@ fn extend_after_growth(s: &mut Session, old_size: u64) -> std::io::Result<()> {
         let re = f.re.clone();
         let invert = f.invert;
         let mut add = Vec::new();
-        let tmp = Session {
-            file: s.file.clone(),
-            offsets: s.offsets.clone(),
-            size: s.size,
-            remote: None,
-            filter: None,
-            utf16: false,
-            display: String::new(),
-        };
+        let tmp = Session { file: s.file.clone(), offsets: s.offsets.clone(), size: s.size, remote: None, filter: None, utf16: false, display: String::new() };
         scan(&tmp, from, |i, b| {
             if re.is_match(b) != invert {
                 add.push(i as u32)
@@ -497,9 +478,7 @@ const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Au
 /// Devuelve segundos en un calendario aproximado (sirve para comparar).
 pub fn parse_time(line: &[u8], year: i64) -> Option<i64> {
     let s = std::str::from_utf8(&line[..line.len().min(40)]).ok()?;
-    let secs = |y: i64, mo: i64, d: i64, h: i64, mi: i64, se: i64| -> i64 {
-        ((((y * 12 + (mo - 1)) * 31 + (d - 1)) * 24 + h) * 60 + mi) * 60 + se
-    };
+    let secs = |y: i64, mo: i64, d: i64, h: i64, mi: i64, se: i64| -> i64 { ((((y * 12 + (mo - 1)) * 31 + (d - 1)) * 24 + h) * 60 + mi) * 60 + se };
     let hms = |t: &str| -> Option<(i64, i64, i64)> {
         let mut it = t.split(':');
         let h = it.next()?.parse().ok()?;
@@ -570,10 +549,7 @@ pub fn find_faults_in(s: &Session, groups: &[Group], period_secs: Option<i64>) -
             while lo < hi {
                 let mid = (lo + hi) / 2;
                 let probe: Vec<u32> = (mid..(mid + 50).min(total)).map(|n| n as u32).collect();
-                let t = read_lines(s, &probe)
-                    .map_err(|e| E::io(&s.display, e))?
-                    .iter()
-                    .find_map(|l| parse_time(l.text.as_bytes(), year));
+                let t = read_lines(s, &probe).map_err(|e| E::io(&s.display, e))?.iter().find_map(|l| parse_time(l.text.as_bytes(), year));
                 match t {
                     Some(t) if t < limit => lo = mid + 1,
                     Some(_) => hi = mid,
@@ -609,15 +585,8 @@ pub fn find_faults_in(s: &Session, groups: &[Group], period_secs: Option<i64>) -
             continue;
         }
         let last = *hits[gi].last().unwrap_or(&0);
-        let last_text = read_lines(s, &[last.saturating_sub(1)])
-            .ok()
-            .and_then(|v| v.into_iter().next())
-            .map(|l| l.text)
-            .unwrap_or_default();
-        let sample = regs[gi]
-            .find(last_text.as_bytes())
-            .map(|m| String::from_utf8_lossy(m.as_bytes()).trim().to_string())
-            .unwrap_or_default();
+        let last_text = read_lines(s, &[last.saturating_sub(1)]).ok().and_then(|v| v.into_iter().next()).map(|l| l.text).unwrap_or_default();
+        let sample = regs[gi].find(last_text.as_bytes()).map(|m| String::from_utf8_lossy(m.as_bytes()).trim().to_string()).unwrap_or_default();
         out.push(FaultGroup {
             name: gr.name.clone(),
             severity: gr.severity.clone(),

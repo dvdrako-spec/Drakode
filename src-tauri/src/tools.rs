@@ -74,10 +74,7 @@ pub async fn rdp_open(host: String, port: u16, user: String, name: String) -> Cm
     std::fs::write(&file, rdp.as_bytes()).map_err(|e| E::io(&file.to_string_lossy(), e))?;
     #[cfg(windows)]
     {
-        std::process::Command::new("mstsc.exe")
-            .arg(&file)
-            .spawn()
-            .map_err(|e| E::msg(format!("No se pudo abrir el Escritorio remoto: {e}")))?;
+        std::process::Command::new("mstsc.exe").arg(&file).spawn().map_err(|e| E::msg(format!("No se pudo abrir el Escritorio remoto: {e}")))?;
         Ok(())
     }
     #[cfg(not(windows))]

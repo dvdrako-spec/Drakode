@@ -39,10 +39,7 @@ fn dir_for(root: &std::path::Path, key: &str) -> PathBuf {
 }
 
 fn load(dir: &std::path::Path) -> Index {
-    std::fs::read_to_string(dir.join("index.json"))
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+    std::fs::read_to_string(dir.join("index.json")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
 }
 
 fn save(dir: &std::path::Path, idx: &Index) -> CmdResult<()> {

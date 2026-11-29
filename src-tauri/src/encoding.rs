@@ -97,7 +97,11 @@ pub fn detect_eol(text: &str) -> Eol {
     let crlf = text.matches("\r\n").count();
     let lf = text.matches('\n').count() - crlf;
     if crlf == 0 && lf == 0 {
-        if cfg!(windows) { Eol::Crlf } else { Eol::Lf }
+        if cfg!(windows) {
+            Eol::Crlf
+        } else {
+            Eol::Lf
+        }
     } else if crlf >= lf {
         Eol::Crlf
     } else {
