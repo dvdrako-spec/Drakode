@@ -9,7 +9,8 @@
 
 use crate::encoding::{self, Encoding, Eol};
 use crate::error::{lock, CmdResult, E};
-use crate::{secrets, store};
+use crate::secrets::{self, Secret};
+use crate::store;
 use russh::client;
 use russh::keys::{HashAlg, PrivateKeyWithHashAlg, PublicKeyOrCertificate};
 use russh_sftp::client::SftpSession;
@@ -106,8 +107,9 @@ pub struct Sftp {
     pub live: tokio::sync::Mutex<HashMap<String, Arc<Live>>>,
     /// Contraseñas en memoria mientras Nodo está abierto, solo para volver a
     /// conectar una sesión que se cayó. Nunca se escriben en disco y se
-    /// olvidan al desconectar a mano o al cerrar Nodo.
-    secrets: Mutex<HashMap<String, String>>,
+    /// olvidan al desconectar a mano o al cerrar Nodo. Al olvidarlas se
+    /// borran con ceros (Zeroizing).
+    secrets: Mutex<HashMap<String, Secret>>,
 }
 
 pub type Forwards = Arc<Mutex<HashMap<u32, (String, u16)>>>;
@@ -231,11 +233,11 @@ pub struct OpenOpts {
 
 /// Abre SSH + subsistema SFTP. `secret` es la contraseña o la frase de paso de la clave.
 #[allow(dead_code)]
-pub async fn open(conn: &Conn, secret: Option<String>, accept: Option<String>, need_sftp: bool) -> CmdResult<Live> {
+pub async fn open(conn: &Conn, secret: Option<Secret>, accept: Option<String>, need_sftp: bool) -> CmdResult<Live> {
     open_with(conn, secret, accept, need_sftp, OpenOpts { keepalive: 30, jump: None }).await
 }
 
-pub async fn open_with(conn: &Conn, secret: Option<String>, accept: Option<String>, need_sftp: bool, opts: OpenOpts) -> CmdResult<Live> {
+pub async fn open_with(conn: &Conn, secret: Option<Secret>, accept: Option<String>, need_sftp: bool, opts: OpenOpts) -> CmdResult<Live> {
     let host_key = format!("{}:{}", conn.host, conn.port);
     let check = Arc::new(Mutex::new(HostCheck::default()));
     let forwards: Forwards = Arc::default();
@@ -275,7 +277,7 @@ pub async fn open_with(conn: &Conn, secret: Option<String>, accept: Option<Strin
         if path.is_empty() {
             return Err(E::msg("Falta el archivo de clave"));
         }
-        let key = match russh::keys::load_secret_key(path, secret.as_deref()) {
+        let key = match russh::keys::load_secret_key(path, secret.as_ref().map(|s| s.as_str())) {
             Ok(k) => k,
             Err(russh::keys::Error::KeyIsEncrypted) => return Err(E::code("need_secret", "La clave está protegida: escribe su frase de paso")),
             Err(e) => {
@@ -295,7 +297,8 @@ pub async fn open_with(conn: &Conn, secret: Option<String>, accept: Option<Strin
         let Some(pw) = secret else {
             return Err(E::code("need_secret", "Escribe la contraseña"));
         };
-        let r = handle.authenticate_password(conn.user.clone(), pw).await.map_err(|e| E::msg(format!("Error de autenticación: {e}")))?;
+        // russh necesita su propia copia; la nuestra se borra al salir de aquí.
+        let r = handle.authenticate_password(conn.user.clone(), pw.as_str()).await.map_err(|e| E::msg(format!("Error de autenticación: {e}")))?;
         r.success()
     };
     if !ok {
@@ -367,7 +370,7 @@ pub async fn conn_delete(id: String) -> CmdResult<()> {
 }
 
 #[tauri::command]
-pub async fn sftp_test(state: tauri::State<'_, Sftp>, conn: Conn, secret: Option<String>, accept: Option<String>) -> CmdResult<String> {
+pub async fn sftp_test(state: tauri::State<'_, Sftp>, conn: Conn, secret: Option<Secret>, accept: Option<String>) -> CmdResult<String> {
     let secret = secret.filter(|s| !s.is_empty()).or_else(|| secrets::lookup(&conn));
     let jump = jump_for(&state, &conn).await?;
     let live = open_with(&conn, secret, accept, false, OpenOpts { keepalive: 30, jump }).await?;
@@ -412,7 +415,7 @@ pub async fn sftp_connect(
     app: tauri::AppHandle,
     state: tauri::State<'_, Sftp>,
     id: String,
-    secret: Option<String>,
+    secret: Option<Secret>,
     accept: Option<String>,
     keepalive: Option<u64>,
 ) -> CmdResult<Connected> {
@@ -703,10 +706,10 @@ mod tests {
 
     async fn connect_with(conn: &Conn, secret: &str) -> Live {
         // Primera vez: la huella es desconocida y se acepta.
-        match open(conn, Some(secret.to_string()), None, true).await {
+        match open(conn, Some(Secret::new(secret.to_string())), None, true).await {
             Ok(l) => l,
             Err(e) if e.code == "hostkey_unknown" => {
-                open(conn, Some(secret.to_string()), Some(e.message.clone()), true).await.expect("conectar aceptando huella")
+                open(conn, Some(Secret::new(secret.to_string())), Some(e.message.clone()), true).await.expect("conectar aceptando huella")
             }
             Err(e) => panic!("{e}"),
         }
@@ -725,9 +728,9 @@ mod tests {
             ..Default::default()
         };
         // contraseña incorrecta
-        let bad = open(&conn, Some("mala".into()), None, true).await;
+        let bad = open(&conn, Some(Secret::new("mala".into())), None, true).await;
         let bad = match bad {
-            Err(e) if e.code == "hostkey_unknown" => open(&conn, Some("mala".into()), Some(e.message), true).await,
+            Err(e) if e.code == "hostkey_unknown" => open(&conn, Some(Secret::new("mala".into())), Some(e.message), true).await,
             other => other,
         };
         assert_eq!(bad.err().map(|e| e.code), Some("auth_failed".to_string()));

@@ -38,6 +38,7 @@ tauri-plugin-single-instance = "2"
 base64 = "0.22"
 portable-pty = "0.9"
 rand = { version = "0.10", features = ["thread_rng"] }
+zeroize = { version = "1", features = ["serde"] }
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.55"

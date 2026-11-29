@@ -11,11 +11,15 @@
 
 use crate::sftp::Conn;
 
+/// Una contraseña en memoria: al soltarla se sobrescribe con ceros, para que
+/// no quede en la RAM (ni en un volcado de memoria) después de usarla.
+pub type Secret = zeroize::Zeroizing<String>;
+
 pub trait SecretProvider: Send + Sync {
     /// Identificador que se guarda en `Conn::secret_source`.
     fn id(&self) -> &'static str;
     /// La contraseña para esta conexión, o None si hay que pedirla.
-    fn get(&self, conn: &Conn) -> Option<String>;
+    fn get(&self, conn: &Conn) -> Option<Secret>;
 }
 
 /// Proveedor por defecto: no sabe nada, así que la interfaz pregunta.
@@ -25,7 +29,7 @@ impl SecretProvider for AskEveryTime {
     fn id(&self) -> &'static str {
         "ask"
     }
-    fn get(&self, _conn: &Conn) -> Option<String> {
+    fn get(&self, _conn: &Conn) -> Option<Secret> {
         None
     }
 }
@@ -35,7 +39,21 @@ fn providers() -> Vec<Box<dyn SecretProvider>> {
 }
 
 /// Busca la contraseña en el proveedor que tenga asignado la conexión.
-pub fn lookup(conn: &Conn) -> Option<String> {
+pub fn lookup(conn: &Conn) -> Option<Secret> {
     let want = if conn.secret_source.is_empty() { "ask" } else { conn.secret_source.as_str() };
     providers().into_iter().find(|p| p.id() == want).and_then(|p| p.get(conn))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn secret_arrives_from_the_interface() {
+        // La interfaz manda la contraseña como texto JSON normal.
+        let s: Option<Secret> = serde_json::from_str("\"clave-ñ\"").unwrap();
+        assert_eq!(s.as_deref().map(|s| s.as_str()), Some("clave-ñ"));
+        let none: Option<Secret> = serde_json::from_str("null").unwrap();
+        assert!(none.is_none());
+    }
 }
