@@ -1,6 +1,28 @@
-# Nodo 1.2: guía de instalación y actualización (Windows)
+# Nodo: guía de instalación y actualización (Windows)
 
-## Actualizar desde la 1.1
+## Instalar o actualizar a la 1.3 (sin compilar)
+
+Desde la 1.3 el instalador se descarga ya hecho desde GitHub:
+
+1. Cierra Nodo.
+2. Entra en https://github.com/dvdrako-spec/Drakode/releases/latest y descarga `Nodo_1.3.0_x64-setup.exe`.
+3. Ábrelo. Si Windows dice «Windows protegió su PC» (el instalador no está firmado), pulsa **Más información › Ejecutar de todas formas**.
+4. Se instala encima de la 1.2 y conserva ajustes, conexiones, perfiles e historial (`%APPDATA%\Nodo`).
+
+Ya no hace falta `C:\dev\nodo` para usar Nodo; solo si quieres compilar a mano (abajo).
+
+### Qué conviene probar de la 1.3
+
+1. **Conexiones a MX-ONE viejas**: deben conectar igual que antes (la casilla «Servidor antiguo» sale marcada en las MX-ONE ya guardadas). Si algún otro equipo viejo deja de conectar, edita la conexión y marca la casilla.
+2. **Filtrar un log muy grande** (cientos de MB): la ventana debe seguir respondiendo mientras filtra.
+3. **REC**: abre una terminal con el registro de sesión activado; la pestaña debe mostrar REC.
+4. **Borrador de emergencia**: escribe algo sin guardar, cierra Nodo desde el Administrador de tareas y vuelve a abrirlo. Debe ofrecer recuperarlo.
+
+---
+
+## Compilar a mano (como en la 1.2)
+
+### Actualizar desde la 1.1
 
 Ya tienes Rust, Node, Build Tools y WebView2, así que no hay que instalar nada nuevo. Tarda de 10 a 15 minutos, casi todo compilando.
 

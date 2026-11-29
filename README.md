@@ -1,11 +1,13 @@
-# Nodo 1.2
+# Nodo 1.3
 
 Editor ligero para Windows con terminal SSH, archivos remotos SFTP, historial local, comparador y visor de logs grandes con perfiles Mitel (MX-ONE, MiCollab, MiCC).
 
 - Tauri 2 (Rust) + CodeMirror 6 + xterm.js + TypeScript sin framework.
 - SSH/SFTP en Rust puro (russh), sin OpenSSL. La contraseña se pide al conectar y no se guarda (`src-tauri/src/secrets.rs` deja el hueco para un gestor de contraseñas propio).
 
-Para compilar, instalar o actualizar, sigue [GUIA-INSTALACION.md](GUIA-INSTALACION.md).
+**Instalar**: descarga el instalador `Nodo_x.y.z_x64-setup.exe` de la [última release](https://github.com/dvdrako-spec/Drakode/releases/latest). No hace falta compilar.
+
+Para compilar a mano, sigue [GUIA-INSTALACION.md](GUIA-INSTALACION.md).
 
 ## Estructura
 
@@ -30,6 +32,14 @@ Para compilar, instalar o actualizar, sigue [GUIA-INSTALACION.md](GUIA-INSTALACI
   - Ejecutar scripts: `run.rs`.
   - Historial, perfiles y ssh config.
 - `src-tauri/windows/hooks.nsh`: el instalador añade «Abrir con Nodo» al clic derecho del Explorador.
+
+## Publicar una versión
+
+1. Sube la versión en `package.json`, `src-tauri/Cargo.toml` y `src-tauri/tauri.conf.json` (y escribe las notas en `.github/notas/vX.Y.Z.md`).
+2. Crea y sube la etiqueta: `git tag v1.3.0 && git push origin v1.3.0`.
+3. GitHub Actions compila en Windows y publica la release con el instalador (`.github/workflows/release.yml`).
+
+Cada push y cada PR pasan por la CI (`.github/workflows/ci.yml`): `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test` y `npm run build`.
 
 ## Pruebas
 
