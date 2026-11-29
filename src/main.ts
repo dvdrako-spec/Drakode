@@ -141,7 +141,8 @@ async function main() {
   installShortcuts();
   remote.init().catch(() => {});
   remote.onConnChange = () => sidebar.connsChanged();
-  ws.restoreSession().then(() => {
+  ws.restoreSession().then(async () => {
+    await ws.offerRecovery().catch(() => {});
     if (ws.isEmpty()) renderClosed();
   }).catch(() => {});
   // Otra ventana de Nodo (p. ej. «Abrir con Nodo») nos pasa sus rutas.
@@ -198,6 +199,7 @@ async function main() {
     ev.preventDefault();
     const ok = (await remote.confirmQuit()) && (await ws.confirmQuit());
     if (ok) ws.saveSession();
+    if (ok) await ws.clearDrafts();
     if (ok) await win.destroy();
   });
 

@@ -9,7 +9,7 @@
 //! Los túneles locales buscan la sesión SSH viva en cada conexión entrante, así
 //! que siguen funcionando si la sesión se reconecta.
 
-use crate::error::{CmdResult, E};
+use crate::error::{lock, CmdResult, E};
 use crate::sftp::{Live, Sftp};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -71,7 +71,7 @@ fn key_of(t: &Tunnel) -> String {
 
 pub fn states(app: &AppHandle, conn_id: &str) -> Vec<TunnelState> {
     let t = app.state::<Tunnels>();
-    let map = t.map.lock().unwrap();
+    let map = lock(&t.map);
     map.get(conn_id).map(|v| v.iter().map(|r| r.state.clone()).collect()).unwrap_or_default()
 }
 
@@ -82,7 +82,7 @@ pub async fn start_for(app: &AppHandle, live: &Arc<Live>) -> Vec<TunnelState> {
         let key = key_of(&t);
         let already = {
             let tun = app.state::<Tunnels>();
-            let map = tun.map.lock().unwrap();
+            let map = lock(&tun.map);
             map.get(&conn_id).map(|v| v.iter().any(|r| r.key == key && r.state.ok)).unwrap_or(false)
         };
         if already && t.kind != "remote" {
@@ -98,7 +98,7 @@ pub async fn start_for(app: &AppHandle, live: &Arc<Live>) -> Vec<TunnelState> {
             Err(e) => (None, TunnelState { label: t.describe(), ok: false, error: e, port: t.bind_port }),
         };
         let tun = app.state::<Tunnels>();
-        let mut map = tun.map.lock().unwrap();
+        let mut map = lock(&tun.map);
         let v = map.entry(conn_id.clone()).or_default();
         if let Some(old) = v.iter_mut().find(|r| r.key == key) {
             if let Some(h) = old.task.take() {
@@ -114,7 +114,7 @@ pub async fn start_for(app: &AppHandle, live: &Arc<Live>) -> Vec<TunnelState> {
 }
 
 pub async fn stop_for(app: &AppHandle, conn_id: &str) {
-    let list = app.state::<Tunnels>().map.lock().unwrap().remove(conn_id);
+    let list = lock(&app.state::<Tunnels>().map).remove(conn_id);
     for r in list.unwrap_or_default() {
         if let Some(h) = r.task {
             h.abort();
@@ -124,7 +124,7 @@ pub async fn stop_for(app: &AppHandle, conn_id: &str) {
 }
 
 async fn start_remote(live: &Arc<Live>, t: &Tunnel) -> Result<(Option<tokio::task::JoinHandle<()>>, u16), String> {
-    live.forwards.lock().unwrap().insert(t.bind_port as u32, (t.host.clone(), t.port));
+    lock(&live.forwards).insert(t.bind_port as u32, (t.host.clone(), t.port));
     match live.handle.tcpip_forward("localhost", t.bind_port as u32).await {
         Ok(p) => Ok((None, if p == 0 { t.bind_port } else { p as u16 })),
         Err(e) => Err(format!("El servidor no aceptó el túnel remoto: {e}")),
@@ -262,14 +262,14 @@ pub async fn tunnel_local(app: AppHandle, conn_id: String, host: String, port: u
     let key = format!("adhoc|{host}|{port}");
     {
         let tun = app.state::<Tunnels>();
-        let map = tun.map.lock().unwrap();
+        let map = lock(&tun.map);
         if let Some(r) = map.get(&conn_id).and_then(|v| v.iter().find(|r| r.key == key && r.state.ok)) {
             return Ok(r.state.port);
         }
     }
     let (task, p) = start_listener(&app, &conn_id, &t, false).await.map_err(E::msg)?;
     let state = TunnelState { label: format!("Local: 127.0.0.1:{p} → {host}:{port}"), ok: true, error: String::new(), port: p };
-    app.state::<Tunnels>().map.lock().unwrap().entry(conn_id).or_default().push(Running { key, task, state });
+    lock(&app.state::<Tunnels>().map).entry(conn_id).or_default().push(Running { key, task, state });
     Ok(p)
 }
 

@@ -8,7 +8,7 @@
 //!   known_hosts.json; si cambia, se avisa.
 
 use crate::encoding::{self, Encoding, Eol};
-use crate::error::{CmdResult, E};
+use crate::error::{lock, CmdResult, E};
 use crate::{secrets, store};
 use russh::client;
 use russh::keys::{HashAlg, PrivateKeyWithHashAlg, PublicKeyOrCertificate};
@@ -158,7 +158,7 @@ impl client::Handler for Client {
         let fp = pk.fingerprint(HashAlg::Sha256).to_string();
         let known = known_hosts().get(&self.host_key).cloned();
         {
-            let mut c = self.check.lock().unwrap();
+            let mut c = lock(&self.check);
             c.seen = Some(fp.clone());
             c.known = known.clone();
         }
@@ -183,7 +183,7 @@ impl client::Handler for Client {
         reply: client::ChannelOpenHandle,
         _session: &mut client::Session,
     ) -> Result<(), Self::Error> {
-        let target = self.forwards.lock().unwrap().get(&connected_port).cloned();
+        let target = lock(&self.forwards).get(&connected_port).cloned();
         let Some((host, port)) = target else {
             let _ = connected_address;
             reply.reject(russh::ChannelOpenFailure::ConnectFailed).await;
@@ -257,7 +257,7 @@ pub async fn open_with(conn: &Conn, secret: Option<String>, accept: Option<Strin
     let mut handle = match res {
         Ok(h) => h,
         Err(e) => {
-            let c = check.lock().unwrap().clone();
+            let c = lock(&check).clone();
             if let Some(seen) = c.seen {
                 if c.known.as_deref() != Some(seen.as_str()) {
                     return Err(match c.known {
@@ -423,20 +423,20 @@ pub async fn sftp_connect(
     }
     let conn = load_conns().into_iter().find(|c| c.id == id).ok_or_else(|| E::msg("Conexión no encontrada"))?;
     let typed = secret.filter(|s| !s.is_empty());
-    let remembered = state.secrets.lock().unwrap().get(&id).cloned();
+    let remembered = lock(&state.secrets).get(&id).cloned();
     let secret = typed.clone().or(remembered).or_else(|| secrets::lookup(&conn));
     let jump = jump_for(&state, &conn).await?;
     let live = match open_with(&conn, secret, accept, false, OpenOpts { keepalive: keepalive.unwrap_or(30), jump }).await {
         Ok(l) => l,
         Err(e) => {
             if e.code == "auth_failed" || e.code == "need_secret" {
-                state.secrets.lock().unwrap().remove(&id);
+                lock(&state.secrets).remove(&id);
             }
             return Err(e);
         }
     };
     if let Some(s) = typed {
-        state.secrets.lock().unwrap().insert(id.clone(), s);
+        lock(&state.secrets).insert(id.clone(), s);
     }
     let live = Arc::new(live);
     let home = start_dir(&live).await;
@@ -457,7 +457,7 @@ async fn start_dir(l: &Live) -> String {
 
 #[tauri::command]
 pub async fn sftp_disconnect(app: tauri::AppHandle, state: tauri::State<'_, Sftp>, id: String) -> CmdResult<()> {
-    state.secrets.lock().unwrap().remove(&id);
+    lock(&state.secrets).remove(&id);
     crate::tunnels::stop_for(&app, &id).await;
     if let Some(l) = state.live.lock().await.remove(&id) {
         if let Ok(s) = l.sftp() {

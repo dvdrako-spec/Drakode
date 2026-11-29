@@ -8,7 +8,7 @@
 //! entrada se escribe con term_write. Si se pide, cada sesión se apunta en un
 //! registro con la hora en cada línea (ver `SessionLog`).
 
-use crate::error::{CmdResult, E};
+use crate::error::{lock, CmdResult, E};
 use crate::sftp::Sftp;
 use base64::Engine;
 use russh::ChannelMsg;
@@ -271,7 +271,7 @@ pub async fn term_open_local(app: AppHandle, terms: State<'_, Terms>, cols: u32,
     let (tx, mut rx) = unbounded_channel::<Cmd>();
     terms.map.lock().await.insert(id, tx);
     let slog = std::sync::Arc::new(std::sync::Mutex::new(open_log(&log, "PowerShell (este equipo)")));
-    let log_file = slog.lock().unwrap().as_ref().map(|l| l.path.to_string_lossy().to_string()).unwrap_or_default();
+    let log_file = lock(&slog).as_ref().map(|l| l.path.to_string_lossy().to_string()).unwrap_or_default();
     let mut killer = child.clone_killer();
 
     // Lectura (hilo propio: la API es bloqueante).
@@ -284,7 +284,7 @@ pub async fn term_open_local(app: AppHandle, terms: State<'_, Terms>, cols: u32,
             match std::io::Read::read(&mut reader, &mut buf) {
                 Ok(0) | Err(_) => break,
                 Ok(n) => {
-                    if let Some(l) = slog2.lock().unwrap().as_mut() {
+                    if let Some(l) = lock(&slog2).as_mut() {
                         l.feed(&buf[..n]);
                     }
                     let _ = app2.emit("term", TermEvent { id, kind: "data", data: b64.encode(&buf[..n]), code: None, dropped: false });
@@ -292,7 +292,7 @@ pub async fn term_open_local(app: AppHandle, terms: State<'_, Terms>, cols: u32,
             }
         }
         let code = child.wait().ok().map(|s| s.exit_code());
-        if let Some(l) = slog2.lock().unwrap().as_mut() {
+        if let Some(l) = lock(&slog2).as_mut() {
             l.close();
         }
         let _ = app2.emit("term", TermEvent { id, kind: "closed", data: String::new(), code, dropped: false });

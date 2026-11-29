@@ -144,7 +144,7 @@ pub fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
     }
 }
 
-const ALLOWED: &[&str] = &["settings", "recents", "filters", "session", "bookmarks", "closed"];
+const ALLOWED: &[&str] = &["settings", "recents", "filters", "session", "bookmarks", "closed", "borrador-emergencia"];
 
 fn store_path(name: &str) -> CmdResult<PathBuf> {
     if !ALLOWED.contains(&name) {

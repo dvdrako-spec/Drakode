@@ -34,6 +34,13 @@ export interface StatusItem {
 
 let nextId = 1;
 
+const DRAFTS = "borrador-emergencia";
+interface EmergencyDraft {
+  title: string;
+  where: string;
+  text: string;
+}
+
 /** Marca los cambios que vienen de la otra mitad (mismo archivo en los dos lados). */
 const fromTwin = Annotation.define<boolean>();
 
@@ -99,6 +106,8 @@ export class TextTab extends Tab {
   /** La misma pestaña abierta en el otro lado de la pantalla dividida. */
   twin: TextTab | null = null;
   isTwin = false;
+  /** Borrador recuperado tras un cierre inesperado: de dónde venía. */
+  recoveredFrom = "";
   constructor(public source: Source) {
     super();
   }
@@ -107,6 +116,7 @@ export class TextTab extends Tab {
     return basename(this.source.path);
   }
   subtitle() {
+    if (this.recoveredFrom) return `recuperado · ${basename(this.recoveredFrom)}`;
     return this.source.kind === "remote" ? this.source.connName : "";
   }
   color() {
@@ -595,6 +605,68 @@ export class Workspace {
   changed() {
     this.renderStatus();
     this.onChange();
+    this.saveDrafts();
+  }
+
+  // ----- borrador de emergencia -----
+  // Cada pocos segundos se copian las pestañas sin guardar a la carpeta de
+  // ajustes. Al cerrar Nodo con normalidad se vacía; si Nodo se cierra de
+  // golpe (fallo, corte de luz), al reabrir se ofrece recuperarlas.
+
+  private draftCount = 0;
+  saveDrafts = debounce(() => this.writeDrafts(), 2500);
+
+  private writeDrafts() {
+    const drafts: EmergencyDraft[] = [];
+    let total = 0;
+    for (const t of this.allTabs()) {
+      if (!(t instanceof TextTab) || t.isTwin || !t.isDirty()) continue;
+      const text = t.state.doc.toString();
+      total += text.length;
+      if (total > 20_000_000) break; // como mucho ~20 MB de texto
+      const s = t.source;
+      const where = s.kind === "untitled" ? (t.recoveredFrom || t.title()) : s.kind === "remote" ? `${s.connName}:${s.path}` : s.path;
+      drafts.push({ title: t.title(), where, text });
+    }
+    if (drafts.length === 0 && this.draftCount === 0) return;
+    this.draftCount = drafts.length;
+    api.saveStore(DRAFTS, { at: Date.now(), drafts }).catch(() => {});
+  }
+
+  /** Al cerrar Nodo con normalidad ya no hace falta el borrador. */
+  async clearDrafts() {
+    this.draftCount = 0;
+    await api.saveStore(DRAFTS, { at: Date.now(), drafts: [] }).catch(() => {});
+  }
+
+  /** Al arrancar: si quedó un borrador, Nodo se cerró sin avisar. */
+  async offerRecovery() {
+    const s = await api.loadStore<{ at: number; drafts: EmergencyDraft[] }>(DRAFTS).catch(() => null);
+    if (!s || !Array.isArray(s.drafts) || s.drafts.length === 0) return;
+    const names = s.drafts.map((d) => d.where).join(", ");
+    const r = await ask<string>(
+      s.drafts.length === 1 ? "Nodo se cerró con 1 archivo sin guardar" : `Nodo se cerró con ${s.drafts.length} archivos sin guardar`,
+      `${names}. Se abren como pestañas nuevas sin título para que decidas qué guardar.`,
+      [
+        { label: "Descartar", value: "discard" },
+        { label: "Recuperar", value: "recover", primary: true },
+      ],
+      "keep",
+    );
+    if (r === "keep") return; // se vuelve a preguntar la próxima vez
+    if (r === "recover") {
+      for (const d of s.drafts) {
+        const t = new TextTab({ kind: "untitled", n: ++this.untitled });
+        t.recoveredFrom = d.where;
+        t.lang = langFor(d.where);
+        t.state = this.makeState(d.text, t);
+        t.saved = this.makeState("", t).doc;
+        this.addTab(t, this.focused);
+      }
+      toast(s.drafts.length === 1 ? "Borrador recuperado" : `${s.drafts.length} borradores recuperados`);
+    }
+    this.draftCount = 1; // que se reescriba (o se vacíe) con lo que haya ahora
+    this.writeDrafts();
   }
 
   onUpdate = (u: ViewUpdate) => {
@@ -604,6 +676,7 @@ export class Workspace {
     t.state = u.state;
     if (u.docChanged && t.twin && !u.transactions.some((tr) => tr.annotation(fromTwin))) this.syncTwin(t, u.changes);
     if (u.docChanged) {
+      this.saveDrafts();
       const wasDirty = g.tabbar.querySelector(".tab.active")?.classList.contains("is-dirty");
       if (wasDirty !== t.isDirty()) {
         g.renderTabs();

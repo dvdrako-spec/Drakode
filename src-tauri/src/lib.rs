@@ -148,8 +148,28 @@ async fn context_menu_set(enable: bool) -> Result<(), String> {
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
+/// Si algo falla por dentro, se apunta en diagnostico.log en vez de perderse.
+/// La interfaz guarda un borrador de emergencia de las pestañas sin guardar,
+/// así que aunque Nodo llegara a cerrarse se pueden recuperar al reabrir.
+fn install_panic_hook() {
+    let default = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        use std::io::Write;
+        let p = store::cache_dir().join("diagnostico.log");
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&p) {
+            let now = chrono::Local::now().format("%Y-%m-%d %H:%M:%S");
+            let at = info.location().map(|l| format!("{}:{}", l.file(), l.line())).unwrap_or_default();
+            let msg =
+                info.payload().downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| info.payload().downcast_ref::<String>().cloned()).unwrap_or_default();
+            let _ = writeln!(f, "{now} FALLO INTERNO en {at}: {msg}");
+        }
+        default(info);
+    }));
+}
+
 pub fn run() {
     let _ = START.set(std::time::Instant::now());
+    install_panic_hook();
     tauri::Builder::default()
         // Una sola ventana: «Abrir con Nodo» con Nodo ya abierto pasa la ruta
         // a la ventana existente (casi instantáneo) en vez de arrancar otro Nodo.
