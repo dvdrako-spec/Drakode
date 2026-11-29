@@ -543,7 +543,7 @@ b.mk { font-weight: 700; color: var(--accent); }
 .tag button { border: 0; background: transparent; color: var(--muted); width: 18px; height: 18px; display: grid; place-items: center; border-radius: 4px; padding: 0; }
 .tag button:hover { background: var(--bg-pressed); }
 
-/* =================== Nodo 1.1 =================== */
+/* =================== Drakode 1.1 =================== */
 
 /* Pantalla dividida con separador */
 .groups { position: relative; }

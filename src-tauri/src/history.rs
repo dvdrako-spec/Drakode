@@ -1,6 +1,6 @@
 //! Historial local: copia de cada archivo remoto al abrirlo y antes de cada
 //! subida. Se guardan las últimas 50 versiones por archivo en
-//! %APPDATA%\Nodo\history, aunque el servidor no tenga copias.
+//! %APPDATA%\Drakode\history, aunque el servidor no tenga copias.
 
 use crate::error::{CmdResult, E};
 use serde::{Deserialize, Serialize};

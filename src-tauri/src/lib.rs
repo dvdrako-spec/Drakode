@@ -1,4 +1,4 @@
-//! Nodo: editor ligero con archivos remotos SFTP y visor de registros.
+//! Drakode: editor ligero con archivos remotos SFTP y visor de registros.
 
 mod encoding;
 mod error;
@@ -61,7 +61,7 @@ fn args_paths(args: &[String]) -> Vec<String> {
     args.iter().skip(1).filter(|a| !a.starts_with('-')).cloned().collect()
 }
 
-/// Rutas pasadas al abrir Nodo («Abrir con…» o arrastrar sobre el icono).
+/// Rutas pasadas al abrir Drakode («Abrir con…» o arrastrar sobre el icono).
 #[tauri::command]
 async fn startup_paths() -> Result<Vec<String>, String> {
     Ok(args_paths(&std::env::args().collect::<Vec<_>>()))
@@ -102,11 +102,29 @@ async fn diag_path() -> Result<String, String> {
     Ok(store::cache_dir().join("diagnostico.log").to_string_lossy().to_string())
 }
 
-// ---------- «Abrir con Nodo» en el menú contextual del Explorador ----------
+// ---------- «Abrir con Drakode» en el menú contextual del Explorador ----------
 
 #[cfg(windows)]
-const MENU_KEYS: [(&str, &str); 3] =
-    [(r"Software\Classes\*\shell\Nodo", "%1"), (r"Software\Classes\Directory\shell\Nodo", "%1"), (r"Software\Classes\Directory\Background\shell\Nodo", "%V")];
+const MENU_KEYS: [(&str, &str); 3] = [
+    (r"Software\Classes\*\shell\Drakode", "%1"),
+    (r"Software\Classes\Directory\shell\Drakode", "%1"),
+    (r"Software\Classes\Directory\Background\shell\Drakode", "%V"),
+];
+
+/// Quita el «Abrir con Nodo» de las versiones anteriores (solo si apunta a nodo.exe).
+fn remove_old_context_menu() {
+    #[cfg(windows)]
+    {
+        use winreg::enums::HKEY_CURRENT_USER;
+        let hk = winreg::RegKey::predef(HKEY_CURRENT_USER);
+        for key in [r"Software\Classes\*\shell\Nodo", r"Software\Classes\Directory\shell\Nodo", r"Software\Classes\Directory\Background\shell\Nodo"] {
+            let cmd: String = hk.open_subkey(format!(r"{key}\command")).and_then(|k| k.get_value("")).unwrap_or_default();
+            if cmd.to_lowercase().contains("nodo.exe") {
+                let _ = hk.delete_subkey_all(key);
+            }
+        }
+    }
+}
 
 #[tauri::command]
 async fn context_menu_status() -> Result<bool, String> {
@@ -130,7 +148,7 @@ async fn context_menu_set(enable: bool) -> Result<(), String> {
         for (key, arg) in MENU_KEYS {
             if enable {
                 let (k, _) = hk.create_subkey(key).map_err(|e| e.to_string())?;
-                k.set_value("", &"Abrir con Nodo").map_err(|e| e.to_string())?;
+                k.set_value("", &"Abrir con Drakode").map_err(|e| e.to_string())?;
                 k.set_value("Icon", &format!("\"{exe}\",0")).map_err(|e| e.to_string())?;
                 let (c, _) = k.create_subkey("command").map_err(|e| e.to_string())?;
                 c.set_value("", &format!("\"{exe}\" \"{arg}\"")).map_err(|e| e.to_string())?;
@@ -150,7 +168,7 @@ async fn context_menu_set(enable: bool) -> Result<(), String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 /// Si algo falla por dentro, se apunta en diagnostico.log en vez de perderse.
 /// La interfaz guarda un borrador de emergencia de las pestañas sin guardar,
-/// así que aunque Nodo llegara a cerrarse se pueden recuperar al reabrir.
+/// así que aunque Drakode llegara a cerrarse se pueden recuperar al reabrir.
 fn install_panic_hook() {
     let default = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -171,8 +189,8 @@ pub fn run() {
     let _ = START.set(std::time::Instant::now());
     install_panic_hook();
     tauri::Builder::default()
-        // Una sola ventana: «Abrir con Nodo» con Nodo ya abierto pasa la ruta
-        // a la ventana existente (casi instantáneo) en vez de arrancar otro Nodo.
+        // Una sola ventana: «Abrir con Drakode» con Drakode ya abierto pasa la ruta
+        // a la ventana existente (casi instantáneo) en vez de arrancar otro Drakode.
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             let paths = args_paths(&argv);
             let _ = app.emit("open-paths", paths);
@@ -190,6 +208,10 @@ pub fn run() {
         .manage(run::Runs::default())
         .manage(tunnels::Tunnels::default())
         .setup(|app| {
+            // Antes de nada: traer los datos de Nodo (nombre hasta la 1.3.0) si es la primera vez.
+            let _ = store::app_dir();
+            store::migrate_documents();
+            std::thread::spawn(remove_old_context_menu);
             transfers::spawn_worker(app.handle().clone());
             // Limpieza de caché y restos de la 1.1, sin retrasar el arranque.
             std::thread::spawn(store::cleanup);
@@ -293,5 +315,5 @@ pub fn run() {
             profiles::profiles_defaults,
         ])
         .run(tauri::generate_context!())
-        .expect("error al iniciar Nodo");
+        .expect("error al iniciar Drakode");
 }

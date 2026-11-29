@@ -233,7 +233,7 @@ async fn download(app: &AppHandle, t: &Transfers, l: &Live, job: &Job, p: &mut P
     let mut last_emit = std::time::Instant::now();
     for (src, dst, _) in files {
         let mut fin = l.sftp()?.open(src.clone()).await.map_err(|e| E::msg(format!("«{src}»: {e}")))?;
-        let tmp = dst.with_extension("nodo-part");
+        let tmp = dst.with_extension("drakode-part");
         let mut fout = tokio::fs::File::create(&tmp).await.map_err(|e| E::io(&tmp.to_string_lossy(), e))?;
         let mut buf = vec![0u8; CHUNK];
         loop {

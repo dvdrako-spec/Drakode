@@ -266,10 +266,10 @@ export class RemoteView {
     });
     // arrastrar de un panel al otro
     list.addEventListener("dragover", (e) => {
-      if (e.dataTransfer?.types.includes("text/nodo-side")) e.preventDefault();
+      if (e.dataTransfer?.types.includes("text/drakode-side")) e.preventDefault();
     });
     list.addEventListener("drop", (e) => {
-      const from = e.dataTransfer?.getData("text/nodo-side");
+      const from = e.dataTransfer?.getData("text/drakode-side");
       if (from && from !== side) {
         e.preventDefault();
         from === "local" ? this.upload() : this.download();
@@ -327,7 +327,7 @@ export class RemoteView {
         },
         ondragstart: (ev: DragEvent) => {
           if (!p.sel.has(e.path)) this.select(p, e, ev as any);
-          ev.dataTransfer?.setData("text/nodo-side", p.side);
+          ev.dataTransfer?.setData("text/drakode-side", p.side);
         },
       },
         h("span.fn", null, e.dir ? h("span.ftype.dir") : h("span.ftype", { style: { background: langFor(e.name).color } }), h("span", null, e.name)),
@@ -705,7 +705,7 @@ export class RemoteView {
   async confirmQuit(): Promise<boolean> {
     const busy = [...this.transfers.values()].filter((t) => t.state === "running" || t.state === "queued").length;
     if (!busy) return true;
-    return ask("Hay transferencias en curso", `Quedan ${busy}. Si cierras Nodo se cancelan.`, [
+    return ask("Hay transferencias en curso", `Quedan ${busy}. Si cierras Drakode se cancelan.`, [
       { label: "Seguir", value: false, primary: true },
       { label: "Cerrar igualmente", value: true, danger: true },
     ], false);

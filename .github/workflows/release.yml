@@ -1,6 +1,6 @@
 name: Release
 
-# Al subir una etiqueta v* (p. ej. v1.3.0) se compila Nodo en Windows y se
+# Al subir una etiqueta v* (p. ej. v1.3.0) se compila Drakode en Windows y se
 # publica una release de GitHub con el instalador. No hace falta compilar en
 # el PC: se descarga el .exe desde la página de Releases.
 
@@ -60,8 +60,8 @@ jobs:
           $nsis = Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
           $msi = Get-ChildItem src-tauri/target/release/bundle/msi/*.msi | Select-Object -First 1
           $ver = $env:TAG.TrimStart('v')
-          $portable = "Nodo_${ver}_x64_portable.exe"
-          Copy-Item src-tauri/target/release/nodo.exe $portable
+          $portable = "Drakode_${ver}_x64_portable.exe"
+          Copy-Item src-tauri/target/release/drakode.exe $portable
           $files = @($nsis.FullName, $msi.FullName, $portable)
           Get-FileHash $files -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)" } | Set-Content SHA256SUMS.txt
           $files += "SHA256SUMS.txt"
@@ -70,7 +70,7 @@ jobs:
           if ($LASTEXITCODE -eq 0) {
             gh release upload $env:TAG $files --clobber
           } elseif (Test-Path $notes) {
-            gh release create $env:TAG $files --target $env:GITHUB_SHA --title "Nodo $ver" --notes-file $notes
+            gh release create $env:TAG $files --target $env:GITHUB_SHA --title "Drakode $ver" --notes-file $notes
           } else {
-            gh release create $env:TAG $files --target $env:GITHUB_SHA --title "Nodo $ver" --generate-notes
+            gh release create $env:TAG $files --target $env:GITHUB_SHA --title "Drakode $ver" --generate-notes
           }

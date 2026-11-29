@@ -65,7 +65,7 @@ class SettingsTab extends CustomTab {
     item("editor", "Editor");
     item("conexiones", "Conexiones");
     item("perfiles", "Perfiles de logs");
-    item("acerca", "Acerca de Nodo");
+    item("acerca", "Acerca de Drakode");
     if (this.section === "perfiles") {
       this.nav.appendChild(h("div.side-section", null, "Perfiles"));
       this.profiles.forEach((p, i) => {
@@ -105,7 +105,7 @@ class SettingsTab extends CustomTab {
   }
 
   private general() {
-    this.body.append(h("h2", null, "General"), h("p.desc", null, "Aspecto de Nodo."));
+    this.body.append(h("h2", null, "General"), h("p.desc", null, "Aspecto de Drakode."));
     this.row("Tema", "Claro, oscuro o el de Windows.", this.select(settings.theme, [["light", "Claro"], ["dark", "Oscuro"], ["system", "Como Windows"]], (v) => update({ theme: v })));
     this.row("Efecto Mica", "Fondo translúcido de Windows 11 en la barra lateral y la de título. En Windows 10 no hace nada.", this.toggle(settings.mica, (v) => update({ mica: v })));
     this.row("Barra lateral", "También con Ctrl+B.", this.toggle(settings.sidebar, (v) => { update({ sidebar: v }); app.sidebar.setVisible(v); }));
@@ -118,18 +118,18 @@ class SettingsTab extends CustomTab {
     const menuToggle = this.toggle(false, async (v) => {
       try {
         await api.contextMenuSet(v);
-        toast(v ? "Añadido «Abrir con Nodo» al clic derecho del Explorador (en Windows 11, dentro de «Mostrar más opciones»)." : "Quitado del menú del Explorador", "info", 6000);
+        toast(v ? "Añadido «Abrir con Drakode» al clic derecho del Explorador (en Windows 11, dentro de «Mostrar más opciones»)." : "Quitado del menú del Explorador", "info", 6000);
       } catch (e) {
         toast(errMsg(e), "error");
         menuToggle.checked = !v;
       }
     });
     api.contextMenuStatus().then((on) => (menuToggle.checked = on)).catch(() => {});
-    this.row("«Abrir con Nodo» en el Explorador", "Clic derecho en archivos y carpetas. El instalador ya lo añade; aquí puedes quitarlo o volver a ponerlo.", menuToggle);
+    this.row("«Abrir con Drakode» en el Explorador", "Clic derecho en archivos y carpetas. El instalador ya lo añade; aquí puedes quitarlo o volver a ponerlo.", menuToggle);
     const name = h("input.input", { value: settings.userName, placeholder: "Tu usuario de Windows", style: { width: "220px" } }) as HTMLInputElement;
     name.onchange = () => update({ userName: name.value.trim() });
     this.row("Tu nombre", "Se usa en las plantillas ({{nombre}}).", name);
-    this.row("Carpeta de fragmentos", settings.snippetsDir || "Documentos\\nodo-fragmentos (por defecto). Puedes llevarla a tus VMs.", h("button.btn.small", { onclick: async () => {
+    this.row("Carpeta de fragmentos", settings.snippetsDir || "Documentos\\drakode-fragmentos (por defecto). Puedes llevarla a tus VMs.", h("button.btn.small", { onclick: async () => {
       const d = await openDialog({ directory: true, title: "Carpeta de fragmentos" });
       if (typeof d === "string") { update({ snippetsDir: d }); this.render(); }
     } }, "Cambiar…"));
@@ -145,7 +145,7 @@ class SettingsTab extends CustomTab {
   }
 
   private connections() {
-    this.body.append(h("h2", null, "Conexiones"), h("p.desc", null, "Nodo guarda nombre, IP, puerto, usuario, carpeta y túneles. La contraseña se pide al conectar y no se guarda en disco; mientras Nodo está abierto se recuerda en memoria para reconectar con Enter, y se olvida al desconectar."));
+    this.body.append(h("h2", null, "Conexiones"), h("p.desc", null, "Drakode guarda nombre, IP, puerto, usuario, carpeta y túneles. La contraseña se pide al conectar y no se guarda en disco; mientras Drakode está abierto se recuerda en memoria para reconectar con Enter, y se olvida al desconectar."));
     this.row("Mantener viva la sesión", "Manda un aviso al servidor cada cierto tiempo para que no corte la conexión por inactividad.", this.select(settings.keepAlive, [[0, "No"], [15, "Cada 15 s"], [30, "Cada 30 s"], [60, "Cada minuto"], [120, "Cada 2 minutos"]], (v) => update({ keepAlive: v })));
     this.row("Ratón como PuTTY", "En la terminal, seleccionar copia y el clic derecho pega. El menú queda en Ctrl+clic derecho y en el botón ⋯.", this.toggle(settings.puttyMouse, (v) => update({ puttyMouse: v })));
     this.row("Avisar antes de pegar varias líneas", "Para no lanzar varios comandos sin querer.", this.toggle(settings.confirmPaste, (v) => update({ confirmPaste: v })));
@@ -201,7 +201,7 @@ class SettingsTab extends CustomTab {
   private async about() {
     const v = await api.version().catch(() => "1.0.0");
     this.body.append(
-      h("h2", null, `Nodo ${v}`),
+      h("h2", null, `Drakode ${v}`),
       h("p.desc", null, "Editor ligero con archivos remotos SFTP, historial local y visor de registros con perfiles Mitel."),
       h("div.box", null,
         h("b", null, "Atajos principales"),
@@ -223,7 +223,7 @@ class SettingsTab extends CustomTab {
       this.placesBox(),
       h("div.box", null,
         h("b", null, "Diagnóstico"),
-        h("p.desc", { style: { margin: "0" } }, "Si algo va lento, Nodo anota aquí las operaciones que tardaron más de 1,5 s. Mándame este archivo si vuelve a pasar."),
+        h("p.desc", { style: { margin: "0" } }, "Si algo va lento, Drakode anota aquí las operaciones que tardaron más de 1,5 s. Mándame este archivo si vuelve a pasar."),
         h("div", { style: { fontSize: "12.5px" } }, app.startup
           ? `Arranque de esta vez: ventana lista en ${fmtNum(app.startup.total)} ms (objetivo: menos de 1 s).`
           : "Arranque: aún midiendo…"),
@@ -237,9 +237,9 @@ class SettingsTab extends CustomTab {
     );
   }
 
-  /** Dónde guarda Nodo sus cosas y el modo portable. */
+  /** Dónde guarda Drakode sus cosas y el modo portable. */
   private placesBox() {
-    const box = h("div.box", null, h("b", null, "Dónde guarda Nodo sus datos"));
+    const box = h("div.box", null, h("b", null, "Dónde guarda Drakode sus datos"));
     const grid = h("div", { style: { display: "grid", gridTemplateColumns: "150px 1fr auto", gap: "6px 12px", fontSize: "12.5px", alignItems: "center" } });
     box.appendChild(grid);
     const open = (p: string) => import("@tauri-apps/plugin-opener").then(({ openPath }) => openPath(p)).catch(() => toast(p));
@@ -249,7 +249,7 @@ class SettingsTab extends CustomTab {
       line("Copias de seguridad", p.backups);
       line("Caché (se limpia sola)", p.cache);
       box.appendChild(h("p.desc", { style: { margin: "4px 0 0" } }, p.portable
-        ? "Estás usando Nodo en modo portable: todo se guarda en la carpeta «datos» junto al programa."
+        ? "Estás usando Drakode en modo portable: todo se guarda en la carpeta «datos» junto al programa."
         : "La caché se borra sola a los 3 días y las copias de seguridad a los 60."));
       if (!p.portable) {
         box.appendChild(h("div", null, h("button.btn.small", { onclick: () => this.makePortable() }, "Crear copia portable…")));
@@ -259,7 +259,7 @@ class SettingsTab extends CustomTab {
   }
 
   private async makePortable() {
-    const dir = await openDialog({ directory: true, title: "Carpeta para Nodo portable (por ejemplo, un USB)" });
+    const dir = await openDialog({ directory: true, title: "Carpeta para Drakode portable (por ejemplo, un USB)" });
     if (typeof dir !== "string") return;
     const copy = await ask<boolean | null>("¿Llevar también tus ajustes y conexiones?", "Se copian los ajustes, las conexiones (sin contraseñas) y los perfiles. El historial y las copias de seguridad no.",
       [{ label: "Cancelar", value: null }, { label: "Solo el programa", value: false }, { label: "Sí, copiarlos", value: true, primary: true }], null);
@@ -288,14 +288,14 @@ class SettingsTab extends CustomTab {
   }
 
   private async importProfiles() {
-    const p = await openDialog({ filters: [{ name: "Perfiles de Nodo", extensions: ["json"] }] });
+    const p = await openDialog({ filters: [{ name: "Perfiles de Drakode", extensions: ["json"] }] });
     if (typeof p !== "string") return;
     try {
       const doc = await api.readText(p);
       const data = JSON.parse(doc.text);
       const list: Profile[] = Array.isArray(data) ? data : [data];
       for (const np of list) {
-        if (!np.name || !Array.isArray(np.groups)) throw new Error("El archivo no tiene el formato de perfiles de Nodo");
+        if (!np.name || !Array.isArray(np.groups)) throw new Error("El archivo no tiene el formato de perfiles de Drakode");
         np.rules = np.rules || { paths: [], connKinds: [] };
         const i = this.profiles.findIndex((x) => x.id === np.id);
         if (i >= 0) this.profiles[i] = np;
@@ -310,7 +310,7 @@ class SettingsTab extends CustomTab {
   }
 
   private async exportProfiles() {
-    const path = await saveDialog({ defaultPath: "perfiles-nodo.json", filters: [{ name: "JSON", extensions: ["json"] }] });
+    const path = await saveDialog({ defaultPath: "perfiles-drakode.json", filters: [{ name: "JSON", extensions: ["json"] }] });
     if (!path) return;
     try {
       await api.writeText(path, JSON.stringify(this.profiles, null, 2), "utf-8", "CRLF");
@@ -423,7 +423,7 @@ class SettingsTab extends CustomTab {
       result,
       h("span.grow"),
       h("button.btn", { onclick: async () => {
-        if (!(await confirm("¿Restaurar los perfiles de fábrica?", "Se sustituyen todos los perfiles por los que trae Nodo.", "Restaurar", true))) return;
+        if (!(await confirm("¿Restaurar los perfiles de fábrica?", "Se sustituyen todos los perfiles por los que trae Drakode.", "Restaurar", true))) return;
         this.profiles = await api.profilesDefaults();
         this.selProfile = 0;
         this.markDirty();

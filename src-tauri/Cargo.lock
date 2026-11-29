@@ -1191,6 +1191,39 @@ dependencies = [
 ]
 
 [[package]]
+name = "drakode"
+version = "1.3.1"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "chrono",
+ "dirs 6.0.0",
+ "encoding_rs",
+ "flate2",
+ "hex",
+ "memchr",
+ "portable-pty",
+ "rand",
+ "regex",
+ "russh",
+ "russh-sftp",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "similar",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-dialog",
+ "tauri-plugin-opener",
+ "tauri-plugin-single-instance",
+ "tempfile",
+ "tokio",
+ "trash",
+ "winreg 0.55.0",
+ "zeroize",
+]
+
+[[package]]
 name = "dtoa"
 version = "1.0.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2867,39 +2900,6 @@ dependencies = [
  "cfg-if",
  "cfg_aliases 0.2.2",
  "libc",
-]
-
-[[package]]
-name = "nodo"
-version = "1.3.0"
-dependencies = [
- "anyhow",
- "base64 0.22.1",
- "chrono",
- "dirs 6.0.0",
- "encoding_rs",
- "flate2",
- "hex",
- "memchr",
- "portable-pty",
- "rand",
- "regex",
- "russh",
- "russh-sftp",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "similar",
- "tauri",
- "tauri-build",
- "tauri-plugin-dialog",
- "tauri-plugin-opener",
- "tauri-plugin-single-instance",
- "tempfile",
- "tokio",
- "trash",
- "winreg 0.55.0",
- "zeroize",
 ]
 
 [[package]]

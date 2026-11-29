@@ -276,10 +276,10 @@ export class Group {
           this.ws.tabMenu(t, e.clientX, e.clientY);
         },
         ondragstart: (e: DragEvent) => {
-          e.dataTransfer?.setData("text/nodo-tab", String(t.id));
+          e.dataTransfer?.setData("text/drakode-tab", String(t.id));
         },
         ondragover: (e: DragEvent) => {
-          if (e.dataTransfer?.types.includes("text/nodo-tab")) {
+          if (e.dataTransfer?.types.includes("text/drakode-tab")) {
             e.preventDefault();
             el.classList.add("drag-over");
           }
@@ -287,7 +287,7 @@ export class Group {
         ondragleave: () => el.classList.remove("drag-over"),
         ondrop: (e: DragEvent) => {
           el.classList.remove("drag-over");
-          const id = Number(e.dataTransfer?.getData("text/nodo-tab"));
+          const id = Number(e.dataTransfer?.getData("text/drakode-tab"));
           if (id) this.ws.moveTabBefore(id, t);
         },
       },
@@ -331,7 +331,7 @@ export class Group {
     }
     if (tt.externalChange) {
       this.content.appendChild(h("div.banner", null,
-        h("span.grow", null, "El archivo cambió fuera de Nodo y tienes cambios sin guardar."),
+        h("span.grow", null, "El archivo cambió fuera de Drakode y tienes cambios sin guardar."),
         h("button.btn.small", { onclick: () => this.ws.reload(tt, true) }, "Cargar la versión del disco"),
         h("button.btn.small", { onclick: () => { tt.externalChange = false; this.renderContent(); } }, "Mantener la mía"),
       ));
@@ -497,7 +497,7 @@ export class Workspace {
     n = Math.max(1, Math.min(n, Workspace.MAX_GROUPS));
     while (this.groups.length < n) this.addGroup();
     this.groups.forEach((g) => { g.renderTabs(); g.renderContent(); });
-    document.dispatchEvent(new Event("nodo-view-change"));
+    document.dispatchEvent(new Event("drakode-view-change"));
     return this.groups.slice(0, n);
   }
 
@@ -616,7 +616,7 @@ export class Workspace {
 
   // ----- borrador de emergencia -----
   // Cada pocos segundos se copian las pestañas sin guardar a la carpeta de
-  // ajustes. Al cerrar Nodo con normalidad se vacía; si Nodo se cierra de
+  // ajustes. Al cerrar Drakode con normalidad se vacía; si Drakode se cierra de
   // golpe (fallo, corte de luz), al reabrir se ofrece recuperarlas.
 
   private draftCount = 0;
@@ -639,19 +639,19 @@ export class Workspace {
     api.saveStore(DRAFTS, { at: Date.now(), drafts }).catch(() => {});
   }
 
-  /** Al cerrar Nodo con normalidad ya no hace falta el borrador. */
+  /** Al cerrar Drakode con normalidad ya no hace falta el borrador. */
   async clearDrafts() {
     this.draftCount = 0;
     await api.saveStore(DRAFTS, { at: Date.now(), drafts: [] }).catch(() => {});
   }
 
-  /** Al arrancar: si quedó un borrador, Nodo se cerró sin avisar. */
+  /** Al arrancar: si quedó un borrador, Drakode se cerró sin avisar. */
   async offerRecovery() {
     const s = await api.loadStore<{ at: number; drafts: EmergencyDraft[] }>(DRAFTS).catch(() => null);
     if (!s || !Array.isArray(s.drafts) || s.drafts.length === 0) return;
     const names = s.drafts.map((d) => d.where).join(", ");
     const r = await ask<string>(
-      s.drafts.length === 1 ? "Nodo se cerró con 1 archivo sin guardar" : `Nodo se cerró con ${s.drafts.length} archivos sin guardar`,
+      s.drafts.length === 1 ? "Drakode se cerró con 1 archivo sin guardar" : `Drakode se cerró con ${s.drafts.length} archivos sin guardar`,
       `${names}. Se abren como pestañas nuevas sin título para que decidas qué guardar.`,
       [
         { label: "Descartar", value: "discard" },
@@ -750,7 +750,7 @@ export class Workspace {
     o.twin = t;
     t.twin = o;
     this.addTab(o, other);
-    document.dispatchEvent(new Event("nodo-view-change"));
+    document.dispatchEvent(new Event("drakode-view-change"));
   }
 
   makeState(doc: string, t: TextTab): EditorState {
@@ -1173,7 +1173,7 @@ export class Workspace {
       a.renderTabs();
       a.renderContent();
       this.changed();
-      document.dispatchEvent(new Event("nodo-view-change"));
+      document.dispatchEvent(new Event("drakode-view-change"));
       return;
     }
     const src = this.focused;
@@ -1190,7 +1190,7 @@ export class Workspace {
       this.focusGroup(g);
     }
     this.changed();
-    document.dispatchEvent(new Event("nodo-view-change"));
+    document.dispatchEvent(new Event("drakode-view-change"));
   }
 
   /** Pone la pestaña en el lado derecho (vista dividida). */
@@ -1199,7 +1199,7 @@ export class Workspace {
     const right = this.groups[this.groups.length - 1];
     if (t.group !== right) this.moveTab(t, right);
     this.changed();
-    document.dispatchEvent(new Event("nodo-view-change"));
+    document.dispatchEvent(new Event("drakode-view-change"));
   }
 
   private removeGroup(g: Group) {
@@ -1250,7 +1250,7 @@ export class Workspace {
 
   tabMenu(t: Tab, x: number, y: number) {
     const items: MenuItem[] = [
-      { label: t.pinned ? "Desfijar" : "Fijar (se recupera al abrir Nodo)", action: () => this.setPinned(t, !t.pinned) },
+      { label: t.pinned ? "Desfijar" : "Fijar (se recupera al abrir Drakode)", action: () => this.setPinned(t, !t.pinned) },
       ...TAB_COLORS.map(([c, name]) => ({ label: `${t.tagColor === c ? "✓ " : "   "}${c ? "Color: " + name : name}`, swatch: c || undefined, action: () => this.setTagColor(t, c) })),
       { separator: true, label: "" },
       { label: "Cerrar", key: "Ctrl+W", action: () => this.closeTab(t) },

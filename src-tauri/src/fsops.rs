@@ -113,7 +113,7 @@ pub async fn write_text_file(path: String, text: String, encoding: Encoding, eol
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let dir = path.parent().unwrap_or(Path::new("."));
     let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-    let tmp = dir.join(format!(".{name}.nodo-tmp"));
+    let tmp = dir.join(format!(".{name}.drakode-tmp"));
     std::fs::write(&tmp, bytes)?;
     // Conserva permisos (solo lectura, etc.) del original si existía.
     if let Ok(m) = std::fs::metadata(path) {
