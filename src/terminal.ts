@@ -125,6 +125,9 @@ export class TerminalTab extends CustomTab {
   color() {
     return this.state === "open" ? (this.mode === "local" ? "#2f6fc2" : "#1a7f4b") : "#9a9aa0";
   }
+  badge() {
+    return this.state === "open" && this.logFile ? { text: "REC", tip: `Grabando la sesión en ${this.logFile}` } : null;
+  }
   key() {
     return `term:${this.id}`;
   }

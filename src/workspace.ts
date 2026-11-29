@@ -78,6 +78,10 @@ export abstract class Tab {
   color(): string {
     return "#9a9aa0";
   }
+  /** Marca pequeña junto al título (p. ej. «REC» si la terminal se graba). */
+  badge(): { text: string; tip: string } | null {
+    return null;
+  }
   isDirty(): boolean {
     return false;
   }
@@ -247,6 +251,7 @@ export class Group {
     this.tabs.sort((a, b) => Number(b.pinned) - Number(a.pinned));
     for (const t of this.tabs) {
       const dirty = t.isDirty();
+      const badge = t.badge();
       const close = t.pinned
         ? iconButton(I.pin, "Fijada: clic para desfijar", null, (e) => {
           e.stopPropagation();
@@ -260,7 +265,7 @@ export class Group {
         style: t.tagColor ? { boxShadow: `inset 0 -3px 0 ${t.tagColor}` } : undefined,
         role: "tab",
         "aria-selected": String(t === this.active),
-        title: t instanceof TextTab ? t.displayPath() : t.title(),
+        title: t instanceof TextTab ? t.displayPath() : badge ? `${t.title()} · ${badge.tip}` : t.title(),
         draggable: "true",
         onclick: () => this.ws.activate(t),
         onauxclick: (e: MouseEvent) => {
@@ -289,6 +294,7 @@ export class Group {
         h("span.ftype", { style: { background: t.color() } }),
         t.title(),
         t.subtitle() ? h("span.tsub", null, t.subtitle()) : null,
+        badge ? h("span.trec", { title: badge.tip, "aria-label": badge.tip }, badge.text) : null,
         dirty ? h("span.dirty", { "aria-label": "Sin guardar" }) : null,
         close,
       );
