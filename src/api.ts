@@ -96,6 +96,13 @@ export function normConn(c: Partial<Conn>): Conn {
   return { ...emptyConn(), ...c, commands: c.commands || [], tunnels: c.tunnels || [], protocol: (c.protocol || "ssh") as Protocol };
 }
 
+/** Resultado de ssh_exec. timedOut: no terminó en 30 s y se cortó (la salida puede estar incompleta). */
+export interface ExecOut {
+  code: number | null;
+  output: string;
+  timedOut: boolean;
+}
+
 export interface LogSpec { dir: string; client: string; host: string }
 
 export interface SearchQuery {
@@ -197,7 +204,7 @@ export const api = {
   sshKeygen: (path: string, passphrase: string, comment: string) =>
     invoke<{ privatePath: string; publicPath: string; public: string }>("ssh_keygen", { path, passphrase, comment }),
   sshPubkey: (path: string) => invoke<string>("ssh_pubkey", { path }),
-  sshExec: (id: string, command: string) => invoke<{ code: number | null; output: string }>("ssh_exec", { id, command }),
+  sshExec: (id: string, command: string) => invoke<ExecOut>("ssh_exec", { id, command }),
   rdpOpen: (host: string, port: number, user: string, name: string) => invoke<void>("rdp_open", { host, port, user, name }),
   termWrite: (id: number, data: string) => invoke<void>("term_write", { id, data }),
   termResize: (id: number, cols: number, rows: number) => invoke<void>("term_resize", { id, cols, rows }),

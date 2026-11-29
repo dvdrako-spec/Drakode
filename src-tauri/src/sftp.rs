@@ -683,10 +683,15 @@ async fn remove_tree(l: &Live, path: &str) -> CmdResult<()> {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ExecOut {
     pub code: Option<u32>,
     pub output: String,
+    /// true si el comando no terminó en `EXEC_TIMEOUT` y se cortó.
+    pub timed_out: bool,
 }
+
+const EXEC_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Ejecuta un comando corto en el servidor (p. ej. instalar la clave pública).
 #[tauri::command]
@@ -706,8 +711,12 @@ pub async fn ssh_exec(state: tauri::State<'_, Sftp>, id: String, command: String
             }
         }
     };
-    let _ = tokio::time::timeout(Duration::from_secs(30), fut).await;
-    Ok(ExecOut { code, output: String::from_utf8_lossy(&out).into_owned() })
+    let timed_out = tokio::time::timeout(EXEC_TIMEOUT, fut).await.is_err();
+    if timed_out {
+        // Que el comando no siga corriendo en el servidor.
+        let _ = ch.close().await;
+    }
+    Ok(ExecOut { code, output: String::from_utf8_lossy(&out).into_owned(), timed_out })
 }
 
 #[derive(Serialize)]

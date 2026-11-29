@@ -345,7 +345,9 @@ export async function installPublicKey(c: Conn) {
   const cmd = `umask 077; mkdir -p ~/.ssh && touch ~/.ssh/authorized_keys && (grep -qxF '${q}' ~/.ssh/authorized_keys || echo '${q}' >> ~/.ssh/authorized_keys) && chmod 700 ~/.ssh && chmod 600 ~/.ssh/authorized_keys && echo NODO-OK`;
   try {
     const r = await api.sshExec(c.id, cmd);
-    if (r.output.includes("NODO-OK")) {
+    if (r.timedOut && !r.output.includes("NODO-OK")) {
+      toast(`${c.name} no respondió en 30 s; no se sabe si la clave quedó instalada.`, "error");
+    } else if (r.output.includes("NODO-OK")) {
       toast(`Clave instalada en ${c.name}. La próxima vez puedes entrar con la clave.`);
       if (c.auth !== "key" && (await confirm("¿Usar la clave en esta conexión?", "A partir de ahora Nodo entrará con la clave en vez de la contraseña.", "Usar la clave"))) {
         await api.connSave({ ...c, auth: "key", keyPath: keyFile });
