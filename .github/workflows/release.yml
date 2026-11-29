@@ -1,0 +1,76 @@
+name: Release
+
+# Al subir una etiqueta v* (p. ej. v1.3.0) se compila Nodo en Windows y se
+# publica una release de GitHub con el instalador. No hace falta compilar en
+# el PC: se descarga el .exe desde la página de Releases.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Etiqueta ya existente (p. ej. v1.3.0)"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    env:
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: La etiqueta coincide con la versión
+        shell: pwsh
+        run: |
+          $v = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          if ("v$v" -ne $env:TAG) { throw "La etiqueta $env:TAG no coincide con la versión $v de tauri.conf.json" }
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Instalar dependencias
+        run: npm ci
+
+      - name: Pruebas
+        working-directory: src-tauri
+        run: cargo test --release
+
+      - name: Compilar el instalador
+        run: npx tauri build
+
+      - name: Publicar la release
+        shell: pwsh
+        run: |
+          $nsis = Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
+          $msi = Get-ChildItem src-tauri/target/release/bundle/msi/*.msi | Select-Object -First 1
+          $ver = $env:TAG.TrimStart('v')
+          $portable = "Nodo_${ver}_x64_portable.exe"
+          Copy-Item src-tauri/target/release/nodo.exe $portable
+          $files = @($nsis.FullName, $msi.FullName, $portable)
+          Get-FileHash $files -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)" } | Set-Content SHA256SUMS.txt
+          $files += "SHA256SUMS.txt"
+          $notes = ".github/notas/$env:TAG.md"
+          gh release view $env:TAG *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $env:TAG $files --clobber
+          } elseif (Test-Path $notes) {
+            gh release create $env:TAG $files --title "Nodo $ver" --notes-file $notes
+          } else {
+            gh release create $env:TAG $files --title "Nodo $ver" --generate-notes
+          }
