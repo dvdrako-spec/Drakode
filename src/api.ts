@@ -78,6 +78,13 @@ export interface Conn {
   via: string;
   url: string;
   notes: string;
+  /** «Servidor antiguo»: permite SHA1 y CBC. Sin valor = solo las MX-ONE (conexiones de la 1.2). */
+  legacyAlgorithms?: boolean;
+}
+
+/** Si la conexión acepta algoritmos SSH antiguos (igual que Conn::legacy en Rust). */
+export function connLegacy(c: Conn): boolean {
+  return c.legacyAlgorithms ?? c.kind === "mxone";
 }
 
 export function emptyConn(): Conn {

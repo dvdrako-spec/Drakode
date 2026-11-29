@@ -71,6 +71,20 @@ pub struct Conn {
     /// Nota libre (sin contraseñas).
     #[serde(default)]
     pub notes: String,
+    /// «Servidor antiguo»: permite algoritmos SSH viejos (SHA1, CBC).
+    /// None en conexiones guardadas antes de la 1.3: ver `legacy()`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub legacy_algorithms: Option<bool>,
+}
+
+impl Conn {
+    /// Si se aceptan algoritmos antiguos. Si la conexión no lo dice (guardada
+    /// con la 1.2 o antes), solo las MX-ONE, que en versiones viejas no tienen
+    /// otra cosa; así ninguna conexión que ya funcionaba deja de hacerlo, y el
+    /// resto pasa a usar solo algoritmos seguros.
+    pub fn legacy(&self) -> bool {
+        self.legacy_algorithms.unwrap_or(self.kind == "mxone")
+    }
 }
 
 fn default_protocol() -> String {
@@ -202,16 +216,33 @@ impl client::Handler for Client {
     }
 }
 
-fn ssh_config(keepalive: u64) -> client::Config {
+/// Quita repetidos conservando el orden de preferencia.
+fn uniq<T: PartialEq>(v: Vec<T>) -> Vec<T> {
+    let mut out: Vec<T> = Vec::with_capacity(v.len());
+    for x in v {
+        if !out.contains(&x) {
+            out.push(x);
+        }
+    }
+    out
+}
+
+fn ssh_config(keepalive: u64, legacy: bool) -> client::Config {
     use russh::{cipher, kex, mac};
-    // Orden seguro primero; al final algoritmos antiguos para equipos con SSH viejo
-    // (algunas centralitas y pasarelas no tienen otra cosa).
+    // Orden seguro primero. Los algoritmos antiguos (SHA1, CBC) solo se
+    // ofrecen si la conexión está marcada como «Servidor antiguo» (algunas
+    // centralitas y pasarelas viejas no tienen otra cosa).
     let mut kexs: Vec<kex::Name> = russh::Preferred::DEFAULT.kex.to_vec();
-    kexs.extend([kex::ECDH_SHA2_NISTP256, kex::ECDH_SHA2_NISTP384, kex::ECDH_SHA2_NISTP521, kex::DH_G14_SHA1, kex::DH_GEX_SHA1, kex::DH_G1_SHA1]);
+    kexs.extend([kex::ECDH_SHA2_NISTP256, kex::ECDH_SHA2_NISTP384, kex::ECDH_SHA2_NISTP521]);
     let mut ciphers: Vec<cipher::Name> = russh::Preferred::DEFAULT.cipher.to_vec();
-    ciphers.extend([cipher::AES_128_GCM, cipher::AES_256_CBC, cipher::AES_192_CBC, cipher::AES_128_CBC]);
+    ciphers.push(cipher::AES_128_GCM);
     let mut macs: Vec<mac::Name> = russh::Preferred::DEFAULT.mac.to_vec();
-    macs.extend([mac::HMAC_SHA1_ETM, mac::HMAC_SHA1]);
+    if legacy {
+        kexs.extend([kex::DH_G14_SHA1, kex::DH_GEX_SHA1, kex::DH_G1_SHA1]);
+        ciphers.extend([cipher::AES_256_CBC, cipher::AES_192_CBC, cipher::AES_128_CBC]);
+        macs.extend([mac::HMAC_SHA1_ETM, mac::HMAC_SHA1]);
+    }
+    let (kexs, ciphers, macs) = (uniq(kexs), uniq(ciphers), uniq(macs));
     client::Config {
         // Keepalive: un mensaje cada N s para que cortafuegos y equipos no corten
         // la sesión por inactividad; tras 4 sin respuesta se da por caída.
@@ -242,7 +273,7 @@ pub async fn open_with(conn: &Conn, secret: Option<Secret>, accept: Option<Strin
     let check = Arc::new(Mutex::new(HostCheck::default()));
     let forwards: Forwards = Arc::default();
     let handler = Client { host_key, accept, check: check.clone(), forwards: forwards.clone() };
-    let config = Arc::new(ssh_config(if opts.keepalive == 0 { 30 } else { opts.keepalive }));
+    let config = Arc::new(ssh_config(if opts.keepalive == 0 { 30 } else { opts.keepalive }, conn.legacy()));
     let res = if let Some(j) = &opts.jump {
         // Salto por bastión: un canal direct-tcpip del bastión hasta el equipo final.
         let ch = j
@@ -267,6 +298,15 @@ pub async fn open_with(conn: &Conn, secret: Option<Secret>, accept: Option<Strin
                         Some(old) => E::code("hostkey_changed", format!("{seen}|{old}")),
                     });
                 }
+            }
+            if matches!(e, russh::Error::NoCommonAlgo { .. }) && !conn.legacy() {
+                return Err(E::code(
+                    "legacy_needed",
+                    format!(
+                        "{}:{} solo ofrece algoritmos SSH antiguos (SHA1/CBC). Si confías en el equipo, edita la conexión y marca «Servidor antiguo».",
+                        conn.host, conn.port
+                    ),
+                ));
             }
             return Err(E::code("connect", format!("No se pudo conectar con {}:{}: {e}", conn.host, conn.port)));
         }
@@ -691,6 +731,46 @@ pub async fn sftp_stat(state: tauri::State<'_, Sftp>, id: String, path: String) 
 pub async fn sftp_realpath(state: tauri::State<'_, Sftp>, id: String, path: String) -> CmdResult<String> {
     let l = state.get(&id).await?;
     l.sftp()?.canonicalize(path.clone()).await.map_err(|e| sftp_err(&path, e))
+}
+
+#[cfg(test)]
+mod legacy_tests {
+    use super::*;
+
+    #[test]
+    fn legacy_only_when_asked() {
+        let names = |c: &client::Config| -> Vec<String> {
+            let p = &c.preferred;
+            p.kex
+                .iter()
+                .map(|k| k.as_ref().to_string())
+                .chain(p.cipher.iter().map(|k| k.as_ref().to_string()))
+                .chain(p.mac.iter().map(|k| k.as_ref().to_string()))
+                .collect()
+        };
+        let safe = names(&ssh_config(30, false));
+        assert!(!safe.iter().any(|n| n.contains("sha1") || n.contains("cbc")), "{safe:?}");
+        let old = names(&ssh_config(30, true));
+        assert!(old.iter().any(|n| n == "diffie-hellman-group14-sha1"));
+        assert!(old.iter().any(|n| n == "aes128-cbc"));
+        assert!(old.iter().any(|n| n == "hmac-sha1"));
+        // Lo seguro sigue primero.
+        assert_eq!(safe[0], old[0]);
+    }
+
+    #[test]
+    fn default_for_saved_connections() {
+        // Guardadas con la 1.2 (sin el campo): solo las MX-ONE siguen con lo antiguo.
+        let mx: Conn = serde_json::from_str(r#"{"name":"a","host":"h","user":"u","kind":"mxone"}"#).unwrap();
+        let gen: Conn = serde_json::from_str(r#"{"name":"a","host":"h","user":"u"}"#).unwrap();
+        assert!(mx.legacy());
+        assert!(!gen.legacy());
+        // Lo marcado a mano manda.
+        let off: Conn = serde_json::from_str(r#"{"name":"a","host":"h","user":"u","kind":"mxone","legacyAlgorithms":false}"#).unwrap();
+        assert!(!off.legacy());
+        let on: Conn = serde_json::from_str(r#"{"name":"a","host":"h","user":"u","legacyAlgorithms":true}"#).unwrap();
+        assert!(on.legacy());
+    }
 }
 
 /// Prueba contra un servidor SSH real. Se ejecuta con:

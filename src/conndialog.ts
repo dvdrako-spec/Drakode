@@ -1,7 +1,7 @@
 // Diálogo de conexión (1.2): SSH, Escritorio remoto, Web y Credenciales;
 // túneles, bastión, «pasar por el SSH del cliente» y generar clave.
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
-import { api, Conn, normConn, Protocol, Tunnel } from "./api";
+import { api, Conn, connLegacy, normConn, Protocol, Tunnel } from "./api";
 import { app } from "./app";
 import { I } from "./icons";
 import { settings } from "./settings";
@@ -64,6 +64,13 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
     };
     kind.addEventListener("change", fillUser);
     if (!existing) fillUser();
+
+    // Algoritmos SSH antiguos (SHA1/CBC): solo si se marca. Las conexiones
+    // nuevas empiezan sin marcar; las guardadas con la 1.2 conservan lo que
+    // usaban (las MX-ONE, marcadas).
+    const legacy = h("input", { type: "checkbox", checked: existing ? connLegacy(c) : !!c.legacyAlgorithms, style: { width: "16px", height: "16px", accentColor: "var(--accent)", margin: "0" } }) as HTMLInputElement;
+    const legacyRow = h("label", { style: { display: "flex", gap: "8px", alignItems: "center", cursor: "pointer" }, "data-tip": "Para equipos viejos (p. ej. MX-ONE antiguas) que solo tienen SHA1 o CBC. Son menos seguros: márcalo solo si no conecta sin ello." },
+      legacy, h("span", null, "Servidor antiguo (permite algoritmos SHA1 y CBC)"));
 
     const sshConns = rv.conns.filter((x) => x.protocol === "ssh" && x.id !== c.id);
     const connSelect = (value: string, none: string) =>
@@ -136,6 +143,7 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
       keyRow,
       field(secretLabel, secret),
       row(field("Carpeta remota inicial", remoteDir), field("Tipo de equipo", kind, "190px")),
+      legacyRow,
       field("Saltar por un bastión", jump),
       h("div.field-label", null, h("span", null, "Túneles"), tunList, h("div", null, addTunnel)),
       field("Comandos guardados para la terminal", cmds),
@@ -180,6 +188,7 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
       via: proto === "rdp" || proto === "web" ? via.value : "",
       url: url.value.trim(),
       notes: notes.value,
+      legacyAlgorithms: legacy.checked,
     });
 
     const msg = h("div");
