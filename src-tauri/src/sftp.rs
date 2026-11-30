@@ -701,7 +701,23 @@ pub async fn sftp_read_text(state: tauri::State<'_, Sftp>, id: String, path: Str
     }
     let bytes = read_all(&l, &path).await?;
     let d = encoding::decode(&bytes);
-    Ok(RemoteDoc { path, text: d.text, encoding: d.encoding, eol: d.eol, binary: d.binary, size, modified: meta.mtime.unwrap_or(0) as i64 })
+    let eol = remote_eol(&path, &d.text, d.eol);
+    Ok(RemoteDoc { path, text: d.text, encoding: d.encoding, eol, binary: d.binary, size, modified: meta.mtime.unwrap_or(0) as i64 })
+}
+
+/// Un archivo del servidor sin saltos de línea (p. ej. recién creado) se
+/// escribe con LF: con CRLF un .sh se rompe en Linux. Los scripts de Windows
+/// (.ps1, .bat, .cmd) siguen con CRLF.
+pub fn remote_eol(path: &str, text: &str, detected: Eol) -> Eol {
+    if text.contains('\n') {
+        return detected;
+    }
+    let p = path.to_lowercase();
+    if [".ps1", ".psm1", ".psd1", ".bat", ".cmd"].iter().any(|e| p.ends_with(e)) {
+        Eol::Crlf
+    } else {
+        Eol::Lf
+    }
 }
 
 pub async fn read_all(l: &Live, path: &str) -> CmdResult<Vec<u8>> {
@@ -864,6 +880,14 @@ pub async fn sftp_realpath(state: tauri::State<'_, Sftp>, id: String, path: Stri
 #[cfg(test)]
 mod legacy_tests {
     use super::*;
+
+    #[test]
+    fn empty_remote_files_use_lf() {
+        assert_eq!(remote_eol("/home/u/nuevo.sh", "", Eol::Crlf), Eol::Lf);
+        assert_eq!(remote_eol("/home/u/a.txt", "una línea", Eol::Crlf), Eol::Lf);
+        assert_eq!(remote_eol("/c/script.PS1", "", Eol::Lf), Eol::Crlf);
+        assert_eq!(remote_eol("/x", "a\r\nb", Eol::Crlf), Eol::Crlf);
+    }
 
     #[test]
     fn quick_connect_spec() {

@@ -791,4 +791,4 @@ textarea.input { resize: vertical; line-height: 1.45; }
 .sync-rel { font-family: var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sync-why, .sync-size { color: var(--muted); font-size: 12px; white-space: nowrap; }
 .sync-size { text-align: right; }
-.prod-tag { font-size: 9.5px; font-weight: 700; letter-spacing: 0.04em; color: #fff; background: var(--danger); border-radius: 4px; padding: 1px 4px; flex: none; }
+.prod-tag { margin-right: 5px; font-size: 9px; font-weight: 700; letter-spacing: 0.04em; color: #fff; background: var(--danger); border-radius: 4px; padding: 1px 4px; flex: none; }

@@ -55,6 +55,8 @@ export class RemoteView {
       this.connected = new Set(await api.sftpConnected());
     } catch {}
     this.local.path = (await api.homeDir()) || "C:\\";
+    // Antes el panel «Este equipo» salía vacío (solo «..») hasta navegar.
+    await this.loadPane(this.local);
     this.render();
   }
 
@@ -288,7 +290,9 @@ export class RemoteView {
 
   async loadPane(p: PaneState) {
     try {
-      if (p.side === "local") p.entries = await api.listDir(p.path);
+      // Sin las carpetas de compatibilidad de Windows («Datos de programa»,
+      // «Mis documentos»…), salvo que se pidan los archivos ocultos.
+      if (p.side === "local") p.entries = (await api.listDir(p.path)).filter((e) => settings.showHidden || !e.hidden);
       else {
         if (!this.current || !this.connected.has(this.current.id)) {
           p.entries = [];
