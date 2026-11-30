@@ -16,6 +16,7 @@ import { isDark, onSettingsChange, settings } from "./settings";
 import { ask, confirm, contextMenu, iconButton, MenuItem, prompt, toast } from "./ui";
 import { basename, clear, errMsg, h, joinLocal, svg } from "./util";
 import { CustomTab, StatusItem } from "./workspace";
+import { dangerous, stripPrompt } from "./danger";
 
 interface TermEvent { id: number; kind: "data" | "closed"; data: string; code: number | null; dropped: boolean }
 
@@ -44,7 +45,7 @@ export async function sessionLogDir(): Promise<string> {
   return joinLocal(joinLocal(await api.documentsDir(), "Drakode"), "registros");
 }
 
-const LOCAL_CONN: Conn = { id: "", name: "PowerShell", host: "este equipo", port: 0, user: "", auth: "password", keyPath: "", remoteDir: "", kind: "generic", group: "", commands: [], protocol: "ssh", tunnels: [], jump: "", via: "", url: "", notes: "" };
+const LOCAL_CONN: Conn = { id: "", name: "PowerShell", host: "este equipo", port: 0, user: "", auth: "password", keyPath: "", remoteDir: "", kind: "generic", group: "", commands: [], protocol: "ssh", tunnels: [], jump: "", via: "", url: "", notes: "", production: false };
 
 export class TerminalTab extends CustomTab {
   type = "terminal" as const;
@@ -62,6 +63,8 @@ export class TerminalTab extends CustomTab {
   private ro: ResizeObserver;
   private n: number;
   private logFile = "";
+  /** Mientras se pega algo que ya se confirmó, no se vuelve a preguntar. */
+  private guardOff = false;
   private static count = 0;
 
   constructor(public conn: Conn, public mode: TermMode = "ssh", public tailPath = "", private cwd = "") {
@@ -123,10 +126,17 @@ export class TerminalTab extends CustomTab {
     return this.mode === "tail" ? this.conn.name : "";
   }
   color() {
+    if (this.guarded()) return this.state === "open" ? "#c4302b" : "#9a9aa0";
     return this.state === "open" ? (this.mode === "local" ? "#2f6fc2" : "#1a7f4b") : "#9a9aa0";
   }
   badge() {
-    return this.state === "open" && this.logFile ? { text: "REC", tip: `Grabando la sesión en ${this.logFile}` } : null;
+    const rec = this.state === "open" && !!this.logFile;
+    if (this.guarded()) return { text: rec ? "PROD · REC" : "PROD", tip: `Equipo en producción: se pide confirmación antes de comandos peligrosos${rec ? `. Grabando la sesión en ${this.logFile}` : ""}` };
+    return rec ? { text: "REC", tip: `Grabando la sesión en ${this.logFile}` } : null;
+  }
+  /** Conexión marcada «en producción»: se confirman los comandos peligrosos. */
+  guarded() {
+    return this.mode === "ssh" && !!this.conn.production;
   }
   key() {
     return `term:${this.id}`;
@@ -265,10 +275,15 @@ export class TerminalTab extends CustomTab {
       live.set(this.termId, this);
       this.state = "open";
       const msg = this.mode === "local" ? "PowerShell de este equipo" : this.mode === "tail" ? `Siguiendo ${this.tailPath} en directo (no se descarga). Ctrl+C lo para.` : `Conectado a ${this.conn.host}:${this.conn.port}`;
-      this.setBanner(`${msg}${this.logFile ? " · se registra la sesión" : ""}`, "info");
-      setTimeout(() => {
-        if (this.state === "open") this.setBanner("", "");
-      }, 4000);
+      if (this.guarded()) {
+        // En producción el aviso se queda visible.
+        this.setBanner(`${msg} · EQUIPO EN PRODUCCIÓN: se pide confirmación antes de reboot, rm, kill…${this.logFile ? " · se registra la sesión" : ""}`, "error");
+      } else {
+        this.setBanner(`${msg}${this.logFile ? " · se registra la sesión" : ""}`, "info");
+        setTimeout(() => {
+          if (this.state === "open") this.setBanner("", "");
+        }, 4000);
+      }
       this.term.focus();
     } catch (e) {
       this.state = "closed";
@@ -314,7 +329,40 @@ export class TerminalTab extends CustomTab {
       if (d.includes("\r")) this.restart();
       return;
     }
+    if (this.guarded() && !this.guardOff && d.includes("\r")) {
+      this.guardedSend(d);
+      return;
+    }
     this.send(d);
+  }
+
+  /** La línea que se está escribiendo (lo que hay tras la petición del sistema). */
+  private currentLine(): string {
+    const buf = this.term.buffer.active;
+    let y = buf.cursorY + buf.baseY;
+    let text = buf.getLine(y)?.translateToString(true) || "";
+    while (y > 0 && buf.getLine(y)?.isWrapped) {
+      y--;
+      text = (buf.getLine(y)?.translateToString(true) || "") + text;
+    }
+    return stripPrompt(text);
+  }
+
+  /** En producción: antes de mandar un Intro, mira si el comando es peligroso. */
+  private async guardedSend(d: string) {
+    const parts = d.split("\r");
+    // Lo que va antes del primer Intro se suma a lo ya escrito en la línea.
+    const lines = [this.currentLine() + parts[0], ...parts.slice(1, -1)];
+    const bad = lines.map((l) => [l.trim(), dangerous(l)] as const).filter(([, p]) => p);
+    if (!bad.length) return this.send(d);
+    const list = bad.map(([l]) => `  ${l}`).join("\n");
+    const ok = await ask(`¿Ejecutar en ${this.conn.name}?`, `Este equipo está marcado como EN PRODUCCIÓN y el comando parece peligroso:\n\n${list}\n\nSi no, se queda escrito sin ejecutar para que lo cambies.`, [
+      { label: "No ejecutar", value: false, primary: true },
+      { label: "Ejecutar", value: true, danger: true },
+    ], false);
+    if (ok) this.send(d);
+    else if (parts[0]) this.send(parts[0]);
+    this.term.focus();
   }
 
   private send(d: string) {
@@ -368,7 +416,22 @@ export class TerminalTab extends CustomTab {
       if (r === "no") { this.term.focus(); return; }
       if (r === "one") t = lines.join(" ");
     }
-    this.term.paste(t);
+    if (this.guarded()) {
+      const bad = lines.filter((l) => dangerous(l));
+      if (bad.length) {
+        const ok = await ask(`¿Pegar en ${this.conn.name}?`, `Este equipo está marcado como EN PRODUCCIÓN y lo que vas a pegar tiene comandos peligrosos:\n\n${bad.slice(0, 8).map((l) => "  " + l).join("\n")}`, [
+          { label: "Cancelar", value: false, primary: true },
+          { label: "Pegar igualmente", value: true, danger: true },
+        ], false);
+        if (!ok) { this.term.focus(); return; }
+      }
+    }
+    this.guardOff = true;
+    try {
+      this.term.paste(t);
+    } finally {
+      this.guardOff = false;
+    }
     this.term.focus();
   }
 
@@ -483,7 +546,8 @@ export class TerminalTab extends CustomTab {
       this.cmdBar.append(h("button.chip.mono", {
         "data-tip": `Enviar «${c}»`,
         onclick: () => {
-          this.send(c + "\r");
+          if (this.guarded()) this.guardedSend(c + "\r");
+          else this.send(c + "\r");
           this.term.focus();
         },
         oncontextmenu: (e: MouseEvent) => {
@@ -538,6 +602,7 @@ export class TerminalTab extends CustomTab {
     items.push({ text: this.state === "open" ? (this.mode === "tail" ? "En directo" : "Conectada") : this.state === "connecting" ? "Conectando…" : "Desconectada · Intro para reabrir" });
     if (this.logFile) items.push({ text: "Registrando", tip: this.logFile, onClick: () => app.ws.openLocal(this.logFile, { asText: true }) });
     items.push({ text: `${this.term.cols} × ${this.term.rows}` });
+    if (this.guarded()) items.push({ text: "PRODUCCIÓN", tip: "Se pide confirmación antes de comandos peligrosos", strong: true });
     items.push({ text: this.mode === "local" ? "Local" : "SSH", strong: true });
     return items;
   }

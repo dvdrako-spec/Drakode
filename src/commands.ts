@@ -123,7 +123,11 @@ export function installShortcuts() {
     else if (ctrl && e.shiftKey && k === "f") app.sidebar.setView("search");
     else if (ctrl && e.shiftKey && k === "e") app.sidebar.setView("files");
     else if (ctrl && e.shiftKey && k === "i") app.sidebar.setView("snippets");
-    else if (ctrl && e.shiftKey && k === "k") app.sidebar.setView("conns");
+    else if (ctrl && e.shiftKey && k === "k") {
+      app.sidebar.setView("conns");
+      // Ctrl+Mayús+K deja el cursor en «Conexión rápida» (usuario@ip y Intro).
+      setTimeout(() => (document.querySelector('[aria-label="Conexión rápida"]') as HTMLInputElement | null)?.focus(), 0);
+    }
     else if (e.shiftKey && e.altKey && !ctrl && k === "f" && text) import("./lint").then((m) => m.formatDocument(text));
     else if (ctrl && !e.shiftKey && !e.altKey && k === "n") app.ws.newFile();
     else if (ctrl && !e.shiftKey && k === "o") commands.openFile();

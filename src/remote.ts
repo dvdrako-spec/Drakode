@@ -403,6 +403,15 @@ export class RemoteView {
     return { connId: this.current.id, dir: this.remote.path };
   }
 
+  /** Sincroniza la carpeta de «Este equipo» con la del servidor (como WinSCP). */
+  async syncFolders() {
+    if (!this.current || !this.connected.has(this.current.id)) return toast("Conéctate primero a un servidor");
+    const m = await import("./syncdialog");
+    await m.syncDialog(this.current, this.local.path, this.remote.path);
+    await this.loadPane(this.local);
+    await this.loadPane(this.remote);
+  }
+
   async download() {
     if (!this.current) return;
     const items = this.selected(this.remote);
@@ -514,6 +523,7 @@ export class RemoteView {
     else if (e.key === "F7") this.newFolder();
     else if (e.key === "F2") this.renameSel();
     else if (e.key === "Delete") this.deleteSel();
+    else if (ctrl && e.shiftKey && e.key.toLowerCase() === "s") this.syncFolders();
     else if (ctrl && e.key.toLowerCase() === "r") this.loadPane(this.pane());
     else if (e.key === "Backspace") this.go(this.pane(), this.parent(this.pane()));
     else if (e.key === "Enter") {
@@ -546,7 +556,7 @@ export class RemoteView {
     clear(q);
     q.classList.toggle("collapsed", this.queueCollapsed);
     const all = [...this.transfers.values()].sort((a, b) => b.id - a.id);
-    const active = all.filter((t) => t.state === "running" || t.state === "queued");
+    const active = all.filter((t) => t.state === "running" || t.state === "queued" || t.state === "paused");
     const head = h("div.queue-head", null,
       h("span", null, "Transferencias"),
       h("span.meta", null, all.length ? `${all.length - active.length} de ${all.length}` : "Sin transferencias"),
@@ -565,15 +575,20 @@ export class RemoteView {
     const list = h("div.queue-list");
     for (const t of all) {
       const pct = t.total ? Math.round((t.done / t.total) * 100) : t.state === "done" ? 100 : 0;
-      const stateText = { queued: "En cola", running: `${pct} %`, done: "Completado", error: "Error", cancelled: "Cancelado" }[t.state];
+      const files = t.filesTotal > 1 ? ` · ${t.filesDone}/${t.filesTotal} archivos` : "";
+      const speed = t.state === "running" && t.speed ? ` · ${fmtSize(t.speed)}/s` : "";
+      const stateText = { queued: "En cola", running: `${pct} %`, paused: `En pausa · ${pct} %`, done: "Completado", error: "Error", cancelled: "Cancelado" }[t.state];
+      const actions = h("span.qactions");
+      if (t.state === "running" || t.state === "queued") actions.append(iconButton(I.pause, "Pausar", null, () => api.transferPause(t.id).catch((e) => toast(errMsg(e), "error")), "icon-btn"));
+      if (t.state === "paused") actions.append(iconButton(I.resume, "Reanudar (sigue donde se quedó)", null, () => api.transferResume(t.id).catch((e) => toast(errMsg(e), "error")), "icon-btn"));
+      if (t.state === "error") actions.append(iconButton(I.retry, "Reintentar (sigue donde se quedó)", null, () => api.transferResume(t.id).catch((e) => toast(errMsg(e), "error")), "icon-btn"));
+      if (t.state === "running" || t.state === "queued" || t.state === "paused" || t.state === "error") actions.append(iconButton(I.x, "Cancelar", null, () => api.transferCancel(t.id), "icon-btn"));
       list.appendChild(h("div.qrow", { title: t.message || "" },
         svg(t.direction === "up" ? I.upload : I.download),
         h("span.qname", null, t.name),
-        h("span.qdest", null, `→ ${t.dest}`),
+        h("span.qdest", null, `→ ${t.dest}${files}${speed}`),
         t.state === "running" ? h("div.bar", null, h("i", { style: { width: `${pct}%` } })) : h(`span.qstate.${t.state}`, null, stateText),
-        t.state === "running" || t.state === "queued"
-          ? iconButton(I.x, "Cancelar", null, () => api.transferCancel(t.id), "icon-btn")
-          : h("span"),
+        actions,
       ));
     }
     q.appendChild(list);
@@ -662,6 +677,7 @@ export class RemoteView {
     el.appendChild(h("span.sep"));
     B(I.upload, "Subir al servidor", "F5", () => this.upload());
     B(I.download, "Bajar al equipo", "F6", () => this.download());
+    B(I.sync, "Sincronizar carpetas (vista previa antes de copiar)", "Ctrl+Mayús+S", () => this.syncFolders());
     el.appendChild(h("span.sep"));
     B(I.newFolder, "Nueva carpeta", "F7", () => this.newFolder());
     B(I.rename, "Renombrar", "F2", () => this.renameSel());
@@ -703,7 +719,7 @@ export class RemoteView {
 
   /** Pregunta antes de cerrar con transferencias en curso. */
   async confirmQuit(): Promise<boolean> {
-    const busy = [...this.transfers.values()].filter((t) => t.state === "running" || t.state === "queued").length;
+    const busy = [...this.transfers.values()].filter((t) => t.state === "running" || t.state === "queued" || t.state === "paused").length;
     if (!busy) return true;
     return ask("Hay transferencias en curso", `Quedan ${busy}. Si cierras Drakode se cancelan.`, [
       { label: "Seguir", value: false, primary: true },

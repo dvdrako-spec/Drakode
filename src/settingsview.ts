@@ -1,5 +1,7 @@
 // Ajustes (Ctrl+,) y editor de perfiles de logs (maqueta 13).
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
+import { DEFAULT_DANGEROUS } from "./danger";
+import { backupCfg } from "./backupcfg";
 import { api, Group, Profile, slowCalls } from "./api";
 import { app } from "./app";
 import { invalidateProfiles, LogTab } from "./logview";
@@ -177,6 +179,52 @@ class SettingsTab extends CustomTab {
         update({ userByKind: m });
       };
       this.row(label, "", inp);
+    }
+
+    // ----- 1.4: protección en producción -----
+    this.body.append(h("h3.sh3", null, "Equipos en producción"),
+      h("p.desc", null, "En las conexiones marcadas «Equipo en producción», la terminal pide confirmación antes de mandar un comando que coincida con alguna de estas expresiones regulares (una por línea; # para comentarios). Vacío = la lista de partida."));
+    const danger = h("textarea.input.mono", { rows: 7, spellcheck: false, style: { height: "auto", padding: "8px 10px", width: "100%" }, placeholder: DEFAULT_DANGEROUS.join("\n") }) as HTMLTextAreaElement;
+    danger.value = settings.dangerousCommands || "";
+    danger.onchange = () => update({ dangerousCommands: danger.value });
+    this.body.append(danger, h("div", { style: { display: "flex", gap: "8px", margin: "6px 0 0" } },
+      h("button.btn.small", { onclick: () => { danger.value = DEFAULT_DANGEROUS.join("\n"); update({ dangerousCommands: danger.value }); } }, "Poner la lista de partida para editarla")));
+
+    // ----- 1.4: copia de configuración -----
+    this.body.append(h("h3.sh3", null, "Copia de configuración"),
+      h("p.desc", null, "Clic derecho en una conexión › «Copia de configuración»: baja estos archivos o carpetas del servidor y guarda la salida de estos comandos en <carpeta>\\<cliente>\\<equipo>\\<fecha>, con un resumen.txt. Las rutas que no existan solo se apuntan. Revisa la lista de cada tipo de equipo."));
+    const bdir = h("span.meta.mono", { style: { fontSize: "11.5px" } }, settings.backupDir || "Documentos\\Drakode\\copias");
+    this.row("Carpeta de las copias", "", h("div", { style: { display: "flex", gap: "6px", alignItems: "center" } }, bdir,
+      h("button.btn.small", { onclick: async () => {
+        const d = await openDialog({ directory: true, title: "Carpeta de las copias de configuración" });
+        if (typeof d === "string") { update({ backupDir: d }); this.render(); }
+      } }, "Cambiar…"),
+      settings.backupDir ? h("button.btn.small", { onclick: () => { update({ backupDir: "" }); this.render(); } }, "Por defecto") : null));
+    for (const [kind, label] of Object.entries(KIND_LABEL)) {
+      const cfg = backupCfg(kind as keyof typeof KIND_LABEL);
+      const ta = (v: string[], ph: string) => {
+        const t = h("textarea.input.mono", { rows: 4, spellcheck: false, placeholder: ph, style: { height: "auto", padding: "6px 8px", width: "100%" } }) as HTMLTextAreaElement;
+        t.value = v.join("\n");
+        return t;
+      };
+      const paths = ta(cfg.paths, "Una ruta por línea, p. ej. /etc/hosts");
+      const cmds = ta(cfg.commands, "Un comando por línea (solo lectura: se guarda su salida)");
+      const save = () => {
+        const m = { ...(settings.backupByKind || {}) };
+        m[kind] = { paths: paths.value.split("\n").map((x) => x.trim()).filter(Boolean), commands: cmds.value.split("\n").map((x) => x.trim()).filter(Boolean) };
+        update({ backupByKind: m });
+      };
+      paths.onchange = save;
+      cmds.onchange = save;
+      this.body.append(h("div.box", { style: { display: "flex", flexDirection: "column", gap: "6px", marginBottom: "8px" } },
+        h("div", { style: { display: "flex", alignItems: "center" } }, h("b", { style: { flexGrow: "1" } }, label),
+          h("button.btn.small", { onclick: () => {
+            const m = { ...(settings.backupByKind || {}) };
+            delete m[kind];
+            update({ backupByKind: m });
+            this.render();
+          } }, "Lista de partida")),
+        h("div.frow2", null, h("label.field-label", { style: { flexGrow: "1", minWidth: "0" } }, "Archivos y carpetas", paths), h("label.field-label", { style: { flexGrow: "1", minWidth: "0" } }, "Comandos", cmds))));
     }
 
     this.body.append(h("h3.sh3", null, "Tus conexiones"));
