@@ -44,3 +44,28 @@ jobs:
       - name: Pruebas
         working-directory: src-tauri
         run: cargo test
+
+  # Prueba SFTP de verdad (antes solo a mano con #[ignore]): se levanta un
+  # servidor OpenSSH en Linux con contraseña y con clave ed25519 protegida.
+  sftp-real:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Dependencias de Tauri en Linux
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev
+
+      - name: Servidor SSH de prueba
+        run: bash .github/scripts/sshd-prueba.sh
+
+      - name: Prueba sftp_real
+        working-directory: src-tauri
+        run: cargo test --lib -- --ignored --nocapture sftp_real
