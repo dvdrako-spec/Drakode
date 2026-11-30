@@ -1,17 +1,20 @@
 //! Drakode: editor ligero con archivos remotos SFTP y visor de registros.
 
+mod backup;
 mod encoding;
 mod error;
 mod fsops;
 mod history;
 mod logs;
 mod profiles;
+mod rdm;
 mod run;
 mod search;
 mod secrets;
 mod sftp;
 mod sshconfig;
 mod store;
+mod sync;
 mod term;
 mod tools;
 mod transfers;
@@ -283,6 +286,11 @@ pub fn run() {
             sshconfig::import_ssh_config,
             sftp::conn_list,
             sftp::conn_save,
+            sftp::conn_quick,
+            rdm::import_rdm,
+            sync::sync_plan,
+            sync::sync_apply,
+            backup::config_backup,
             sftp::conn_delete,
             sftp::sftp_test,
             sftp::sftp_connect,
@@ -299,6 +307,8 @@ pub fn run() {
             sftp::sftp_realpath,
             transfers::transfer_enqueue,
             transfers::transfer_cancel,
+            transfers::transfer_pause,
+            transfers::transfer_resume,
             history::history_add,
             history::history_list,
             history::history_read,

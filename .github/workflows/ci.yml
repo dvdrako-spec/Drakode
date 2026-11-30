@@ -66,6 +66,6 @@ jobs:
       - name: Servidor SSH de prueba
         run: bash .github/scripts/sshd-prueba.sh
 
-      - name: Prueba sftp_real
+      - name: Pruebas contra el servidor (sftp_real, transfers_real)
         working-directory: src-tauri
-        run: cargo test --lib -- --ignored --nocapture sftp_real
+        run: cargo test --lib -- --ignored --nocapture _real

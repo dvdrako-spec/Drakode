@@ -127,7 +127,7 @@ pub struct LogSpec {
     pub host: String,
 }
 
-fn safe(name: &str) -> String {
+pub fn safe(name: &str) -> String {
     let s: String = name.chars().map(|c| if c.is_control() || "\\/:*?\"<>|".contains(c) { '_' } else { c }).collect();
     let s = s.trim().trim_matches('.').to_string();
     if s.is_empty() {
