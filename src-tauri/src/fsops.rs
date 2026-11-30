@@ -20,7 +20,8 @@ pub struct TextDoc {
     pub readonly: bool,
 }
 
-#[derive(Serialize, Clone)]
+#[derive(Serialize, Clone, ts_rs::TS)]
+#[ts(export)]
 pub struct Entry {
     pub name: String,
     pub path: String,

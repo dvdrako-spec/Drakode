@@ -39,6 +39,9 @@ base64 = "0.22"
 portable-pty = "0.9"
 rand = { version = "0.10", features = ["thread_rng"] }
 zeroize = { version = "1", features = ["serde"] }
+# Tipos de TypeScript generados desde Rust (src/bindings, ver `cargo test`).
+ts-rs = { version = "12", features = ["no-serde-warnings"] }
+roxmltree = "0.21.2"
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.55"

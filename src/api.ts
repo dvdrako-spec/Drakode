@@ -4,7 +4,7 @@ import { invoke as rawInvoke } from "@tauri-apps/api/core";
 /** Llamadas que tardan más de esto se anotan en el registro de diagnóstico. */
 const SLOW_MS = 1500;
 const SLOW_SKIP = new Set(["log_open_local", "log_open_remote", "log_filter", "log_find_faults", "log_refresh", "log_timeline", "log_only_new",
-  "log_open_merged", "log_search", "sftp_connect", "sftp_test", "folder_search", "folder_replace", "walk_files", "term_open", "transfer_enqueue", "diag_log"]);
+  "log_open_merged", "log_search", "sftp_connect", "sftp_test", "folder_search", "folder_replace", "walk_files", "term_open", "transfer_enqueue", "diag_log", "sync_plan", "sync_apply", "config_backup", "import_rdm"]);
 export const slowCalls: string[] = [];
 
 async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
@@ -21,6 +21,25 @@ async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T
   }
 }
 
+// Tipos generados desde Rust con ts-rs (src-tauri: `cargo test` los
+// rehace; la CI avisa si no están al día). No se editan a mano.
+import type { Conn } from "./bindings/Conn";
+import type { Entry } from "./bindings/Entry";
+import type { Tunnel } from "./bindings/Tunnel";
+import type { TunnelState } from "./bindings/TunnelState";
+import type { ExecOut } from "./bindings/ExecOut";
+import type { Progress } from "./bindings/Progress";
+import type { TransferReq } from "./bindings/TransferReq";
+import type { Connected } from "./bindings/Connected";
+import type { SyncPlan } from "./bindings/SyncPlan";
+import type { SyncAction } from "./bindings/SyncAction";
+import type { SyncApplied } from "./bindings/SyncApplied";
+import type { RdmImport } from "./bindings/RdmImport";
+import type { BackupReq } from "./bindings/BackupReq";
+import type { BackupReport } from "./bindings/BackupReport";
+export type { Conn, Entry, Tunnel, TunnelState, ExecOut, Progress, TransferReq, Connected, SyncPlan, SyncAction, SyncApplied, RdmImport, BackupReq, BackupReport };
+export type Protocol = Conn["protocol"];
+
 export type Encoding = "utf-8" | "utf-8-bom" | "utf-16le" | "utf-16be" | "windows-1252";
 export type Eol = "LF" | "CRLF";
 
@@ -35,52 +54,8 @@ export interface TextDoc {
   modified?: number;
 }
 
-export interface Entry {
-  name: string;
-  path: string;
-  dir: boolean;
-  size: number;
-  modified: number;
-  hidden: boolean;
-}
 
-export interface Tunnel {
-  kind: "local" | "remote" | "socks";
-  bindPort: number;
-  host: string;
-  port: number;
-  label: string;
-}
-export interface TunnelState { label: string; ok: boolean; error: string; port: number }
 
-export type Protocol = "ssh" | "rdp" | "web" | "cred";
-
-export interface Conn {
-  id: string;
-  name: string;
-  host: string;
-  port: number;
-  user: string;
-  auth: "password" | "key";
-  keyPath: string;
-  remoteDir: string;
-  kind: "generic" | "mxone" | "micollab" | "micc";
-  /** Carpeta en el árbol: «CLIENTE/MX-ONE» */
-  group: string;
-  secretSource?: string;
-  secretRef?: string;
-  commands: string[];
-  protocol: Protocol;
-  tunnels: Tunnel[];
-  /** id de la conexión SSH que hace de bastión */
-  jump: string;
-  /** RDP: id de la conexión SSH por la que se pasa */
-  via: string;
-  url: string;
-  notes: string;
-  /** «Servidor antiguo»: permite SHA1 y CBC. Sin valor = solo las MX-ONE (conexiones de la 1.2). */
-  legacyAlgorithms?: boolean;
-}
 
 /** Si la conexión acepta algoritmos SSH antiguos (igual que Conn::legacy en Rust). */
 export function connLegacy(c: Conn): boolean {
@@ -88,20 +63,14 @@ export function connLegacy(c: Conn): boolean {
 }
 
 export function emptyConn(): Conn {
-  return { id: "", name: "", host: "", port: 22, user: "", auth: "password", keyPath: "", remoteDir: "", kind: "generic", group: "", commands: [], protocol: "ssh", tunnels: [], jump: "", via: "", url: "", notes: "" };
+  return { id: "", name: "", host: "", port: 22, user: "", auth: "password", keyPath: "", remoteDir: "", kind: "generic", group: "", commands: [], protocol: "ssh", tunnels: [], jump: "", via: "", url: "", notes: "", production: false };
 }
 
 /** Rellena los campos nuevos de conexiones antiguas o importadas. */
 export function normConn(c: Partial<Conn>): Conn {
-  return { ...emptyConn(), ...c, commands: c.commands || [], tunnels: c.tunnels || [], protocol: (c.protocol || "ssh") as Protocol };
+  return { ...emptyConn(), ...c, commands: c.commands || [], tunnels: c.tunnels || [], protocol: (c.protocol || "ssh") as Protocol, production: !!c.production };
 }
 
-/** Resultado de ssh_exec. timedOut: no terminó en 30 s y se cortó (la salida puede estar incompleta). */
-export interface ExecOut {
-  code: number | null;
-  output: string;
-  timedOut: boolean;
-}
 
 export interface LogSpec { dir: string; client: string; host: string }
 
@@ -162,12 +131,6 @@ export interface FaultGroup {
 }
 export interface FaultReport { groups: FaultGroup[]; linesWithFaults: number; scanned: number; referenceTime: string; ms: number }
 
-export interface TransferReq { connId: string; direction: "up" | "down"; local: string; remote: string }
-export interface Progress {
-  id: number; name: string; direction: "up" | "down"; dest: string;
-  state: "queued" | "running" | "done" | "error" | "cancelled";
-  done: number; total: number; message: string;
-}
 
 export const api = {
   readText: (path: string) => invoke<TextDoc>("read_text_file", { path }),
@@ -226,10 +189,17 @@ export const api = {
   importSshConfig: () => invoke<SshHost[]>("import_ssh_config"),
   connList: () => invoke<Conn[]>("conn_list").then((l) => l.map(normConn)),
   connSave: (conn: Conn) => invoke<Conn>("conn_save", { conn }),
+  connQuick: (spec: string) => invoke<Conn>("conn_quick", { spec }).then(normConn),
+  importRdm: (path: string) => invoke<RdmImport>("import_rdm", { path }),
+  syncPlan: (connId: string, local: string, remote: string, direction: "up" | "down", deleteExtra: boolean, exclude: string[]) =>
+    invoke<SyncPlan>("sync_plan", { connId, local, remote, direction, deleteExtra, exclude }),
+  syncApply: (connId: string, local: string, remote: string, actions: SyncAction[]) =>
+    invoke<SyncApplied>("sync_apply", { connId, local, remote, actions }),
+  configBackup: (req: BackupReq) => invoke<BackupReport>("config_backup", { req }),
   connDelete: (id: string) => invoke<void>("conn_delete", { id }),
   sftpTest: (conn: Conn, secret?: string, accept?: string) => invoke<string>("sftp_test", { conn, secret, accept }),
   sftpConnect: (id: string, secret?: string, accept?: string, keepalive?: number) =>
-    invoke<{ id: string; home: string; tunnels: TunnelState[] }>("sftp_connect", { id, secret, accept, keepalive }),
+    invoke<Connected>("sftp_connect", { id, secret, accept, keepalive }),
   sftpDisconnect: (id: string) => invoke<void>("sftp_disconnect", { id }),
   sftpConnected: () => invoke<string[]>("sftp_connected"),
   sftpList: (id: string, path: string) => invoke<Entry[]>("sftp_list", { id, path }),
@@ -244,6 +214,8 @@ export const api = {
     invoke<{ exists: boolean; dir: boolean; size: number; modified: number }>("sftp_stat", { id, path }),
   transferEnqueue: (items: TransferReq[]) => invoke<number[]>("transfer_enqueue", { items }),
   transferCancel: (id: number) => invoke<void>("transfer_cancel", { id }),
+  transferPause: (id: number) => invoke<void>("transfer_pause", { id }),
+  transferResume: (id: number) => invoke<void>("transfer_resume", { id }),
 
   historyAdd: (key: string, display: string, text: string, kind: string, label?: string) =>
     invoke<Version | null>("history_add", { key, display, text, kind, label }),
