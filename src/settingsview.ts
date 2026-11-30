@@ -4,6 +4,7 @@ import { DEFAULT_DANGEROUS } from "./danger";
 import { backupCfg } from "./backupcfg";
 import { api, Group, Profile, slowCalls } from "./api";
 import { app } from "./app";
+import { startupTimes } from "./chrome";
 import { invalidateProfiles, LogTab } from "./logview";
 import { settings, update } from "./settings";
 import { ask, confirm, toast } from "./ui";
@@ -272,8 +273,8 @@ class SettingsTab extends CustomTab {
       h("div.box", null,
         h("b", null, "Diagnóstico"),
         h("p.desc", { style: { margin: "0" } }, "Si algo va lento, Drakode anota aquí las operaciones que tardaron más de 1,5 s. Mándame este archivo si vuelve a pasar."),
-        h("div", { style: { fontSize: "12.5px" } }, app.startup
-          ? `Arranque de esta vez: ventana lista en ${fmtNum(app.startup.total)} ms (objetivo: menos de 1 s).`
+        h("div", { style: { fontSize: "12.5px" } }, startupTimes()
+          ? `Arranque de esta vez: ventana lista en ${fmtNum(startupTimes()!.total)} ms (objetivo: menos de 1 s).`
           : "Arranque: aún midiendo…"),
         h("div", { class: "mono", style: { whiteSpace: "pre-wrap", fontSize: "12px" } }, slowCalls.length ? slowCalls.slice(-10).join("\n") : "Nada lento en esta sesión."),
         h("div", null, h("button.btn.small", { onclick: async () => {

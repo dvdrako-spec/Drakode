@@ -4,7 +4,8 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { listen } from "@tauri-apps/api/event";
 import { api } from "./api";
-import { app } from "./app";
+import { app, initApp } from "./app";
+import { onRefreshChrome, onSetMode, refreshChrome, setStartupTimes } from "./chrome";
 import { commands, installShortcuts } from "./commands";
 import { installHistoryPanel } from "./historyview";
 import { I } from "./icons";
@@ -59,10 +60,7 @@ async function main() {
   const sidebar = new Sidebar();
   const toolbar = new Toolbar();
   const remote = new RemoteView();
-  app.ws = ws;
-  app.sidebar = sidebar;
-  app.toolbar = toolbar;
-  app.remote = remote;
+  initApp({ ws, sidebar, toolbar, remote });
   installHistoryPanel();
 
   const welcomeEl = welcome();
@@ -87,7 +85,6 @@ async function main() {
     }
   };
 
-  app.setTitle = tb.setTitle;
   const computeTitle = () => {
     const t = ws.active;
     if (!t) return "";
@@ -107,18 +104,17 @@ async function main() {
     statusSlot.style.display = files ? "none" : "";
     if (ws.isEmpty()) renderClosed();
   };
-  app.refreshChrome = () => {
+  onRefreshChrome(() => {
     syncChrome();
     sidebar.render();
-  };
+  });
   ws.onChange = syncChrome;
 
   toolbarSlot.appendChild(toolbar.el);
   bodySlot.appendChild(editorBody);
   statusSlot.appendChild(ws.statusbar);
   // «remote» abre la pestaña de archivos; «editor» vuelve a la última pestaña que no sea esa.
-  app.setMode = (m) => {
-    app.mode = "editor";
+  onSetMode((m) => {
     if (m === "remote") {
       openFiles();
       return;
@@ -129,15 +125,15 @@ async function main() {
       if (other) ws.activate(other);
     }
     ws.groups.forEach((g) => g.view?.requestMeasure());
-  };
+  });
 
   onSettingsChange(() => {
     sidebar.setVisible(settings.sidebar);
-    app.refreshChrome();
+    refreshChrome();
   });
   sidebar.setVisible(settings.sidebar);
   ws.showWelcome();
-  app.refreshChrome();
+  refreshChrome();
   installShortcuts();
   remote.init().catch(() => {});
   remote.onConnChange = () => sidebar.connsChanged();
@@ -218,7 +214,7 @@ async function main() {
     win.show().catch(() => {});
     const ui = Math.round(performance.now() - t0);
     api.startupMs().then((total) => {
-      app.startup = { total, ui };
+      setStartupTimes({ total, ui });
       api.diagLog(`arranque: ventana lista en ${total} ms (interfaz ${ui} ms)`).catch(() => {});
     }).catch(() => {});
   }));

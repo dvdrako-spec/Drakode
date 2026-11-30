@@ -1,6 +1,7 @@
 // Comandos y atajos de teclado.
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { app } from "./app";
+import { setMode } from "./chrome";
 import { settings, update } from "./settings";
 import { closeMenu, isDialogOpen } from "./ui";
 import { CustomTab, TextTab } from "./workspace";
@@ -144,7 +145,7 @@ export function installShortcuts() {
     else if (ctrl && !e.shiftKey && k === "d" && !files) commands.compare();
     else if (ctrl && !e.shiftKey && k === "j" && text) import("./runner").then((m) => m.toggleOutput());
     else if (ctrl && k === "\\") app.ws.toggleSplit();
-    else if (ctrl && !e.shiftKey && k === "e") app.setMode(files ? "editor" : "remote");
+    else if (ctrl && !e.shiftKey && k === "e") setMode(files ? "editor" : "remote");
     else if (ctrl && !e.shiftKey && k === "b") commands.toggleSidebar();
     else if (ctrl && k === ",") commands.openSettings();
     else if (ctrl && (k === "+" || k === "=")) commands.setFontSize(settings.fontSize + 1);

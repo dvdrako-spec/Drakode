@@ -69,3 +69,12 @@ jobs:
       - name: Pruebas contra el servidor (sftp_real, transfers_real)
         working-directory: src-tauri
         run: cargo test --lib -- --ignored --nocapture _real
+
+      # Los tipos de src/bindings salen de Rust (ts-rs): si alguien cambia una
+      # estructura y no los regenera con `cargo test`, la CI lo dice.
+      - name: Tipos de TypeScript al día
+        working-directory: src-tauri
+        run: |
+          cargo test --lib export_bindings
+          git status --porcelain -- ../src/bindings
+          test -z "$(git status --porcelain -- ../src/bindings)" || { echo "::error::src/bindings no está al día: ejecuta cargo test en src-tauri y sube los cambios"; exit 1; }

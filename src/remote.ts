@@ -3,6 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { api, Conn, emptyConn, Entry, Progress, SshHost } from "./api";
 import { app } from "./app";
+import { setMode } from "./chrome";
 import { I } from "./icons";
 import { langFor } from "./languages";
 import { settings } from "./settings";
@@ -365,10 +366,10 @@ export class RemoteView {
   private async openEntry(p: PaneState, e: Entry) {
     if (e.dir) return this.go(p, e.path);
     if (p.side === "local") {
-      app.setMode("editor");
+      setMode("editor");
       await app.ws.openLocal(e.path);
     } else if (this.current) {
-      app.setMode("editor");
+      setMode("editor");
       await app.ws.openRemote(this.current.id, this.current.name, e.path);
     }
   }
@@ -475,32 +476,32 @@ export class RemoteView {
     if (e && p.side === "remote" && !e.dir && this.current) {
       const c = this.current;
       items.push({ label: "Abrir en el visor de registros", action: async () => {
-        app.setMode("editor");
+        setMode("editor");
         (await import("./logview")).openLogRemote(c.id, c.name, e.path);
       } });
       items.push({ label: "Ver en directo (tail -F)", action: async () => {
-        app.setMode("editor");
+        setMode("editor");
         (await import("./terminal")).openTail(c.id, e.path);
       } });
       items.push({ label: "Comparar con el mismo en otra conexión…", action: async () => {
         const m = await import("./compare");
         const pick = await m.pickRemoteFile(`Comparar «${e.name}» con…`, e.path, c.id);
         if (!pick || !(await this.ensureConnected(pick.connId))) return;
-        app.setMode("editor");
+        setMode("editor");
         await m.compareEntries({ path: e.path, remote: true, connId: c.id }, { path: pick.path, remote: true, connId: pick.connId });
       } });
       items.push({ label: "Comparar con un archivo local…", action: async () => {
         const { open } = await import("@tauri-apps/plugin-dialog");
         const lp = await open({ title: `Comparar «${e.name}» con`, defaultPath: this.local.path || undefined });
         if (typeof lp !== "string") return;
-        app.setMode("editor");
+        setMode("editor");
         (await import("./compare")).compareEntries({ path: lp, remote: false }, { path: e.path, remote: true, connId: c.id });
       } });
     }
     if (e && p.side === "remote" && e.dir && this.current) {
       const c = this.current;
       items.push({ label: "Abrir como carpeta del editor", action: () => {
-        app.setMode("editor");
+        setMode("editor");
         app.sidebar.openRemoteFolder(c.id, c.name, e.path);
       } });
     }
@@ -619,7 +620,7 @@ export class RemoteView {
             { label: "Editar…", action: () => this.editConnection(c) },
             { label: "Abrir carpeta en el editor", action: async () => {
               if (await this.ensureConnected(c.id)) {
-                app.setMode("editor");
+                setMode("editor");
                 app.sidebar.openRemoteFolder(c.id, c.name, this.remote.path || c.remoteDir || ".");
               }
             } },
@@ -673,7 +674,7 @@ export class RemoteView {
     const el = this.toolbarEl;
     clear(el);
     const B = (icon: string, label: string, key: string | null, fn: () => void, cls = "tb") => el.appendChild(iconButton(icon, label, key, fn, cls));
-    B(I.code, "Volver al editor", "Ctrl+E", () => app.setMode("editor"));
+    B(I.code, "Volver al editor", "Ctrl+E", () => setMode("editor"));
     el.appendChild(h("span.sep"));
     B(I.upload, "Subir al servidor", "F5", () => this.upload());
     B(I.download, "Bajar al equipo", "F6", () => this.download());
