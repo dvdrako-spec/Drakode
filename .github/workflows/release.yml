@@ -32,6 +32,8 @@ jobs:
         run: |
           $v = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
           if ("v$v" -ne $env:TAG) { throw "La etiqueta $env:TAG no coincide con la versión $v de tauri.conf.json" }
+          $pub = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).plugins.updater.pubkey
+          if ($pub -like "PENDIENTE*") { throw "Falta la clave pública de las actualizaciones en tauri.conf.json (plugins.updater.pubkey)" }
 
       - uses: actions/setup-node@v4
         with:
@@ -51,8 +53,23 @@ jobs:
         working-directory: src-tauri
         run: cargo test --release
 
+      # Firma de las actualizaciones automáticas (minisign, no es la firma de
+      # Windows). La clave privada va en los secretos del repositorio; si
+      # faltan, la release sale igual pero sin latest.json (sin autoactualizar).
       - name: Compilar el instalador
-        run: npx tauri build
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if ($env:TAURI_SIGNING_PRIVATE_KEY) {
+            npx tauri build
+          } else {
+            Write-Host "::warning::Falta el secreto TAURI_SIGNING_PRIVATE_KEY: esta release no se ofrecerá como actualización automática."
+            '{"bundle":{"createUpdaterArtifacts":false}}' | Set-Content sin-firma.json -Encoding utf8NoBOM
+            npx tauri build --config sin-firma.json
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Publicar la release
         shell: pwsh
@@ -66,6 +83,20 @@ jobs:
           Get-FileHash $files -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)" } | Set-Content SHA256SUMS.txt
           $files += "SHA256SUMS.txt"
           $notes = ".github/notas/$env:TAG.md"
+          # latest.json: lo que mira Drakode para saber si hay versión nueva.
+          $sig = "$($nsis.FullName).sig"
+          if (Test-Path $sig) {
+            $body = if (Test-Path $notes) { (Get-Content $notes -Raw).Trim() } else { "" }
+            $latest = [ordered]@{
+              version = $ver
+              notes = $body
+              pub_date = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+              platforms = @{ "windows-x86_64" = @{ signature = (Get-Content $sig -Raw).Trim(); url = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$env:TAG/$($nsis.Name)" } }
+            }
+            $latest | ConvertTo-Json -Depth 5 | Set-Content latest.json -Encoding utf8NoBOM
+            $files += "latest.json"
+            $files += $sig
+          }
           gh release view $env:TAG *> $null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $env:TAG $files --clobber

@@ -224,6 +224,9 @@ async function main() {
     if (p.migrated) toast("Drakode es el nuevo nombre de Nodo. Se han copiado tus conexiones, ajustes, fragmentos y registros; las carpetas de Nodo siguen intactas.", "info", 9000);
   }).catch(() => {});
 
+  // ¿Hay una versión nueva en GitHub? (si está activado; no retrasa el arranque)
+  import("./updates").then((m) => m.scheduleUpdateCheck()).catch(() => {});
+
   // Archivos pasados por línea de comandos («Abrir con Drakode»)
   try {
     for (const p of await api.startupPaths()) await openPath(p);

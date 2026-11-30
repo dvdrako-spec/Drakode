@@ -191,7 +191,22 @@ fn install_panic_hook() {
 pub fn run() {
     let _ = START.set(std::time::Instant::now());
     install_panic_hook();
-    tauri::Builder::default()
+    let context = tauri::generate_context!();
+    // Actualización automática: solo si tauri.conf.json lleva la clave pública
+    // de verdad (la release no deja publicar sin ella).
+    let updater = context
+        .config()
+        .plugins
+        .0
+        .get("updater")
+        .and_then(|u| u.get("pubkey"))
+        .and_then(|p| p.as_str())
+        .is_some_and(|p| !p.trim().is_empty() && !p.starts_with("PENDIENTE"));
+    let mut builder = tauri::Builder::default();
+    if updater {
+        builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+    }
+    builder
         // Una sola ventana: «Abrir con Drakode» con Drakode ya abierto pasa la ruta
         // a la ventana existente (casi instantáneo) en vez de arrancar otro Drakode.
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
@@ -324,6 +339,6 @@ pub fn run() {
             profiles::profiles_save,
             profiles::profiles_defaults,
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("error al iniciar Drakode");
 }

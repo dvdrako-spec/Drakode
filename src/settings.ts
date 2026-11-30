@@ -41,6 +41,8 @@ export interface Settings {
   backupByKind: Record<string, { paths: string[]; commands: string[] }>;
   /** Buscar versiones nuevas al arrancar */
   autoUpdate: boolean;
+  /** Versión nueva que se decidió saltar */
+  skipVersion: string;
   /** Webs abiertas por el túnel de cada conexión (id → dirección) */
   webVia: Record<string, string>;
 }
@@ -70,6 +72,7 @@ export const defaults: Settings = {
   backupDir: "",
   backupByKind: {},
   autoUpdate: true,
+  skipVersion: "",
   webVia: {},
 };
 

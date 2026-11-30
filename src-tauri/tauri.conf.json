@@ -58,6 +58,18 @@
         "installMode": "currentUser",
         "installerHooks": "windows/hooks.nsh"
       }
+    },
+    "createUpdaterArtifacts": true
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "PENDIENTE-CLAVE-PUBLICA-DE-DANY",
+      "endpoints": [
+        "https://github.com/dvdrako-spec/Drakode/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
     }
   }
 }
