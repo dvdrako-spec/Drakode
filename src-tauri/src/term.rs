@@ -144,11 +144,27 @@ pub fn log_path(spec: &LogSpec) -> PathBuf {
 }
 
 /// Quita los códigos de color/cursor y escribe línea a línea con la hora.
+///
+/// Lo que llega detrás de una petición de contraseña («Password:»,
+/// «[sudo] password for…:», «Enter passphrase…:», «Contraseña:») no se
+/// guarda: si el equipo hace eco de lo tecleado, en el registro queda
+/// «Password: [oculto]».
 pub struct SessionLog {
     out: std::io::BufWriter<std::fs::File>,
     line: Vec<u8>,
     state: u8, // 0 normal, 1 ESC, 2 CSI, 3 OSC, 4 OSC+ESC, 5 ESC con intermedio
+    /// Desde qué posición de la línea se oculta (tras una petición de contraseña).
+    mask_from: Option<usize>,
     pub path: PathBuf,
+}
+
+/// ¿Termina la línea en una petición de contraseña? Se mira solo el final.
+pub fn asks_for_secret(line: &[u8]) -> bool {
+    static RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?i)\b(password|passwd|contraseña|passphrase|frase de paso|clave|secret|pin)\b[^:]{0,50}:\s*$").expect("regex")
+    });
+    let tail = &line[line.len().saturating_sub(120)..];
+    RE.is_match(&String::from_utf8_lossy(tail))
 }
 
 impl SessionLog {
@@ -158,7 +174,7 @@ impl SessionLog {
             std::fs::create_dir_all(p)?;
         }
         let f = std::fs::OpenOptions::new().create(true).append(true).open(&path)?;
-        let mut me = SessionLog { out: std::io::BufWriter::new(f), line: Vec::new(), state: 0, path };
+        let mut me = SessionLog { out: std::io::BufWriter::new(f), line: Vec::new(), state: 0, mask_from: None, path };
         let now = chrono::Local::now().format("%H:%M:%S");
         writeln!(me.out, "[{now}] ===== Sesión abierta: {title} =====")?;
         me.out.flush()?;
@@ -205,6 +221,9 @@ impl SessionLog {
                                 break;
                             }
                         }
+                        if self.mask_from.is_some_and(|m| self.line.len() < m) {
+                            self.mask_from = Some(self.line.len());
+                        }
                     }
                     b'\t' => self.line.push(b),
                     0..=0x1f => {}
@@ -212,10 +231,25 @@ impl SessionLog {
                 },
             }
         }
+        // Una petición de contraseña de verdad deja el trozo recibido justo ahí,
+        // esperando a que se teclee (así «passwd: password updated» no cuenta).
+        if self.mask_from.is_none() && self.state == 0 && !self.line.is_empty() && asks_for_secret(&self.line) {
+            self.mask_from = Some(self.line.len());
+        }
     }
 
     fn flush_line(&mut self) {
         let now = chrono::Local::now().format("%H:%M:%S");
+        if let Some(m) = self.mask_from.take() {
+            let m = m.min(self.line.len());
+            if self.line[m..].iter().any(|c| !c.is_ascii_whitespace()) {
+                self.line.truncate(m);
+                if !self.line.ends_with(b" ") {
+                    self.line.push(b' ');
+                }
+                self.line.extend_from_slice(b"[oculto]");
+            }
+        }
         let text = String::from_utf8_lossy(&self.line).into_owned();
         let _ = writeln!(self.out, "[{now}] {}", text.trim_end());
         let _ = self.out.flush();
@@ -465,5 +499,45 @@ mod tests {
         assert!(lines[2].ends_with("] abd"), "{}", lines[2]);
         assert!(lines[3].ends_with("] ñandú"));
         assert!(lines[1].starts_with('['));
+    }
+
+    #[test]
+    fn session_log_hides_passwords() {
+        let dir = tempfile::tempdir().unwrap();
+        let spec = LogSpec { dir: dir.path().to_string_lossy().to_string(), client: "c".into(), host: "h".into() };
+        let mut l = SessionLog::open(&spec, "prueba").unwrap();
+        // Equipo que hace eco de la contraseña (algunas consolas viejas).
+        l.feed(b"login: admin\r\nPassword: ");
+        l.feed(b"Secreto123\r\n");
+        l.feed(b"[sudo] password for dany: ");
+        l.feed(b"otra\x08\x08ro\r\n");
+        l.feed("Contraseña: ".as_bytes());
+        l.feed(b"\r\n");
+        l.feed(b"Enter passphrase for key '/home/u/.ssh/id': ");
+        l.feed(b"clave\r\n");
+        // Esto no es una petición: se guarda tal cual.
+        l.feed(b"passwd: password updated successfully\r\n");
+        l.feed(b"$ echo hola: mundo\r\n");
+        l.close();
+        let text = std::fs::read_to_string(&l.path).unwrap();
+        assert!(!text.contains("Secreto123"), "{text}");
+        assert!(!text.contains("otro") && !text.contains("otra"), "{text}");
+        assert!(!text.contains(": clave"), "{text}");
+        assert!(text.contains("] login: admin"), "{text}");
+        assert!(text.contains("] Password: [oculto]"), "{text}");
+        assert!(text.contains("] [sudo] password for dany: [oculto]"), "{text}");
+        assert!(text.contains("] Contraseña:\n") || text.contains("] Contraseña:\r\n"), "{text}");
+        assert!(text.contains("passwd: password updated successfully"), "{text}");
+        assert!(text.contains("$ echo hola: mundo"), "{text}");
+    }
+
+    #[test]
+    fn secret_prompts() {
+        for p in ["Password:", "password: ", "[sudo] password for dany:", "Contraseña:", "Enter passphrase for key 'x':", "PIN:"] {
+            assert!(asks_for_secret(p.as_bytes()), "{p}");
+        }
+        for p in ["login:", "Last login: Mon", "$ ls", "passwd: password updated successfully", "Pinging host:"] {
+            assert!(!asks_for_secret(p.as_bytes()), "{p}");
+        }
     }
 }
