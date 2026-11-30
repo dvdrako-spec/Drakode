@@ -3,6 +3,31 @@
 Todos los cambios relevantes de Drakode (hasta la 1.3.0, **Nodo**) se anotan aquí.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y las versiones, [Versionado Semántico](https://semver.org/lang/es/).
 
+## [1.4.0] - 2026-11-30
+
+### Añadido
+- **Actualización automática**: al arrancar se mira si hay versión nueva en GitHub Releases; si la hay, se pregunta, se descarga, se comprueba su firma y se instala. Se puede desactivar o buscar a mano en Ajustes › Acerca de. En modo portable solo avisa y abre la página de descargas.
+- **Cola de transferencias con pausa, reanudar y reintentar**: sigue donde se quedó (salta lo que ya está entero y continúa el archivo a medias). Muestra archivos hechos/total y velocidad.
+- **Sincronizar carpetas** este equipo ↔ servidor (estilo WinSCP) con vista previa: nuevo, más reciente o con otro tamaño; opción de borrar lo que sobra en el destino; patrones para dejar fuera. Botón en Archivos y <kbd>Ctrl</kbd>+<kbd>Mayús</kbd>+<kbd>S</kbd>.
+- **Importar de Remote Desktop Manager** (`.rdm` / `.xml` exportado): SSH, RDP, web y credenciales con su árbol de carpetas, vista previa antes de importar y sin contraseñas.
+- **Conexión rápida**: `usuario@ip:puerto` (o un `ssh -p … usuario@ip` pegado) en el panel de conexiones conecta y abre la terminal sin guardar; luego se puede guardar con clic derecho. <kbd>Ctrl</kbd>+<kbd>Mayús</kbd>+<kbd>K</kbd> lleva el cursor ahí.
+- **Web de un equipo por el túnel del cliente**: «Abrir una web por esta conexión…» y «Web del equipo» en las conexiones SSH; Drakode abre el túnel y la dirección en el navegador.
+- **Protección en producción**: casilla «Equipo en producción». La terminal pide confirmación antes de mandar comandos peligrosos (`reboot`, `rm`, `kill`, `systemctl stop`…), también al pegar o con los comandos guardados; la pestaña y la conexión se marcan PROD. Lista editable en Ajustes › Conexiones.
+- **Copia de configuración** de un clic (y de toda una carpeta del árbol): baja los archivos clave y guarda la salida de comandos en `Documentos\Drakode\copias\<cliente>\<equipo>\<fecha_hora>\` con un `resumen.txt`. Listas por tipo de equipo en Ajustes › Conexiones.
+
+### Cambiado
+- Los tipos de TypeScript de la interfaz se generan desde Rust (`ts-rs`, en `src/bindings`); la CI falla si no están al día.
+- `workspace.ts` y `logview.ts` divididos en módulos (`tabs.ts`, `group.ts`, `editorext.ts`, `logshared.ts`, `logfollow.ts`); `app.ts` solo guarda las piezas principales y lo demás pasa a `chrome.ts`.
+- La CI ejecuta las pruebas SFTP reales (conexión, contraseña, clave con frase de paso, transferencias con pausa, sincronización y copia de configuración) contra un servidor OpenSSH de prueba.
+
+### Corregido
+- El panel «Este equipo» de Archivos salía vacío hasta navegar.
+- Un archivo del servidor sin saltos de línea (p. ej. recién creado) se guardaba con CRLF; ahora con LF (salvo `.ps1`, `.bat`, `.cmd`).
+- El panel «Este equipo» ya no enseña las carpetas de compatibilidad de Windows («Datos de programa», «Mis documentos»…) salvo con «Mostrar archivos ocultos».
+
+### Seguridad
+- El registro de sesión no guarda lo que se teclea tras una petición de contraseña (`Password:`, `[sudo] password for…:`, `Enter passphrase…:`, `Contraseña:`); queda `[oculto]`.
+
 ## [1.3.1] - 2026-11-29
 
 ### Cambiado
@@ -71,5 +96,7 @@ Primera versión publicada en GitHub Releases con instalador, MSI, portable y `S
 
 - Primera versión: editor, archivos remotos por SFTP, historial local y visor de logs con perfiles Mitel.
 
-[Sin publicar]: https://github.com/dvdrako-spec/Drakode/compare/v1.3.0...HEAD
+[Sin publicar]: https://github.com/dvdrako-spec/Drakode/compare/v1.4.0...HEAD
+[1.4.0]: https://github.com/dvdrako-spec/Drakode/releases/tag/v1.4.0
+[1.3.1]: https://github.com/dvdrako-spec/Drakode/releases/tag/v1.3.1
 [1.3.0]: https://github.com/dvdrako-spec/Drakode/releases/tag/v1.3.0

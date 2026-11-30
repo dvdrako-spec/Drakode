@@ -40,6 +40,8 @@ cargo test
 - Si cambias algo visible, añade una captura al pull request y una línea en `CHANGELOG.md` bajo **Sin publicar**.
 - En código nuevo que dependa de la red o del disco, evita `unwrap()`: devuelve el error para que la interfaz lo enseñe.
 - La interfaz habla con Rust solo a través de `src/api.ts`. Si añades un comando, decláralo ahí con su tipo.
+- Los tipos que viajan entre Rust y la interfaz se generan con `ts-rs`: añade `#[derive(ts_rs::TS)]` y `#[ts(export)]` a la estructura, ejecuta `cargo test` y sube lo que cambie en `src/bindings/` (no se editan a mano).
+- Lo que toque SFTP o transferencias, pruébalo también contra un servidor real: `bash .github/scripts/sshd-prueba.sh` (Linux o WSL) y `cargo test -- --ignored _real`.
 
 ## Estilo
 
