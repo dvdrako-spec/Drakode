@@ -63,7 +63,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "PENDIENTE-CLAVE-PUBLICA-DE-DANY",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEY5ODI0M0IxOERCMjE3RjAKUldUd0Y3S05zVU9DK1lQZGNyaDZPQW1XVHFNVDRkWnBUWTAweUZVdjc4bmJjakFOVDJzRjRISGEK",
       "endpoints": [
         "https://github.com/dvdrako-spec/Drakode/releases/latest/download/latest.json"
       ],
