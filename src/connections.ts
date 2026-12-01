@@ -52,12 +52,14 @@ export function sshCommand(c: Conn): string {
   return parts.join(" ");
 }
 
-/** Doble clic: SSH → terminal; RDP → mstsc; web → navegador; credencial → copia el usuario. */
-export async function openConn(c: Conn) {
+/** Doble clic: SSH → terminal; RDP y web → pestaña (o mstsc / navegador, `external`); web → navegador; credencial → copia el usuario. */
+export async function openConn(c: Conn, external = false) {
   const p = proto(c);
   try {
     if (p === "ssh") {
       (await import("./terminal")).openTerminal(c.id);
+    } else if (p === "rdp" && settings.rdpMode !== "mstsc" && !external) {
+      (await import("./rdp")).openRdp(c);
     } else if (p === "rdp") {
       let host = c.host;
       let port = c.port || 3389;
@@ -68,6 +70,8 @@ export async function openConn(c: Conn) {
         toast(`Escritorio remoto por el túnel SSH (127.0.0.1:${port} → ${c.host})`);
       }
       await api.rdpOpen(host, port, c.user, c.name);
+    } else if (p === "web" && settings.webMode !== "browser" && !external) {
+      (await import("./webtab")).openWebTab(c);
     } else if (p === "web") {
       let url = c.url || c.host;
       if (!/^[a-z]+:\/\//i.test(url)) url = `https://${url}`;
@@ -99,21 +103,25 @@ export async function openConn(c: Conn) {
  * por la conexión y cambia la dirección. `address` vacía: se pregunta (se
  * recuerda la última de cada conexión).
  */
-export async function openWebVia(c: Conn, address?: string) {
+export async function openWebVia(c: Conn, address?: string, external = false) {
   let url = address?.trim() || "";
   if (!url) {
     const last = settings.webVia?.[c.id] || c.url || `https://${c.host}`;
-    const typed = await prompt(`Abrir una web por ${c.name}`, "Dirección tal como se ve desde la red del cliente (p. ej. la del SBC). Drakode abre el túnel y la abre en tu navegador.", last, { okLabel: "Abrir" });
+    const typed = await prompt(`Abrir una web por ${c.name}`, "Dirección tal como se ve desde la red del cliente (p. ej. la del SBC). Drakode la abre por el SSH de este equipo.", last, { okLabel: "Abrir" });
     if (!typed) return;
     url = typed.trim();
     update({ webVia: { ...(settings.webVia || {}), [c.id]: url } });
   }
   if (!/^[a-z]+:\/\//i.test(url)) url = `https://${url}`;
+  const via = c.jump && app.remote.conns.some((x) => x.id === c.jump) && address ? c.jump : c.id;
+  if (settings.webMode !== "browser" && !external) {
+    (await import("./webtab")).openWebTab(c, url, via);
+    return;
+  }
   try {
     const u = new URL(url);
     const dport = Number(u.port) || (u.protocol === "http:" ? 80 : 443);
     // Si la conexión salta por un bastión (el SSH del cliente), el túnel va por él.
-    const via = c.jump && app.remote.conns.some((x) => x.id === c.jump) && address ? c.jump : c.id;
     if (!(await app.remote.ensureConnected(via))) return;
     const lport = await api.tunnelLocal(via, u.hostname, dport);
     const target = `${u.hostname}:${dport}`;
@@ -308,7 +316,8 @@ export class ConnPanel implements SidePanel {
       p === "ssh" ? h(`span.dot${on ? ".on" : ""}`, { "aria-label": on ? "Conectado" : "Sin conectar" }) : null,
       p === "ssh" ? h("span.row-actions", null,
         iconButton(I.terminal, "Abrir terminal", null, (e) => { e.stopPropagation(); import("./terminal").then((m) => m.openTerminal(c.id)); }, "icon-btn"),
-        iconButton(I.folder, "Abrir archivos", null, (e) => { e.stopPropagation(); import("./filestab").then((m) => m.openFiles(c.id)); }, "icon-btn")) : null,
+        iconButton(I.folder, "Abrir archivos", null, (e) => { e.stopPropagation(); import("./filestab").then((m) => m.openFiles(c.id)); }, "icon-btn"),
+        c.url ? iconButton(I.web, `Abrir su web (${c.url.replace(/^https?:\/\//, "")})`, null, (e) => { e.stopPropagation(); openWebVia(c, c.url); }, "icon-btn") : null) : null,
     );
     return el;
   }
@@ -347,6 +356,8 @@ export class ConnPanel implements SidePanel {
       }
     } else {
       items.push({ label: p === "rdp" ? "Abrir Escritorio remoto" : p === "web" ? "Abrir en el navegador" : "Copiar usuario", action: () => openConn(c) });
+      if (p === "web") items.push({ label: settings.webMode === "browser" ? "Abrir en una pestaña de Drakode" : "Abrir en el navegador de Windows", action: () => (settings.webMode === "browser" ? import("./webtab").then((m) => m.openWebTab(c)) : openConn(c, true)) });
+      if (p === "rdp") items.push({ label: settings.rdpMode === "mstsc" ? "Abrir en una pestaña de Drakode" : "Abrir con mstsc (Windows)", action: () => (settings.rdpMode === "mstsc" ? import("./rdp").then((m) => m.openRdp(c)) : openConn(c, true)) });
     }
     items.push({ separator: true, label: "" });
     if (p !== "cred" && p !== "web") items.push({ label: "Copiar IP", action: () => copy(c.host, "IP") });
@@ -393,6 +404,9 @@ export class ConnPanel implements SidePanel {
       items.push({ separator: true, label: "" });
     }
     items.push({ label: "Nueva conexión aquí", action: () => app.remote.editConnection(undefined, { group: f?.path || "" }) });
+    items.push({ label: "Nuevo enlace web aquí…", action: () => app.remote.editConnection(undefined, { group: f?.path || "", protocol: "web" }) });
+    const webs = f ? this.all(f).filter((c) => proto(c) === "web") : [];
+    if (webs.length) items.push({ label: `Abrir sus webs (${webs.length})`, action: () => webs.forEach((c) => openConn(c)) });
     items.push({ label: "Nueva carpeta…", action: async () => {
       const n = await prompt("Nueva carpeta", f ? `Dentro de «${f.path}»` : "Nombre (p. ej. el cliente)", "", { okLabel: "Crear" });
       if (!n) return;

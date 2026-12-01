@@ -76,6 +76,12 @@ async function localTerminal() {
 /** F11: pantalla completa en la terminal; modo concentración en el editor. */
 export async function toggleF11() {
   const t = app.ws.active;
+  if (t instanceof CustomTab && t.type === "rdp") {
+    const rdp = await import("./rdp");
+    if (rdp.isRdpFull()) rdp.exitFull();
+    else (t as import("./rdp").RdpTab).fullscreen(false);
+    return;
+  }
   const term = await import("./terminal");
   if (term.isFull() || (t instanceof CustomTab && t.type === "terminal")) {
     term.setFull(!term.isFull());
@@ -104,6 +110,16 @@ export function installShortcuts() {
     const inTerm = !!(e.target as HTMLElement)?.closest?.(".xterm");
     const text = activeText();
 
+    // En el escritorio remoto todas las teclas son del equipo remoto, salvo estas.
+    if ((e.target as HTMLElement)?.classList?.contains("rdp-canvas")) {
+      if (ctrl && k === "Tab") app.ws.cycleTab(e.shiftKey ? -1 : 1);
+      else if (k === "F11") toggleF11();
+      else if (ctrl && e.shiftKey && k === "w") { if (app.ws.active) app.ws.closeTab(app.ws.active); }
+      else return;
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
     // Dentro de la terminal casi todas las teclas son del servidor (Ctrl+W, Ctrl+E, Ctrl+R…).
     if (inTerm) {
       if (ctrl && k === "Tab") app.ws.cycleTab(e.shiftKey ? -1 : 1);

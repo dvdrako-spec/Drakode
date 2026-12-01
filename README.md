@@ -57,9 +57,11 @@ Drakode reúne en una sola ventana lo que normalmente piden tres programas: **un
 - Reconectar con <kbd>Enter</kbd>, keepalive y duplicar sesión.
 - Ratón estilo PuTTY: seleccionar copia, clic derecho pega.
 - Registro de sesión automático por cliente, equipo y fecha.
-- Escritorio remoto (mstsc), también a través del túnel SSH del cliente.
+- Escritorio remoto en una pestaña (IronRDP, sin mstsc): se adapta al tamaño, portapapeles, Ctrl+Alt+Supr, varios monitores y miniaturas; también por el túnel SSH del cliente.
 - Conexión rápida: escribe `usuario@ip:puerto` y conecta sin guardar.
-- Abre en el navegador la web de un equipo (p. ej. el SBC) por el túnel del cliente.
+- Webs de los equipos (p. ej. el SBC) en una pestaña, por el túnel del cliente, con cookies separadas por cliente y certificados recordados.
+- Doble panel SFTP estilo WinSCP (también servidor ↔ servidor), permisos con casillas, agente SSH y gestor de huellas.
+- Salida de la terminal coloreada (títulos, IPs, errores) y páginas `--More--` de MX-ONE pasadas solas.
 - Equipos en producción: confirma antes de `reboot`, `rm`, `kill`… y la pestaña se ve en rojo.
 - Copia de configuración de un clic: archivos clave y salida de comandos, con fecha y por cliente.
 - Importa conexiones de Remote Desktop Manager con su árbol de carpetas (sin contraseñas).
@@ -73,7 +75,8 @@ Drakode reúne en una sola ventana lo que normalmente piden tres programas: **un
 - Buscar y reemplazar en toda una carpeta, con vista previa y copia de seguridad.
 - Comparador en vista dividida, local contra remoto o entre dos equipos.
 - Historial local de cada archivo remoto (50 versiones).
-- Validación en vivo y formateo de JSON, YAML y XML.
+- Validación en vivo y formateo de JSON, YAML y XML; ShellCheck y LSP (bash, Python, Rust) con errores en vivo y autocompletado.
+- Plegar bloques, ruta de migas, comparar carpetas y visor hexadecimal.
 - Fragmentos y plantillas en una carpeta portátil.
 - Borrador de emergencia si la app se cierra de golpe.
 
@@ -243,6 +246,7 @@ La lista completa está en [GUIA-INSTALACION.md](GUIA-INSTALACION.md#7-atajos-pr
 
 - [ ] Firmar el instalador para que SmartScreen no avise.
 - [ ] Proveedores de credenciales (Bitwarden, KeePass, Administrador de credenciales de Windows) a través de `secrets.rs`.
+- [x] IDE (ShellCheck, LSP, formatear al guardar), RDP y web en pestaña (1.5).
 - [x] Actualización automática desde GitHub Releases (1.4).
 - [x] Tipos de TypeScript generados desde Rust con `ts-rs` (1.4).
 - [x] `workspace.ts` y `logview.ts` divididos en módulos (1.4).

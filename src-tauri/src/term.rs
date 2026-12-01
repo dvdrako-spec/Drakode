@@ -292,6 +292,10 @@ pub async fn term_open(
 ) -> CmdResult<Opened> {
     let live = sftp.get(&conn_id).await?;
     let ch = live.handle.channel_open_session().await.map_err(|e| E::msg(format!("No se pudo abrir la terminal: {e}")))?;
+    if live.conn.agent_forward {
+        // Si el servidor no lo admite, la terminal sigue sin agente.
+        let _ = ch.agent_forward(false).await;
+    }
     ch.request_pty(true, "xterm-256color", cols.max(20), rows.max(5), 0, 0, &[])
         .await
         .map_err(|e| E::msg(format!("El servidor no aceptó la terminal: {e}")))?;

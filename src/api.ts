@@ -37,8 +37,26 @@ import type { SyncApplied } from "./bindings/SyncApplied";
 import type { RdmImport } from "./bindings/RdmImport";
 import type { BackupReq } from "./bindings/BackupReq";
 import type { BackupReport } from "./bindings/BackupReport";
+import type { ToolStatus } from "./bindings/ToolStatus";
+import type { ScDiag } from "./bindings/ScDiag";
+import type { Side } from "./bindings/Side";
+import type { CmpItem } from "./bindings/CmpItem";
+import type { CmpResult } from "./bindings/CmpResult";
+import type { HexChunk } from "./bindings/HexChunk";
+import type { Perms } from "./bindings/Perms";
+import type { KnownHost } from "./bindings/KnownHost";
+export type { Perms, KnownHost };
+export type { ToolStatus, ScDiag, Side, CmpItem, CmpResult, HexChunk };
 export type { Conn, Entry, Tunnel, TunnelState, ExecOut, Progress, TransferReq, Connected, SyncPlan, SyncAction, SyncApplied, RdmImport, BackupReq, BackupReport };
 export type Protocol = Conn["protocol"];
+/** Evento de ratón/teclado para el escritorio remoto (rdp.rs: InputEv). */
+export type RdpInput =
+  | { t: "move"; x: number; y: number }
+  | { t: "button"; b: number; down: boolean }
+  | { t: "wheel"; vertical: boolean; units: number }
+  | { t: "key"; code: number; down: boolean }
+  | { t: "unicode"; ch: string; down: boolean }
+  | { t: "releaseAll" };
 
 export type Encoding = "utf-8" | "utf-8-bom" | "utf-16le" | "utf-16be" | "windows-1252";
 export type Eol = "LF" | "CRLF";
@@ -169,6 +187,26 @@ export const api = {
   sshPubkey: (path: string) => invoke<string>("ssh_pubkey", { path }),
   sshExec: (id: string, command: string) => invoke<ExecOut>("ssh_exec", { id, command }),
   rdpOpen: (host: string, port: number, user: string, name: string) => invoke<void>("rdp_open", { host, port, user, name }),
+  rdpConnect: (connId: string, password: string | null, accept: string | null, opts: { width: number; height: number; scale: number }, frames: import("@tauri-apps/api/core").Channel<ArrayBuffer>) =>
+    invoke<number>("rdp_connect", { connId, password, accept, opts, frames }),
+  rdpInput: (id: number, events: RdpInput[]) => rawInvoke<void>("rdp_input", { id, events }),
+  rdpResize: (id: number, width: number, height: number, scale: number) => invoke<void>("rdp_resize", { id, width, height, scale }),
+  rdpClipboard: (id: number) => invoke<void>("rdp_clipboard", { id }),
+  rdpRedraw: (id: number) => invoke<void>("rdp_redraw", { id }),
+  rdpClose: (id: number, connId: string, forget: boolean) => invoke<void>("rdp_close", { id, connId, forget }),
+  rdpCad: (id: number) => invoke<void>("rdp_cad", { id }),
+  webOpen: (connId: string, via: string | null, url: string, downloads: string, r: { x: number; y: number; width: number; height: number }) =>
+    invoke<{ label: string; url: string; client: string; downloads: string }>("web_open", { connId, via, url, downloads, ...r }),
+  webBounds: (label: string, r: { x: number; y: number; width: number; height: number }) => rawInvoke<void>("web_bounds", { label, ...r }),
+  webVisible: (label: string, visible: boolean) => rawInvoke<void>("web_visible", { label, visible }),
+  webNav: (label: string, action: "back" | "forward" | "reload" | "go", url?: string) => invoke<void>("web_nav", { label, action, url: url ?? null }),
+  webClose: (label: string) => invoke<void>("web_close", { label }),
+  webDevtools: (label: string) => invoke<void>("web_devtools", { label }),
+  webCertAccept: (label: string, host: string, fingerprint: string) => invoke<void>("web_cert_accept", { label, host, fingerprint }),
+  webLogin: (label: string, user: string, password: string | null) => invoke<void>("web_login", { label, user, password }),
+  webHasLogin: (label: string) => invoke<boolean>("web_has_login", { label }),
+  webCapture: (label: string) => invoke<string>("web_capture", { label }),
+  webPing: (connId: string, via: string | null, url: string) => rawInvoke<boolean>("web_ping", { connId, via, url }),
   termWrite: (id: number, data: string) => invoke<void>("term_write", { id, data }),
   termResize: (id: number, cols: number, rows: number) => invoke<void>("term_resize", { id, cols, rows }),
   termClose: (id: number) => invoke<void>("term_close", { id }),
@@ -234,6 +272,26 @@ export const api = {
   logRefresh: (id: number) => invoke<RefreshInfo>("log_refresh", { id }),
   logFindFaults: (id: number, groups: Group[], period: string) =>
     invoke<FaultReport>("log_find_faults", { id, groups, period }),
+
+  // SSH (1.5)
+  sftpRealpath: (id: string, path: string) => invoke<string>("sftp_realpath", { id, path }),
+  sshAgentKeys: () => invoke<string[]>("ssh_agent_keys"),
+  sftpPerms: (id: string, path: string) => invoke<Perms>("sftp_perms", { id, path }),
+  sftpChmod: (id: string, paths: string[], mode: number, recursive: boolean) => invoke<number>("sftp_chmod", { id, paths, mode, recursive }),
+  knownHostsList: () => invoke<KnownHost[]>("known_hosts_list"),
+  knownHostsRemove: (host: string) => invoke<void>("known_hosts_remove", { host }),
+  // IDE (1.5)
+  ideTools: () => invoke<ToolStatus[]>("ide_tools"),
+  ideToolInstall: (tool: string) => invoke<string>("ide_tool_install", { tool }),
+  shellcheck: (text: string, shell: string) => invoke<ScDiag[]>("shellcheck_run", { text, shell }),
+  formatExternal: (lang: string, text: string, indent: number) => invoke<string>("format_external", { lang, text, indent }),
+  lspStart: (lang: string, root: string) => invoke<number>("lsp_start", { lang, root }),
+  lspSend: (id: number, msg: string) => invoke<void>("lsp_send", { id, msg }),
+  lspStop: (id: number) => invoke<void>("lsp_stop", { id }),
+  lspShadowDir: () => invoke<string>("lsp_shadow_dir"),
+  dirCompare: (left: Side, right: Side, exclude: string[], content: boolean) => invoke<CmpResult>("dir_compare", { left, right, exclude, content }),
+  dirCompareRead: (side: Side, rel: string) => invoke<string>("dir_compare_read", { side, rel }),
+  hexRead: (conn: string, path: string, offset: number, len: number) => invoke<HexChunk>("hex_read", { conn, path, offset, len }),
 
   profilesLoad: () => invoke<Profile[]>("profiles_load"),
   profilesSave: (profiles: Profile[]) => invoke<void>("profiles_save", { profiles }),

@@ -85,7 +85,10 @@ class SettingsTab extends CustomTab {
     clear(this.body);
     if (this.section === "general") this.general();
     else if (this.section === "editor") this.editorSection();
-    else if (this.section === "conexiones") this.connections();
+    else if (this.section === "conexiones") {
+      this.connections();
+      this.knownHosts();
+    }
     else if (this.section === "perfiles") this.profileEditor();
     else this.about();
     this.group?.renderTabs();
@@ -145,6 +148,52 @@ class SettingsTab extends CustomTab {
     this.row("Sangría", "Al pulsar Tab.", this.select(settings.insertSpaces ? "spaces" : "tabs", [["spaces", "Espacios"], ["tabs", "Tabulaciones"]], (v) => { update({ insertSpaces: v === "spaces" }); app.ws.applySettings(); }));
     this.row("Tamaño de la sangría", "", this.select(settings.tabSize, [[2, "2"], [4, "4"], [8, "8"]], (v) => { update({ tabSize: v }); app.ws.applySettings(); }));
     this.row("Final de línea de archivos nuevos", "Los archivos existentes conservan el suyo (CRLF o LF).", this.select(settings.defaultEol, [["auto", "Como Windows (CRLF)"], ["CRLF", "CRLF"], ["LF", "LF (Linux)"]], (v) => update({ defaultEol: v })));
+    this.row("Formatear al guardar", "JSON, YAML y XML siempre; scripts de shell con shfmt y Python con ruff si están instalados.", this.toggle(settings.formatOnSave, (v) => update({ formatOnSave: v })));
+    this.row("Revisar scripts con ShellCheck", "Subraya los fallos típicos de bash y sh mientras escribes.", this.toggle(settings.shellcheck, (v) => { update({ shellcheck: v }); app.ws.applySettings(); }));
+    this.row("Errores en vivo y autocompletado (LSP)", "Para bash, Python y Rust, con el servidor de lenguaje de cada uno si está instalado.", this.toggle(settings.lsp, (v) => update({ lsp: v })));
+    const tools = h("div.tools-list", { style: { display: "flex", flexDirection: "column", gap: "4px", alignItems: "flex-end" } }, "…");
+    const NAMES: Record<string, string> = { shellcheck: "ShellCheck", shfmt: "shfmt", ruff: "ruff (Python)", "bash-language-server": "bash-language-server", pylsp: "pylsp (Python)", "pyright-langserver": "pyright (Python)", "rust-analyzer": "rust-analyzer" };
+    const fillTools = () => api.ideTools().then((list) => {
+      clear(tools);
+      for (const t of list) {
+        tools.appendChild(h("div", { style: { display: "flex", gap: "8px", alignItems: "center", fontSize: "12px" } },
+          h("span", null, NAMES[t.name] || t.name),
+          h("span.meta", { "data-tip": t.path || undefined }, t.path ? "instalado" : "no instalado"),
+          !t.path && t.downloadable ? h("button.btn.small", { onclick: async () => {
+            try {
+              toast(`Descargando ${NAMES[t.name]}…`);
+              await api.ideToolInstall(t.name);
+              toast(`${NAMES[t.name]} instalado`);
+              fillTools();
+            } catch (e) {
+              toast(errMsg(e), "error", 8000);
+            }
+          } }, "Descargar") : null));
+      }
+    }).catch(() => {});
+    fillTools();
+    this.row("Herramientas del IDE", "Las descargadas van a la carpeta «herramientas» de Drakode. bash-language-server y pyright se instalan con npm; pylsp y ruff con pip.", tools);
+  }
+
+  private knownHosts() {
+    const kh = h("div", { style: { width: "100%" } }, "…");
+    const fillKh = () => api.knownHostsList().then((list) => {
+      clear(kh);
+      if (!list.length) kh.appendChild(h("div.side-note", { style: { padding: "0" } }, "Aún no hay huellas guardadas."));
+      for (const k of list) {
+        kh.appendChild(h("div.kh-row", null,
+          h("div", null, h("b", null, k.host), k.conns.length ? h("div.meta", null, k.conns.join(", ")) : null),
+          h("div.fp.mono", null, k.fingerprint),
+          h("button.btn.small", { "data-tip": "La próxima vez que conectes se volverá a preguntar", onclick: async () => {
+            if (!(await confirm(`¿Olvidar la huella de ${k.host}?`, "La próxima conexión pedirá confirmar la huella otra vez.", "Olvidar"))) return;
+            await api.knownHostsRemove(k.host).catch((e) => toast(errMsg(e), "error"));
+            fillKh();
+          } }, "Olvidar")));
+      }
+    }).catch((e) => (kh.textContent = errMsg(e)));
+    fillKh();
+    this.body.append(h("h3.sh3", null, "Huellas de los servidores (known_hosts)"),
+      h("p.desc", null, "La huella identifica a cada servidor. Si cambia, Drakode avisa antes de conectar. Olvida aquí la de un equipo reinstalado."), kh);
   }
 
   private connections() {
@@ -152,6 +201,23 @@ class SettingsTab extends CustomTab {
     this.row("Mantener viva la sesión", "Manda un aviso al servidor cada cierto tiempo para que no corte la conexión por inactividad.", this.select(settings.keepAlive, [[0, "No"], [15, "Cada 15 s"], [30, "Cada 30 s"], [60, "Cada minuto"], [120, "Cada 2 minutos"]], (v) => update({ keepAlive: v })));
     this.row("Ratón como PuTTY", "En la terminal, seleccionar copia y el clic derecho pega. El menú queda en Ctrl+clic derecho y en el botón ⋯.", this.toggle(settings.puttyMouse, (v) => update({ puttyMouse: v })));
     this.row("Avisar antes de pegar varias líneas", "Para no lanzar varios comandos sin querer.", this.toggle(settings.confirmPaste, (v) => update({ confirmPaste: v })));
+    this.row("Reconectar sola si se corta", "La terminal vuelve a conectar en la misma pestaña (2 s, 5 s, 10 s…) sin perder lo que había en pantalla.", this.toggle(settings.autoReconnect, (v) => update({ autoReconnect: v })));
+    this.row("Escritorio remoto", "En una pestaña de Drakode (se adapta al tamaño, portapapeles, Ctrl+Alt+Supr…) o con el Escritorio remoto de Windows (mstsc).", this.select(settings.rdpMode, [["tab", "En una pestaña"], ["mstsc", "Con mstsc"]], (v) => update({ rdpMode: v })));
+    this.row("Escritorio remoto nítido en pantallas HiDPI", "Pide la resolución real de la pantalla y la escala de Windows (125 %, 150 %…). Desactívalo si la conexión es lenta.", this.toggle(settings.rdpHiDpi, (v) => update({ rdpHiDpi: v })));
+    this.row("Webs de los equipos", "En una pestaña de Drakode (por el SSH del cliente, cookies separadas por cliente, certificados recordados) o en el navegador de Windows.", this.select(settings.webMode, [["tab", "En una pestaña"], ["browser", "En el navegador"]], (v) => update({ webMode: v })));
+    {
+      const where = h("span.meta.mono", { style: { fontSize: "11.5px" } }, settings.webDownloads || "Descargas\\Drakode");
+      this.row("Descargas y capturas web", "Dentro, una carpeta por cliente.", h("div", { style: { display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap", justifyContent: "flex-end", maxWidth: "420px" } },
+        where,
+        h("button.btn.small", { onclick: async () => {
+          const { open } = await import("@tauri-apps/plugin-dialog");
+          const d = await open({ directory: true, title: "Carpeta para descargas y capturas web" });
+          if (typeof d === "string") { update({ webDownloads: d }); where.textContent = d; }
+        } }, "Cambiar…"),
+        settings.webDownloads ? h("button.btn.small", { onclick: () => { update({ webDownloads: "" }); where.textContent = "Descargas\\Drakode"; } }, "Por defecto") : null));
+    }
+    this.row("Colorear la salida de la terminal", "Títulos en azul, IPs en verde, errores en rojo y el comando en amarillo (como MobaXterm). No toca programas que ya usan colores.", this.toggle(settings.termHighlight, (v) => update({ termHighlight: v })));
+    this.row("Pasar solo las páginas «--More--»", "Para listados largos de MX-ONE sin pulsar espacio a cada página.", this.select(settings.autoMore, [["mxone", "Solo en MX-ONE"], ["all", "En todos los equipos"], ["off", "No"]], (v) => update({ autoMore: v })));
     this.row("Registro de sesión", "Guarda todo lo que pasa en cada terminal: un archivo por cliente, equipo y día, con la hora en cada línea.", this.toggle(settings.sessionLog, (v) => { update({ sessionLog: v }); this.render(); }));
     if (settings.sessionLog) {
       const where = h("span", null, "…");

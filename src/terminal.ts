@@ -17,6 +17,7 @@ import { ask, confirm, contextMenu, iconButton, MenuItem, prompt, toast } from "
 import { basename, clear, errMsg, h, joinLocal, svg } from "./util";
 import { CustomTab, StatusItem } from "./workspace";
 import { dangerous, stripPrompt } from "./danger";
+import { MORE_RE, OutputHighlighter, palette, splitPrompt } from "./termcolor";
 
 interface TermEvent { id: number; kind: "data" | "closed"; data: string; code: number | null; dropped: boolean }
 
@@ -66,6 +67,11 @@ export class TerminalTab extends CustomTab {
   /** Mientras se pega algo que ya se confirmó, no se vuelve a preguntar. */
   private guardOff = false;
   private static count = 0;
+  private hl = new OutputHighlighter(palette(isDark()));
+  private decoder = new TextDecoder("utf-8");
+  private flushTimer: number | undefined;
+  /** Último trozo de salida (para detectar «--More--» partido en dos). */
+  private tail = "";
 
   constructor(public conn: Conn, public mode: TermMode = "ssh", public tailPath = "", private cwd = "") {
     super();
@@ -113,7 +119,10 @@ export class TerminalTab extends CustomTab {
     });
     this.ro = new ResizeObserver(() => this.onResize());
     this.ro.observe(this.host);
-    onSettingsChange(() => (this.term.options.theme = theme()));
+    onSettingsChange(() => {
+      this.term.options.theme = theme();
+      this.hl.palette = palette(isDark());
+    });
     this.renderCmds();
   }
 
@@ -298,11 +307,23 @@ export class TerminalTab extends CustomTab {
       const bin = atob(ev.data);
       const bytes = new Uint8Array(bin.length);
       for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-      this.term.write(bytes);
+      const text = this.decoder.decode(bytes, { stream: true });
+      const alt = this.term.buffer.active.type === "alternate";
+      if (settings.termHighlight && !alt) {
+        this.term.write(this.hl.feed(text));
+        clearTimeout(this.flushTimer);
+        if (this.hl.pending) this.flushTimer = window.setTimeout(() => this.term.write(this.hl.flush()), 40);
+      } else this.term.write(this.hl.flush() + text);
+      this.autoMore(text);
     } else {
+      clearTimeout(this.flushTimer);
+      this.term.write(this.hl.flush());
       live.delete(ev.id);
       this.state = "closed";
-      if (ev.dropped) {
+      if (ev.dropped && settings.autoReconnect && this.mode !== "local") {
+        this.term.write("\r\n\x1b[33m[se cortó la conexión · reconectando…]\x1b[0m\r\n");
+        this.autoReconnect(0);
+      } else if (ev.dropped) {
         this.term.write("\r\n\x1b[33m[se cortó la conexión · pulsa Intro para reconectar]\x1b[0m\r\n");
         this.setBanner("Se cortó la conexión con el servidor.", "error", ["Reconectar (Intro)", () => this.restart()]);
       } else if (this.mode === "tail") {
@@ -317,11 +338,67 @@ export class TerminalTab extends CustomTab {
     }
   }
 
+  private reconnectTimer: number | undefined;
+
+  /**
+   * 1.5: reconexión automática en la misma pestaña (se conserva todo lo que
+   * había en pantalla). Reintenta con esperas crecientes; Intro o el botón
+   * reintentan ya, y «Dejarlo» para.
+   */
+  private autoReconnect(attempt: number) {
+    const waits = [2, 5, 10, 20, 30, 60, 60, 60];
+    clearInterval(this.reconnectTimer);
+    if (attempt >= waits.length) {
+      this.setBanner("No se pudo reconectar. Pulsa Intro para intentarlo otra vez.", "error", ["Reconectar (Intro)", () => this.restart()]);
+      return;
+    }
+    let left = waits[attempt];
+    const show = () => this.setBanner(`Se cortó la conexión. Reconectando en ${left} s (intento ${attempt + 1} de ${waits.length})…`, "error", ["Reconectar ya", () => this.restart()]);
+    show();
+    this.reconnectTimer = window.setInterval(async () => {
+      if (this.state !== "closed") return clearInterval(this.reconnectTimer);
+      left--;
+      if (left > 0) return show();
+      clearInterval(this.reconnectTimer);
+      this.term.write("\r\n");
+      await this.start();
+      if ((this.state as string) !== "open") this.autoReconnect(attempt + 1);
+      else this.term.write("\x1b[32m[reconectado]\x1b[0m\r\n");
+    }, 1000);
+  }
+
   /** Vuelve a abrir en la misma pestaña (reconecta si la sesión SSH se cayó). */
   private restart() {
+    clearInterval(this.reconnectTimer);
     if (this.state === "connecting") return;
     this.term.write("\r\n");
     this.start();
+  }
+
+  /** Pasa solo las páginas «--More--» (MX-ONE y, si se quiere, todos los equipos). */
+  private autoMore(text: string) {
+    if (this.mode !== "ssh" || settings.autoMore === "off") return;
+    if (settings.autoMore === "mxone" && this.conn.kind !== "mxone") return;
+    this.tail = (this.tail + text).slice(-200);
+    const plain = this.tail.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "");
+    if (MORE_RE.test(plain)) {
+      this.tail = "";
+      this.send(" ");
+    }
+  }
+
+  /** Al pulsar Intro, el comando de la línea del prompt se pinta en amarillo. */
+  private paintCommand() {
+    if (!settings.termHighlight || this.mode === "tail") return;
+    const b = this.term.buffer.active;
+    if (b.type === "alternate") return;
+    const y = b.baseY + b.cursorY;
+    const line = b.getLine(y);
+    if (!line || line.isWrapped || b.getLine(y + 1)?.isWrapped) return;
+    const sp = splitPrompt(line.translateToString(true));
+    if (!sp || /[^\x20-\x7e\u00a0-\u024f]/.test(sp.prompt + sp.command)) return;
+    const p = palette(isDark());
+    this.term.write(`\x1b7\x1b[${sp.prompt.length + 1}G\x1b[1;38;2;${p.command}m${sp.command}\x1b[0m\x1b8`);
   }
 
   private onInput(d: string) {
@@ -329,6 +406,7 @@ export class TerminalTab extends CustomTab {
       if (d.includes("\r")) this.restart();
       return;
     }
+    if (d === "\r") this.paintCommand();
     if (this.guarded() && !this.guardOff && d.includes("\r")) {
       this.guardedSend(d);
       return;
@@ -613,6 +691,7 @@ export class TerminalTab extends CustomTab {
   }
 
   dispose() {
+    clearInterval(this.reconnectTimer);
     this.ro.disconnect();
     if (this.termId) {
       live.delete(this.termId);

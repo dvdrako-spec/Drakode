@@ -14,6 +14,7 @@ import { properties } from "@codemirror/legacy-modes/mode/properties";
 import { shell } from "@codemirror/legacy-modes/mode/shell";
 import { toml } from "@codemirror/legacy-modes/mode/toml";
 import { nginx } from "@codemirror/legacy-modes/mode/nginx";
+import { rust } from "@codemirror/legacy-modes/mode/rust";
 import { basename, extname } from "./util";
 
 export interface Lang {
@@ -65,6 +66,7 @@ const L: Lang[] = [
   { id: "ini", label: "Config", color: "#6e6e73", load: () => StreamLanguage.define(properties) },
   { id: "shell", label: "Shell", color: "#3a8a3a", load: () => StreamLanguage.define(shell) },
   { id: "toml", label: "TOML", color: "#9c4221", load: () => StreamLanguage.define(toml) },
+  { id: "rust", label: "Rust", color: "#b7410e", load: () => StreamLanguage.define(rust) },
   { id: "nginx", label: "Nginx", color: "#009639", load: () => StreamLanguage.define(nginx) },
   { id: "log", label: "Registro", color: "#6e6e73", load: () => [] },
 ];
@@ -73,6 +75,7 @@ export const LANGS = L;
 
 const BY_EXT: Record<string, string> = {
   py: "python", pyw: "python",
+  rs: "rust",
   md: "markdown", markdown: "markdown",
   txt: "text",
   ps1: "powershell", psm1: "powershell", psd1: "powershell",

@@ -81,6 +81,7 @@ export function modal(content: HTMLElement, onEscape?: () => void): () => void {
     const i = openDialogs.indexOf(scrim);
     if (i >= 0) openDialogs.splice(i, 1);
     document.removeEventListener("keydown", onKey, true);
+    document.dispatchEvent(new Event("drakode-overlay"));
   };
   const onKey = (e: KeyboardEvent) => {
     if (openDialogs[openDialogs.length - 1] !== scrim) return;
@@ -94,6 +95,8 @@ export function modal(content: HTMLElement, onEscape?: () => void): () => void {
   document.addEventListener("keydown", onKey, true);
   document.body.appendChild(scrim);
   openDialogs.push(scrim);
+  // Las pestañas web (un navegador nativo encima) se apartan mientras hay un diálogo.
+  document.dispatchEvent(new Event("drakode-overlay"));
   setTimeout(() => {
     const f = content.querySelector<HTMLElement>("[autofocus], input, .btn.primary");
     f?.focus();

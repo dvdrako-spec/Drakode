@@ -2,9 +2,10 @@
 
 export type TransferReq = { connId: string, 
 /**
- * "up" (al servidor) o "down" (al equipo)
+ * "up" (al servidor), "down" (al equipo) o "s2s" (de un servidor a
+ * otro: `conn_id` es el origen y `to_conn` el destino).
  */
-direction: "up" | "down", 
+direction: "up" | "down" | "s2s", 
 /**
  * Normalmente, al subir: el archivo o carpeta de aquí; al bajar: la carpeta de destino.
  */
@@ -21,4 +22,8 @@ exact?: boolean,
 /**
  * true: seguir donde se quedó (reanudar o reintentar).
  */
-resume?: boolean, };
+resume?: boolean, 
+/**
+ * Servidor de destino en las copias de servidor a servidor.
+ */
+toConn?: string, };

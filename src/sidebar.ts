@@ -490,6 +490,7 @@ export class Sidebar {
       if (r.kind === "local") m.openLogLocal(e.path);
       else if (r.kind === "remote") m.openLogRemote(r.connId, r.connName, e.path);
     } });
+    items.push({ label: "Ver en hexadecimal", action: async () => (await import("./hexview")).openHex(r.kind === "remote" ? r.connId : "", r.kind === "remote" ? r.connName : "", e.path) });
     if (r.kind === "remote") {
       items.push({ label: "Ver en directo (tail -F)", action: async () => (await import("./terminal")).openTail(r.connId, e.path) });
       items.push({ label: "Comparar con el mismo en otra conexión…", action: async () => {
@@ -532,6 +533,10 @@ export class Sidebar {
         const r = this.root;
         if (r.kind === "local") this.openLocalFolder(n.entry.path);
         else if (r.kind === "remote") this.openRemoteFolder(r.connId, r.connName, n.entry.path);
+      } });
+      items.push({ label: "Comparar con otra carpeta…", action: async () => {
+        const r = this.root;
+        (await import("./dircompare")).compareFolderWith({ conn: r.kind === "remote" ? r.connId : "", path: n.entry.path });
       } });
       items.push({ label: "Renombrar", action: () => this.renameNode(n) });
       items.push({ label: "Eliminar", action: () => this.deleteNode(n) });
