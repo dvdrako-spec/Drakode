@@ -3,6 +3,19 @@
 Todos los cambios relevantes de Drakode (hasta la 1.3.0, **Nodo**) se anotan aquí.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y las versiones, [Versionado Semántico](https://semver.org/lang/es/).
 
+## [1.5.0] - 2026-12-01
+
+### Añadido
+- **Terminal coloreada** como MobaXterm (títulos, etiquetas, IPs, errores y el comando tecleado), sin tocar programas que ya usan colores. Páginas `--More--` de MX-ONE pasadas solas (ajustable). Reconexión automática que recupera la pestaña (2 s, 5 s, 10 s…).
+- **IDE**: ShellCheck en scripts, plegar bloques, formatear al guardar (JSON, YAML, XML, shfmt, ruff), ruta de migas con menús de carpetas y funciones, LSP con errores en vivo y autocompletado (bash, Python, Rust). Las herramientas se descargan a `%APPDATA%\Drakode\herramientas` cuando se piden.
+- **Comparar dos carpetas** (de este equipo o de cualquier servidor) y **visor hexadecimal** por trozos.
+- **SSH**: el panel izquierdo de Archivos puede ser otro servidor (copiar servidor ↔ servidor), permisos con casillas (chmod, también recursivo), agente SSH de Windows o Pageant con reenvío (`ssh -A`), gestor de huellas en Ajustes con aviso claro si cambia, cadena de bastiones visible en la conexión.
+- **Escritorio remoto en una pestaña** con IronRDP (sin mstsc): resolución dinámica al redimensionar, escala HiDPI, portapapeles de texto en los dos sentidos, botón Ctrl+Alt+Supr, miniaturas de todas las sesiones, pantalla completa en uno o en todos los monitores, reconexión automática y certificado recordado por equipo. mstsc sigue disponible en Ajustes y en el menú contextual.
+- **Webs en una pestaña** por el SSH del cliente: cookies separadas por cliente, certificado autofirmado recordado por equipo, descargas y capturas en la carpeta del cliente, aviso si la web deja de responder, F12 y «Entrar» con el usuario guardado (la contraseña solo en memoria). Enlaces web en la carpeta de cada cliente del árbol.
+
+### Corregido
+- En el editor no se veía la selección de texto (ni en claro ni en oscuro).
+
 ## [1.4.0] - 2026-11-30
 
 ### Añadido
@@ -96,7 +109,8 @@ Primera versión publicada en GitHub Releases con instalador, MSI, portable y `S
 
 - Primera versión: editor, archivos remotos por SFTP, historial local y visor de logs con perfiles Mitel.
 
-[Sin publicar]: https://github.com/dvdrako-spec/Drakode/compare/v1.4.0...HEAD
+[Sin publicar]: https://github.com/dvdrako-spec/Drakode/compare/v1.5.0...HEAD
+[1.5.0]: https://github.com/dvdrako-spec/Drakode/releases/tag/v1.5.0
 [1.4.0]: https://github.com/dvdrako-spec/Drakode/releases/tag/v1.4.0
 [1.3.1]: https://github.com/dvdrako-spec/Drakode/releases/tag/v1.3.1
 [1.3.0]: https://github.com/dvdrako-spec/Drakode/releases/tag/v1.3.0
