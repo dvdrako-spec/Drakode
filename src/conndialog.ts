@@ -212,7 +212,7 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
       if (proto === "ssh" && port.value === "3389") port.value = "22";
       note.textContent = proto === "ssh"
         ? "Drakode guarda el nombre, la IP, el puerto y el usuario. La contraseña se pide al conectar y no se guarda en disco."
-        : proto === "rdp" ? "Se abre con el Escritorio remoto de Windows (mstsc). La contraseña la pide Windows."
+        : proto === "rdp" ? "Se abre en una pestaña de Drakode (o con mstsc, según los ajustes). La contraseña se pide al conectar y no se guarda en disco."
         : proto === "web" ? "Se abre en tu navegador. Si pasa por el SSH del cliente, Drakode abre el túnel y cambia la dirección."
         : "Guarda un usuario y una nota para tenerlos a mano (copiar con clic derecho). Nunca la contraseña.";
       submitBtn.textContent = existing ? "Guardar" : proto === "ssh" ? "Guardar y conectar" : "Guardar";

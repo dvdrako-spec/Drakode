@@ -42,6 +42,20 @@ zeroize = { version = "1", features = ["serde"] }
 # Tipos de TypeScript generados desde Rust (src/bindings, ver `cargo test`).
 ts-rs = { version = "12", features = ["no-serde-warnings"] }
 roxmltree = "0.21.2"
+# Escritorio remoto en una pestaña (1.5), sin mstsc: IronRDP (Rust puro).
+ironrdp-connector = "0.12"
+ironrdp-session = "0.13"
+ironrdp-graphics = "0.11"
+ironrdp-pdu = "0.11"
+ironrdp-core = "0.3"
+ironrdp-input = "0.9"
+ironrdp-svc = "0.10"
+ironrdp-dvc = "0.10"
+ironrdp-displaycontrol = "0.10"
+ironrdp-cliprdr = "0.9"
+ironrdp-tokio = "0.12"
+ironrdp-tls = { version = "0.3", features = ["rustls-ring"] }
+arboard = { version = "3", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.55"

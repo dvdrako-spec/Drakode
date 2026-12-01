@@ -345,7 +345,7 @@ select.input { padding: 0 6px; }
 .dialog { width: 460px; max-width: calc(100vw - 32px); max-height: calc(100vh - 40px); overflow: auto; padding: 24px; border-radius: 14px; background: var(--bg); border: 1px solid var(--border-strong); box-shadow: var(--shadow-lg); display: flex; flex-direction: column; gap: 14px; }
 .dialog.small { width: 380px; }
 .dialog h2 { margin: 0; font-size: 16px; font-weight: 600; }
-.dialog p { margin: 0; color: var(--text-3); line-height: 1.45; user-select: text; }
+.dialog p { margin: 0; color: var(--text-3); line-height: 1.45; user-select: text; white-space: pre-line; overflow-wrap: anywhere; }
 .dialog .head { display: flex; align-items: center; gap: 10px; }
 .dialog .head h2 { flex-grow: 1; }
 .dialog .badge-ic { width: 32px; height: 32px; border-radius: 8px; background: var(--accent-soft); display: grid; place-items: center; color: var(--accent); flex: none; }
@@ -843,3 +843,24 @@ textarea.input { resize: vertical; line-height: 1.45; }
 .hk-warn ul { margin: 6px 0 0 18px; padding: 0; }
 .kh-row { display: grid; grid-template-columns: 200px 1fr auto; gap: 10px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--border); font-size: 12px; }
 .kh-row .fp { font-size: 11px; word-break: break-all; }
+
+/* Escritorio remoto (1.5) */
+.rdp-tab { flex-grow: 1; min-height: 0; display: flex; flex-direction: column; }
+.rdp-host { position: relative; flex-grow: 1; min-height: 0; display: flex; align-items: center; justify-content: center; background: #111113; overflow: hidden; }
+.rdp-canvas { display: block; outline: none; image-rendering: auto; touch-action: none; }
+.rdp-canvas:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
+.rdp-overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(17, 17, 19, 0.72); backdrop-filter: blur(6px); }
+.rdp-overlay[hidden] { display: none; }
+.rdp-msg { display: flex; flex-direction: column; align-items: center; gap: 12px; max-width: 460px; padding: 22px 26px; border-radius: 14px; background: var(--bg); color: var(--text); box-shadow: var(--shadow); text-align: center; font-size: 13px; line-height: 1.45; white-space: pre-line; }
+.rdp-msg .spinner { width: 22px; height: 22px; border-radius: 50%; border: 2.5px solid var(--border); border-top-color: var(--accent); animation: rdp-spin 0.9s linear infinite; }
+@keyframes rdp-spin { to { transform: rotate(360deg); } }
+body.rdp-full .rdp-tab .term-bar { display: none !important; }
+.rdp-exit { position: fixed; top: 0; left: 50%; transform: translate(-50%, -78%); z-index: 50; padding: 6px 14px 5px; border: 0; border-radius: 0 0 10px 10px; background: var(--bg); color: var(--text); font-size: 12px; box-shadow: var(--shadow); cursor: pointer; opacity: 0.85; transition: transform 0.15s ease; }
+.rdp-exit:hover, .rdp-exit:focus-visible { transform: translate(-50%, 0); opacity: 1; }
+.dialog.wide { width: min(880px, 92vw); }
+.rdp-thumbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 14px; max-height: 62vh; overflow: auto; padding: 4px; }
+.rdp-thumb { display: flex; flex-direction: column; gap: 6px; padding: 8px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg-2, var(--bg)); color: var(--text); cursor: pointer; text-align: left; }
+.rdp-thumb:hover, .rdp-thumb:focus-visible { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.rdp-thumb-img { width: 100%; height: auto; aspect-ratio: 16 / 10; border-radius: 7px; background: #1c1c1e; }
+.rdp-thumb-name { display: flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 500; }
+.rdp-thumb-name .dot { width: 8px; height: 8px; border-radius: 50%; }

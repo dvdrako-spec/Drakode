@@ -57,6 +57,10 @@ export interface Settings {
   lsp: boolean;
   /** 1.5: reconectar sola la terminal si se corta. */
   autoReconnect: boolean;
+  /** Escritorio remoto: en una pestaña de Drakode o con mstsc. */
+  rdpMode: "tab" | "mstsc";
+  /** Escritorio remoto a la resolución real de la pantalla (HiDPI). */
+  rdpHiDpi: boolean;
 }
 
 export const defaults: Settings = {
@@ -92,6 +96,8 @@ export const defaults: Settings = {
   shellcheck: true,
   lsp: true,
   autoReconnect: true,
+  rdpMode: "tab",
+  rdpHiDpi: true,
 };
 
 export interface Recent {

@@ -49,6 +49,14 @@ export type { Perms, KnownHost };
 export type { ToolStatus, ScDiag, Side, CmpItem, CmpResult, HexChunk };
 export type { Conn, Entry, Tunnel, TunnelState, ExecOut, Progress, TransferReq, Connected, SyncPlan, SyncAction, SyncApplied, RdmImport, BackupReq, BackupReport };
 export type Protocol = Conn["protocol"];
+/** Evento de ratón/teclado para el escritorio remoto (rdp.rs: InputEv). */
+export type RdpInput =
+  | { t: "move"; x: number; y: number }
+  | { t: "button"; b: number; down: boolean }
+  | { t: "wheel"; vertical: boolean; units: number }
+  | { t: "key"; code: number; down: boolean }
+  | { t: "unicode"; ch: string; down: boolean }
+  | { t: "releaseAll" };
 
 export type Encoding = "utf-8" | "utf-8-bom" | "utf-16le" | "utf-16be" | "windows-1252";
 export type Eol = "LF" | "CRLF";
@@ -179,6 +187,14 @@ export const api = {
   sshPubkey: (path: string) => invoke<string>("ssh_pubkey", { path }),
   sshExec: (id: string, command: string) => invoke<ExecOut>("ssh_exec", { id, command }),
   rdpOpen: (host: string, port: number, user: string, name: string) => invoke<void>("rdp_open", { host, port, user, name }),
+  rdpConnect: (connId: string, password: string | null, accept: string | null, opts: { width: number; height: number; scale: number }, frames: import("@tauri-apps/api/core").Channel<ArrayBuffer>) =>
+    invoke<number>("rdp_connect", { connId, password, accept, opts, frames }),
+  rdpInput: (id: number, events: RdpInput[]) => rawInvoke<void>("rdp_input", { id, events }),
+  rdpResize: (id: number, width: number, height: number, scale: number) => invoke<void>("rdp_resize", { id, width, height, scale }),
+  rdpClipboard: (id: number) => invoke<void>("rdp_clipboard", { id }),
+  rdpRedraw: (id: number) => invoke<void>("rdp_redraw", { id }),
+  rdpClose: (id: number, connId: string, forget: boolean) => invoke<void>("rdp_close", { id, connId, forget }),
+  rdpCad: (id: number) => invoke<void>("rdp_cad", { id }),
   termWrite: (id: number, data: string) => invoke<void>("term_write", { id, data }),
   termResize: (id: number, cols: number, rows: number) => invoke<void>("term_resize", { id, cols, rows }),
   termClose: (id: number) => invoke<void>("term_close", { id }),

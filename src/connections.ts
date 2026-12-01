@@ -52,12 +52,14 @@ export function sshCommand(c: Conn): string {
   return parts.join(" ");
 }
 
-/** Doble clic: SSH → terminal; RDP → mstsc; web → navegador; credencial → copia el usuario. */
-export async function openConn(c: Conn) {
+/** Doble clic: SSH → terminal; RDP → pestaña (o mstsc); web → navegador; credencial → copia el usuario. */
+export async function openConn(c: Conn, mstsc = false) {
   const p = proto(c);
   try {
     if (p === "ssh") {
       (await import("./terminal")).openTerminal(c.id);
+    } else if (p === "rdp" && settings.rdpMode !== "mstsc" && !mstsc) {
+      (await import("./rdp")).openRdp(c);
     } else if (p === "rdp") {
       let host = c.host;
       let port = c.port || 3389;
@@ -347,6 +349,7 @@ export class ConnPanel implements SidePanel {
       }
     } else {
       items.push({ label: p === "rdp" ? "Abrir Escritorio remoto" : p === "web" ? "Abrir en el navegador" : "Copiar usuario", action: () => openConn(c) });
+      if (p === "rdp") items.push({ label: settings.rdpMode === "mstsc" ? "Abrir en una pestaña de Drakode" : "Abrir con mstsc (Windows)", action: () => (settings.rdpMode === "mstsc" ? import("./rdp").then((m) => m.openRdp(c)) : openConn(c, true)) });
     }
     items.push({ separator: true, label: "" });
     if (p !== "cred" && p !== "web") items.push({ label: "Copiar IP", action: () => copy(c.host, "IP") });

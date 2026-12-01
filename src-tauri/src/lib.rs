@@ -10,6 +10,7 @@ mod ide;
 mod logs;
 mod profiles;
 mod rdm;
+mod rdp;
 mod run;
 mod search;
 mod secrets;
@@ -229,6 +230,7 @@ pub fn run() {
         .manage(run::Runs::default())
         .manage(tunnels::Tunnels::default())
         .manage(ide::Lsp::default())
+        .manage(rdp::Rdps::default())
         .setup(|app| {
             // Antes de nada: traer los datos de Nodo (nombre hasta la 1.3.0) si es la primera vez.
             let _ = store::app_dir();
@@ -347,6 +349,13 @@ pub fn run() {
             sshx::sftp_chmod,
             sshx::known_hosts_list,
             sshx::known_hosts_remove,
+            rdp::rdp_connect,
+            rdp::rdp_input,
+            rdp::rdp_resize,
+            rdp::rdp_clipboard,
+            rdp::rdp_redraw,
+            rdp::rdp_close,
+            rdp::rdp_cad,
             ide::ide_tools,
             ide::ide_tool_install,
             ide::shellcheck_run,
