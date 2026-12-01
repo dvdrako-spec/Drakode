@@ -48,7 +48,7 @@ winreg = "0.55"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 # Actualización automática desde GitHub Releases (firma minisign, ver release.yml).
-tauri-plugin-updater = "2.12"
+tauri-plugin-updater = "2.14"
 
 [dev-dependencies]
 tempfile = "3"
