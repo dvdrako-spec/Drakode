@@ -3,7 +3,7 @@
 Todos los cambios relevantes de Drakode (hasta la 1.3.0, **Nodo**) se anotan aquí.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y las versiones, [Versionado Semántico](https://semver.org/lang/es/).
 
-## [Sin publicar]
+## [1.5.1] - 2026-12-01
 
 ### Corregido
 - Escritorio remoto en pestaña: se quedaba en «Conectando…» aunque la sesión ya estaba abierta (el aviso de conexión llegaba antes de que la pestaña supiera su número). Lo mismo podía pasar con la web en pestaña.
@@ -114,7 +114,8 @@ Primera versión publicada en GitHub Releases con instalador, MSI, portable y `S
 
 - Primera versión: editor, archivos remotos por SFTP, historial local y visor de logs con perfiles Mitel.
 
-[Sin publicar]: https://github.com/dvdrako-spec/Drakode/compare/v1.5.0...HEAD
+[Sin publicar]: https://github.com/dvdrako-spec/Drakode/compare/v1.5.1...HEAD
+[1.5.1]: https://github.com/dvdrako-spec/Drakode/releases/tag/v1.5.1
 [1.5.0]: https://github.com/dvdrako-spec/Drakode/releases/tag/v1.5.0
 [1.4.0]: https://github.com/dvdrako-spec/Drakode/releases/tag/v1.4.0
 [1.3.1]: https://github.com/dvdrako-spec/Drakode/releases/tag/v1.3.1
