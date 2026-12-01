@@ -1,10 +1,12 @@
 //! Drakode: editor ligero con archivos remotos SFTP y visor de registros.
 
 mod backup;
+mod dircmp;
 mod encoding;
 mod error;
 mod fsops;
 mod history;
+mod ide;
 mod logs;
 mod profiles;
 mod rdm;
@@ -225,6 +227,7 @@ pub fn run() {
         .manage(term::Terms::default())
         .manage(run::Runs::default())
         .manage(tunnels::Tunnels::default())
+        .manage(ide::Lsp::default())
         .setup(|app| {
             // Antes de nada: traer los datos de Nodo (nombre hasta la 1.3.0) si es la primera vez.
             let _ = store::app_dir();
@@ -338,6 +341,17 @@ pub fn run() {
             profiles::profiles_load,
             profiles::profiles_save,
             profiles::profiles_defaults,
+            ide::ide_tools,
+            ide::ide_tool_install,
+            ide::shellcheck_run,
+            ide::format_external,
+            ide::lsp_start,
+            ide::lsp_send,
+            ide::lsp_stop,
+            ide::lsp_shadow_dir,
+            dircmp::dir_compare,
+            dircmp::dir_compare_read,
+            dircmp::hex_read,
         ])
         .run(context)
         .expect("error al iniciar Drakode");

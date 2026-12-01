@@ -45,6 +45,16 @@ export interface Settings {
   skipVersion: string;
   /** Webs abiertas por el túnel de cada conexión (id → dirección) */
   webVia: Record<string, string>;
+  /** 1.5: resaltado de la salida del terminal (títulos, IPs, errores…). */
+  termHighlight: boolean;
+  /** 1.5: pasar solo las páginas «--More--». */
+  autoMore: "mxone" | "all" | "off";
+  /** 1.5: formatear JSON/YAML/XML/scripts al guardar. */
+  formatOnSave: boolean;
+  /** 1.5: revisar scripts de shell con ShellCheck. */
+  shellcheck: boolean;
+  /** 1.5: servidores de lenguaje (errores en vivo y autocompletado). */
+  lsp: boolean;
 }
 
 export const defaults: Settings = {
@@ -74,6 +84,11 @@ export const defaults: Settings = {
   autoUpdate: true,
   skipVersion: "",
   webVia: {},
+  termHighlight: true,
+  autoMore: "mxone",
+  formatOnSave: false,
+  shellcheck: true,
+  lsp: true,
 };
 
 export interface Recent {

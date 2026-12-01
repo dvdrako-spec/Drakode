@@ -11,6 +11,7 @@ import { findHighlight } from "./find";
 import { lintFor } from "./lint";
 import { highlight, Lang } from "./languages";
 import { settings } from "./settings";
+import { foldExt } from "./ide";
 
 // ---------- extensiones del editor ----------
 
@@ -34,6 +35,7 @@ export function baseExtensions(onUpdate: (u: ViewUpdate) => void): Extension[] {
     crosshairCursor(),
     highlightActiveLine(),
     highlightSelectionMatches(),
+    foldExt(),
     search({ top: true }),
     findHighlight,
     highlight,

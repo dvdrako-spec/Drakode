@@ -37,6 +37,13 @@ import type { SyncApplied } from "./bindings/SyncApplied";
 import type { RdmImport } from "./bindings/RdmImport";
 import type { BackupReq } from "./bindings/BackupReq";
 import type { BackupReport } from "./bindings/BackupReport";
+import type { ToolStatus } from "./bindings/ToolStatus";
+import type { ScDiag } from "./bindings/ScDiag";
+import type { Side } from "./bindings/Side";
+import type { CmpItem } from "./bindings/CmpItem";
+import type { CmpResult } from "./bindings/CmpResult";
+import type { HexChunk } from "./bindings/HexChunk";
+export type { ToolStatus, ScDiag, Side, CmpItem, CmpResult, HexChunk };
 export type { Conn, Entry, Tunnel, TunnelState, ExecOut, Progress, TransferReq, Connected, SyncPlan, SyncAction, SyncApplied, RdmImport, BackupReq, BackupReport };
 export type Protocol = Conn["protocol"];
 
@@ -234,6 +241,19 @@ export const api = {
   logRefresh: (id: number) => invoke<RefreshInfo>("log_refresh", { id }),
   logFindFaults: (id: number, groups: Group[], period: string) =>
     invoke<FaultReport>("log_find_faults", { id, groups, period }),
+
+  // IDE (1.5)
+  ideTools: () => invoke<ToolStatus[]>("ide_tools"),
+  ideToolInstall: (tool: string) => invoke<string>("ide_tool_install", { tool }),
+  shellcheck: (text: string, shell: string) => invoke<ScDiag[]>("shellcheck_run", { text, shell }),
+  formatExternal: (lang: string, text: string, indent: number) => invoke<string>("format_external", { lang, text, indent }),
+  lspStart: (lang: string, root: string) => invoke<number>("lsp_start", { lang, root }),
+  lspSend: (id: number, msg: string) => invoke<void>("lsp_send", { id, msg }),
+  lspStop: (id: number) => invoke<void>("lsp_stop", { id }),
+  lspShadowDir: () => invoke<string>("lsp_shadow_dir"),
+  dirCompare: (left: Side, right: Side, exclude: string[], content: boolean) => invoke<CmpResult>("dir_compare", { left, right, exclude, content }),
+  dirCompareRead: (side: Side, rel: string) => invoke<string>("dir_compare_read", { side, rel }),
+  hexRead: (conn: string, path: string, offset: number, len: number) => invoke<HexChunk>("hex_read", { conn, path, offset, len }),
 
   profilesLoad: () => invoke<Profile[]>("profiles_load"),
   profilesSave: (profiles: Profile[]) => invoke<void>("profiles_save", { profiles }),

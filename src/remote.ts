@@ -477,6 +477,21 @@ export class RemoteView {
   private paneMenu(p: PaneState, e: Entry | null, x: number, y: number) {
     const items = [];
     if (e && !e.dir) items.push({ label: "Abrir en el editor", action: () => this.openEntry(p, e) });
+    if (e && !e.dir) {
+      const c = p.side === "remote" ? this.current : null;
+      items.push({ label: "Ver en hexadecimal", action: async () => {
+        setMode("editor");
+        (await import("./hexview")).openHex(c?.id || "", c?.name || "", e.path);
+      } });
+    }
+    if (e?.dir || !e) {
+      const c = p.side === "remote" ? this.current : null;
+      const path = e ? e.path : p.path;
+      items.push({ label: "Comparar carpeta con…", action: async () => {
+        setMode("editor");
+        (await import("./dircompare")).compareFolderWith({ conn: c?.id || "", path });
+      } });
+    }
     if (e && p.side === "remote" && !e.dir && this.current) {
       const c = this.current;
       items.push({ label: "Abrir en el visor de registros", action: async () => {

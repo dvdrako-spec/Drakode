@@ -231,6 +231,12 @@ input, textarea { user-select: text; }
 .content { position: relative; flex-grow: 1; min-height: 0; display: flex; flex-direction: column; }
 .breadcrumb { height: 30px; flex: none; display: flex; align-items: center; gap: 6px; padding: 0 16px; font-size: 12px; color: var(--muted); border-bottom: 1px solid var(--border); white-space: nowrap; overflow: hidden; }
 .breadcrumb b { color: var(--text-3); font-weight: 500; }
+.breadcrumb .bc-sep { color: var(--muted); opacity: .6; }
+.breadcrumb .bc-seg { background: none; border: 0; padding: 2px 4px; border-radius: 4px; color: var(--muted); font: inherit; cursor: pointer; max-width: 40ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.breadcrumb .bc-seg:hover { background: var(--hover, rgba(127,127,127,.12)); color: var(--text); }
+.breadcrumb .bc-file { color: var(--text); }
+.breadcrumb .bc-sym { color: var(--accent, #0a5fcc); }
+.breadcrumb .bc-sym[hidden], .breadcrumb .bc-sep[hidden] { display: none; }
 .editor-host { flex-grow: 1; min-height: 0; display: flex; }
 .editor-host > .cm-editor { flex-grow: 1; min-width: 0; height: 100%; }
 .split-md { display: flex; flex-grow: 1; min-height: 0; }
@@ -792,3 +798,32 @@ textarea.input { resize: vertical; line-height: 1.45; }
 .sync-why, .sync-size { color: var(--muted); font-size: 12px; white-space: nowrap; }
 .sync-size { text-align: right; }
 .prod-tag { margin-right: 5px; font-size: 9px; font-weight: 700; letter-spacing: 0.04em; color: #fff; background: var(--danger); border-radius: 4px; padding: 1px 4px; flex: none; }
+
+/* ---------- 1.5: visor hexadecimal ---------- */
+.hex-tab, .dc-tab { flex-grow: 1; display: flex; flex-direction: column; min-height: 0; }
+.hex-head, .hex-row { display: flex; gap: 18px; padding: 0 16px; font: 13px/20px "JetBrains Mono Variable", Consolas, monospace; white-space: pre; }
+.hex-head { color: var(--muted); border-bottom: 1px solid var(--border); }
+.hex-scroll { flex-grow: 1; overflow: auto; position: relative; outline: none; }
+.hex-spacer { position: relative; min-height: 100%; }
+.hex-rows { position: absolute; left: 0; right: 0; top: 0; }
+.hex-row { height: 20px; cursor: default; }
+.hex-row:hover { background: var(--hover, rgba(127,127,127,.08)); }
+.hex-off { color: var(--muted); width: 8ch; flex: none; }
+.hex-bytes { width: 49ch; flex: none; }
+.hex-asc { color: var(--text-3, var(--muted)); }
+.hex-row b { background: var(--accent); color: var(--accent-text); font-weight: 400; border-radius: 2px; }
+.hex-info { color: var(--muted); font-size: 12px; margin-right: 8px; }
+
+/* ---------- 1.5: comparar carpetas ---------- */
+.dc-head, .dc-row { display: grid; grid-template-columns: minmax(200px, 3fr) 140px minmax(150px, 1fr) minmax(150px, 1fr); gap: 12px; padding: 0 16px; align-items: center; }
+.dc-head { height: 28px; font-size: 12px; color: var(--muted); border-bottom: 1px solid var(--border); }
+.dc-list { flex-grow: 1; overflow: auto; }
+.dc-row { height: 26px; font-size: 13px; border-bottom: 1px solid var(--border); cursor: default; }
+.dc-row:hover { background: var(--hover, rgba(127,127,127,.08)); }
+.dc-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: "JetBrains Mono Variable", Consolas, monospace; font-size: 12px; }
+.dc-cell { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dc-diff .dc-state { color: #c47a00; }
+.dc-left .dc-state { color: #c4302b; }
+.dc-right .dc-state { color: #1a7f4b; }
+.dc-same .dc-state { color: var(--muted); }
+.dc-summary { color: var(--muted); font-size: 12px; margin-right: 8px; }

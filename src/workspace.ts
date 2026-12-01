@@ -16,6 +16,8 @@ import { basename, clear, debounce, errCode, errMsg, fmtNum, h, isWin } from "./
 import { Group } from "./group";
 import { CustomTab, StatusItem, Tab, TAB_COLORS, TabRef, TextTab } from "./tabs";
 import { baseExtensions, langC, langExt, roC, tabC, tabExt, wrapC } from "./editorext";
+import { formatForSave, ideC, ideClose, ideExt } from "./ide";
+import { renderBreadcrumbs, updateBreadcrumbs } from "./breadcrumbs";
 
 // Lo de siempre se sigue importando de aquí.
 export * from "./tabs";
@@ -314,6 +316,7 @@ export class Workspace {
     }
     if (u.docChanged || u.selectionSet || u.transactions.some((tr) => tr.effects.length)) {
       this.renderStatus();
+      updateBreadcrumbs(g.content, u.view);
       if (!u.docChanged && u.transactions.some((tr) => tr.effects.length)) g.updateStructure();
     }
   };
@@ -382,6 +385,7 @@ export class Workspace {
         wrapC.of(settings.wrap ? EditorView.lineWrapping : []),
         roC.of([EditorState.readOnly.of(t.readonly), EditorView.editable.of(!t.readonly)]),
         tabC.of(tabExt()),
+        ideC.of(ideExt(t)),
       ],
     });
   }
@@ -390,7 +394,7 @@ export class Workspace {
   applySettings() {
     for (const t of this.allTabs()) {
       if (!(t instanceof TextTab)) continue;
-      const effects = [wrapC.reconfigure(settings.wrap ? EditorView.lineWrapping : []), tabC.reconfigure(tabExt())];
+      const effects = [wrapC.reconfigure(settings.wrap ? EditorView.lineWrapping : []), tabC.reconfigure(tabExt()), ideC.reconfigure(ideExt(t))];
       const g = t.group;
       if (g && g.active === t && g.view) {
         g.view.dispatch({ effects });
@@ -406,6 +410,7 @@ export class Workspace {
   setLanguage(t: TextTab, lang: Lang) {
     t.lang = lang;
     this.reconfigure(t, langC.reconfigure(langExt(lang)));
+    this.reconfigure(t, ideC.reconfigure(ideExt(t)));
     t.group?.renderTabs();
     t.group?.renderContent();
     this.changed();
@@ -480,11 +485,16 @@ export class Workspace {
       return null;
     }
     if (doc.binary) {
-      const go = await ask("Archivo binario", `«${basename(path)}» parece un archivo binario. ¿Abrirlo como texto de todos modos?`, [
-        { label: "Cancelar", value: false },
-        { label: "Abrir", value: true, primary: true },
-      ], false);
-      if (!go) return null;
+      const go = await ask("Archivo binario", `«${basename(path)}» parece un archivo binario.`, [
+        { label: "Cancelar", value: "no" },
+        { label: "Abrir como texto", value: "text" },
+        { label: "Ver en hexadecimal", value: "hex", primary: true },
+      ], "no");
+      if (go === "no") return null;
+      if (go === "hex") {
+        (await import("./hexview")).openHex("", "", path);
+        return null;
+      }
     }
     const t = new TextTab({ kind: "local", path });
     this.fillFromDoc(t, doc);
@@ -515,6 +525,18 @@ export class Workspace {
       }
       toast(errMsg(e), "error");
       return null;
+    }
+    if (doc.binary) {
+      const go = await ask("Archivo binario", `«${basename(path)}» parece un archivo binario.`, [
+        { label: "Cancelar", value: "no" },
+        { label: "Abrir como texto", value: "text" },
+        { label: "Ver en hexadecimal", value: "hex", primary: true },
+      ], "no");
+      if (go === "no") return null;
+      if (go === "hex") {
+        (await import("./hexview")).openHex(connId, connName, path);
+        return null;
+      }
     }
     const t = new TextTab({ kind: "remote", connId, connName, path });
     this.fillFromDoc(t, doc);
@@ -593,7 +615,15 @@ export class Workspace {
     if (!(t instanceof TextTab)) return true;
     void force;
     if (t.group?.active === t && t.group.view) t.state = t.group.view.state;
-    const text = t.state.doc.toString();
+    let text = t.state.doc.toString();
+    // 1.5: formatear al guardar (JSON, YAML, XML, shell con shfmt, Python con ruff).
+    if (settings.formatOnSave && !t.readonly && !saveAs && t.source.kind !== "untitled") {
+      const f = await formatForSave(t, text);
+      if (f !== null && f !== text) {
+        this.replaceContent(t, f);
+        text = t.state.doc.toString();
+      }
+    }
     if (t.source.kind === "untitled" || saveAs) {
       const base = t.source.kind === "local" ? t.source.path : t.source.kind === "remote" ? basename(t.source.path) : "sin-titulo.txt";
       const path = await saveDialog({ defaultPath: base, title: "Guardar como" });
@@ -611,6 +641,7 @@ export class Workspace {
       t.source = { kind: "local", path };
       t.lang = langFor(path);
       this.reconfigure(t, langC.reconfigure(langExt(t.lang)));
+      this.reconfigure(t, ideC.reconfigure(ideExt(t)));
       t.saved = t.state.doc;
       t.mtime = (await api.stat(path)).modified;
       addRecent({ path, kind: "file" });
@@ -719,6 +750,7 @@ export class Workspace {
     const i = g.tabs.indexOf(t);
     if (i < 0) return true;
     g.tabs.splice(i, 1);
+    if (t instanceof TextTab && !t.isTwin) ideClose(t).catch(() => {});
     this.rememberClosed(t);
     if (t.pinned) {
       t.pinned = false;
@@ -982,18 +1014,7 @@ export class Workspace {
   }
 
   breadcrumb(t: TextTab): HTMLElement | null {
-    if (t.source.kind !== "local") return null;
-    const root = app.sidebar?.localRoot();
-    const p = t.source.path;
-    if (!root || !p.toLowerCase().startsWith(root.toLowerCase())) return null;
-    const rel = p.slice(root.length).replace(/^[\\/]+/, "");
-    const parts = [basename(root), ...rel.split(/[\\/]/)];
-    const el = h("div.breadcrumb");
-    parts.forEach((part, i) => {
-      if (i) el.appendChild(h("span", null, "›"));
-      el.appendChild(i === parts.length - 1 ? h("b", null, part) : h("span", null, part));
-    });
-    return el;
+    return renderBreadcrumbs(t);
   }
 
   // ----- bienvenida -----
