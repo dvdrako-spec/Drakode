@@ -20,7 +20,15 @@ interface WebEvent {
 }
 
 const live = new Map<string, WebTab>();
-listen<WebEvent>("web", (e) => live.get(e.payload.label)?.onEvent(e.payload));
+/** Eventos que llegan antes de que web_open responda: se entregan al registrar la pestaña. */
+const early = new Map<string, WebEvent[]>();
+listen<WebEvent>("web", (e) => {
+  const t = live.get(e.payload.label);
+  if (t) return t.onEvent(e.payload);
+  const list = early.get(e.payload.label) || [];
+  list.push(e.payload);
+  early.set(e.payload.label, list.slice(-20));
+});
 
 // Mientras hay un diálogo abierto, el navegador (nativo, siempre encima) se aparta.
 document.addEventListener("drakode-overlay", () => live.forEach((t) => t.syncVisible()));
@@ -144,6 +152,9 @@ export class WebTab extends CustomTab {
       this.client = o.client;
       this.downloads = o.downloads;
       live.set(o.label, this);
+      const pending = early.get(o.label) || [];
+      early.delete(o.label);
+      pending.forEach((ev) => this.onEvent(ev));
       this.slot.replaceChildren();
       this.visibleNow = true;
       this.syncVisible();
