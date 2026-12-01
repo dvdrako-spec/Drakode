@@ -72,6 +72,11 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
     const legacyRow = h("label", { style: { display: "flex", gap: "8px", alignItems: "center", cursor: "pointer" }, "data-tip": "Para equipos viejos (p. ej. MX-ONE antiguas) que solo tienen SHA1 o CBC. Son menos seguros: márcalo solo si no conecta sin ello." },
       legacy, h("span", null, "Servidor antiguo (permite algoritmos SHA1 y CBC)"));
 
+    // Equipo en producción: la terminal confirma los comandos peligrosos.
+    const prod = h("input", { type: "checkbox", checked: !!c.production, style: { width: "16px", height: "16px", accentColor: "var(--danger)", margin: "0" } }) as HTMLInputElement;
+    const prodRow = h("label", { style: { display: "flex", gap: "8px", alignItems: "center", cursor: "pointer" }, "data-tip": "La terminal pide confirmación antes de reboot, rm, kill… (la lista está en Ajustes › Conexiones) y la pestaña se ve en rojo." },
+      prod, h("span", null, "Equipo en producción (confirmar antes de comandos peligrosos)"));
+
     const sshConns = rv.conns.filter((x) => x.protocol === "ssh" && x.id !== c.id);
     const connSelect = (value: string, none: string) =>
       h("select.input", null, h("option", { value: "" }, none), ...sshConns.map((x) => h("option", { value: x.id, selected: x.id === value }, `${x.name} · ${x.host}`))) as HTMLSelectElement;
@@ -144,12 +149,14 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
       field(secretLabel, secret),
       row(field("Carpeta remota inicial", remoteDir), field("Tipo de equipo", kind, "190px")),
       legacyRow,
+      prodRow,
       field("Saltar por un bastión", jump),
       h("div.field-label", null, h("span", null, "Túneles"), tunList, h("div", null, addTunnel)),
       field("Comandos guardados para la terminal", cmds),
     );
     const viaRow = field("Pasar por el SSH del cliente (túnel automático)", via);
-    const urlRow = field("Dirección", url);
+    const urlLabel = h("span", null, "Dirección");
+    const urlRow = field(urlLabel, url);
     const hostRow = row(field("Servidor (IP o nombre)", host), field("Puerto", port, "90px"));
     const userRow = field("Usuario", user);
     const note = h("div.side-note", { style: { padding: "0" } });
@@ -157,7 +164,9 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
       protoBtns.forEach((b, i) => b.setAttribute("aria-checked", String((Object.keys(PROTO_LABEL) as Protocol[])[i] === proto)));
       sshOnly.style.display = proto === "ssh" ? "" : "none";
       hostRow.style.display = proto === "ssh" || proto === "rdp" ? "" : "none";
-      urlRow.style.display = proto === "web" ? "" : "none";
+      urlRow.style.display = proto === "web" || proto === "ssh" ? "" : "none";
+      urlLabel.textContent = proto === "ssh" ? "Web del equipo (opcional: se abre por el túnel de esta conexión)" : "Dirección";
+      url.placeholder = proto === "ssh" ? "https://127.0.0.1:443 o la del SBC, p. ej. https://10.0.0.5" : "https://10.0.0.5:8443";
       viaRow.style.display = proto === "rdp" || proto === "web" ? "" : "none";
       testBtn.style.display = proto === "ssh" ? "" : "none";
       if (proto === "rdp" && (port.value === "22" || !port.value)) port.value = "3389";
@@ -189,6 +198,7 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
       url: url.value.trim(),
       notes: notes.value,
       legacyAlgorithms: legacy.checked,
+      production: proto === "ssh" && prod.checked,
     });
 
     const msg = h("div");

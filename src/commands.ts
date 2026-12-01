@@ -1,6 +1,7 @@
 // Comandos y atajos de teclado.
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { app } from "./app";
+import { setMode } from "./chrome";
 import { settings, update } from "./settings";
 import { closeMenu, isDialogOpen } from "./ui";
 import { CustomTab, TextTab } from "./workspace";
@@ -123,7 +124,11 @@ export function installShortcuts() {
     else if (ctrl && e.shiftKey && k === "f") app.sidebar.setView("search");
     else if (ctrl && e.shiftKey && k === "e") app.sidebar.setView("files");
     else if (ctrl && e.shiftKey && k === "i") app.sidebar.setView("snippets");
-    else if (ctrl && e.shiftKey && k === "k") app.sidebar.setView("conns");
+    else if (ctrl && e.shiftKey && k === "k") {
+      app.sidebar.setView("conns");
+      // Ctrl+Mayús+K deja el cursor en «Conexión rápida» (usuario@ip y Intro).
+      setTimeout(() => (document.querySelector('[aria-label="Conexión rápida"]') as HTMLInputElement | null)?.focus(), 0);
+    }
     else if (e.shiftKey && e.altKey && !ctrl && k === "f" && text) import("./lint").then((m) => m.formatDocument(text));
     else if (ctrl && !e.shiftKey && !e.altKey && k === "n") app.ws.newFile();
     else if (ctrl && !e.shiftKey && k === "o") commands.openFile();
@@ -140,7 +145,7 @@ export function installShortcuts() {
     else if (ctrl && !e.shiftKey && k === "d" && !files) commands.compare();
     else if (ctrl && !e.shiftKey && k === "j" && text) import("./runner").then((m) => m.toggleOutput());
     else if (ctrl && k === "\\") app.ws.toggleSplit();
-    else if (ctrl && !e.shiftKey && k === "e") app.setMode(files ? "editor" : "remote");
+    else if (ctrl && !e.shiftKey && k === "e") setMode(files ? "editor" : "remote");
     else if (ctrl && !e.shiftKey && k === "b") commands.toggleSidebar();
     else if (ctrl && k === ",") commands.openSettings();
     else if (ctrl && (k === "+" || k === "=")) commands.setFontSize(settings.fontSize + 1);

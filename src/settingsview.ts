@@ -1,7 +1,10 @@
 // Ajustes (Ctrl+,) y editor de perfiles de logs (maqueta 13).
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
+import { DEFAULT_DANGEROUS } from "./danger";
+import { backupCfg } from "./backupcfg";
 import { api, Group, Profile, slowCalls } from "./api";
 import { app } from "./app";
+import { startupTimes } from "./chrome";
 import { invalidateProfiles, LogTab } from "./logview";
 import { settings, update } from "./settings";
 import { ask, confirm, toast } from "./ui";
@@ -179,6 +182,52 @@ class SettingsTab extends CustomTab {
       this.row(label, "", inp);
     }
 
+    // ----- 1.4: protección en producción -----
+    this.body.append(h("h3.sh3", null, "Equipos en producción"),
+      h("p.desc", null, "En las conexiones marcadas «Equipo en producción», la terminal pide confirmación antes de mandar un comando que coincida con alguna de estas expresiones regulares (una por línea; # para comentarios). Vacío = la lista de partida."));
+    const danger = h("textarea.input.mono", { rows: 7, spellcheck: false, style: { height: "auto", padding: "8px 10px", width: "100%" }, placeholder: DEFAULT_DANGEROUS.join("\n") }) as HTMLTextAreaElement;
+    danger.value = settings.dangerousCommands || "";
+    danger.onchange = () => update({ dangerousCommands: danger.value });
+    this.body.append(danger, h("div", { style: { display: "flex", gap: "8px", margin: "6px 0 0" } },
+      h("button.btn.small", { onclick: () => { danger.value = DEFAULT_DANGEROUS.join("\n"); update({ dangerousCommands: danger.value }); } }, "Poner la lista de partida para editarla")));
+
+    // ----- 1.4: copia de configuración -----
+    this.body.append(h("h3.sh3", null, "Copia de configuración"),
+      h("p.desc", null, "Clic derecho en una conexión › «Copia de configuración»: baja estos archivos o carpetas del servidor y guarda la salida de estos comandos en <carpeta>\\<cliente>\\<equipo>\\<fecha>, con un resumen.txt. Las rutas que no existan solo se apuntan. Revisa la lista de cada tipo de equipo."));
+    const bdir = h("span.meta.mono", { style: { fontSize: "11.5px" } }, settings.backupDir || "Documentos\\Drakode\\copias");
+    this.row("Carpeta de las copias", "", h("div", { style: { display: "flex", gap: "6px", alignItems: "center" } }, bdir,
+      h("button.btn.small", { onclick: async () => {
+        const d = await openDialog({ directory: true, title: "Carpeta de las copias de configuración" });
+        if (typeof d === "string") { update({ backupDir: d }); this.render(); }
+      } }, "Cambiar…"),
+      settings.backupDir ? h("button.btn.small", { onclick: () => { update({ backupDir: "" }); this.render(); } }, "Por defecto") : null));
+    for (const [kind, label] of Object.entries(KIND_LABEL)) {
+      const cfg = backupCfg(kind as keyof typeof KIND_LABEL);
+      const ta = (v: string[], ph: string) => {
+        const t = h("textarea.input.mono", { rows: 4, spellcheck: false, placeholder: ph, style: { height: "auto", padding: "6px 8px", width: "100%" } }) as HTMLTextAreaElement;
+        t.value = v.join("\n");
+        return t;
+      };
+      const paths = ta(cfg.paths, "Una ruta por línea, p. ej. /etc/hosts");
+      const cmds = ta(cfg.commands, "Un comando por línea (solo lectura: se guarda su salida)");
+      const save = () => {
+        const m = { ...(settings.backupByKind || {}) };
+        m[kind] = { paths: paths.value.split("\n").map((x) => x.trim()).filter(Boolean), commands: cmds.value.split("\n").map((x) => x.trim()).filter(Boolean) };
+        update({ backupByKind: m });
+      };
+      paths.onchange = save;
+      cmds.onchange = save;
+      this.body.append(h("div.box", { style: { display: "flex", flexDirection: "column", gap: "6px", marginBottom: "8px" } },
+        h("div", { style: { display: "flex", alignItems: "center" } }, h("b", { style: { flexGrow: "1" } }, label),
+          h("button.btn.small", { onclick: () => {
+            const m = { ...(settings.backupByKind || {}) };
+            delete m[kind];
+            update({ backupByKind: m });
+            this.render();
+          } }, "Lista de partida")),
+        h("div.frow2", null, h("label.field-label", { style: { flexGrow: "1", minWidth: "0" } }, "Archivos y carpetas", paths), h("label.field-label", { style: { flexGrow: "1", minWidth: "0" } }, "Comandos", cmds))));
+    }
+
     this.body.append(h("h3.sh3", null, "Tus conexiones"));
     this.body.appendChild(h("div", { style: { display: "flex", gap: "8px", margin: "0 0 10px" } },
       h("button.btn", { onclick: async () => { await app.remote.editConnection(); this.render(); } }, "Nueva conexión"),
@@ -204,6 +253,12 @@ class SettingsTab extends CustomTab {
       h("h2", null, `Drakode ${v}`),
       h("p.desc", null, "Editor ligero con archivos remotos SFTP, historial local y visor de registros con perfiles Mitel."),
       h("div.box", null,
+        h("div", { style: { display: "flex", alignItems: "center", gap: "10px" } },
+          h("div", { style: { flexGrow: "1", display: "flex", flexDirection: "column" } }, h("b", null, "Actualizaciones"),
+            h("span", { style: { fontSize: "12px", color: "var(--muted)" } }, "Al arrancar se mira si hay una versión nueva en GitHub. Antes de instalarla se comprueba su firma.")),
+          this.toggle(settings.autoUpdate, (v) => update({ autoUpdate: v })),
+          h("button.btn.small", { onclick: () => import("./updates").then((m) => m.checkForUpdates(true)) }, "Buscar ahora"))),
+      h("div.box", null,
         h("b", null, "Atajos principales"),
         h("div", { style: { display: "grid", gridTemplateColumns: "180px 1fr", gap: "6px 12px", fontSize: "12.5px" } },
           ...[
@@ -214,7 +269,7 @@ class SettingsTab extends CustomTab {
             ["F5 / F6 / F7 / F2 / Supr", "Subir / bajar / carpeta / renombrar / eliminar (archivos remotos)"],
             ["F5 / Mayús+F5 / Ctrl+J", "Ejecutar script / detener / panel de salida"],
             ["Ctrl+Mayús+F", "Buscar y reemplazar en la carpeta"], ["Ctrl+Mayús+I", "Fragmentos y plantillas"],
-            ["Ctrl+Mayús+K", "Conexiones"], ["Ctrl+Mayús+T", "Reabrir la pestaña cerrada"],
+            ["Ctrl+Mayús+K", "Conexiones y conexión rápida (usuario@ip)"], ["Ctrl+Mayús+S (archivos)", "Sincronizar carpetas"], ["Ctrl+Mayús+T", "Reabrir la pestaña cerrada"],
             ["Mayús+Alt+F", "Formatear JSON, YAML o XML"], ["F11", "Pantalla completa (terminal) / modo concentración"],
             ["Ctrl+F2 / F2", "Marcador en el log / siguiente marcador"],
             ["Ctrl+B", "Plegar o abrir el panel lateral"], ["Ctrl+Alt+T", "Terminal PowerShell"],
@@ -224,8 +279,8 @@ class SettingsTab extends CustomTab {
       h("div.box", null,
         h("b", null, "Diagnóstico"),
         h("p.desc", { style: { margin: "0" } }, "Si algo va lento, Drakode anota aquí las operaciones que tardaron más de 1,5 s. Mándame este archivo si vuelve a pasar."),
-        h("div", { style: { fontSize: "12.5px" } }, app.startup
-          ? `Arranque de esta vez: ventana lista en ${fmtNum(app.startup.total)} ms (objetivo: menos de 1 s).`
+        h("div", { style: { fontSize: "12.5px" } }, startupTimes()
+          ? `Arranque de esta vez: ventana lista en ${fmtNum(startupTimes()!.total)} ms (objetivo: menos de 1 s).`
           : "Arranque: aún midiendo…"),
         h("div", { class: "mono", style: { whiteSpace: "pre-wrap", fontSize: "12px" } }, slowCalls.length ? slowCalls.slice(-10).join("\n") : "Nada lento en esta sesión."),
         h("div", null, h("button.btn.small", { onclick: async () => {

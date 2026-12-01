@@ -412,7 +412,7 @@ select.input { padding: 0 6px; }
 .queue-head { height: 34px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 12px; font-weight: 600; }
 .queue-head .meta { font-weight: 400; font-size: 12px; color: var(--muted); }
 .queue-list { flex-grow: 1; overflow: auto; padding: 0 12px 8px; }
-.qrow { display: grid; grid-template-columns: 18px minmax(0, 1.2fr) minmax(0, 1.4fr) 180px 28px; align-items: center; gap: 10px; height: 30px; font-size: 12.5px; }
+.qrow { display: grid; grid-template-columns: 18px minmax(0, 1.2fr) minmax(0, 1.4fr) 180px auto; align-items: center; gap: 10px; height: 30px; font-size: 12.5px; }
 .qrow .qdest { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .qrow .qname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bar { height: 6px; border-radius: 3px; background: var(--bg-pressed); overflow: hidden; }
@@ -420,6 +420,8 @@ select.input { padding: 0 6px; }
 .qstate { font-size: 12px; color: var(--muted); }
 .qstate.done { color: var(--ok); }
 .qstate.error { color: var(--danger); }
+.qstate.paused { color: var(--warn, #b26b00); }
+.qactions { display: flex; gap: 2px; justify-content: flex-end; min-width: 28px; }
 
 /* ---------- historial ---------- */
 .side-panel { width: 300px; flex: none; border-left: 1px solid var(--border); background: var(--bg-chrome); display: flex; flex-direction: column; min-height: 0; }
@@ -780,3 +782,13 @@ textarea.input { resize: vertical; line-height: 1.45; }
 
 /* Ajustes */
 .sh3 { margin: 22px 0 4px; font-size: 13px; font-weight: 600; }
+
+/* ----- 1.4: sincronizar carpetas ----- */
+.sync-list { max-height: 300px; overflow: auto; border: 1px solid var(--border); border-radius: 8px; padding: 4px; display: flex; flex-direction: column; }
+.sync-row { display: grid; grid-template-columns: 18px 16px minmax(0, 1fr) 130px 80px; gap: 8px; align-items: center; min-height: 26px; padding: 0 6px; border-radius: 6px; font-size: 12.5px; cursor: pointer; }
+.sync-row:hover { background: var(--hover, rgba(127, 127, 127, 0.08)); }
+.sync-row.del { color: var(--danger); }
+.sync-rel { font-family: var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sync-why, .sync-size { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.sync-size { text-align: right; }
+.prod-tag { margin-right: 5px; font-size: 9px; font-weight: 700; letter-spacing: 0.04em; color: #fff; background: var(--danger); border-radius: 4px; padding: 1px 4px; flex: none; }

@@ -31,6 +31,20 @@ export interface Settings {
   userByKind: Record<string, string>;
   /** Carpetas plegadas del árbol de conexiones */
   connFolded: string[];
+  /** Sincronizar carpetas: patrones que se dejan fuera (separados por comas) */
+  syncExclude: string;
+  /** Equipos en producción: comandos que piden confirmación (expresiones regulares, una por línea) */
+  dangerousCommands: string;
+  /** Copia de configuración: carpeta base (vacío = Documentos\Drakode\copias) */
+  backupDir: string;
+  /** Copia de configuración por tipo de equipo: rutas y comandos */
+  backupByKind: Record<string, { paths: string[]; commands: string[] }>;
+  /** Buscar versiones nuevas al arrancar */
+  autoUpdate: boolean;
+  /** Versión nueva que se decidió saltar */
+  skipVersion: string;
+  /** Webs abiertas por el túnel de cada conexión (id → dirección) */
+  webVia: Record<string, string>;
 }
 
 export const defaults: Settings = {
@@ -53,6 +67,13 @@ export const defaults: Settings = {
   confirmPaste: true,
   userByKind: {},
   connFolded: [],
+  syncExclude: "",
+  dangerousCommands: "",
+  backupDir: "",
+  backupByKind: {},
+  autoUpdate: true,
+  skipVersion: "",
+  webVia: {},
 };
 
 export interface Recent {

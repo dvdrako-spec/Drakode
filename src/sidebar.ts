@@ -2,6 +2,7 @@
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { api, Entry } from "./api";
 import { app } from "./app";
+import { refreshChrome } from "./chrome";
 import { I } from "./icons";
 import { byId, langFor } from "./languages";
 import { addRecent, recents, removeRecent, settings, update } from "./settings";
@@ -170,14 +171,14 @@ export class Sidebar {
     this.root = { kind: "local", path };
     addRecent({ path, kind: "folder" });
     await this.load();
-    app.refreshChrome();
+    refreshChrome();
   }
 
   async openRemoteFolder(connId: string, connName: string, path: string) {
     this.root = { kind: "remote", connId, connName, path };
     addRecent({ path, kind: "remote-folder", connId, connName });
     await this.load();
-    app.refreshChrome();
+    refreshChrome();
   }
 
   async pickFolder() {
@@ -189,7 +190,7 @@ export class Sidebar {
     this.root = { kind: "none" };
     this.nodes = [];
     this.render();
-    app.refreshChrome();
+    refreshChrome();
   }
 
   private async list(path: string): Promise<Entry[]> {

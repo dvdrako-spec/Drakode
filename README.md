@@ -58,6 +58,11 @@ Drakode reúne en una sola ventana lo que normalmente piden tres programas: **un
 - Ratón estilo PuTTY: seleccionar copia, clic derecho pega.
 - Registro de sesión automático por cliente, equipo y fecha.
 - Escritorio remoto (mstsc), también a través del túnel SSH del cliente.
+- Conexión rápida: escribe `usuario@ip:puerto` y conecta sin guardar.
+- Abre en el navegador la web de un equipo (p. ej. el SBC) por el túnel del cliente.
+- Equipos en producción: confirma antes de `reboot`, `rm`, `kill`… y la pestaña se ve en rojo.
+- Copia de configuración de un clic: archivos clave y salida de comandos, con fecha y por cliente.
+- Importa conexiones de Remote Desktop Manager con su árbol de carpetas (sin contraseñas).
 
 </td>
 <td width="50%" valign="top">
@@ -98,6 +103,7 @@ Filtros con expresiones regulares, errores por hora, marcadores con notas, compa
 
 1. Descarga **`Drakode_x.y.z_x64-setup.exe`** de la [última release](https://github.com/dvdrako-spec/Drakode/releases/latest).
 2. Ábrelo. Se instala encima de la versión anterior de Drakode y conserva ajustes, conexiones e historial. Si vienes de Nodo, mira la [guía](GUIA-INSTALACION.md#pasar-de-nodo-a-drakode-131).
+3. Desde la 1.4, Drakode avisa al arrancar cuando hay una versión nueva y se actualiza solo (comprueba la firma antes de instalar). Se puede desactivar en Ajustes › Acerca de.
 
 | Archivo | Para qué |
 |---|---|
@@ -132,7 +138,9 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-La prueba SFTP contra un servidor real está marcada `#[ignore]`. Para lanzarla define `DRAKODE_TEST_HOST`, `DRAKODE_TEST_PORT`, `DRAKODE_TEST_USER` y `DRAKODE_TEST_PASS` y ejecuta `cargo test -- --ignored`.
+Las pruebas contra un servidor SSH real (`sftp_real` y `transfers_real`) están marcadas `#[ignore]` y la CI las lanza en Linux contra un OpenSSH de prueba. En local: `bash .github/scripts/sshd-prueba.sh` levanta el servidor e imprime las variables `DRAKODE_TEST_*`; luego `cargo test -- --ignored _real`.
+
+Los tipos de TypeScript de `src/bindings/` salen de las estructuras de Rust con [ts-rs](https://github.com/Aleph-Alpha/ts-rs): `cargo test` los regenera y la CI falla si no están al día.
 
 La guía paso a paso, con problemas frecuentes y la lista completa de atajos, está en [GUIA-INSTALACION.md](GUIA-INSTALACION.md).
 
@@ -190,7 +198,9 @@ flowchart LR
 - Las contraseñas se piden al conectar y **no se guardan en disco**. Se borran de memoria al desconectar o al fallar la autenticación.
 - Las huellas de los servidores se guardan y **un cambio bloquea la conexión** hasta que lo aceptas.
 - Los algoritmos antiguos (SHA1, CBC) solo se usan en las conexiones marcadas como «Servidor antiguo».
-- Sin telemetría. La app no se conecta a nada que no le pidas.
+- El registro de sesión no guarda lo que se teclea tras una petición de contraseña (`Password:`, `[sudo] password for…`): queda `[oculto]`.
+- Las actualizaciones van firmadas: Drakode solo instala lo firmado con la clave del proyecto.
+- Sin telemetría. La app solo se conecta a lo que le pidas y, si está activado, a GitHub para mirar si hay versión nueva.
 
 Para informar de una vulnerabilidad, sigue [SECURITY.md](SECURITY.md).
 
@@ -203,6 +213,7 @@ Para informar de una vulnerabilidad, sigue [SECURITY.md](SECURITY.md).
 | Historial de archivos remotos | `%APPDATA%\Drakode\history\` |
 | Caché de logs remotos y `.gz` | `%LOCALAPPDATA%\es.dany.drakode\cache\` |
 | Registros de sesión | `Documentos\Drakode\registros\<cliente>\<equipo>\<fecha>.log` |
+| Copias de configuración | `Documentos\Drakode\copias\<cliente>\<equipo>\<fecha_hora>\` |
 | Modo portable | Carpeta `datos` junto al ejecutable |
 
 </details>
@@ -213,7 +224,8 @@ Para informar de una vulnerabilidad, sigue [SECURITY.md](SECURITY.md).
 | Atajo | Acción |
 |---|---|
 | <kbd>Ctrl</kbd>+<kbd>P</kbd> | Abrir rápido: recientes, archivos y conexiones |
-| <kbd>Ctrl</kbd>+<kbd>Mayús</kbd>+<kbd>K</kbd> | Panel de conexiones |
+| <kbd>Ctrl</kbd>+<kbd>Mayús</kbd>+<kbd>K</kbd> | Panel de conexiones y conexión rápida |
+| <kbd>Ctrl</kbd>+<kbd>Mayús</kbd>+<kbd>S</kbd> | En Archivos: sincronizar carpetas |
 | <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>T</kbd> | Terminal PowerShell local |
 | <kbd>Ctrl</kbd>+<kbd>E</kbd> | Archivos remotos (SFTP) |
 | <kbd>Ctrl</kbd>+<kbd>\\</kbd> | Dividir la vista |
@@ -230,9 +242,11 @@ La lista completa está en [GUIA-INSTALACION.md](GUIA-INSTALACION.md#7-atajos-pr
 ## Hoja de ruta
 
 - [ ] Firmar el instalador para que SmartScreen no avise.
-- [ ] Generar los tipos de TypeScript desde Rust (`ts-rs` o `specta`) para que la interfaz y el núcleo no se desincronicen.
-- [ ] Dividir `workspace.ts` y `logview.ts` en módulos más pequeños.
-- [ ] Gestor de contraseñas propio, conectado a través de `secrets.rs`.
+- [ ] Proveedores de credenciales (Bitwarden, KeePass, Administrador de credenciales de Windows) a través de `secrets.rs`.
+- [x] Actualización automática desde GitHub Releases (1.4).
+- [x] Tipos de TypeScript generados desde Rust con `ts-rs` (1.4).
+- [x] `workspace.ts` y `logview.ts` divididos en módulos (1.4).
+- [x] Prueba SFTP real en la CI (1.4).
 - [x] Releases automáticas con instalador, MSI, portable y SHA-256.
 - [x] CI en Windows: formato, clippy, pruebas y build de la interfaz.
 

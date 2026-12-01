@@ -1,17 +1,20 @@
 //! Drakode: editor ligero con archivos remotos SFTP y visor de registros.
 
+mod backup;
 mod encoding;
 mod error;
 mod fsops;
 mod history;
 mod logs;
 mod profiles;
+mod rdm;
 mod run;
 mod search;
 mod secrets;
 mod sftp;
 mod sshconfig;
 mod store;
+mod sync;
 mod term;
 mod tools;
 mod transfers;
@@ -188,7 +191,22 @@ fn install_panic_hook() {
 pub fn run() {
     let _ = START.set(std::time::Instant::now());
     install_panic_hook();
-    tauri::Builder::default()
+    let context = tauri::generate_context!();
+    // Actualización automática: solo si tauri.conf.json lleva la clave pública
+    // de verdad (la release no deja publicar sin ella).
+    let updater = context
+        .config()
+        .plugins
+        .0
+        .get("updater")
+        .and_then(|u| u.get("pubkey"))
+        .and_then(|p| p.as_str())
+        .is_some_and(|p| !p.trim().is_empty() && !p.starts_with("PENDIENTE"));
+    let mut builder = tauri::Builder::default();
+    if updater {
+        builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+    }
+    builder
         // Una sola ventana: «Abrir con Drakode» con Drakode ya abierto pasa la ruta
         // a la ventana existente (casi instantáneo) en vez de arrancar otro Drakode.
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
@@ -283,6 +301,11 @@ pub fn run() {
             sshconfig::import_ssh_config,
             sftp::conn_list,
             sftp::conn_save,
+            sftp::conn_quick,
+            rdm::import_rdm,
+            sync::sync_plan,
+            sync::sync_apply,
+            backup::config_backup,
             sftp::conn_delete,
             sftp::sftp_test,
             sftp::sftp_connect,
@@ -299,6 +322,8 @@ pub fn run() {
             sftp::sftp_realpath,
             transfers::transfer_enqueue,
             transfers::transfer_cancel,
+            transfers::transfer_pause,
+            transfers::transfer_resume,
             history::history_add,
             history::history_list,
             history::history_read,
@@ -314,6 +339,6 @@ pub fn run() {
             profiles::profiles_save,
             profiles::profiles_defaults,
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("error al iniciar Drakode");
 }

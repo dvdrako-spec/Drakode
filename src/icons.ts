@@ -79,4 +79,11 @@ export const I = {
   dup: S(`<rect x="8" y="8" width="12" height="12" rx="2"></rect><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2M14 11v6M11 14h6"></path>`),
   importIc: S(`<path d="M12 3v12M7 10l5 5 5-5M4 21h16"></path>`),
   exportIc: S(`<path d="M12 15V3M7 8l5-5 5 5M4 21h16"></path>`),
+  pause: S(`<path d="M9 5v14M15 5v14"></path>`),
+  resume: S(`<path d="M8 5v14l11-7z"></path>`),
+  retry: S(`<path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"></path>`),
+  sync: S(`<path d="M4 9a8 8 0 0 1 14-3l2 2M20 15a8 8 0 0 1-14 3l-2-2M20 4v4h-4M4 20v-4h4"></path>`),
+  shield: S(`<path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"></path><path d="M12 8v5M12 16h.01"></path>`),
+  bolt: S(`<path d="M13 3L5 14h6l-1 7 8-11h-6z"></path>`),
+  backup: S(`<path d="M4 7h16v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"></path><path d="M3 3h18v4H3zM10 11h4"></path>`),
 };

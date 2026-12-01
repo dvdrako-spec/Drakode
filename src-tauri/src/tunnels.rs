@@ -18,10 +18,12 @@ use tauri::{AppHandle, Manager};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(export)]
 pub struct Tunnel {
     /// "local" | "remote" | "socks"
+    #[ts(type = "\"local\" | \"remote\" | \"socks\"")]
     pub kind: String,
     /// Puerto que se abre (en este equipo, o en el servidor si es remoto).
     pub bind_port: u16,
@@ -46,7 +48,8 @@ impl Tunnel {
     }
 }
 
-#[derive(Serialize, Clone)]
+#[derive(Serialize, Clone, ts_rs::TS)]
+#[ts(export)]
 pub struct TunnelState {
     pub label: String,
     pub ok: bool,
