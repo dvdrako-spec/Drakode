@@ -15,7 +15,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["unstable", "devtools"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
@@ -61,6 +61,9 @@ arboard = { version = "3", default-features = false }
 winreg = "0.55"
 # Reenvío del agente SSH a Pageant (el mismo que usa russh).
 pageant = "0.2"
+# Web en pestaña: certificados autofirmados y captura (los mismos que usa Tauri).
+webview2-com = "0.39"
+windows-core = "0.62"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 # Actualización automática desde GitHub Releases (firma minisign, ver release.yml).

@@ -31,6 +31,8 @@ export const I = {
   up: (s = 12) => S(`<path d="M6 15l6-6 6 6"></path>`, s, 2.2),
   down: (s = 12) => S(`<path d="M6 9l6 6 6-6"></path>`, s, 2.2),
   chevronRight: S(`<path d="M9 6l6 6-6 6"></path>`, 12, 2),
+  back: S(`<path d="M15 6l-6 6 6 6"></path>`),
+  forward: S(`<path d="M9 6l6 6-6 6"></path>`),
   chevronDown: S(`<path d="M6 9l6 6 6-6"></path>`, 12, 2),
   code: S(`<path d="M16 18l6-6-6-6M8 6l-6 6 6 6"></path>`),
   upload: S(`<path d="M12 16V4M7 9l5-5 5 5M4 20h16"></path>`),

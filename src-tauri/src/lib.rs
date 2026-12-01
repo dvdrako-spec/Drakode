@@ -23,6 +23,7 @@ mod term;
 mod tools;
 mod transfers;
 mod tunnels;
+mod web;
 
 use std::sync::Arc;
 use tauri::{Emitter, Manager};
@@ -231,6 +232,7 @@ pub fn run() {
         .manage(tunnels::Tunnels::default())
         .manage(ide::Lsp::default())
         .manage(rdp::Rdps::default())
+        .manage(web::Webs::default())
         .setup(|app| {
             // Antes de nada: traer los datos de Nodo (nombre hasta la 1.3.0) si es la primera vez.
             let _ = store::app_dir();
@@ -243,7 +245,9 @@ pub fn run() {
             // portable. Se enseña desde la interfaz tras el primer pintado
             // (sin parpadeo en blanco); por si acaso, a los 2 s se enseña igual.
             if let Some(cfg) = app.config().app.windows.first().cloned() {
-                let mut b = tauri::WebviewWindowBuilder::from_config(app.handle(), &cfg)?;
+                // Sin herramientas de desarrollador en la ventana principal (las
+                // tienen solo las pestañas web).
+                let mut b = tauri::WebviewWindowBuilder::from_config(app.handle(), &cfg)?.devtools(cfg!(debug_assertions));
                 if let Some(dir) = store::webview_dir() {
                     b = b.data_directory(dir);
                 }
@@ -356,6 +360,17 @@ pub fn run() {
             rdp::rdp_redraw,
             rdp::rdp_close,
             rdp::rdp_cad,
+            web::web_open,
+            web::web_bounds,
+            web::web_visible,
+            web::web_nav,
+            web::web_close,
+            web::web_devtools,
+            web::web_cert_accept,
+            web::web_login,
+            web::web_has_login,
+            web::web_capture,
+            web::web_ping,
             ide::ide_tools,
             ide::ide_tool_install,
             ide::shellcheck_run,

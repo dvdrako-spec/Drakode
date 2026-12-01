@@ -204,6 +204,18 @@ class SettingsTab extends CustomTab {
     this.row("Reconectar sola si se corta", "La terminal vuelve a conectar en la misma pestaña (2 s, 5 s, 10 s…) sin perder lo que había en pantalla.", this.toggle(settings.autoReconnect, (v) => update({ autoReconnect: v })));
     this.row("Escritorio remoto", "En una pestaña de Drakode (se adapta al tamaño, portapapeles, Ctrl+Alt+Supr…) o con el Escritorio remoto de Windows (mstsc).", this.select(settings.rdpMode, [["tab", "En una pestaña"], ["mstsc", "Con mstsc"]], (v) => update({ rdpMode: v })));
     this.row("Escritorio remoto nítido en pantallas HiDPI", "Pide la resolución real de la pantalla y la escala de Windows (125 %, 150 %…). Desactívalo si la conexión es lenta.", this.toggle(settings.rdpHiDpi, (v) => update({ rdpHiDpi: v })));
+    this.row("Webs de los equipos", "En una pestaña de Drakode (por el SSH del cliente, cookies separadas por cliente, certificados recordados) o en el navegador de Windows.", this.select(settings.webMode, [["tab", "En una pestaña"], ["browser", "En el navegador"]], (v) => update({ webMode: v })));
+    {
+      const where = h("span.meta.mono", { style: { fontSize: "11.5px" } }, settings.webDownloads || "Descargas\\Drakode");
+      this.row("Descargas y capturas web", "Dentro, una carpeta por cliente.", h("div", { style: { display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap", justifyContent: "flex-end", maxWidth: "420px" } },
+        where,
+        h("button.btn.small", { onclick: async () => {
+          const { open } = await import("@tauri-apps/plugin-dialog");
+          const d = await open({ directory: true, title: "Carpeta para descargas y capturas web" });
+          if (typeof d === "string") { update({ webDownloads: d }); where.textContent = d; }
+        } }, "Cambiar…"),
+        settings.webDownloads ? h("button.btn.small", { onclick: () => { update({ webDownloads: "" }); where.textContent = "Descargas\\Drakode"; } }, "Por defecto") : null));
+    }
     this.row("Colorear la salida de la terminal", "Títulos en azul, IPs en verde, errores en rojo y el comando en amarillo (como MobaXterm). No toca programas que ya usan colores.", this.toggle(settings.termHighlight, (v) => update({ termHighlight: v })));
     this.row("Pasar solo las páginas «--More--»", "Para listados largos de MX-ONE sin pulsar espacio a cada página.", this.select(settings.autoMore, [["mxone", "Solo en MX-ONE"], ["all", "En todos los equipos"], ["off", "No"]], (v) => update({ autoMore: v })));
     this.row("Registro de sesión", "Guarda todo lo que pasa en cada terminal: un archivo por cliente, equipo y día, con la hora en cada línea.", this.toggle(settings.sessionLog, (v) => { update({ sessionLog: v }); this.render(); }));

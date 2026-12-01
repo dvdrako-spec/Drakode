@@ -864,3 +864,11 @@ body.rdp-full .rdp-tab .term-bar { display: none !important; }
 .rdp-thumb-img { width: 100%; height: auto; aspect-ratio: 16 / 10; border-radius: 7px; background: #1c1c1e; }
 .rdp-thumb-name { display: flex; align-items: center; gap: 6px; font-size: 12.5px; font-weight: 500; }
 .rdp-thumb-name .dot { width: 8px; height: 8px; border-radius: 50%; }
+
+/* Web en pestaña (1.5) */
+.web-tab { flex-grow: 1; min-height: 0; display: flex; flex-direction: column; }
+.web-bar { gap: 4px; padding-left: 8px; }
+.web-bar .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; margin: 0 4px; }
+.web-addr { flex: 1 1 auto; min-width: 120px; height: 26px; font-family: var(--font-mono); font-size: 12px; margin-right: 4px; }
+.web-slot { position: relative; flex-grow: 1; min-height: 0; background: var(--bg); display: flex; align-items: center; justify-content: center; }
+.web-banner { background: var(--danger-soft, #fde8e7); color: var(--text); }

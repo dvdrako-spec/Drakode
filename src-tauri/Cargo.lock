@@ -1489,6 +1489,8 @@ dependencies = [
  "tokio",
  "trash",
  "ts-rs",
+ "webview2-com",
+ "windows-core",
  "winreg 0.55.0",
  "zeroize",
 ]

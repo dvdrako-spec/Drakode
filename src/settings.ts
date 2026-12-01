@@ -45,6 +45,10 @@ export interface Settings {
   skipVersion: string;
   /** Webs abiertas por el túnel de cada conexión (id → dirección) */
   webVia: Record<string, string>;
+  /** Webs: en una pestaña de Drakode o en el navegador de Windows. */
+  webMode: "tab" | "browser";
+  /** Carpeta base de descargas y capturas web (vacía: Descargas\\Drakode). Dentro, una por cliente. */
+  webDownloads: string;
   /** 1.5: resaltado de la salida del terminal (títulos, IPs, errores…). */
   termHighlight: boolean;
   /** 1.5: pasar solo las páginas «--More--». */
@@ -90,6 +94,8 @@ export const defaults: Settings = {
   autoUpdate: true,
   skipVersion: "",
   webVia: {},
+  webMode: "tab",
+  webDownloads: "",
   termHighlight: true,
   autoMore: "mxone",
   formatOnSave: false,
