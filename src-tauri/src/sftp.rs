@@ -32,9 +32,9 @@ pub struct Conn {
     #[serde(default = "default_port")]
     pub port: u16,
     pub user: String,
-    /// "password" | "key"
+    /// "password" | "key" | "agent" (agente SSH de Windows o Pageant, 1.5)
     #[serde(default = "default_auth")]
-    #[ts(type = "\"password\" | \"key\"")]
+    #[ts(type = "\"password\" | \"key\" | \"agent\"")]
     pub auth: String,
     #[serde(default)]
     pub key_path: String,
@@ -86,6 +86,11 @@ pub struct Conn {
     /// peligrosos (reboot, rm…).
     #[serde(default)]
     pub production: bool,
+    /// Reenviar el agente SSH (ssh -A): el servidor puede usar tus claves
+    /// para saltar a otro equipo sin copiarlas allí. Solo en equipos de confianza.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub agent_forward: bool,
     /// Conexión rápida (usuario@ip) que no se ha guardado: vive solo en memoria.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(optional, as = "Option<bool>")]
@@ -178,6 +183,8 @@ pub struct Client {
     accept: Option<String>,
     check: Arc<Mutex<HostCheck>>,
     forwards: Forwards,
+    /// Solo si la conexión lo pide se aceptan canales del agente.
+    agent_forward: bool,
 }
 
 impl client::Handler for Client {
@@ -203,6 +210,24 @@ impl client::Handler for Client {
             return Ok(true);
         }
         Ok(false)
+    }
+
+    /// El servidor pide usar el agente (ssh -A): se une el canal con el agente local.
+    async fn server_channel_open_agent_forward(
+        &mut self,
+        channel: russh::Channel<client::Msg>,
+        reply: client::ChannelOpenHandle,
+        _session: &mut client::Session,
+    ) -> Result<(), Self::Error> {
+        if !self.agent_forward {
+            reply.reject(russh::ChannelOpenFailure::AdministrativelyProhibited).await;
+            return Ok(());
+        }
+        reply.accept().await;
+        tokio::spawn(async move {
+            let _ = crate::sshx::pipe_agent(channel).await;
+        });
+        Ok(())
     }
 
     /// Conexión entrante por un túnel remoto (-R): se une con el equipo local.
@@ -289,7 +314,7 @@ pub async fn open_with(conn: &Conn, secret: Option<Secret>, accept: Option<Strin
     let host_key = format!("{}:{}", conn.host, conn.port);
     let check = Arc::new(Mutex::new(HostCheck::default()));
     let forwards: Forwards = Arc::default();
-    let handler = Client { host_key, accept, check: check.clone(), forwards: forwards.clone() };
+    let handler = Client { host_key, accept, check: check.clone(), forwards: forwards.clone(), agent_forward: conn.agent_forward };
     let config = Arc::new(ssh_config(if opts.keepalive == 0 { 30 } else { opts.keepalive }, conn.legacy()));
     let res = if let Some(j) = &opts.jump {
         // Salto por bastión: un canal direct-tcpip del bastión hasta el equipo final.
@@ -329,7 +354,9 @@ pub async fn open_with(conn: &Conn, secret: Option<Secret>, accept: Option<Strin
         }
     };
 
-    let ok = if conn.auth == "key" {
+    let ok = if conn.auth == "agent" {
+        crate::sshx::auth_with_agent(&mut handle, &conn.user).await?
+    } else if conn.auth == "key" {
         let path = conn.key_path.trim();
         if path.is_empty() {
             return Err(E::msg("Falta el archivo de clave"));
@@ -1061,6 +1088,7 @@ mod tests {
                 remote: join(&rpack, &a.rel),
                 exact: true,
                 resume: false,
+                ..Default::default()
             };
             run_transfer(&l, &r, &mut p, &Hooks { emit: &quiet, ctl: &|| None }).await.unwrap();
         }
@@ -1075,6 +1103,7 @@ mod tests {
             remote: deep.clone(),
             exact: true,
             resume: false,
+            ..Default::default()
         };
         run_transfer(&l, &r, &mut p, &Hooks { emit: &quiet, ctl: &|| None }).await.unwrap();
         assert_eq!(read_all(&l, &deep).await.unwrap(), b"hola, otra vez");

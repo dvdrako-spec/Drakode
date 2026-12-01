@@ -15,6 +15,7 @@ mod search;
 mod secrets;
 mod sftp;
 mod sshconfig;
+mod sshx;
 mod store;
 mod sync;
 mod term;
@@ -341,6 +342,11 @@ pub fn run() {
             profiles::profiles_load,
             profiles::profiles_save,
             profiles::profiles_defaults,
+            sshx::ssh_agent_keys,
+            sshx::sftp_perms,
+            sshx::sftp_chmod,
+            sshx::known_hosts_list,
+            sshx::known_hosts_remove,
             ide::ide_tools,
             ide::ide_tool_install,
             ide::shellcheck_run,

@@ -55,6 +55,8 @@ export interface Settings {
   shellcheck: boolean;
   /** 1.5: servidores de lenguaje (errores en vivo y autocompletado). */
   lsp: boolean;
+  /** 1.5: reconectar sola la terminal si se corta. */
+  autoReconnect: boolean;
 }
 
 export const defaults: Settings = {
@@ -89,6 +91,7 @@ export const defaults: Settings = {
   formatOnSave: false,
   shellcheck: true,
   lsp: true,
+  autoReconnect: true,
 };
 
 export interface Recent {

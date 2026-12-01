@@ -43,6 +43,9 @@ import type { Side } from "./bindings/Side";
 import type { CmpItem } from "./bindings/CmpItem";
 import type { CmpResult } from "./bindings/CmpResult";
 import type { HexChunk } from "./bindings/HexChunk";
+import type { Perms } from "./bindings/Perms";
+import type { KnownHost } from "./bindings/KnownHost";
+export type { Perms, KnownHost };
 export type { ToolStatus, ScDiag, Side, CmpItem, CmpResult, HexChunk };
 export type { Conn, Entry, Tunnel, TunnelState, ExecOut, Progress, TransferReq, Connected, SyncPlan, SyncAction, SyncApplied, RdmImport, BackupReq, BackupReport };
 export type Protocol = Conn["protocol"];
@@ -242,6 +245,13 @@ export const api = {
   logFindFaults: (id: number, groups: Group[], period: string) =>
     invoke<FaultReport>("log_find_faults", { id, groups, period }),
 
+  // SSH (1.5)
+  sftpRealpath: (id: string, path: string) => invoke<string>("sftp_realpath", { id, path }),
+  sshAgentKeys: () => invoke<string[]>("ssh_agent_keys"),
+  sftpPerms: (id: string, path: string) => invoke<Perms>("sftp_perms", { id, path }),
+  sftpChmod: (id: string, paths: string[], mode: number, recursive: boolean) => invoke<number>("sftp_chmod", { id, paths, mode, recursive }),
+  knownHostsList: () => invoke<KnownHost[]>("known_hosts_list"),
+  knownHostsRemove: (host: string) => invoke<void>("known_hosts_remove", { host }),
   // IDE (1.5)
   ideTools: () => invoke<ToolStatus[]>("ide_tools"),
   ideToolInstall: (tool: string) => invoke<string>("ide_tool_install", { tool }),

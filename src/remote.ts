@@ -33,6 +33,8 @@ export class RemoteView {
   private local!: PaneState;
   private remote!: PaneState;
   private focused: "local" | "remote" = "remote";
+  /** 1.5: el panel izquierdo puede ser otro servidor (copiar de servidor a servidor). */
+  private leftConn = "";
   private transfers = new Map<number, Progress>();
   private queueEl: HTMLElement;
   private queueCollapsed = false;
@@ -130,7 +132,7 @@ export class RemoteView {
       const code = errCode(e);
       const msg = errMsg(e);
       this.setStatus("");
-      if (code === "need_jump" && depth < 3) {
+      if (code === "need_jump" && depth < 8) {
         const j = this.conns.find((x) => x.id === msg);
         if (!j) {
           toast("El bastión de esta conexión ya no existe. Edítala y elige otro.", "error");
@@ -158,9 +160,9 @@ export class RemoteView {
   }
 
   askHostKey(c: Conn, fp: string, old?: string): Promise<boolean> {
-    const title = old ? "¡La huella del servidor ha cambiado!" : "Servidor nuevo";
+    const title = old ? "⚠ La huella del servidor ha cambiado" : "Servidor nuevo";
     const text = old
-      ? `La huella de ${c.host}:${c.port} no coincide con la guardada. Puede ser una reinstalación del equipo o un ataque. Acéptala solo si sabes por qué cambió.`
+      ? `${c.name} (${c.host}:${c.port}) se presenta con una huella distinta de la que Drakode guardó la última vez.`
       : `Es la primera vez que te conectas a ${c.host}:${c.port}. Comprueba que la huella es la del servidor y acéptala para recordarla.`;
     return new Promise((resolve) => {
       let done = false;
@@ -170,14 +172,25 @@ export class RemoteView {
         close();
         resolve(v);
       };
+      // Con huella cambiada, el botón de aceptar exige marcar la casilla.
+      const sure = h("input", { type: "checkbox", style: { width: "16px", height: "16px", accentColor: "var(--danger)" } }) as HTMLInputElement;
+      const accept = h(`button.btn${old ? ".danger" : ".primary"}`, { onclick: () => fin(true), disabled: !!old }, old ? "Aceptar la nueva huella" : "Aceptar y conectar") as HTMLButtonElement;
+      sure.onchange = () => (accept.disabled = !sure.checked);
       const d = h("div.dialog", null,
         h("h2", null, title),
         h("p", null, text),
-        old ? h("div", null, h("div.field-label", null, "Guardada"), h("div.fp", null, old)) : null,
-        h("div", null, h("div.field-label", null, "Huella SHA256 recibida"), h("div.fp", null, fp)),
+        old ? h("div.hk-warn", null,
+          h("b", null, "Puede ser normal o puede ser un ataque:"),
+          h("ul", null,
+            h("li", null, "Normal: el equipo se reinstaló, se cambió su IP a otro equipo o se regeneraron sus claves."),
+            h("li", null, "Peligroso: alguien se pone en medio para leer lo que escribes (contraseñas incluidas)."),
+            h("li", null, "Si no sabes por qué ha cambiado, cancela y pregunta al responsable del equipo."))) : null,
+        old ? h("div", null, h("div.field-label", null, "Huella guardada (la de antes)"), h("div.fp", null, old)) : null,
+        h("div", null, h("div.field-label", null, old ? "Huella nueva (la de ahora)" : "Huella SHA256 recibida"), h("div.fp", null, fp)),
+        old ? h("label", { style: { display: "flex", gap: "8px", alignItems: "center", marginTop: "8px" } }, sure, "Sé por qué ha cambiado y confío en el equipo") : null,
         h("div.buttons", null, h("span.grow"),
-          h("button.btn", { onclick: () => fin(false) }, "Cancelar"),
-          h(`button.btn${old ? ".danger" : ".primary"}`, { onclick: () => fin(true) }, old ? "Aceptar la nueva huella" : "Aceptar y conectar")),
+          h(`button.btn${old ? ".primary" : ""}`, { onclick: () => fin(false) }, "Cancelar"),
+          accept),
       );
       const close = modal(d, () => fin(false));
     });
@@ -292,8 +305,12 @@ export class RemoteView {
     try {
       // Sin las carpetas de compatibilidad de Windows («Datos de programa»,
       // «Mis documentos»…), salvo que se pidan los archivos ocultos.
-      if (p.side === "local") p.entries = (await api.listDir(p.path)).filter((e) => settings.showHidden || !e.hidden);
-      else {
+      if (p.side === "local" && this.leftConn) {
+        if (!this.connected.has(this.leftConn)) this.leftConn = "";
+        else p.entries = await api.sftpList(this.leftConn, p.path);
+      }
+      if (p.side === "local" && !this.leftConn) p.entries = (await api.listDir(p.path)).filter((e) => settings.showHidden || !e.hidden);
+      else if (p.side === "remote") {
         if (!this.current || !this.connected.has(this.current.id)) {
           p.entries = [];
           this.renderPane(p);
@@ -308,8 +325,16 @@ export class RemoteView {
     this.renderPane(p);
   }
 
+  /** Conexión de un panel: "" = este equipo. */
+  private connOf(p: PaneState): string {
+    return p.side === "remote" ? this.current?.id || "" : this.leftConn;
+  }
+  private connName(id: string): string {
+    return this.conns.find((c) => c.id === id)?.name || "";
+  }
+
   private parent(p: PaneState): string {
-    if (p.side === "remote") return remoteParent(p.path);
+    if (p.side === "remote" || this.leftConn) return remoteParent(p.path);
     const d = dirname(p.path);
     return d;
   }
@@ -369,7 +394,10 @@ export class RemoteView {
 
   private async openEntry(p: PaneState, e: Entry) {
     if (e.dir) return this.go(p, e.path);
-    if (p.side === "local") {
+    if (p.side === "local" && this.leftConn) {
+      setMode("editor");
+      await app.ws.openRemote(this.leftConn, this.connName(this.leftConn), e.path);
+    } else if (p.side === "local") {
       setMode("editor");
       await app.ws.openLocal(e.path);
     } else if (this.current) {
@@ -385,7 +413,12 @@ export class RemoteView {
   async upload() {
     if (!this.current) return;
     const items = this.selected(this.local);
-    if (!items.length) return toast("Selecciona archivos en «Este equipo»");
+    if (!items.length) return toast(this.leftConn ? "Selecciona archivos en el panel de la izquierda" : "Selecciona archivos en «Este equipo»");
+    if (this.leftConn) {
+      if (this.leftConn === this.current.id) return toast("Los dos paneles son el mismo servidor");
+      await api.transferEnqueue(items.map((e) => ({ connId: this.leftConn, toConn: this.current!.id, direction: "s2s" as const, local: this.remote.path, remote: e.path })));
+      return;
+    }
     await api.transferEnqueue(items.map((e) => ({ connId: this.current!.id, direction: "up", local: e.path, remote: this.remote.path })));
   }
 
@@ -421,6 +454,11 @@ export class RemoteView {
     if (!this.current) return;
     const items = this.selected(this.remote);
     if (!items.length) return toast("Selecciona archivos en el servidor");
+    if (this.leftConn) {
+      if (this.leftConn === this.current.id) return toast("Los dos paneles son el mismo servidor");
+      await api.transferEnqueue(items.map((e) => ({ connId: this.current!.id, toConn: this.leftConn, direction: "s2s" as const, local: this.local.path, remote: e.path })));
+      return;
+    }
     await api.transferEnqueue(items.map((e) => ({ connId: this.current!.id, direction: "down", local: this.local.path, remote: e.path })));
   }
 
@@ -433,8 +471,9 @@ export class RemoteView {
     const name = await prompt("Nueva carpeta", "Nombre", "", { okLabel: "Crear" });
     if (!name) return;
     try {
-      if (p.side === "local") await api.createDir(joinLocal(p.path, name));
-      else if (this.current) await api.sftpMkdir(this.current.id, joinRemote(p.path, name));
+      const cid = this.connOf(p);
+      if (cid) await api.sftpMkdir(cid, joinRemote(p.path, name));
+      else await api.createDir(joinLocal(p.path, name));
       await this.loadPane(p);
     } catch (e) {
       toast(errMsg(e), "error");
@@ -448,8 +487,9 @@ export class RemoteView {
     const name = await prompt("Renombrar", "Nombre nuevo", e.name, { okLabel: "Renombrar", selectStem: !e.dir });
     if (!name || name === e.name) return;
     try {
-      if (p.side === "local") await api.rename(e.path, joinLocal(p.path, name));
-      else if (this.current) await api.sftpRename(this.current.id, e.path, joinRemote(p.path, name));
+      const cid = this.connOf(p);
+      if (cid) await api.sftpRename(cid, e.path, joinRemote(p.path, name));
+      else await api.rename(e.path, joinLocal(p.path, name));
       await this.loadPane(p);
     } catch (er) {
       toast(errMsg(er), "error");
@@ -461,12 +501,13 @@ export class RemoteView {
     const items = this.selected(p);
     if (!items.length) return;
     const what = items.length === 1 ? `«${items[0].name}»` : `${items.length} elementos`;
-    const ok = await confirm(`¿Eliminar ${what}?`, p.side === "local" ? "Se enviará a la Papelera de reciclaje." : "Se borrará del servidor y no se puede deshacer.", "Eliminar", p.side === "remote");
+    const cid = this.connOf(p);
+    const ok = await confirm(`¿Eliminar ${what}?`, !cid ? "Se enviará a la Papelera de reciclaje." : "Se borrará del servidor y no se puede deshacer.", "Eliminar", !!cid);
     if (!ok) return;
     for (const e of items) {
       try {
-        if (p.side === "local") await api.remove(e.path);
-        else if (this.current) await api.sftpRemove(this.current.id, e.path, e.dir);
+        if (!cid) await api.remove(e.path);
+        else await api.sftpRemove(cid, e.path, e.dir);
       } catch (er) {
         toast(errMsg(er), "error");
       }
@@ -524,8 +565,15 @@ export class RemoteView {
         app.sidebar.openRemoteFolder(c.id, c.name, e.path);
       } });
     }
+    if (e && this.connOf(p)) {
+      const cid = this.connOf(p);
+      items.push({ label: "Permisos…", action: () => this.chmodDialog(cid, this.selected(p).length ? this.selected(p) : [e], p) });
+    }
     if (e) {
-      items.push(p.side === "local" ? { label: "Subir al servidor", key: "F5", action: () => this.upload() } : { label: "Bajar al equipo", key: "F6", action: () => this.download() });
+      const s2s = !!this.leftConn;
+      items.push(p.side === "local"
+        ? { label: s2s ? "Copiar al servidor de la derecha" : "Subir al servidor", key: "F5", action: () => this.upload() }
+        : { label: s2s ? "Copiar al servidor de la izquierda" : "Bajar al equipo", key: "F6", action: () => this.download() });
       items.push({ label: "Renombrar", key: "F2", action: () => this.renameSel() });
       items.push({ label: "Eliminar", key: "Supr", action: () => this.deleteSel() });
       items.push({ label: "Copiar ruta", action: () => navigator.clipboard.writeText(e.path) });
@@ -533,6 +581,76 @@ export class RemoteView {
     items.push({ label: "Nueva carpeta", key: "F7", action: () => this.newFolder() });
     items.push({ label: "Actualizar", key: "Ctrl+R", action: () => this.loadPane(p) });
     contextMenu(x, y, items);
+  }
+
+  /** Permisos con casillas (chmod), como WinSCP. */
+  private async chmodDialog(connId: string, items: Entry[], p: PaneState) {
+    let mode = 0o644;
+    let owner = "";
+    try {
+      const pr = await api.sftpPerms(connId, items[0].path);
+      mode = pr.mode;
+      owner = `${pr.owner}:${pr.group}`;
+    } catch (e) {
+      toast(errMsg(e), "error");
+      return;
+    }
+    const bits: [string, number][][] = [
+      [["Leer", 0o400], ["Escribir", 0o200], ["Ejecutar", 0o100]],
+      [["Leer", 0o040], ["Escribir", 0o020], ["Ejecutar", 0o010]],
+      [["Leer", 0o004], ["Escribir", 0o002], ["Ejecutar", 0o001]],
+    ];
+    const special: [string, number][] = [["SUID", 0o4000], ["SGID", 0o2000], ["Sticky", 0o1000]];
+    const boxes: [HTMLInputElement, number][] = [];
+    const octal = h("input.input", { value: "", style: { width: "90px", fontFamily: "var(--font-mono)" }, "aria-label": "Permisos en octal" }) as HTMLInputElement;
+    const box = (bit: number) => {
+      const c = h("input", { type: "checkbox", checked: (mode & bit) !== 0, style: { width: "16px", height: "16px", accentColor: "var(--accent)" } }) as HTMLInputElement;
+      boxes.push([c, bit]);
+      c.onchange = () => {
+        mode = c.checked ? mode | bit : mode & ~bit;
+        syncOctal();
+      };
+      return c;
+    };
+    const syncOctal = () => (octal.value = mode.toString(8).padStart(4, "0"));
+    octal.oninput = () => {
+      const v = parseInt(octal.value, 8);
+      if (!Number.isFinite(v) || v < 0 || v > 0o7777) return;
+      mode = v;
+      boxes.forEach(([c, b]) => (c.checked = (mode & b) !== 0));
+    };
+    const grid = h("table.perm-grid", null,
+      h("tr", null, h("th"), h("th", null, "Leer"), h("th", null, "Escribir"), h("th", null, "Ejecutar")),
+      ...["Propietario", "Grupo", "Otros"].map((who, i) => h("tr", null, h("th", null, who), ...bits[i].map(([, b]) => h("td", null, box(b))))));
+    const spec = h("div", { style: { display: "flex", gap: "14px" } }, ...special.map(([l, b]) => h("label", { style: { display: "flex", gap: "6px", alignItems: "center" } }, box(b), l)));
+    const anyDir = items.some((x) => x.dir);
+    const rec = h("input", { type: "checkbox", style: { width: "16px", height: "16px", accentColor: "var(--accent)" } }) as HTMLInputElement;
+    syncOctal();
+    const what = items.length === 1 ? `«${items[0].name}»` : `${items.length} elementos`;
+    const ok = await new Promise<boolean>((resolve) => {
+      const fin = (v: boolean) => {
+        close();
+        resolve(v);
+      };
+      const d = h("div.dialog", null,
+        h("h2", null, `Permisos de ${what}`),
+        h("p.meta", null, `Propietario: ${owner}`),
+        grid, spec,
+        h("label.field-label", null, "En octal", octal),
+        anyDir ? h("label", { style: { display: "flex", gap: "8px", alignItems: "center" } }, rec, "Aplicar también a todo lo que hay dentro (en carpetas se deja «entrar» donde hay «leer»)") : null,
+        h("div.buttons", null, h("span.grow"),
+          h("button.btn", { onclick: () => fin(false) }, "Cancelar"),
+          h("button.btn.primary", { onclick: () => fin(true) }, "Aplicar")));
+      const close = modal(d, () => fin(false));
+    });
+    if (!ok) return;
+    try {
+      const n = await api.sftpChmod(connId, items.map((x) => x.path), mode, rec.checked);
+      toast(`Permisos ${mode.toString(8).padStart(4, "0")} aplicados a ${n} ${n === 1 ? "elemento" : "elementos"}`);
+      await this.loadPane(p);
+    } catch (e) {
+      toast(errMsg(e), "error");
+    }
   }
 
   handleKey(e: KeyboardEvent): boolean {
@@ -567,6 +685,10 @@ export class RemoteView {
       // refresca el panel de destino
       if (p.direction === "up" && this.current) this.loadPane(this.remote);
       if (p.direction === "down") this.loadPane(this.local);
+      if (p.direction === "s2s") {
+        this.loadPane(this.local);
+        this.loadPane(this.remote);
+      }
     }
     if (p.state === "error") toast(`${p.name}: ${p.message}`, "error");
   }
@@ -665,8 +787,20 @@ export class RemoteView {
       } }, ".ssh\\config"), "."));
 
     clear(this.panesEl);
-    const localHead = h("div.pane-head", null, svg(I.pc), h("span.pname", null, "Este equipo"), this.local.pathInput,
-      iconButton(I.folder, "Elegir carpeta", null, async () => {
+    // 1.5: el panel izquierdo puede ser este equipo u otro servidor conectado.
+    const leftSel = h("select.pane-src", { "aria-label": "Qué se ve en el panel izquierdo", "data-tip": "Elige otro servidor para copiar de servidor a servidor" },
+      h("option", { value: "" }, "Este equipo"),
+      ...this.sshConns().filter((c) => this.connected.has(c.id)).map((c) => h("option", { value: c.id, selected: c.id === this.leftConn }, c.name))) as HTMLSelectElement;
+    leftSel.onchange = async () => {
+      this.leftConn = leftSel.value;
+      if (this.leftConn) {
+        this.local.path = (await api.sftpRealpath(this.leftConn, ".").catch(() => "/")) || "/";
+      } else this.local.path = (await api.homeDir()) || "C:\\";
+      this.render();
+      await this.loadPane(this.local);
+    };
+    const localHead = h("div.pane-head", null, svg(this.leftConn ? I.servers : I.pc), leftSel, this.local.pathInput,
+      this.leftConn ? null : iconButton(I.folder, "Elegir carpeta", null, async () => {
         const d = await openDialog({ directory: true, defaultPath: this.local.path });
         if (typeof d === "string") this.go(this.local, d);
       }, "icon-btn"));

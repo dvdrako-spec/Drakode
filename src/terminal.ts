@@ -320,7 +320,10 @@ export class TerminalTab extends CustomTab {
       this.term.write(this.hl.flush());
       live.delete(ev.id);
       this.state = "closed";
-      if (ev.dropped) {
+      if (ev.dropped && settings.autoReconnect && this.mode !== "local") {
+        this.term.write("\r\n\x1b[33m[se cortó la conexión · reconectando…]\x1b[0m\r\n");
+        this.autoReconnect(0);
+      } else if (ev.dropped) {
         this.term.write("\r\n\x1b[33m[se cortó la conexión · pulsa Intro para reconectar]\x1b[0m\r\n");
         this.setBanner("Se cortó la conexión con el servidor.", "error", ["Reconectar (Intro)", () => this.restart()]);
       } else if (this.mode === "tail") {
@@ -335,8 +338,38 @@ export class TerminalTab extends CustomTab {
     }
   }
 
+  private reconnectTimer: number | undefined;
+
+  /**
+   * 1.5: reconexión automática en la misma pestaña (se conserva todo lo que
+   * había en pantalla). Reintenta con esperas crecientes; Intro o el botón
+   * reintentan ya, y «Dejarlo» para.
+   */
+  private autoReconnect(attempt: number) {
+    const waits = [2, 5, 10, 20, 30, 60, 60, 60];
+    clearInterval(this.reconnectTimer);
+    if (attempt >= waits.length) {
+      this.setBanner("No se pudo reconectar. Pulsa Intro para intentarlo otra vez.", "error", ["Reconectar (Intro)", () => this.restart()]);
+      return;
+    }
+    let left = waits[attempt];
+    const show = () => this.setBanner(`Se cortó la conexión. Reconectando en ${left} s (intento ${attempt + 1} de ${waits.length})…`, "error", ["Reconectar ya", () => this.restart()]);
+    show();
+    this.reconnectTimer = window.setInterval(async () => {
+      if (this.state !== "closed") return clearInterval(this.reconnectTimer);
+      left--;
+      if (left > 0) return show();
+      clearInterval(this.reconnectTimer);
+      this.term.write("\r\n");
+      await this.start();
+      if ((this.state as string) !== "open") this.autoReconnect(attempt + 1);
+      else this.term.write("\x1b[32m[reconectado]\x1b[0m\r\n");
+    }, 1000);
+  }
+
   /** Vuelve a abrir en la misma pestaña (reconecta si la sesión SSH se cayó). */
   private restart() {
+    clearInterval(this.reconnectTimer);
     if (this.state === "connecting") return;
     this.term.write("\r\n");
     this.start();
@@ -658,6 +691,7 @@ export class TerminalTab extends CustomTab {
   }
 
   dispose() {
+    clearInterval(this.reconnectTimer);
     this.ro.disconnect();
     if (this.termId) {
       live.delete(this.termId);

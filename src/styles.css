@@ -831,3 +831,15 @@ textarea.input { resize: vertical; line-height: 1.45; }
 .dc-right .dc-state { color: #1a7f4b; }
 .dc-same .dc-state { color: var(--muted); }
 .dc-summary { color: var(--muted); font-size: 12px; margin-right: 8px; }
+
+/* ---------- 1.5: SSH ---------- */
+.pane-src { border: 0; background: transparent; color: var(--text); font: inherit; font-weight: 600; padding: 2px 4px; border-radius: 6px; cursor: pointer; max-width: 200px; }
+.pane-src:hover { background: var(--hover, rgba(127,127,127,.12)); }
+.perm-grid { border-collapse: collapse; margin: 6px 0 10px; }
+.perm-grid th, .perm-grid td { padding: 6px 14px; text-align: center; font-size: 13px; }
+.perm-grid th:first-child { text-align: left; font-weight: 500; }
+.perm-grid tr:first-child th { color: var(--muted); font-weight: 500; font-size: 12px; }
+.hk-warn { border: 1px solid var(--danger); background: color-mix(in srgb, var(--danger) 10%, transparent); border-radius: 8px; padding: 10px 12px; margin: 8px 0; font-size: 13px; }
+.hk-warn ul { margin: 6px 0 0 18px; padding: 0; }
+.kh-row { display: grid; grid-template-columns: 200px 1fr auto; gap: 10px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--border); font-size: 12px; }
+.kh-row .fp { font-size: 11px; word-break: break-all; }

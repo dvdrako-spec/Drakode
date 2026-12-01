@@ -3,9 +3,9 @@ import type { Tunnel } from "./Tunnel";
 
 export type Conn = { id: string, name: string, host: string, port: number, user: string, 
 /**
- * "password" | "key"
+ * "password" | "key" | "agent" (agente SSH de Windows o Pageant, 1.5)
  */
-auth: "password" | "key", keyPath: string, remoteDir: string, 
+auth: "password" | "key" | "agent", keyPath: string, remoteDir: string, 
 /**
  * "generic" | "mxone" | "micollab" | "micc"
  */
@@ -60,6 +60,11 @@ legacyAlgorithms?: boolean,
  * peligrosos (reboot, rm…).
  */
 production: boolean, 
+/**
+ * Reenviar el agente SSH (ssh -A): el servidor puede usar tus claves
+ * para saltar a otro equipo sin copiarlas allí. Solo en equipos de confianza.
+ */
+agentForward?: boolean, 
 /**
  * Conexión rápida (usuario@ip) que no se ha guardado: vive solo en memoria.
  */

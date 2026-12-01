@@ -22,8 +22,9 @@ use tokio::sync::Notify;
 #[ts(export, rename = "TransferReq")]
 pub struct JobReq {
     pub conn_id: String,
-    /// "up" (al servidor) o "down" (al equipo)
-    #[ts(type = "\"up\" | \"down\"")]
+    /// "up" (al servidor), "down" (al equipo) o "s2s" (de un servidor a
+    /// otro: `conn_id` es el origen y `to_conn` el destino).
+    #[ts(type = "\"up\" | \"down\" | \"s2s\"")]
     pub direction: String,
     /// Normalmente, al subir: el archivo o carpeta de aquí; al bajar: la carpeta de destino.
     pub local: String,
@@ -38,6 +39,10 @@ pub struct JobReq {
     #[serde(default)]
     #[ts(optional, as = "Option<bool>")]
     pub resume: bool,
+    /// Servidor de destino en las copias de servidor a servidor.
+    #[serde(default)]
+    #[ts(optional, as = "Option<String>")]
+    pub to_conn: String,
 }
 
 #[derive(Debug, Clone, Serialize, ts_rs::TS)]
@@ -47,7 +52,7 @@ pub struct Progress {
     #[ts(type = "number")]
     pub id: u64,
     pub name: String,
-    #[ts(type = "\"up\" | \"down\"")]
+    #[ts(type = "\"up\" | \"down\" | \"s2s\"")]
     pub direction: String,
     pub dest: String,
     /// queued | running | paused | done | error | cancelled
@@ -70,7 +75,9 @@ impl Progress {
     fn new(id: u64, req: &JobReq) -> Self {
         let up = req.direction == "up";
         let name = if up { name_of(&req.local) } else { name_of(&req.remote) };
-        let dest = if req.exact {
+        let dest = if req.direction == "s2s" {
+            req.local.clone()
+        } else if req.exact {
             if up {
                 req.remote.clone()
             } else {
@@ -219,6 +226,13 @@ async fn run_job(app: &AppHandle, t: &Transfers, job: Job) {
     let sftp_state = app.state::<Sftp>();
     let res = match sftp_state.get(&job.req.conn_id).await {
         Err(e) => Err(e),
+        Ok(live) if job.req.direction == "s2s" => match sftp_state.get(&job.req.to_conn).await {
+            Err(e) => Err(e),
+            Ok(to) => {
+                let hooks = Hooks { emit: &|p: &Progress| emit(app, p), ctl: &|| lock(&t.ctl).remove(&job.id) };
+                server_to_server(&live, &to, &job.req, &mut p, &hooks).await
+            }
+        },
         Ok(live) => {
             let hooks = Hooks { emit: &|p: &Progress| emit(app, p), ctl: &|| lock(&t.ctl).remove(&job.id) };
             run_transfer(&live, &job.req, &mut p, &hooks).await
@@ -385,6 +399,82 @@ async fn upload(l: &Live, req: &JobReq, p: &mut Progress, hooks: &Hooks<'_>) -> 
         let mut buf = vec![0u8; CHUNK];
         loop {
             let n = fin.read(&mut buf).await?;
+            if n == 0 {
+                break;
+            }
+            fout.write_all(&buf[..n]).await.map_err(|e| E::msg(format!("«{dst}»: {e}")))?;
+            if let Err(e) = meter.add(n, p, hooks) {
+                let _ = fout.shutdown().await;
+                return Err(e);
+            }
+        }
+        fout.shutdown().await.map_err(|e| E::msg(format!("«{dst}»: {e}")))?;
+        p.files_done += 1;
+    }
+    Ok(())
+}
+
+/// Copia de un servidor a otro (1.5): se lee de uno y se escribe en el otro
+/// por trozos, sin pasar por el disco de este equipo. Al reanudar se saltan
+/// los archivos que ya están enteros y el que estaba a medias sigue.
+async fn server_to_server(from: &Live, to: &Live, req: &JobReq, p: &mut Progress, hooks: &Hooks<'_>) -> CmdResult<()> {
+    use russh_sftp::protocol::OpenFlags;
+    let src_root = req.remote.clone();
+    let meta = from.sftp()?.metadata(src_root.clone()).await.map_err(|e| E::msg(format!("«{src_root}»: {e}")))?;
+    let target = sftp::join(&req.local, &name_of(&src_root));
+    let mut dirs: Vec<String> = Vec::new();
+    let mut files: Vec<(String, String, u64)> = Vec::new();
+    if meta.is_dir() {
+        let mut stack = vec![(src_root.clone(), target.clone())];
+        while let Some((sd, dd)) = stack.pop() {
+            dirs.push(dd.clone());
+            for e in sftp::list(from, &sd).await? {
+                let d = sftp::join(&dd, &e.name);
+                if e.dir {
+                    stack.push((e.path, d));
+                } else {
+                    files.push((e.path, d, e.size));
+                }
+            }
+        }
+    } else {
+        dirs.push(req.local.clone());
+        files.push((src_root.clone(), target, meta.size.unwrap_or(0)));
+    }
+    p.total = files.iter().map(|f| f.2).sum();
+    p.files_total = files.len() as u32;
+    p.done = 0;
+    p.files_done = 0;
+    for d in dirs {
+        mkdir_p(to, &d).await?;
+    }
+    let mut meter = Meter::new();
+    for (src, dst, size) in files {
+        let mut offset = 0u64;
+        if req.resume {
+            if let Ok(m) = to.sftp()?.metadata(dst.clone()).await {
+                let have = m.size.unwrap_or(0);
+                if have == size {
+                    p.done += size;
+                    p.files_done += 1;
+                    continue;
+                }
+                if have < size {
+                    offset = have;
+                }
+            }
+        }
+        let mut fin = from.sftp()?.open(src.clone()).await.map_err(|e| E::msg(format!("«{src}»: {e}")))?;
+        let flags = if offset > 0 { OpenFlags::CREATE | OpenFlags::WRITE } else { OpenFlags::CREATE | OpenFlags::TRUNCATE | OpenFlags::WRITE };
+        let mut fout = to.sftp()?.open_with_flags(dst.clone(), flags).await.map_err(|e| E::msg(format!("«{dst}»: {e}")))?;
+        if offset > 0 {
+            fin.seek(std::io::SeekFrom::Start(offset)).await.map_err(|e| E::msg(format!("«{src}»: {e}")))?;
+            fout.seek(std::io::SeekFrom::Start(offset)).await.map_err(|e| E::msg(format!("«{dst}»: {e}")))?;
+            p.done += offset;
+        }
+        let mut buf = vec![0u8; CHUNK];
+        loop {
+            let n = fin.read(&mut buf).await.map_err(|e| E::msg(format!("«{src}»: {e}")))?;
             if n == 0 {
                 break;
             }

@@ -87,6 +87,11 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
     let auth = c.auth;
     const authPw = h("button", { type: "button", role: "radio" }, "Contraseña");
     const authKey = h("button", { type: "button", role: "radio" }, "Clave SSH");
+    const authAgent = h("button", { type: "button", role: "radio", "data-tip": "Usa las claves del agente de OpenSSH de Windows (ssh-add) o de Pageant, sin escribir nada" }, "Agente SSH");
+    const agentInfo = h("div.side-note", { style: { padding: "0" } });
+    const fwd = h("input", { type: "checkbox", checked: !!c.agentForward, style: { width: "16px", height: "16px", accentColor: "var(--accent)", margin: "0" } }) as HTMLInputElement;
+    const fwdRow = h("label", { style: { display: "flex", gap: "8px", alignItems: "center", cursor: "pointer" }, "data-tip": "Como ssh -A: desde este servidor puedes saltar a otros con tus claves sin copiarlas allí. Márcalo solo en equipos de confianza." },
+      fwd, h("span", null, "Reenviar el agente SSH (ssh -A)"));
     const keyRow = h("div", { style: { display: "flex", gap: "8px", alignItems: "flex-end" } },
       field("Archivo de clave", keyPath),
       h("button.btn", { type: "button", onclick: async () => {
@@ -103,12 +108,41 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
     const syncAuth = () => {
       authPw.setAttribute("aria-checked", String(auth === "password"));
       authKey.setAttribute("aria-checked", String(auth === "key"));
+      authAgent.setAttribute("aria-checked", String(auth === "agent"));
       keyRow.style.display = auth === "key" ? "flex" : "none";
+      secret.closest("label")?.toggleAttribute("hidden", auth === "agent");
+      agentInfo.hidden = auth !== "agent";
+      if (auth === "agent") {
+        agentInfo.textContent = "Buscando el agente…";
+        api.sshAgentKeys().then((k) => (agentInfo.textContent = k.length ? `Claves en el agente: ${k.join(" · ")}` : "El agente no tiene claves: añádelas con ssh-add."))
+          .catch((e) => (agentInfo.textContent = errMsg(e)));
+      }
       secretLabel.textContent = auth === "key" ? "Frase de paso de la clave (si tiene)" : "Contraseña";
     };
     authPw.onclick = () => { auth = "password"; syncAuth(); };
     authKey.onclick = () => { auth = "key"; syncAuth(); };
-    syncAuth();
+    authAgent.onclick = () => { auth = "agent"; syncAuth(); };
+
+    // Cadena de saltos (1.5): se ve por dónde pasa (A → B → C → este).
+    const chainInfo = h("div.side-note", { style: { padding: "0" } });
+    const syncChain = () => {
+      const names: string[] = [];
+      const seen = new Set<string>([c.id]);
+      let j = jump.value;
+      while (j && names.length < 10) {
+        if (seen.has(j)) {
+          names.push("⚠ vuelve a empezar (bucle)");
+          break;
+        }
+        seen.add(j);
+        const x = rv.conns.find((k) => k.id === j);
+        if (!x) break;
+        names.unshift(x.name);
+        j = x.jump;
+      }
+      chainInfo.textContent = names.length ? `Ruta: ${names.join(" → ")} → ${name.value.trim() || "este equipo"}. Al conectar se abren todos solos, en orden.` : "";
+    };
+    jump.addEventListener("change", syncChain);
 
     // ----- túneles -----
     const tunnels: Tunnel[] = (c.tunnels || []).map((t) => ({ ...t }));
@@ -144,16 +178,21 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
     const protoBtns = (Object.keys(PROTO_LABEL) as Protocol[]).map((p) => h("button", { type: "button", role: "radio", onclick: () => { proto = p; syncProto(); } }, PROTO_LABEL[p]));
     const sshOnly = h("div.fsec", null,
       h("div.field-label", null, h("span", null, "Autenticación"),
-        h("div.segmented.full", { role: "radiogroup", "aria-label": "Autenticación" }, authPw, authKey)),
+        h("div.segmented.full", { role: "radiogroup", "aria-label": "Autenticación" }, authPw, authKey, authAgent)),
       keyRow,
+      agentInfo,
       field(secretLabel, secret),
       row(field("Carpeta remota inicial", remoteDir), field("Tipo de equipo", kind, "190px")),
       legacyRow,
       prodRow,
       field("Saltar por un bastión", jump),
+      chainInfo,
+      fwdRow,
       h("div.field-label", null, h("span", null, "Túneles"), tunList, h("div", null, addTunnel)),
       field("Comandos guardados para la terminal", cmds),
     );
+    syncAuth();
+    syncChain();
     const viaRow = field("Pasar por el SSH del cliente (túnel automático)", via);
     const urlLabel = h("span", null, "Dirección");
     const urlRow = field(urlLabel, url);
@@ -199,6 +238,7 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
       notes: notes.value,
       legacyAlgorithms: legacy.checked,
       production: proto === "ssh" && prod.checked,
+      agentForward: proto === "ssh" && fwd.checked,
     });
 
     const msg = h("div");

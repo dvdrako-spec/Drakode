@@ -696,7 +696,12 @@ export class Workspace {
       this.afterSave(t);
       return true;
     } catch (e) {
-      if (errCode(e) === "not_connected") {
+      if (errCode(e) === "not_connected" && !force) {
+        // 1.5: se reconecta sola y vuelve a intentar guardar una vez.
+        toast("La conexión se había cerrado: reconectando…");
+        if (await app.remote.ensureConnected(s.connId)) return this.save(t, false, true);
+        toast("No se pudo reconectar. Guarda de nuevo cuando vuelva la conexión.", "error");
+      } else if (errCode(e) === "not_connected") {
         toast("La conexión se cerró. Vuelve a conectar desde Archivos remotos y guarda de nuevo.", "error");
       } else toast(errMsg(e), "error");
       return false;

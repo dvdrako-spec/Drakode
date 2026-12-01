@@ -226,6 +226,7 @@ pub async fn sync_apply(app: AppHandle, conn_id: String, local: String, remote: 
                 remote: rp,
                 exact: true,
                 resume: false,
+                ..Default::default()
             }),
             "download" => jobs.push(JobReq {
                 conn_id: conn_id.clone(),
@@ -234,6 +235,7 @@ pub async fn sync_apply(app: AppHandle, conn_id: String, local: String, remote: 
                 remote: rp,
                 exact: true,
                 resume: false,
+                ..Default::default()
             }),
             "deleteRemote" => match l.sftp()?.remove_file(rp.clone()).await {
                 Ok(()) => deleted += 1,

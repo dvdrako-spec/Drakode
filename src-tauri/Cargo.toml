@@ -45,6 +45,8 @@ roxmltree = "0.21.2"
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.55"
+# Reenvío del agente SSH a Pageant (el mismo que usa russh).
+pageant = "0.2"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 # Actualización automática desde GitHub Releases (firma minisign, ver release.yml).

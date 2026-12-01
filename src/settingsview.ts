@@ -85,7 +85,10 @@ class SettingsTab extends CustomTab {
     clear(this.body);
     if (this.section === "general") this.general();
     else if (this.section === "editor") this.editorSection();
-    else if (this.section === "conexiones") this.connections();
+    else if (this.section === "conexiones") {
+      this.connections();
+      this.knownHosts();
+    }
     else if (this.section === "perfiles") this.profileEditor();
     else this.about();
     this.group?.renderTabs();
@@ -172,11 +175,33 @@ class SettingsTab extends CustomTab {
     this.row("Herramientas del IDE", "Las descargadas van a la carpeta «herramientas» de Drakode. bash-language-server y pyright se instalan con npm; pylsp y ruff con pip.", tools);
   }
 
+  private knownHosts() {
+    const kh = h("div", { style: { width: "100%" } }, "…");
+    const fillKh = () => api.knownHostsList().then((list) => {
+      clear(kh);
+      if (!list.length) kh.appendChild(h("div.side-note", { style: { padding: "0" } }, "Aún no hay huellas guardadas."));
+      for (const k of list) {
+        kh.appendChild(h("div.kh-row", null,
+          h("div", null, h("b", null, k.host), k.conns.length ? h("div.meta", null, k.conns.join(", ")) : null),
+          h("div.fp.mono", null, k.fingerprint),
+          h("button.btn.small", { "data-tip": "La próxima vez que conectes se volverá a preguntar", onclick: async () => {
+            if (!(await confirm(`¿Olvidar la huella de ${k.host}?`, "La próxima conexión pedirá confirmar la huella otra vez.", "Olvidar"))) return;
+            await api.knownHostsRemove(k.host).catch((e) => toast(errMsg(e), "error"));
+            fillKh();
+          } }, "Olvidar")));
+      }
+    }).catch((e) => (kh.textContent = errMsg(e)));
+    fillKh();
+    this.body.append(h("h3.sh3", null, "Huellas de los servidores (known_hosts)"),
+      h("p.desc", null, "La huella identifica a cada servidor. Si cambia, Drakode avisa antes de conectar. Olvida aquí la de un equipo reinstalado."), kh);
+  }
+
   private connections() {
     this.body.append(h("h2", null, "Conexiones"), h("p.desc", null, "Drakode guarda nombre, IP, puerto, usuario, carpeta y túneles. La contraseña se pide al conectar y no se guarda en disco; mientras Drakode está abierto se recuerda en memoria para reconectar con Enter, y se olvida al desconectar."));
     this.row("Mantener viva la sesión", "Manda un aviso al servidor cada cierto tiempo para que no corte la conexión por inactividad.", this.select(settings.keepAlive, [[0, "No"], [15, "Cada 15 s"], [30, "Cada 30 s"], [60, "Cada minuto"], [120, "Cada 2 minutos"]], (v) => update({ keepAlive: v })));
     this.row("Ratón como PuTTY", "En la terminal, seleccionar copia y el clic derecho pega. El menú queda en Ctrl+clic derecho y en el botón ⋯.", this.toggle(settings.puttyMouse, (v) => update({ puttyMouse: v })));
     this.row("Avisar antes de pegar varias líneas", "Para no lanzar varios comandos sin querer.", this.toggle(settings.confirmPaste, (v) => update({ confirmPaste: v })));
+    this.row("Reconectar sola si se corta", "La terminal vuelve a conectar en la misma pestaña (2 s, 5 s, 10 s…) sin perder lo que había en pantalla.", this.toggle(settings.autoReconnect, (v) => update({ autoReconnect: v })));
     this.row("Colorear la salida de la terminal", "Títulos en azul, IPs en verde, errores en rojo y el comando en amarillo (como MobaXterm). No toca programas que ya usan colores.", this.toggle(settings.termHighlight, (v) => update({ termHighlight: v })));
     this.row("Pasar solo las páginas «--More--»", "Para listados largos de MX-ONE sin pulsar espacio a cada página.", this.select(settings.autoMore, [["mxone", "Solo en MX-ONE"], ["all", "En todos los equipos"], ["off", "No"]], (v) => update({ autoMore: v })));
     this.row("Registro de sesión", "Guarda todo lo que pasa en cada terminal: un archivo por cliente, equipo y día, con la hora en cada línea.", this.toggle(settings.sessionLog, (v) => { update({ sessionLog: v }); this.render(); }));
