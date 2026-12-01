@@ -21,7 +21,16 @@ interface RdpEvent {
 }
 
 const live = new Map<number, RdpTab>();
-listen<RdpEvent>("rdp", (e) => live.get(e.payload.id)?.onEvent(e.payload));
+/** Eventos que llegan antes de que la pestaña sepa su id (el «connected» sale
+ * antes de que rdp_connect responda): se guardan y se entregan al registrarla. */
+const early = new Map<number, RdpEvent[]>();
+listen<RdpEvent>("rdp", (e) => {
+  const t = live.get(e.payload.id);
+  if (t) return t.onEvent(e.payload);
+  const list = early.get(e.payload.id) || [];
+  list.push(e.payload);
+  early.set(e.payload.id, list.slice(-20));
+});
 
 /** Todas las pestañas de escritorio remoto abiertas (para las miniaturas). */
 export const rdpTabs = new Set<RdpTab>();
@@ -168,6 +177,9 @@ export class RdpTab extends CustomTab {
       }
       this.rdpId = id;
       live.set(id, this);
+      const pending = early.get(id) || [];
+      early.delete(id);
+      pending.forEach((ev) => this.onEvent(ev));
       this.attempt = 0;
     } catch (e) {
       const code = errCode(e);
