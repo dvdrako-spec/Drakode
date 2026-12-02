@@ -128,7 +128,7 @@ pub async fn web_open(
     width: f64,
     height: f64,
 ) -> CmdResult<WebOpened> {
-    let conn = crate::sftp::load_conns().into_iter().find(|c| c.id == conn_id).ok_or_else(|| E::msg("La conexión ya no existe"))?;
+    let conn = crate::sftp::conn_by_id(&app, &conn_id).ok_or_else(|| E::msg("La conexión ya no existe"))?;
     let mut target = url.filter(|u| !u.trim().is_empty()).unwrap_or_else(|| if conn.url.trim().is_empty() { conn.host.clone() } else { conn.url.clone() });
     if !target.contains("://") {
         target = format!("https://{target}");
@@ -379,7 +379,7 @@ pub async fn web_capture(app: AppHandle, webs: tauri::State<'_, Webs>, label: St
 /// ¿Responde la web? (conexión TCP al puerto, directa o por el SSH del cliente).
 #[tauri::command]
 pub async fn web_ping(app: AppHandle, conn_id: String, via: Option<String>, url: String) -> CmdResult<bool> {
-    let conn = crate::sftp::load_conns().into_iter().find(|c| c.id == conn_id).ok_or_else(|| E::msg("La conexión ya no existe"))?;
+    let conn = crate::sftp::conn_by_id(&app, &conn_id).ok_or_else(|| E::msg("La conexión ya no existe"))?;
     let via = via.unwrap_or(conn.via);
     let u = Url::parse(&url).map_err(|e| E::msg(e.to_string()))?;
     let host = u.host_str().unwrap_or("").to_string();

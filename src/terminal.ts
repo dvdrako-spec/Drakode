@@ -448,6 +448,19 @@ export class TerminalTab extends CustomTab {
     api.termWrite(this.termId, d).catch(() => {});
   }
 
+  /** Prueba automática (1.5.2): escribe una orden como si se tecleara y pulsa Intro. */
+  typeLine(cmd: string) {
+    this.send(cmd + "\r");
+  }
+
+  /** Prueba automática: el texto de las últimas líneas de la pantalla. */
+  screenText(lines = 300): string {
+    const b = this.term.buffer.active;
+    const out: string[] = [];
+    for (let y = Math.max(0, b.length - lines); y < b.length; y++) out.push(b.getLine(y)?.translateToString(true) || "");
+    return out.join("\n");
+  }
+
   /** Ctrl+C copia si hay selección; Ctrl+V o Ctrl+Mayús+V pegan; Ctrl+F busca. */
   private keys(e: KeyboardEvent): boolean {
     if (e.type !== "keydown") return true;

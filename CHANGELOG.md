@@ -3,6 +3,12 @@
 Todos los cambios relevantes de Drakode (hasta la 1.3.0, **Nodo**) se anotan aquí.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y las versiones, [Versionado Semántico](https://semver.org/lang/es/).
 
+## [1.5.2] - 2026-12-02
+
+### Añadido
+- **Prueba de conexión** (Ajustes › Pruebas): IP, puerto, usuario y contraseña de los tres equipos de pruebas (Linux por SSH/SFTP, Windows por escritorio remoto y una web). «Conectar» comprueba que se llega a cada puerto y que el usuario entra, cada uno en verde o rojo. Se recuerdan IP, puerto y usuario; la contraseña no se guarda nunca.
+- **Pruebas automáticas**, lanzadas a mano cuando los tres están en verde: abren las pestañas de verdad para ver cada paso. SSH (terminal, comandos, reconexión tras un corte, salto por bastión), SFTP (subir, bajar y sincronizar comprobando que llegan idénticos con SHA-256), escritorio remoto (se ve el escritorio, reconectar; captura si falla) y web (carga y entrada con el usuario; captura si falla). Informe CSV para Excel (separador «;», UTF-8 con BOM) en `Documentos\Drakode\pruebas`, sin contraseñas.
+
 ## [1.5.1] - 2026-12-01
 
 ### Corregido

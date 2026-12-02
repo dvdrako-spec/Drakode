@@ -4,7 +4,7 @@ import { invoke as rawInvoke } from "@tauri-apps/api/core";
 /** Llamadas que tardan más de esto se anotan en el registro de diagnóstico. */
 const SLOW_MS = 1500;
 const SLOW_SKIP = new Set(["log_open_local", "log_open_remote", "log_filter", "log_find_faults", "log_refresh", "log_timeline", "log_only_new",
-  "log_open_merged", "log_search", "sftp_connect", "sftp_test", "folder_search", "folder_replace", "walk_files", "term_open", "transfer_enqueue", "diag_log", "sync_plan", "sync_apply", "config_backup", "import_rdm"]);
+  "log_open_merged", "log_search", "sftp_connect", "test_probe", "test_web_check", "rdp_check", "test_sha256", "test_write_csv", "test_drop", "sftp_test", "folder_search", "folder_replace", "walk_files", "term_open", "transfer_enqueue", "diag_log", "sync_plan", "sync_apply", "config_backup", "import_rdm"]);
 export const slowCalls: string[] = [];
 
 async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
@@ -292,6 +292,21 @@ export const api = {
   dirCompare: (left: Side, right: Side, exclude: string[], content: boolean) => invoke<CmpResult>("dir_compare", { left, right, exclude, content }),
   dirCompareRead: (side: Side, rel: string) => invoke<string>("dir_compare_read", { side, rel }),
   hexRead: (conn: string, path: string, offset: number, len: number) => invoke<HexChunk>("hex_read", { conn, path, offset, len }),
+
+  // Prueba de conexión y pruebas automáticas (1.5.2)
+  connTemp: (conn: Conn) => invoke<Conn>("conn_temp", { conn }).then(normConn),
+  rdpCheck: (connId: string, password: string, accept: string | null) => invoke<string>("rdp_check", { connId, password, accept }),
+  testProbe: (host: string, port: number) => invoke<{ ok: boolean; ms: number; error: string }>("test_probe", { host, port }),
+  testWebCheck: (url: string, user: string, password: string | null, accept: string | null) =>
+    invoke<{ status: number; login: "basic_ok" | "form" | "none"; detail: string; url: string }>("test_web_check", { url, user, password, accept }),
+  testFilesPrepare: (dir: string) => invoke<{ rel: string; size: number; sha256: string }[]>("test_files_prepare", { dir }),
+  testSha256: (paths: string[]) => invoke<string[]>("test_sha256", { paths }),
+  testTouch: (path: string) => invoke<string>("test_touch", { path }),
+  testDrop: (connId: string) => invoke<void>("test_drop", { connId }),
+  testReportDir: () => invoke<string>("test_report_dir"),
+  testSavePng: (path: string, data: string) => invoke<string>("test_save_png", { path, data }),
+  testCopy: (from: string, to: string) => invoke<void>("test_copy", { from, to }),
+  testWriteCsv: (path: string, rows: string[][], hide: string[]) => invoke<string>("test_write_csv", { path, rows, hide }),
 
   profilesLoad: () => invoke<Profile[]>("profiles_load"),
   profilesSave: (profiles: Profile[]) => invoke<void>("profiles_save", { profiles }),
