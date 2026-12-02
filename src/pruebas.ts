@@ -242,7 +242,7 @@ async function checkWeb(url: string, user: string, pass: string) {
       const u = new URL(w.url || url);
       await api.connTemp(baseConn(ID.web, "Pruebas · Web", { host: u.hostname, port: Number(u.port) || (u.protocol === "http:" ? 80 : 443), user, url: w.url || url, protocol: "web" }));
       await app.remote.reloadConns();
-      if (w.login === "form" && (!user || !pass)) w.detail += " (sin usuario: no se probará la entrada)";
+      if (!user || !pass) w.detail += " (sin usuario y contraseña, la prueba de entrar saldrá como fallo)";
       return w;
     } catch (e) {
       const code = errCode(e);
@@ -372,15 +372,14 @@ function webWatcher() {
 async function runTests(secrets: Record<Kind, string>, web: { login: string; url: string }) {
   running = true;
   const dir = await api.testReportDir();
-  const withLogin = web.login === "form" && !!settings.testEnv.web.user && !!secrets.web;
-  const r = new Runner(dir, 16 + (withLogin ? 1 : 0));
+  const r = new Runner(dir, 17);
   const transfers = transferWatcher();
   const webs = webWatcher();
   try {
     await sshTests(r, secrets.linux);
     await sftpTests(r, transfers);
     await rdpTests(r);
-    await webTests(r, webs, withLogin, secrets.web);
+    await webTests(r, webs, web.login, secrets.web);
   } finally {
     transfers.dispose();
     webs.dispose();
@@ -576,7 +575,7 @@ async function rdpTests(r: Runner) {
 
 // ----- Web -----
 
-async function webTests(r: Runner, webs: ReturnType<typeof webWatcher>, withLogin: boolean, pass: string) {
+async function webTests(r: Runner, webs: ReturnType<typeof webWatcher>, login: string, pass: string) {
   const c = app.remote.conns.find((x) => x.id === ID.web);
   if (!c) return;
   const m = await import("./webtab");
@@ -603,18 +602,36 @@ async function webTests(r: Runner, webs: ReturnType<typeof webWatcher>, withLogi
   }, 50_000);
   if (!loaded || !tab?.label) return;
   await sleep(2500);
-  if (withLogin) {
-    await r.step("Web · entrar con el usuario", async () => {
-      const before = webs.loads(tab!.label);
-      await api.webLogin(tab!.label, settings.testEnv.web.user, pass);
-      const ok = await waitFor(() => webs.loads(tab!.label) > before, 20_000, 300);
-      if (!ok) {
-        const png = await capture("web-fallo-entrar.png");
-        throw new Error(`La página no cambió tras entrar (¿usuario incorrecto o web de una sola página?)${png ? ` (captura: ${png})` : ""}`);
-      }
-    }, 30_000);
-    await sleep(2500);
-  }
+  // 1.5.3: la entrada siempre se prueba y queda en el CSV (antes se saltaba si
+  // la prueba de conexión no veía el formulario, que muchas webs dibujan con JavaScript).
+  await r.step("Web · entrar con el usuario", async () => {
+    const user = settings.testEnv.web.user;
+    if (!user || !pass) throw new Error("Falta el usuario o la contraseña de la web en la prueba de conexión");
+    if (login === "basic_ok") return; // Autenticación básica: ya se comprobó el usuario al conectar.
+    const label = tab!.label;
+    const state = () => api.webLoginState(label).catch(() => "unknown" as const);
+    const before = webs.loads(label);
+    await api.webLogin(label, user, pass);
+    if ((await state()) === "unknown" && !(await waitFor(async () => (await state()) !== "unknown", 3000, 500))) {
+      // Sin forma de preguntar a la página (fuera de Windows): basta con que cambie.
+      if (await waitFor(() => webs.loads(label) > before, 20_000, 300)) return;
+      const png = await capture("web-fallo-entrar.png");
+      throw new Error(`La página no cambió tras entrar${png ? ` (captura: ${png})` : ""}`);
+    }
+    // Primero tiene que aparecer el formulario (puede dibujarse tarde)…
+    let sawForm = false;
+    const gone = await waitFor(async () => {
+      const st = await state();
+      if (st === "form") sawForm = true;
+      return sawForm && st === "none";
+    }, 25_000, 500);
+    if (gone) return;
+    const png = await capture("web-fallo-entrar.png");
+    const shot = png ? ` (captura: ${png})` : "";
+    if (!sawForm) throw new Error(`No apareció ningún formulario de entrada en la página${shot}`);
+    throw new Error(`Sigue en la página de entrada: ¿usuario o contraseña incorrectos?${shot}`);
+  }, 40_000);
+  await sleep(2500);
 }
 
 // ----- resultado -----

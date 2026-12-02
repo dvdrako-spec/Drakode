@@ -382,6 +382,7 @@ pub fn run() {
             web::web_cert_accept,
             web::web_login,
             web::web_has_login,
+            web::web_login_state,
             web::web_capture,
             web::web_ping,
             ide::ide_tools,

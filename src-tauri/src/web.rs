@@ -330,28 +330,58 @@ fn auto_login(app: &AppHandle, w: &tauri::Webview, url: &Url) {
     let _ = w.eval(js);
 }
 
-/// Rellena usuario y contraseña del formulario visible y lo envía.
+/// Rellena usuario y contraseña del formulario visible y lo envía. Muchas
+/// webs (Cockpit, consolas de equipos, páginas con React…) dibujan el
+/// formulario con JavaScript después de cargar: se espera hasta 15 s a que
+/// aparezca un campo de contraseña visible.
 pub fn fill_script(user: &str, pass: &str) -> String {
     let u = serde_json::to_string(user).unwrap_or_else(|_| "\"\"".into());
     let p = serde_json::to_string(pass).unwrap_or_else(|_| "\"\"".into());
     format!(
         r#"(function(u,p){{
-const vis=e=>e&&e.offsetParent!==null&&!e.disabled&&!e.readOnly;
+if(window.__drakodeFill)clearInterval(window.__drakodeFill);
+const vis=e=>e&&e.getClientRects().length>0&&getComputedStyle(e).visibility!=='hidden'&&!e.disabled&&!e.readOnly;
+const set=(e,v)=>{{e.focus();Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,v);e.dispatchEvent(new Event('input',{{bubbles:true}}));e.dispatchEvent(new Event('change',{{bubbles:true}}));}};
+const fill=()=>{{
 const pw=[...document.querySelectorAll('input[type=password]')].find(vis);
-if(!pw)return;
+if(!pw)return false;
 const scope=pw.form||document;
 let user=null;
 for(const e of scope.querySelectorAll('input:not([type=hidden]):not([type=password]):not([type=checkbox]):not([type=radio]):not([type=submit]):not([type=button])')){{if(vis(e)&&(e.compareDocumentPosition(pw)&Node.DOCUMENT_POSITION_FOLLOWING))user=e;}}
-const set=(e,v)=>{{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,v);e.dispatchEvent(new Event('input',{{bubbles:true}}));e.dispatchEvent(new Event('change',{{bubbles:true}}));}};
 if(user&&u)set(user,u);
 set(pw,p);
 setTimeout(()=>{{
-const re=/log ?in|sign ?in|entrar|iniciar|acceder|aceptar|^ok$/i;
-const b=(pw.form&&pw.form.querySelector('button[type=submit],input[type=submit],button:not([type])'))||[...document.querySelectorAll('button,input[type=submit],a')].find(x=>vis(x)&&re.test(((x.textContent||'')+' '+(x.value||'')).trim()));
-if(b)b.click();else if(pw.form){{pw.form.requestSubmit?pw.form.requestSubmit():pw.form.submit();}}
-}},150);
+const re=/log ?in|sign ?in|entrar|iniciar|acceder|aceptar|conectar|^ok$/i;
+const b=(pw.form&&[...pw.form.querySelectorAll('button[type=submit],input[type=submit],button:not([type])')].find(vis))||[...document.querySelectorAll('button,input[type=submit],a,[role=button]')].find(x=>vis(x)&&re.test(((x.textContent||'')+' '+(x.value||'')).trim()));
+if(b)b.click();
+else if(pw.form){{pw.form.requestSubmit?pw.form.requestSubmit():pw.form.submit();}}
+else pw.dispatchEvent(new KeyboardEvent('keydown',{{key:'Enter',code:'Enter',keyCode:13,bubbles:true}}));
+}},200);
+return true;
+}};
+if(fill())return;
+let n=0;
+window.__drakodeFill=setInterval(()=>{{if(fill()||++n>50){{clearInterval(window.__drakodeFill);window.__drakodeFill=0;}}}},300);
 }})({u},{p});"#
     )
+}
+
+/// ¿Se ve un formulario de entrada (un campo de contraseña visible)?
+/// "form", "none" o "unknown" (fuera de Windows no se puede preguntar a la página).
+#[tauri::command]
+pub async fn web_login_state(app: AppHandle, label: String) -> CmdResult<String> {
+    let w = webview(&app, &label)?;
+    #[cfg(windows)]
+    {
+        let js = "(()=>{const vis=e=>e&&e.getClientRects().length>0&&getComputedStyle(e).visibility!=='hidden';return [...document.querySelectorAll('input[type=password]')].some(vis)?'form':'none';})()";
+        let out = win::eval(&w, js).await?;
+        Ok(serde_json::from_str::<String>(&out).unwrap_or_else(|_| "unknown".into()))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = w;
+        Ok("unknown".into())
+    }
 }
 
 /// Captura de la página (PNG) en la carpeta del cliente. Devuelve la ruta.
@@ -404,7 +434,7 @@ mod win {
     //! Lo que solo da WebView2: certificados autofirmados y captura.
     use super::*;
     use webview2_com::Microsoft::Web::WebView2::Win32::*;
-    use webview2_com::{CallDevToolsProtocolMethodCompletedHandler, ServerCertificateErrorDetectedEventHandler};
+    use webview2_com::{CallDevToolsProtocolMethodCompletedHandler, ExecuteScriptCompletedHandler, ServerCertificateErrorDetectedEventHandler};
     use windows_core::{Interface, HSTRING, PWSTR};
 
     pub fn setup(app: &AppHandle, wv: &tauri::Webview, label: &str, target: Url) {
@@ -444,6 +474,41 @@ mod win {
         let body: String = pem.lines().filter(|l| !l.starts_with("-----")).collect();
         let der = base64::engine::general_purpose::STANDARD.decode(body.trim()).unwrap_or_default();
         crate::rdp::cert_fingerprint(&der)
+    }
+
+    /// Ejecuta JavaScript en la página y devuelve el resultado en JSON.
+    pub async fn eval(wv: &tauri::Webview, js: &str) -> CmdResult<String> {
+        let (tx, rx) = tokio::sync::oneshot::channel::<Result<String, String>>();
+        let tx = std::sync::Arc::new(Mutex::new(Some(tx)));
+        let js = js.to_string();
+        wv.with_webview(move |pw| unsafe {
+            let send = |r: Result<String, String>| {
+                if let Some(t) = lock(&tx).take() {
+                    let _ = t.send(r);
+                }
+            };
+            let core = match pw.controller().CoreWebView2() {
+                Ok(c) => c,
+                Err(e) => return send(Err(e.to_string())),
+            };
+            let tx2 = tx.clone();
+            let handler = ExecuteScriptCompletedHandler::create(Box::new(move |hr, json| {
+                let r = hr.map(|_| json).map_err(|e| e.to_string());
+                if let Some(t) = lock(&tx2).take() {
+                    let _ = t.send(r);
+                }
+                Ok(())
+            }));
+            if let Err(e) = core.ExecuteScript(&HSTRING::from(js.as_str()), &handler) {
+                send(Err(e.to_string()));
+            }
+        })
+        .map_err(|e| E::msg(e.to_string()))?;
+        tokio::time::timeout(std::time::Duration::from_secs(10), rx)
+            .await
+            .map_err(|_| E::msg("La página no respondió"))?
+            .map_err(|_| E::msg("Sin respuesta del navegador"))?
+            .map_err(E::msg)
     }
 
     pub async fn capture(wv: &tauri::Webview) -> CmdResult<Vec<u8>> {

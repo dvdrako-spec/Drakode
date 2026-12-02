@@ -205,6 +205,7 @@ export const api = {
   webCertAccept: (label: string, host: string, fingerprint: string) => invoke<void>("web_cert_accept", { label, host, fingerprint }),
   webLogin: (label: string, user: string, password: string | null) => invoke<void>("web_login", { label, user, password }),
   webHasLogin: (label: string) => invoke<boolean>("web_has_login", { label }),
+  webLoginState: (label: string) => invoke<"form" | "none" | "unknown">("web_login_state", { label }),
   webCapture: (label: string) => invoke<string>("web_capture", { label }),
   webPing: (connId: string, via: string | null, url: string) => rawInvoke<boolean>("web_ping", { connId, via, url }),
   termWrite: (id: number, data: string) => invoke<void>("term_write", { id, data }),
