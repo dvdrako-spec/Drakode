@@ -95,6 +95,26 @@ export class RemoteView {
     app.ws.active?.group?.renderTabs();
   }
 
+  /** Prueba automática (1.5.2): enseña una carpeta de aquí y otra del servidor. */
+  async showAt(connId: string, localPath: string, remotePath: string) {
+    const c = this.conns.find((x) => x.id === connId);
+    if (!c) return;
+    this.leftConn = "";
+    this.current = c;
+    this.connected.add(connId);
+    this.local.path = localPath;
+    this.remote.path = remotePath;
+    await this.loadPane(this.local);
+    await this.loadPane(this.remote);
+    this.render();
+  }
+
+  /** Vuelve a leer las dos carpetas que se ven. */
+  async refreshPanes() {
+    await this.loadPane(this.local);
+    await this.loadPane(this.remote);
+  }
+
   async ensureConnected(id: string): Promise<boolean> {
     if (this.connected.has(id)) {
       try {

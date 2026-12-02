@@ -350,6 +350,15 @@ pub async fn term_open(
             l.close();
         }
         // Se cortó si no hubo código de salida y la sesión SSH ya no está viva.
+        // El canal puede cerrarse un instante antes que la sesión: se espera un poco.
+        if !by_user && code.is_none() {
+            for _ in 0..20 {
+                if handle_closed.handle.is_closed() {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        }
         let dropped = !by_user && code.is_none() && handle_closed.handle.is_closed();
         let _ = out.send(Out::Closed { code, dropped });
     });

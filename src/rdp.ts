@@ -201,7 +201,7 @@ export class RdpTab extends CustomTab {
     }
   }
 
-  private reconnectNow() {
+  reconnectNow() {
     this.attempt = 0;
     if (this.rdpId) {
       live.delete(this.rdpId);
@@ -278,6 +278,11 @@ export class RdpTab extends CustomTab {
     this.overlay.append(h("div.rdp-msg", null, h("div", null, text),
       h("button.btn.primary.small", { onclick: () => this.reconnectNow() }, "Volver a conectar")));
     this.overlay.hidden = false;
+  }
+
+  /** Prueba automática (1.5.2): el aviso que se ve encima (error o «Conectando…»). */
+  message(): string {
+    return this.overlay.hidden ? "" : (this.overlay.textContent || "").replace("Volver a conectar", "").trim();
   }
 
   private hideOverlay() {
@@ -435,7 +440,7 @@ export class RdpTab extends CustomTab {
 
 // ---------- certificado ----------
 
-async function askCert(c: Conn, fp: string, old?: string): Promise<boolean> {
+export async function askCert(c: Conn, fp: string, old?: string): Promise<boolean> {
   if (old) {
     return ask(`¡El certificado de «${c.name}» ha cambiado!`,
       `El equipo ${c.host} presenta un certificado distinto del que se aceptó la otra vez.\n\nAntes: ${old}\nAhora: ${fp}\n\nPuede ser normal (se renovó o se reinstaló el equipo) o alguien intentando suplantarlo. Acéptalo solo si sabes por qué ha cambiado.`,

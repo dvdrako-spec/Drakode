@@ -9,6 +9,7 @@ mod history;
 mod ide;
 mod logs;
 mod profiles;
+mod pruebas;
 mod rdm;
 mod rdp;
 mod run;
@@ -360,6 +361,18 @@ pub fn run() {
             rdp::rdp_redraw,
             rdp::rdp_close,
             rdp::rdp_cad,
+            rdp::rdp_check,
+            sftp::conn_temp,
+            pruebas::test_probe,
+            pruebas::test_web_check,
+            pruebas::test_files_prepare,
+            pruebas::test_sha256,
+            pruebas::test_touch,
+            pruebas::test_drop,
+            pruebas::test_report_dir,
+            pruebas::test_save_png,
+            pruebas::test_copy,
+            pruebas::test_write_csv,
             web::web_open,
             web::web_bounds,
             web::web_visible,

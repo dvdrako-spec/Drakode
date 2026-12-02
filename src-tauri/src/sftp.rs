@@ -421,6 +421,12 @@ fn new_id() -> String {
     hex::encode(&h[..6])
 }
 
+/// Una conexión por id desde otros módulos (RDP, web): guardadas y temporales.
+pub fn conn_by_id(app: &tauri::AppHandle, id: &str) -> Option<Conn> {
+    use tauri::Manager;
+    find_conn(&app.state::<Sftp>(), id)
+}
+
 /// Una conexión por id: las guardadas y las rápidas sin guardar.
 fn find_conn(state: &Sftp, id: &str) -> Option<Conn> {
     load_conns().into_iter().find(|c| c.id == id).or_else(|| lock(&state.temp).get(id).cloned())
@@ -501,6 +507,21 @@ pub async fn conn_quick(state: tauri::State<'_, Sftp>, spec: String) -> CmdResul
         ..Default::default()
     };
     temp.insert(conn.id.clone(), conn.clone());
+    Ok(conn)
+}
+
+/// Conexión temporal de cualquier tipo (la usa la prueba de conexión, 1.5.2):
+/// vive solo en memoria, no se escribe en connections.json.
+#[tauri::command]
+pub async fn conn_temp(state: tauri::State<'_, Sftp>, mut conn: Conn) -> CmdResult<Conn> {
+    if conn.id.trim().is_empty() {
+        conn.id = new_id();
+    }
+    if conn.name.trim().is_empty() {
+        conn.name = conn.host.clone();
+    }
+    conn.temporary = true;
+    lock(&state.temp).insert(conn.id.clone(), conn.clone());
     Ok(conn)
 }
 

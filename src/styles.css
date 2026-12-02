@@ -872,3 +872,29 @@ body.rdp-full .rdp-tab .term-bar { display: none !important; }
 .web-addr { flex: 1 1 auto; min-width: 120px; height: 26px; font-family: var(--font-mono); font-size: 12px; margin-right: 4px; }
 .web-slot { position: relative; flex-grow: 1; min-height: 0; background: var(--bg); display: flex; align-items: center; justify-content: center; }
 .web-banner { background: var(--danger-soft, #fde8e7); color: var(--text); }
+
+/* ---------- Prueba de conexión y pruebas automáticas (1.5.2) ---------- */
+.test-dialog { width: 820px; }
+.test-row { margin: 0; gap: 8px; padding: 12px 14px; }
+.test-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.test-head b { font-size: 13px; white-space: nowrap; }
+.test-state { font-size: 12px; color: var(--muted); text-align: right; overflow-wrap: anywhere; user-select: text; }
+.test-state.ok { color: var(--ok); }
+.test-state.fail { color: var(--danger); }
+.test-state.busy { color: var(--text-2); }
+.test-fields { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; }
+.test-fields .field-label { min-width: 140px; }
+.dialog p.test-note { font-size: 12px; }
+.test-run { position: fixed; left: 16px; bottom: 40px; z-index: 900; width: 300px; padding: 10px 12px; border-radius: 12px; background: var(--bg); border: 1px solid var(--border-strong); box-shadow: var(--shadow-lg); display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+.test-run-head { display: flex; align-items: center; gap: 8px; }
+.test-run-head .spinner { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--border); border-top-color: var(--accent); animation: rdp-spin 0.9s linear infinite; flex: none; }
+.test-now { color: var(--text-2); }
+.test-count { color: var(--muted); }
+.test-results { display: flex; flex-direction: column; gap: 2px; max-height: 50vh; overflow: auto; border: 1px solid var(--border); border-radius: 10px; padding: 6px; }
+.test-res { display: grid; grid-template-columns: 20px 1fr auto; gap: 2px 8px; padding: 5px 6px; border-radius: 6px; font-size: 12.5px; align-items: baseline; }
+.test-res:nth-child(odd) { background: var(--bg-input); }
+.test-mark.ok { color: var(--ok); font-weight: 700; }
+.test-mark.fail { color: var(--danger); font-weight: 700; }
+.test-ms { color: var(--muted); font-variant-numeric: tabular-nums; }
+.test-err { grid-column: 2 / 4; color: var(--danger); font-size: 12px; user-select: text; overflow-wrap: anywhere; }
+@media (max-width: 700px) { .test-fields .field-label { min-width: 100%; } }

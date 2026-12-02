@@ -68,6 +68,7 @@ class SettingsTab extends CustomTab {
     item("editor", "Editor");
     item("conexiones", "Conexiones");
     item("perfiles", "Perfiles de logs");
+    item("pruebas", "Pruebas");
     item("acerca", "Acerca de Drakode");
     if (this.section === "perfiles") {
       this.nav.appendChild(h("div.side-section", null, "Perfiles"));
@@ -90,6 +91,7 @@ class SettingsTab extends CustomTab {
       this.knownHosts();
     }
     else if (this.section === "perfiles") this.profileEditor();
+    else if (this.section === "pruebas") this.tests();
     else this.about();
     this.group?.renderTabs();
   }
@@ -311,6 +313,31 @@ class SettingsTab extends CustomTab {
         h("button.btn.small", { onclick: async () => { await app.remote.editConnection(c); this.render(); } }, "Editar")));
     }
     this.body.appendChild(box);
+  }
+
+  /** 1.5.2: prueba de conexión y pruebas automáticas (fuera de la pantalla principal). */
+  private tests() {
+    const env = settings.testEnv;
+    const line = (label: string, t: { host: string; port: number; user: string }) =>
+      h("span", { style: { fontSize: "12px", color: "var(--muted)" } }, `${label}: ${t.host ? `${t.user ? t.user + "@" : ""}${t.host}:${t.port}` : "sin rellenar"}`);
+    this.body.append(h("h2", null, "Pruebas"),
+      h("p.desc", null, "Comprueba Drakode contra tu entorno de pruebas (un Linux por SSH/SFTP, un Windows por escritorio remoto y una web). Las pruebas abren las pestañas de verdad para que veas cada paso y dejan un informe CSV en Documentos\\Drakode\\pruebas."),
+      h("div.box", null,
+        h("div", { style: { display: "flex", alignItems: "center", gap: "10px" } },
+          h("div", { style: { flexGrow: "1", display: "flex", flexDirection: "column", gap: "2px" } }, h("b", null, "Prueba de conexión"),
+            line("Linux", env.linux), line("Windows", env.rdp), line("Web", env.web)),
+          h("button.btn.primary", { onclick: () => import("./pruebas").then((m) => m.openTestDialog()) }, "Abrir…"))),
+      h("div.box", null,
+        h("div", { style: { display: "flex", alignItems: "center", gap: "10px" } },
+          h("div", { style: { flexGrow: "1", display: "flex", flexDirection: "column" } }, h("b", null, "Informes anteriores"),
+            h("span", { style: { fontSize: "12px", color: "var(--muted)" } }, "Cada tanda de pruebas deja su carpeta con el CSV y las capturas de lo que falló.")),
+          h("button.btn.small", { onclick: async () => {
+            const base = `${await api.documentsDir()}\\Drakode\\pruebas`;
+            await api.createDir(base).catch(() => {});
+            const { openPath } = await import("@tauri-apps/plugin-opener");
+            openPath(base).catch((e) => toast(errMsg(e), "error"));
+          } }, "Abrir carpeta"),
+          h("button.btn.small", { onclick: () => import("./pruebas").then((m) => m.closeTestTabs()) }, "Cerrar pestañas de prueba"))));
   }
 
   private async about() {

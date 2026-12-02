@@ -65,6 +65,20 @@ export interface Settings {
   rdpMode: "tab" | "mstsc";
   /** Escritorio remoto a la resolución real de la pantalla (HiDPI). */
   rdpHiDpi: boolean;
+  /** 1.5.2: equipos de la prueba de conexión (IP, puerto y usuario; nunca la contraseña). */
+  testEnv: TestEnv;
+}
+
+export interface TestHost {
+  host: string;
+  port: number;
+  user: string;
+}
+
+export interface TestEnv {
+  linux: TestHost;
+  rdp: TestHost;
+  web: TestHost;
 }
 
 export const defaults: Settings = {
@@ -104,6 +118,7 @@ export const defaults: Settings = {
   autoReconnect: true,
   rdpMode: "tab",
   rdpHiDpi: true,
+  testEnv: { linux: { host: "", port: 22, user: "" }, rdp: { host: "", port: 3389, user: "" }, web: { host: "", port: 443, user: "" } },
 };
 
 export interface Recent {

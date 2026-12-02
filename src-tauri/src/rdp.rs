@@ -274,26 +274,19 @@ fn fit(w: u16, h: u16) -> (u16, u16) {
 
 type Tls = ironrdp_tls::TlsStream<tokio::net::TcpStream>;
 
-#[tauri::command]
-#[allow(clippy::too_many_arguments)]
-pub async fn rdp_connect(
-    app: AppHandle,
-    rdps: tauri::State<'_, Rdps>,
-    conn_id: String,
-    password: Option<String>,
+/// Abre la conexión RDP hasta dejarla lista (TCP, TLS con el certificado
+/// comprobado, NLA). `tx`: canales de portapapeles y resolución dinámica (la
+/// prueba de conexión no los necesita).
+async fn establish(
+    app: &AppHandle,
+    conn: &crate::sftp::Conn,
+    secret: &Secret,
     accept: Option<String>,
-    opts: RdpOpts,
-    frames: Channel<InvokeResponseBody>,
-) -> CmdResult<u32> {
-    let conn = crate::sftp::load_conns().into_iter().find(|c| c.id == conn_id).ok_or_else(|| E::msg("La conexión ya no existe"))?;
-    let port = if conn.port == 0 || conn.port == 22 { 3389 } else { conn.port };
-    let secret: Secret = match password {
-        Some(p) if !p.is_empty() => Secret::new(p),
-        _ => match lock(&rdps.secrets).get(&conn_id) {
-            Some(s) => s.clone(),
-            None => return Err(E::code("need_secret", "Escribe la contraseña")),
-        },
-    };
+    size: DesktopSize,
+    scale: u32,
+    tx: Option<UnboundedSender<Cmd>>,
+) -> CmdResult<(ironrdp_tokio::TokioFramed<Tls>, ironrdp_connector::ConnectionResult)> {
+    let port = rdp_port(conn);
     // Directo o por el túnel SSH del cliente.
     let (addr_host, addr_port) = if conn.via.trim().is_empty() {
         (conn.host.clone(), port)
@@ -307,13 +300,12 @@ pub async fn rdp_connect(
         .map_err(|e| E::code("connect", format!("No se pudo conectar con {}:{port}: {e}", conn.host)))?;
     let client_addr = tcp.local_addr().map_err(|e| E::msg(e.to_string()))?;
 
-    let (w, h) = fit(opts.width, opts.height);
-    let (tx, rx) = unbounded_channel::<Cmd>();
-    let drdynvc = ironrdp_dvc::DrdynvcClient::new().with_dynamic_channel(ironrdp_displaycontrol::client::DisplayControlClient::new(|_| Ok(Vec::new())));
-    let cliprdr = CliprdrClient::new(Box::new(ClipBackend { tx: tx.clone() }));
-    let mut connector = ClientConnector::new(config(&conn.user, secret.as_str(), DesktopSize { width: w, height: h }, opts.scale), client_addr)
-        .with_static_channel(drdynvc)
-        .with_static_channel(cliprdr);
+    let mut connector = ClientConnector::new(config(&conn.user, secret.as_str(), size, scale), client_addr);
+    if let Some(tx) = tx {
+        let drdynvc = ironrdp_dvc::DrdynvcClient::new().with_dynamic_channel(ironrdp_displaycontrol::client::DisplayControlClient::new(|_| Ok(Vec::new())));
+        let cliprdr = CliprdrClient::new(Box::new(ClipBackend { tx }));
+        connector = connector.with_static_channel(drdynvc).with_static_channel(cliprdr);
+    }
 
     let mut framed = ironrdp_tokio::TokioFramed::new(tcp);
     let should_upgrade = ironrdp_tokio::connect_begin(&mut framed, &mut connector).await.map_err(|e| connector_err(&e))?;
@@ -359,6 +351,40 @@ pub async fn rdp_connect(
         .await
         .and_then(ironrdp_connector::ConnectionOutcome::into_connected)
         .map_err(|e| connector_err(&e))?;
+    Ok((framed, result))
+}
+
+/// Puerto RDP de la conexión (22 o vacío: 3389).
+pub fn rdp_port(conn: &crate::sftp::Conn) -> u16 {
+    if conn.port == 0 || conn.port == 22 {
+        3389
+    } else {
+        conn.port
+    }
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn rdp_connect(
+    app: AppHandle,
+    rdps: tauri::State<'_, Rdps>,
+    conn_id: String,
+    password: Option<String>,
+    accept: Option<String>,
+    opts: RdpOpts,
+    frames: Channel<InvokeResponseBody>,
+) -> CmdResult<u32> {
+    let conn = crate::sftp::conn_by_id(&app, &conn_id).ok_or_else(|| E::msg("La conexión ya no existe"))?;
+    let secret: Secret = match password {
+        Some(p) if !p.is_empty() => Secret::new(p),
+        _ => match lock(&rdps.secrets).get(&conn_id) {
+            Some(s) => s.clone(),
+            None => return Err(E::code("need_secret", "Escribe la contraseña")),
+        },
+    };
+    let (w, h) = fit(opts.width, opts.height);
+    let (tx, rx) = unbounded_channel::<Cmd>();
+    let (framed, result) = establish(&app, &conn, &secret, accept, DesktopSize { width: w, height: h }, opts.scale, Some(tx.clone())).await?;
 
     // Conectado: la contraseña queda en memoria para reconectar.
     lock(&rdps.secrets).insert(conn_id.clone(), secret);
@@ -378,6 +404,26 @@ pub async fn rdp_connect(
         lock(&app2.state::<Rdps>().map).remove(&id);
     });
     Ok(id)
+}
+
+/// Prueba de conexión (1.5.2): entra en el equipo (NLA) y cierra en seguida.
+/// Si va bien, la contraseña queda en memoria (como al abrir la pestaña) para
+/// que la pestaña de la prueba se abra sin volver a pedirla.
+#[tauri::command]
+pub async fn rdp_check(app: AppHandle, rdps: tauri::State<'_, Rdps>, conn_id: String, password: Option<String>, accept: Option<String>) -> CmdResult<String> {
+    let conn = crate::sftp::conn_by_id(&app, &conn_id).ok_or_else(|| E::msg("La conexión ya no existe"))?;
+    let secret: Secret = match password {
+        Some(p) if !p.is_empty() => Secret::new(p),
+        _ => return Err(E::code("need_secret", "Escribe la contraseña")),
+    };
+    let (framed, result) = establish(&app, &conn, &secret, accept, DesktopSize { width: 1024, height: 768 }, 100, None).await?;
+    let size = result.desktop_size;
+    // Se suelta la conexión: el servidor ve un cierre normal.
+    let mut stream = framed.into_inner_no_leftover();
+    let _ = tokio::io::AsyncWriteExt::shutdown(&mut stream).await;
+    drop(stream);
+    lock(&rdps.secrets).insert(conn_id, secret);
+    Ok(format!("{} × {}", size.width, size.height))
 }
 
 fn connector_err(e: &ironrdp_connector::ConnectorError) -> E {
