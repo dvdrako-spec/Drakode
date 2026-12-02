@@ -3,6 +3,12 @@
 Todos los cambios relevantes de Drakode (hasta la 1.3.0, **Nodo**) se anotan aquí.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y las versiones, [Versionado Semántico](https://semver.org/lang/es/).
 
+## [1.5.3] - 2026-12-02
+
+### Corregido
+- Pruebas automáticas: la prueba de la web no intentaba entrar con el usuario si la página dibujaba el formulario con JavaScript, y esa fila no salía en el CSV. Ahora siempre se prueba y se apunta como ok o fallo.
+- Web en pestaña: «Entrar» y la entrada automática esperan hasta 15 s a que aparezca el formulario.
+
 ## [1.5.2] - 2026-12-02
 
 ### Añadido
