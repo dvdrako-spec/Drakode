@@ -51,6 +51,8 @@ export interface Settings {
   webDownloads: string;
   /** 1.5: resaltado de la salida del terminal (títulos, IPs, errores…). */
   termHighlight: boolean;
+  /** 1.5.3: mostrar espacios y tabulaciones en el editor. */
+  showWhitespace: boolean;
   /** 1.5: pasar solo las páginas «--More--». */
   autoMore: "mxone" | "all" | "off";
   /** 1.5: formatear JSON/YAML/XML/scripts al guardar. */
@@ -111,6 +113,7 @@ export const defaults: Settings = {
   webMode: "tab",
   webDownloads: "",
   termHighlight: true,
+  showWhitespace: false,
   autoMore: "mxone",
   formatOnSave: false,
   shellcheck: true,

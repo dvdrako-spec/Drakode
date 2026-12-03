@@ -152,6 +152,7 @@ export interface FaultReport { groups: FaultGroup[]; linesWithFaults: number; sc
 
 export const api = {
   readText: (path: string) => invoke<TextDoc>("read_text_file", { path }),
+  clearReadonly: (path: string) => invoke<void>("clear_readonly", { path }),
   writeText: (path: string, text: string, encoding: Encoding, eol: Eol) =>
     invoke<number>("write_text_file", { path, text, encoding, eol }),
   listDir: (path: string) => invoke<Entry[]>("list_dir", { path }),

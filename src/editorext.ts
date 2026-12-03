@@ -12,6 +12,7 @@ import { lintFor } from "./lint";
 import { highlight, Lang } from "./languages";
 import { settings } from "./settings";
 import { foldExt } from "./ide";
+import { editKeys, whitespaceExt, zoomWheel } from "./editmenu";
 
 // ---------- extensiones del editor ----------
 
@@ -19,6 +20,7 @@ export const langC = new Compartment();
 export const wrapC = new Compartment();
 export const roC = new Compartment();
 export const tabC = new Compartment();
+export const wsC = new Compartment();
 
 export function baseExtensions(onUpdate: (u: ViewUpdate) => void): Extension[] {
   return [
@@ -39,6 +41,9 @@ export function baseExtensions(onUpdate: (u: ViewUpdate) => void): Extension[] {
     search({ top: true }),
     findHighlight,
     highlight,
+    wsC.of(whitespaceExt()),
+    editKeys(),
+    zoomWheel(),
     keymap.of([indentWithTab, ...defaultKeymap.filter((k) => k.key !== "Mod-d" && k.key !== "Mod-Shift-l" && k.key !== "Mod-Alt-\\"), ...historyKeymap, ...foldKeymap]),
     EditorView.updateListener.of(onUpdate),
     EditorView.contentAttributes.of({ spellcheck: "false", autocorrect: "off", autocapitalize: "off" }),

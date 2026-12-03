@@ -157,6 +157,15 @@ export class FindPanel {
     this.updateCount();
   }
 
+  private countTimer = 0;
+  /** 1.5.3: al escribir con el buscador abierto se cuenta con retardo (no en cada tecla). */
+  scheduleCount() {
+    clearTimeout(this.countTimer);
+    const v = this.getView();
+    const big = (v?.state.doc.length || 0) > 1_000_000;
+    this.countTimer = window.setTimeout(() => this.updateCount(), big ? 800 : 250);
+  }
+
   updateCount() {
     const v = this.getView();
     if (!v) return;
