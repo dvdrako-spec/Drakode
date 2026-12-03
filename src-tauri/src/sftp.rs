@@ -809,10 +809,8 @@ pub async fn sftp_write_text(state: tauri::State<'_, Sftp>, id: String, path: St
 /// comprueba el tamaño al terminar.
 pub async fn write_safe(l: &Live, path: &str, bytes: &[u8]) -> CmdResult<()> {
     let sftp = l.sftp()?;
-    let orig = match sftp.symlink_metadata(path).await {
-        Ok(m) => Some(m),
-        Err(_) => None, // archivo nuevo
-    };
+    // None: archivo nuevo.
+    let orig = sftp.symlink_metadata(path).await.ok();
     let is_link = orig.as_ref().map(|m| m.is_symlink()).unwrap_or(false);
     if let (Some(m), false) = (&orig, is_link) {
         if let Ok(true) = atomic_replace(l, path, bytes, m).await {
