@@ -13,7 +13,7 @@ import { RemoteView } from "./remote";
 import { FilesTab, filesActive, openFiles } from "./filestab";
 import { loadSettings, onSettingsChange, settings } from "./settings";
 import { Sidebar } from "./sidebar";
-import { titlebar, Toolbar } from "./toolbar";
+import { renderCtx, titlebar, Toolbar } from "./toolbar";
 import { initTooltips, toast } from "./ui";
 import { clear, errMsg, h, svg } from "./util";
 import { TextTab, Workspace } from "./workspace";
@@ -67,11 +67,10 @@ async function main() {
   ws.welcome = welcomeEl;
   const main = h("div.main", null, ws.el, welcomeEl);
   const editorBody = h("div.body", null, sidebar.el, main);
-  const toolbarSlot = h("div");
   const bodySlot = h("div", { style: { flexGrow: "1", display: "flex", flexDirection: "column", minHeight: "0" } });
   const statusSlot = h("div");
   const dropOverlay = h("div.drop-overlay", null, "Suelta para abrir");
-  root.append(tb.el, toolbarSlot, bodySlot, statusSlot, dropOverlay);
+  root.append(tb.el, bodySlot, statusSlot, dropOverlay);
 
   // Segmentado Editor / Dividido / Vista previa en la barra de título (Markdown)
   const refreshTitleCenter = () => {
@@ -100,7 +99,9 @@ async function main() {
     tb.setTitle(computeTitle());
     // La pestaña de archivos lleva su propia barra de herramientas y de estado.
     const files = filesActive();
-    toolbarSlot.style.display = files ? "none" : "";
+    toolbar.el.style.display = files ? "none" : "";
+    // Con una conexión activa la barra ya dice cliente, sede y equipo: el título sobra.
+    tb.el.classList.toggle("has-conn", renderCtx(tb.ctx));
     statusSlot.style.display = files ? "none" : "";
     if (ws.isEmpty()) renderClosed();
   };
@@ -110,7 +111,8 @@ async function main() {
   });
   ws.onChange = syncChrome;
 
-  toolbarSlot.appendChild(toolbar.el);
+  // 1.5.3: los iconos van en la misma barra que el título (una fila menos).
+  tb.slot.appendChild(toolbar.el);
   bodySlot.appendChild(editorBody);
   statusSlot.appendChild(ws.statusbar);
   // «remote» abre la pestaña de archivos; «editor» vuelve a la última pestaña que no sea esa.
@@ -203,6 +205,17 @@ async function main() {
   // Evita el menú contextual del navegador fuera de campos de texto
   document.addEventListener("contextmenu", (e) => {
     const t = e.target as HTMLElement;
+    // 1.5.3: menú propio dentro del editor de texto (no el genérico del navegador).
+    const ed = t.closest(".editor-host .cm-editor");
+    const v = ed ? ws.groups.find((g) => g.view?.dom === ed)?.view : null;
+    if (v) {
+      e.preventDefault();
+      // Clic derecho fuera de la selección: mueve el cursor allí (como el Bloc de notas).
+      const pos = v.posAtCoords({ x: e.clientX, y: e.clientY });
+      if (pos !== null && !v.state.selection.ranges.some((r) => pos >= r.from && pos <= r.to)) v.dispatch({ selection: { anchor: pos } });
+      import("./editmenu").then((m) => m.editorMenu(v, e.clientX, e.clientY));
+      return;
+    }
     if (!t.closest("input, textarea, .cm-content, .md-preview, .log-scroll")) e.preventDefault();
   });
   // Evita que soltar un archivo abra la página
