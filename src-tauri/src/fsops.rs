@@ -115,9 +115,15 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let dir = path.parent().unwrap_or(Path::new("."));
     let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let tmp = dir.join(format!(".{name}.drakode-tmp"));
+    // 1.5.3: un archivo de solo lectura no se toca (antes quedaba un temporal
+    // de solo lectura huérfano que no se podía borrar).
+    let orig = std::fs::metadata(path).ok();
+    if orig.as_ref().is_some_and(|m| m.permissions().readonly()) {
+        return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "el archivo es de solo lectura"));
+    }
     std::fs::write(&tmp, bytes)?;
-    // Conserva permisos (solo lectura, etc.) del original si existía.
-    if let Ok(m) = std::fs::metadata(path) {
+    // Conserva los permisos del original si existía.
+    if let Some(m) = orig {
         let _ = std::fs::set_permissions(&tmp, m.permissions());
     }
     match std::fs::rename(&tmp, path) {
@@ -128,6 +134,16 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
             std::fs::write(path, bytes)
         }
     }
+}
+
+/// 1.5.3: quita el atributo de solo lectura de un archivo local.
+#[allow(clippy::permissions_set_readonly_false)]
+#[tauri::command]
+pub async fn clear_readonly(path: String) -> CmdResult<()> {
+    let m = std::fs::metadata(&path).map_err(|e| E::io(&path, e))?;
+    let mut p = m.permissions();
+    p.set_readonly(false);
+    std::fs::set_permissions(&path, p).map_err(|e| E::io(&path, e))
 }
 
 #[tauri::command]

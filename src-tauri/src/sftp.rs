@@ -734,6 +734,8 @@ pub struct RemoteDoc {
     pub binary: bool,
     pub size: u64,
     pub modified: i64,
+    /// 1.5.3: nadie tiene permiso de escritura (r--r--r--).
+    pub readonly: bool,
 }
 
 #[tauri::command]
@@ -750,7 +752,8 @@ pub async fn sftp_read_text(state: tauri::State<'_, Sftp>, id: String, path: Str
     let bytes = read_all(&l, &path).await?;
     let d = encoding::decode(&bytes);
     let eol = remote_eol(&path, &d.text, d.eol);
-    Ok(RemoteDoc { path, text: d.text, encoding: d.encoding, eol, binary: d.binary, size, modified: meta.mtime.unwrap_or(0) as i64 })
+    let readonly = meta.permissions.is_some_and(|p| p & 0o222 == 0);
+    Ok(RemoteDoc { path, text: d.text, encoding: d.encoding, eol, binary: d.binary, size, modified: meta.mtime.unwrap_or(0) as i64, readonly })
 }
 
 /// Un archivo del servidor sin saltos de línea (p. ej. recién creado) se
@@ -793,9 +796,71 @@ pub async fn remote_size(l: &Live, path: &str) -> CmdResult<u64> {
 pub async fn sftp_write_text(state: tauri::State<'_, Sftp>, id: String, path: String, text: String, encoding: Encoding, eol: Eol) -> CmdResult<i64> {
     let l = state.get(&id).await?;
     let bytes = encoding::encode(&text, encoding, eol);
-    write_all(&l, &path, &bytes).await?;
+    write_safe(&l, &path, &bytes).await?;
     let m = l.sftp()?.metadata(path.clone()).await.map_err(|e| sftp_err(&path, e))?;
     Ok(m.mtime.unwrap_or(0) as i64)
+}
+
+/// 1.5.3: guarda un archivo del servidor sin dejarlo vacío o a medias si se
+/// corta la conexión: escribe un temporal en la misma carpeta, comprueba su
+/// tamaño, le copia los permisos y lo cambia por el original de golpe.
+/// Si no se puede (enlace simbólico, otro propietario, carpeta sin permiso de
+/// escritura o servidor sin renombrado atómico), escribe encima como antes y
+/// comprueba el tamaño al terminar.
+pub async fn write_safe(l: &Live, path: &str, bytes: &[u8]) -> CmdResult<()> {
+    let sftp = l.sftp()?;
+    let orig = match sftp.symlink_metadata(path).await {
+        Ok(m) => Some(m),
+        Err(_) => None, // archivo nuevo
+    };
+    let is_link = orig.as_ref().map(|m| m.is_symlink()).unwrap_or(false);
+    if let (Some(m), false) = (&orig, is_link) {
+        if let Ok(true) = atomic_replace(l, path, bytes, m).await {
+            return Ok(());
+        }
+    }
+    write_all(l, path, bytes).await?;
+    let got = sftp.metadata(path).await.map_err(|e| sftp_err(path, e))?.size.unwrap_or(0);
+    if got != bytes.len() as u64 {
+        return Err(E::msg(format!("«{path}» quedó con {got} bytes en vez de {}. Vuelve a guardar; tu versión está en el historial local.", bytes.len())));
+    }
+    Ok(())
+}
+
+/// Devuelve Ok(true) si se reemplazó, Ok(false) si hay que escribir encima.
+async fn atomic_replace(l: &Live, path: &str, bytes: &[u8], orig: &russh_sftp::client::fs::Metadata) -> CmdResult<bool> {
+    let sftp = l.sftp()?;
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let tmp = join(&parent(path), &format!(".{name}.drakode-tmp"));
+    if write_all(l, &tmp, bytes).await.is_err() {
+        let _ = sftp.remove_file(tmp.clone()).await;
+        return Ok(false); // p. ej. la carpeta no deja crear archivos
+    }
+    let tm = match sftp.metadata(tmp.clone()).await {
+        Ok(m) => m,
+        Err(_) => return discard_tmp(sftp, tmp).await,
+    };
+    // Mismo dueño: si no, el archivo cambiaría de propietario.
+    if tm.size.unwrap_or(0) != bytes.len() as u64 || tm.uid != orig.uid || tm.gid != orig.gid {
+        return discard_tmp(sftp, tmp).await;
+    }
+    if let Some(p) = orig.permissions {
+        let mut attrs = russh_sftp::client::fs::Metadata::empty();
+        attrs.permissions = Some(p & 0o7777);
+        if sftp.set_metadata(tmp.clone(), attrs).await.is_err() {
+            return discard_tmp(sftp, tmp).await;
+        }
+    }
+    match sftp.posix_rename(tmp.clone(), path.to_string()).await {
+        Ok(true) => Ok(true),
+        _ => discard_tmp(sftp, tmp).await,
+    }
+}
+
+/// Borra el temporal y pide escribir encima del original.
+async fn discard_tmp(sftp: &SftpSession, tmp: String) -> CmdResult<bool> {
+    let _ = sftp.remove_file(tmp).await;
+    Ok(false)
 }
 
 /// Sobrescribe el archivo conservando sus permisos (no cambia el propietario).
@@ -1189,6 +1254,16 @@ mod tests {
         // sobrescribir más corto trunca
         write_all(&l, &p, b"corto").await.unwrap();
         assert_eq!(read_all(&l, &p).await.unwrap(), b"corto");
+        // 1.5.3: guardado seguro (temporal + renombrado) conserva permisos y no deja temporales
+        let mut attrs = russh_sftp::client::fs::Metadata::empty();
+        attrs.permissions = Some(0o640);
+        l.sftp().unwrap().set_metadata(p.clone(), attrs).await.unwrap();
+        write_safe(&l, &p, b"version segura").await.unwrap();
+        assert_eq!(read_all(&l, &p).await.unwrap(), b"version segura");
+        let perms = l.sftp().unwrap().metadata(p.clone()).await.unwrap().permissions.unwrap_or(0) & 0o777;
+        assert_eq!(perms, 0o640);
+        assert!(!l.sftp().unwrap().try_exists(join(&dir, ".script.ps1.drakode-tmp")).await.unwrap());
+        write_all(&l, &p, b"corto").await.unwrap();
         // lectura desde un desplazamiento (seguir el final)
         let lp = join(&dir, "messages");
         write_all(&l, &lp, b"linea 1\nlinea 2\n").await.unwrap();

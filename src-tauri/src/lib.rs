@@ -297,6 +297,7 @@ pub fn run() {
             logs::log_open_merged,
             fsops::read_text_file,
             fsops::write_text_file,
+            fsops::clear_readonly,
             fsops::list_dir,
             fsops::stat_path,
             fsops::create_file,
