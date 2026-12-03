@@ -3,9 +3,29 @@
 Todos los cambios relevantes de Drakode (hasta la 1.3.0, **Nodo**) se anotan aquí.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y las versiones, [Versionado Semántico](https://semver.org/lang/es/).
 
-## [1.5.3] - 2026-12-02
+## [1.5.3] - 2026-12-03
+
+### Cambiado
+- **Nuevo aspecto «islas»** (como la interfaz nueva de JetBrains): el panel lateral y la zona de trabajo son paneles redondeados que flotan sobre el fondo, con una barra de iconos fina a la izquierda y la barra de estado abajo. El tema oscuro usa los colores de **Ayu Dark** (Zed), también en la terminal y en el resaltado de su salida.
+- **Una fila menos arriba**: los iconos van en la barra del título. Solo quedan los más usados (guardar, buscar, reemplazar, dividir, conexiones, ajustes y los propios de la pestaña); el resto está en el menú ☰. A la izquierda se ve el **cliente y la sede** de la conexión activa.
+
+### Añadido
+- **Menú de clic derecho propio en el editor**: deshacer, cortar/copiar/pegar, comentar, duplicar/borrar/mover/unir líneas, MAYÚSCULAS/minúsculas, insertar fecha y hora, convertir texto, buscar en las pestañas abiertas, ir a la línea, mostrar espacios, recargar e imprimir.
+- Atajos tipo Notepad++: **Ctrl+L** borra la línea, **F3 / Mayús+F3** buscar siguiente/anterior, **Ctrl+U / Ctrl+Mayús+U** minúsculas/MAYÚSCULAS sobre la selección, **Ctrl+Alt+D** fecha y hora, **Ctrl+Alt+S** guardar todo, **Alt+J** seleccionar la siguiente igual (varios cursores), **Ctrl + rueda** tamaño de letra.
+- Unir líneas, mostrar espacios y tabulaciones (con los espacios al final marcados), recargar a mano desde el disco o el servidor, buscar en todas las pestañas abiertas, imprimir solo el texto.
+- «Guardar como» de un archivo del servidor deja elegir: en el servidor (otra ruta) o en este equipo.
+- Aviso si un archivo abierto se borra o se mueve fuera de Drakode; botón «Quitar solo lectura» en archivos locales; los archivos del servidor sin permiso de escritura se abren como solo lectura.
 
 ### Corregido
+- **Guardar en el servidor ya no puede dejar el archivo vacío o a medias** si se corta la conexión: se escribe un temporal, se comprueba y se cambia por el original de golpe (con sus permisos). Si no se puede, se escribe encima y se comprueba el tamaño.
+- **Windows-1252**: antes de guardar avisa si hay caracteres que se perderían (→, ✓, emojis…) y ofrece guardar en UTF-8.
+- MAYÚSCULAS/minúsculas cambiaban la línea entera en vez de la selección.
+- Cambiar CRLF/LF o la codificación dejaba la pestaña «sin guardar» aunque se volviera a la opción original.
+- Ctrl+S sin cambios ya no reescribe ni vuelve a subir el archivo; guardar un archivo de solo lectura ya no deja un temporal huérfano.
+- Ctrl+/ comenta con «#» en SSH config y en texto plano.
+- Esc ya no cierra el buscador cuando el editor lo necesita (autocompletar o varios cursores); el contador de resultados no recorre todo el archivo en cada tecla.
+- Ctrl+Alt+D no abría la fecha (lo cogía «Comparar»).
+- Pruebas automáticas: la prueba de la web no intentaba entrar con el usuario si la página dibujaba el formulario con JavaScript, y esa fila no salía en el CSV. Ahora siempre se prueba y se apunta como ok o fallo.
 - Pruebas automáticas: la prueba de la web no intentaba entrar con el usuario si la página dibujaba el formulario con JavaScript, y esa fila no salía en el CSV. Ahora siempre se prueba y se apunta como ok o fallo.
 - Web en pestaña: «Entrar» y la entrada automática esperan hasta 15 s a que aparezca el formulario.
 
