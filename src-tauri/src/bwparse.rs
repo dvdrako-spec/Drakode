@@ -10,7 +10,7 @@
 //! debajo los nombres exactos de las entradas con las credenciales.
 
 use regex::Regex;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
 
 /// Protocolos que aparecen al final del nombre de las entradas.
@@ -363,7 +363,7 @@ pub struct VaultItem {
 }
 
 /// Una conexión que se creará en el árbol.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PlannedConn {
     pub item_id: String,
