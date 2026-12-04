@@ -134,6 +134,21 @@ export class Group {
         h("button.btn.small", { onclick: () => { tt.externalChange = false; this.renderContent(); } }, "Mantener la mía"),
       ));
     }
+    if (tt.deletedOutside) {
+      // 1.5.3: el archivo se borró o se movió fuera de Drakode.
+      this.content.appendChild(h("div.banner", null,
+        h("span.grow", null, "Este archivo ya no está en el disco (se ha borrado o movido fuera de Drakode). Lo que ves sigue aquí: guárdalo para volver a crearlo."),
+        h("button.btn.small", { onclick: () => this.ws.save(tt) }, "Guardar otra vez"),
+        h("button.btn.small", { onclick: () => this.ws.save(tt, true) }, "Guardar como…"),
+      ));
+    }
+    if (tt.readonly && tt.source.kind !== "untitled") {
+      const local = tt.source.kind === "local";
+      this.content.appendChild(h("div.banner.info", null,
+        h("span.grow", null, local ? "Archivo de solo lectura: no se puede modificar." : "En el servidor nadie tiene permiso de escritura en este archivo (solo lectura)."),
+        local ? h("button.btn.small", { onclick: () => this.ws.clearReadonly(tt) }, "Quitar solo lectura") : null,
+      ));
+    }
     const crumbs = this.ws.breadcrumb(tt);
     if (crumbs) this.content.appendChild(crumbs);
 

@@ -147,6 +147,7 @@ class SettingsTab extends CustomTab {
     this.body.append(h("h2", null, "Editor"), h("p.desc", null, "Se aplica a todas las pestañas."));
     this.row("Tamaño de letra", "También con Ctrl+más y Ctrl+menos.", this.select(settings.fontSize, [11, 12, 13, 14, 15, 16, 18, 20].map((n) => [n, `${n} px`] as [number, string]), (v) => { update({ fontSize: v }); app.ws.applySettings(); }));
     this.row("Ajuste de línea", "Parte las líneas largas (Alt+Z).", this.toggle(settings.wrap, (v) => { update({ wrap: v }); app.ws.applySettings(); }));
+    this.row("Mostrar espacios y tabulaciones", "Puntos y flechas donde hay espacios y tabulaciones; los espacios al final de la línea se marcan en rojo.", this.toggle(settings.showWhitespace, (v) => { update({ showWhitespace: v }); app.ws.applySettings(); }));
     this.row("Sangría", "Al pulsar Tab.", this.select(settings.insertSpaces ? "spaces" : "tabs", [["spaces", "Espacios"], ["tabs", "Tabulaciones"]], (v) => { update({ insertSpaces: v === "spaces" }); app.ws.applySettings(); }));
     this.row("Tamaño de la sangría", "", this.select(settings.tabSize, [[2, "2"], [4, "4"], [8, "8"]], (v) => { update({ tabSize: v }); app.ws.applySettings(); }));
     this.row("Final de línea de archivos nuevos", "Los archivos existentes conservan el suyo (CRLF o LF).", this.select(settings.defaultEol, [["auto", "Como Windows (CRLF)"], ["CRLF", "CRLF"], ["LF", "LF (Linux)"]], (v) => update({ defaultEol: v })));
@@ -357,6 +358,11 @@ class SettingsTab extends CustomTab {
           ...[
             ["Ctrl+P", "Abrir rápido"], ["Ctrl+E", "Archivos remotos / volver al editor"], ["Ctrl+S", "Guardar (y subir si es remoto)"],
             ["Ctrl+F / Ctrl+H", "Buscar / reemplazar"], ["Ctrl+D", "Comparar con…"], ["Ctrl+Mayús+H", "Historial local"],
+            ["Ctrl+Alt+S", "Guardar todo"], ["F3 / Mayús+F3", "Buscar siguiente / anterior"],
+            ["Ctrl+L", "Borrar línea (en el editor)"], ["Ctrl+U / Ctrl+Mayús+U", "minúsculas / MAYÚSCULAS"],
+            ["Ctrl+Alt+D", "Insertar fecha y hora"], ["Alt+J", "Seleccionar la siguiente igual (varios cursores)"],
+            ["Ctrl+/", "Comentar / descomentar"], ["Mayús+Alt+↓ / Alt+↑↓", "Duplicar / mover la línea"],
+            ["Ctrl + rueda", "Tamaño de letra"], ["Clic derecho (editor)", "Menú de edición"],
             ["Ctrl+\\", "Dividir el editor"], ["Ctrl+Mayús+V", "Vista previa de Markdown"], ["Ctrl+Mayús+L", "Filtrar líneas (registros)"],
             ["F8", "Buscar fallos (registros)"], ["Alt+Z", "Ajuste de línea"], ["Ctrl+G", "Ir a la línea"],
             ["F5 / F6 / F7 / F2 / Supr", "Subir / bajar / carpeta / renombrar / eliminar (archivos remotos)"],

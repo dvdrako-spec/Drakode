@@ -29,7 +29,10 @@ listen<TermEvent>("term", (e) => live.get(e.payload.id)?.onEvent(e.payload));
 function theme() {
   // Selección bien visible en los dos temas (en la 1.1 casi no se veía en oscuro).
   return isDark()
-    ? { background: "#1c1c1e", foreground: "#e6e6e9", cursor: "#e6e6e9", selectionBackground: "#2f6fd6", selectionForeground: "#ffffff", selectionInactiveBackground: "#3b4f75", black: "#1c1c1e", brightBlack: "#6e6e73" }
+    // 1.5.3: colores Ayu Dark.
+    ? { background: "#0d1017", foreground: "#bfbdb6", cursor: "#e6b450", cursorAccent: "#0d1017", selectionBackground: "#2a5a8a", selectionForeground: "#ffffff", selectionInactiveBackground: "#253446",
+      black: "#1c1f25", red: "#ea6c73", green: "#7fd962", yellow: "#e6b450", blue: "#53bdfa", magenta: "#d2a6ff", cyan: "#90e1c6", white: "#c7c7c7",
+      brightBlack: "#5c6773", brightRed: "#f07178", brightGreen: "#aad94c", brightYellow: "#ffb454", brightBlue: "#59c2ff", brightMagenta: "#e6b6ff", brightCyan: "#95e6cb", brightWhite: "#ffffff" }
     : { background: "#ffffff", foreground: "#1d1d1f", cursor: "#1d1d1f", selectionBackground: "#9cc3ff", selectionForeground: "#000000", selectionInactiveBackground: "#d3e3fb", black: "#1d1d1f", brightBlack: "#6e6e73",
       white: "#c7c7cc", brightWhite: "#8e8e93", yellow: "#946200", brightYellow: "#7a5200", green: "#1a7f4b", brightGreen: "#13663b" };
 }

@@ -79,6 +79,12 @@ export class TextTab extends Tab {
   readonly = false;
   mtime = 0;
   externalChange = false;
+  /** 1.5.3: el archivo local ya no existe en el disco (se borró o se movió fuera). */
+  deletedOutside = false;
+  /** 1.5.3: codificación y final de línea con los que se guardó por última vez
+   *  (solo se rellenan cuando el usuario los cambia; al guardar se vacían). */
+  origEncoding: Encoding | null = null;
+  origEol: Eol | null = null;
   historyOpen = false;
   structureOpen = false;
   /** La misma pestaña abierta en el otro lado de la pantalla dividida. */
@@ -101,7 +107,14 @@ export class TextTab extends Tab {
     return this.lang.color;
   }
   isDirty() {
+    if (this.origEncoding !== null && this.origEncoding !== this.encoding) return true;
+    if (this.origEol !== null && this.origEol !== this.eol) return true;
     return !this.state.doc.eq(this.saved);
+  }
+  /** Lo guardado ya coincide con codificación y final de línea actuales. */
+  markFormatSaved() {
+    this.origEncoding = null;
+    this.origEol = null;
   }
   key() {
     const s = this.source;

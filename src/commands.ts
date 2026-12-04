@@ -19,6 +19,19 @@ export const commands = {
   find(replace: boolean) {
     app.ws.openFind(replace);
   },
+  toggleWhitespace() {
+    update({ showWhitespace: !settings.showWhitespace });
+    app.ws.applySettings();
+  },
+  /** F3 / Mayús+F3: siguiente / anterior. Sin el panel abierto, busca la palabra seleccionada. */
+  findNext(back: boolean) {
+    const g = app.ws.focused;
+    const v = g.view;
+    if (!g.find) app.ws.openFind(false);
+    if (back) g.find?.prev();
+    else g.find?.next();
+    setTimeout(() => v?.focus(), 0);
+  },
   toggleWrap() {
     update({ wrap: !settings.wrap });
     app.ws.applySettings();
@@ -57,6 +70,12 @@ function logTab(): any {
 function activeText(): TextTab | null {
   const t = app.ws.active;
   return t instanceof TextTab ? t : null;
+}
+
+function editorNeedsEscape(): boolean {
+  const v = app.ws.focused.view;
+  if (document.querySelector(".cm-tooltip-autocomplete, .cm-tooltip-lint")) return true;
+  return !!v && v.state.selection.ranges.length > 1;
 }
 
 function isTerminal() {
@@ -109,6 +128,7 @@ export function installShortcuts() {
     const files = filesActive();
     const inTerm = !!(e.target as HTMLElement)?.closest?.(".xterm");
     const text = activeText();
+    const inEditor = !!(e.target as HTMLElement)?.closest?.(".cm-editor");
 
     // En el escritorio remoto todas las teclas son del equipo remoto, salvo estas.
     if ((e.target as HTMLElement)?.classList?.contains("rdp-canvas")) {
@@ -148,6 +168,7 @@ export function installShortcuts() {
     else if (e.shiftKey && e.altKey && !ctrl && k === "f" && text) import("./lint").then((m) => m.formatDocument(text));
     else if (ctrl && !e.shiftKey && !e.altKey && k === "n") app.ws.newFile();
     else if (ctrl && !e.shiftKey && k === "o") commands.openFile();
+    else if (ctrl && e.altKey && !e.shiftKey && k === "s") app.ws.saveAll();
     else if (ctrl && !e.shiftKey && k === "s") app.ws.save();
     else if (ctrl && !e.shiftKey && k === "p") commands.quickOpen();
     else if (ctrl && !e.shiftKey && k === "w") {
@@ -158,7 +179,7 @@ export function installShortcuts() {
       else commands.find(false);
     } else if (ctrl && !e.shiftKey && k === "h" && !files) commands.find(true);
     else if (ctrl && !e.shiftKey && k === "g" && !files) app.ws.askGoToLine();
-    else if (ctrl && !e.shiftKey && k === "d" && !files) commands.compare();
+    else if (ctrl && !e.shiftKey && !e.altKey && k === "d" && !files) commands.compare();
     else if (ctrl && !e.shiftKey && k === "j" && text) import("./runner").then((m) => m.toggleOutput());
     else if (ctrl && k === "\\") app.ws.toggleSplit();
     else if (ctrl && !e.shiftKey && k === "e") setMode(files ? "editor" : "remote");
@@ -173,7 +194,9 @@ export function installShortcuts() {
     else if (ctrl && k === "F2" && logTab()) logTab().toggleBookmark();
     else if (k === "F2" && !ctrl && logTab()) logTab().nextBookmark(e.shiftKey ? -1 : 1);
     else if (k === "F5" && !files && text && !ctrl) import("./runner").then((m) => (e.shiftKey ? m.stopRun() : m.runActive()));
-    else if (k === "Escape" && !files && app.ws.focused.find) app.ws.closeFind();
+    else if (k === "F3" && !ctrl && !files && text) commands.findNext(e.shiftKey);
+    // 1.5.3: Esc cierra el buscador, salvo que el editor lo necesite (autocompletar o varios cursores).
+    else if (k === "Escape" && !files && app.ws.focused.find && !(inEditor && editorNeedsEscape())) app.ws.closeFind();
     else if (files && app.remote.handleKey(e)) {
       /* gestionado por la vista de archivos */
     } else handled = false;
