@@ -290,7 +290,7 @@ mod tests {
             Some(n("DEMO LANMEDIA", "TORRE", "WINDOWS", "ADMINISTRADOR", "RDP", "rdp"))
         );
         // Sin sede.
-        assert_eq!(parse_item_name("KUTXABANK ASEGURADORA > FORTIGATE - ADMIN - VPN"), Some(n("KUTXABANK ASEGURADORA", "", "FORTIGATE", "ADMIN", "VPN", "")));
+        assert_eq!(parse_item_name("CLIENTE EJEMPLO > FORTIGATE - ADMIN - VPN"), Some(n("CLIENTE EJEMPLO", "", "FORTIGATE", "ADMIN", "VPN", "")));
         // Protocolo raro y minúsculas.
         assert_eq!(parse_item_name(r"CLI\CPD_EKT > GRABADOR - sa - sql"), Some(n("CLI", "CPD_EKT", "GRABADOR", "sa", "SQL", "")));
         assert_eq!(parse_item_name(r"CLI\ACCESO > CONSOLA - ADMIN - .EXE"), Some(n("CLI", "ACCESO", "CONSOLA", "ADMIN", ".EXE", "")));
@@ -313,7 +313,7 @@ mod tests {
     #[test]
     fn entrada_de_conexiones() {
         assert_eq!(connections_client(r"DEMO LANMEDIA\CONEXIONES"), Some("DEMO LANMEDIA".into()));
-        assert_eq!(connections_client(r"KUTXABANK ASEGURADORA\conexiones"), Some("KUTXABANK ASEGURADORA".into()));
+        assert_eq!(connections_client(r"CLIENTE EJEMPLO\conexiones"), Some("CLIENTE EJEMPLO".into()));
         assert_eq!(connections_client(r"DEMO\TORRE > CONEXIONES - X - SSH"), None);
         assert_eq!(connections_client("CONEXIONES"), None);
     }
