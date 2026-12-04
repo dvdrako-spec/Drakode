@@ -78,6 +78,7 @@ pub fn parse_item_name(name: &str) -> Option<ItemName> {
 
 /// ¿Es la entrada especial con la guía de conexiones del cliente (`CLIENTE\CONEXIONES`)?
 /// Devuelve el nombre del cliente.
+#[allow(dead_code)] // se usará al leer la bóveda (1.6)
 pub fn connections_client(name: &str) -> Option<String> {
     let name = name.trim();
     if name.contains('>') {
@@ -112,6 +113,7 @@ fn valid_ip(s: &str) -> bool {
 }
 
 /// Lee la URI de una entrada: `SSH://10.1.1.1:1009`, `https://portal`, `10.1.1.1:22`…
+#[allow(dead_code)] // se usará al leer la bóveda (1.6)
 pub fn parse_uri(uri: &str) -> Option<HostRef> {
     let uri = uri.trim();
     if let Some(c) = url_re().captures(uri) {
