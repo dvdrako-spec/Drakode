@@ -998,3 +998,4 @@ body.focus-mode .titlebar .toolbar { display: flex !important; }
 .bw-line { display: flex; align-items: center; gap: 6px; overflow-wrap: anywhere; user-select: text; }
 .bw-line svg { width: 12px; height: 12px; flex: none; color: var(--warn); }
 .bw-line.mono, .bw-line .mono { font-family: var(--mono, "JetBrains Mono Variable", monospace); font-size: 12px; }
+.bw-tree .ok, .bw-parsed .ok, .srow .ok { color: var(--ok); }
