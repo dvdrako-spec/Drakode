@@ -242,7 +242,7 @@ export class SnippetsPanel implements SidePanel {
   }
 
   private openFolder() {
-    import("@tauri-apps/plugin-opener").then(({ openPath }) => openPath(this.dir)).catch((e) => toast(errMsg(e), "error"));
+    api.openWithSystem(this.dir).catch((e) => toast(errMsg(e), "error"));
   }
 }
 

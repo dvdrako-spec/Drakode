@@ -246,8 +246,7 @@ export class WebTab extends CustomTab {
   private async openDownloads() {
     if (!this.downloads) return;
     await api.createDir(this.downloads).catch(() => {});
-    const { openPath } = await import("@tauri-apps/plugin-opener");
-    openPath(this.downloads).catch((e) => toast(errMsg(e), "error"));
+    api.openWithSystem(this.downloads).catch((e) => toast(errMsg(e), "error"));
   }
 
   /** Aviso si la web deja de responder (dos fallos seguidos) y cuando vuelve. */

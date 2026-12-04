@@ -473,6 +473,15 @@ export class Workspace {
       const { openLogLocal } = await import("./logview");
       return openLogLocal(path);
     }
+    // 1.5.4: PDF en una pestaña; Word, Excel, imágenes… con su programa de Windows.
+    if (!opts.asText) {
+      const fk = await import("./filekinds");
+      if (fk.isPdf(path)) return (await import("./pdfview")).openPdf(path, opts.group);
+      if (fk.opensWithSystem(path)) {
+        (await import("./sidebar")).openWithSystem(path);
+        return null;
+      }
+    }
     let doc: TextDoc;
     try {
       doc = await api.readText(path);
@@ -489,9 +498,14 @@ export class Workspace {
       const go = await ask("Archivo binario", `«${basename(path)}» parece un archivo binario.`, [
         { label: "Cancelar", value: "no" },
         { label: "Abrir como texto", value: "text" },
-        { label: "Ver en hexadecimal", value: "hex", primary: true },
+        { label: "Ver en hexadecimal", value: "hex" },
+        { label: "Abrir con su programa", value: "sys", primary: true },
       ], "no");
       if (go === "no") return null;
+      if (go === "sys") {
+        (await import("./sidebar")).openWithSystem(path);
+        return null;
+      }
       if (go === "hex") {
         (await import("./hexview")).openHex("", "", path);
         return null;
@@ -1097,6 +1111,9 @@ export class Workspace {
       items.push({ label: "Historial local", key: "Ctrl+Mayús+H", action: () => this.toggleHistory(t) });
       if (t.source.kind === "local") items.push({ label: "Mostrar en el explorador", action: () => app.sidebar.reveal(t.source.kind === "local" ? t.source.path : "") });
     }
+    // 1.5.4: opciones propias de la pestaña (p. ej. PowerShell como administrador).
+    const extra = (t as { tabMenuExtra?: () => MenuItem[] }).tabMenuExtra?.() || [];
+    if (extra.length) items.push({ separator: true, label: "" }, ...extra);
     contextMenu(x, y, items);
   }
 

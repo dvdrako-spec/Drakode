@@ -645,8 +645,7 @@ function showResults(r: Runner, dir: string, csv: string) {
       h("span.test-ms", null, `${(x.ms / 1000).toFixed(1).replace(".", ",")} s`),
       x.error ? h("span.test-err", null, x.error) : null)));
   const open = async (p: string) => {
-    const { openPath } = await import("@tauri-apps/plugin-opener");
-    openPath(p).catch((e) => toast(errMsg(e), "error"));
+    api.openWithSystem(p).catch((e) => toast(errMsg(e), "error"));
   };
   const d = h("div.dialog.wide", { role: "dialog", "aria-label": "Resultado de las pruebas" },
     h("h2", null, r.stopped ? `Pruebas paradas: ${ok} de ${r.results.length} bien` : `Pruebas terminadas: ${ok} de ${r.results.length} bien`),

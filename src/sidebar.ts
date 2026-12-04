@@ -92,9 +92,17 @@ export class Sidebar {
       this.switcher.appendChild(b);
     }
     this.switcher.appendChild(h("div.act-spacer"));
-    this.switcher.appendChild(iconButton(I.powershell, "Terminal PowerShell", "Ctrl+Alt+T", async () => {
+    const ps = iconButton(I.powershell, "Terminal PowerShell (clic derecho: como administrador)", "Ctrl+Alt+T", async () => {
       (await import("./terminal")).openLocalTerminal(this.localRoot() || "");
-    }, "act"));
+    }, "act");
+    ps.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      contextMenu(e.clientX, e.clientY, [
+        { label: "Abrir PowerShell", key: "Ctrl+Alt+T", action: async () => (await import("./terminal")).openLocalTerminal(this.localRoot() || "") },
+        { label: "Abrir PowerShell como administrador", action: () => powershellAdmin(this.localRoot() || "") },
+      ]);
+    });
+    this.switcher.appendChild(ps);
     this.switcher.appendChild(iconButton(I.sidebar, settings.sidebar ? "Esconder el panel" : "Mostrar el panel", "Ctrl+B", () => this.toggle(), "act"));
   }
 
@@ -250,6 +258,16 @@ export class Sidebar {
     if (render) this.renderTree();
   }
 
+  /** 1.5.4: pliega una carpeta y todas las de dentro. */
+  collapseNode(n: Node) {
+    const walk = (x: Node) => {
+      x.open = false;
+      x.children?.forEach(walk);
+    };
+    walk(n);
+    this.renderTree();
+  }
+
   collapseAll() {
     const walk = (ns: Node[]) => ns.forEach((n) => {
       n.open = false;
@@ -292,14 +310,16 @@ export class Sidebar {
     }
     const title = r.kind === "local" ? basename(r.path) || r.path : r.connName;
     this.head.appendChild(h("div.side-title", { title: r.path }, title));
-    this.head.appendChild(iconButton(I.newFile, "Nuevo archivo", null, () => this.newEntry(null, false), "icon-btn"));
-    this.head.appendChild(iconButton(I.newFolder, "Nueva carpeta", null, () => this.newEntry(null, true), "icon-btn"));
+    this.head.appendChild(iconButton(I.newFile, "Nuevo archivo", null, () => this.newEntry(null, false), "icon-btn.hov"));
+    this.head.appendChild(iconButton(I.newFolder, "Nueva carpeta", null, () => this.newEntry(null, true), "icon-btn.hov"));
     this.head.appendChild(iconButton(I.refresh, "Actualizar", null, () => this.refresh(), "icon-btn"));
-    this.head.appendChild(iconButton(I.collapse, "Contraer todo", null, () => this.collapseAll(), "icon-btn"));
+    this.head.appendChild(iconButton(I.collapse, "Plegar todas las carpetas", null, () => this.collapseAll(), "icon-btn"));
     this.head.appendChild(iconButton(I.filter, "Filtrar archivos", null, () => {
       this.filterInput.style.display = "";
       this.filterInput.focus();
-    }, "icon-btn"));
+    }, "icon-btn.hov"));
+    // 1.5.4: cerrar la carpeta entera a la vista (antes solo en el clic derecho).
+    this.head.appendChild(iconButton(I.x, "Cerrar carpeta", null, () => this.close(), "icon-btn"));
     if (r.kind === "remote") {
       this.sub.appendChild(h("span.dot.on", { "aria-label": "Conectado" }));
       this.sub.appendChild(h("span", { style: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, `${r.connName} · ${r.path}`));
@@ -390,6 +410,7 @@ export class Sidebar {
       "data-dir": e.dir ? "1" : undefined,
       draggable: !remote ? "true" : undefined,
       onclick: () => this.activateNode(n),
+      ondblclick: () => this.activateNode(n, true),
       oncontextmenu: (ev: MouseEvent) => {
         ev.preventDefault();
         this.selected = e.path;
@@ -405,15 +426,26 @@ export class Sidebar {
     return el;
   }
 
-  private async activateNode(n: Node) {
+  private async activateNode(n: Node, dbl = false) {
     this.selected = n.entry.path;
     if (n.entry.dir) {
+      if (dbl) return;
       if (n.open) n.open = false;
       else await this.expand(n, false);
       this.renderTree();
       return;
     }
     this.renderTree();
+    // 1.5.4: Word, Excel, imágenes… se abren en su programa de Windows con doble clic
+    // (un clic solo los selecciona, para no lanzar Word sin querer).
+    if (this.root.kind === "local") {
+      const { opensWithSystem } = await import("./filekinds");
+      if (opensWithSystem(n.entry.path)) {
+        if (dbl) await openWithSystem(n.entry.path);
+        return;
+      }
+    }
+    if (dbl) return;
     await this.openEntry(n.entry, false);
   }
 
@@ -484,6 +516,7 @@ export class Sidebar {
     const items: MenuItem[] = [
       { label: "Abrir", action: () => this.openEntry(e, false) },
     ];
+    if (r.kind === "local") items.push({ label: "Abrir con su programa de Windows", action: () => openWithSystem(e.path) });
     if (looksLikeLog(e.path)) items.push({ label: "Abrir como texto (editable)", action: () => this.openEntry(e, true) });
     else items.push({ label: "Abrir en el visor de registros", action: async () => {
       const m = await import("./logview");
@@ -529,6 +562,7 @@ export class Sidebar {
     ];
     if (n) {
       items.push({ separator: true, label: "" });
+      if (n.open) items.push({ label: "Plegar esta carpeta y las de dentro", action: () => this.collapseNode(n) });
       items.push({ label: "Abrir como carpeta raíz", action: () => {
         const r = this.root;
         if (r.kind === "local") this.openLocalFolder(n.entry.path);
@@ -544,9 +578,34 @@ export class Sidebar {
     }
     items.push({ separator: true, label: "" });
     items.push({ label: settings.showHidden ? "Ocultar archivos ocultos" : "Mostrar archivos ocultos", action: () => { update({ showHidden: !settings.showHidden }); this.refresh(); } });
+    if (this.root.kind === "local") {
+      const dir = n ? n.entry.path : this.root.path;
+      items.push({ label: "Abrir PowerShell aquí", action: async () => (await import("./terminal")).openLocalTerminal(dir) });
+      items.push({ label: "Abrir PowerShell aquí como administrador", action: () => powershellAdmin(dir) });
+      items.push({ label: "Mostrar en el Explorador de Windows", action: () => reveal(dir) });
+    }
+    items.push({ separator: true, label: "" });
+    items.push({ label: "Plegar todas las carpetas", action: () => this.collapseAll() });
     items.push({ label: "Cerrar carpeta", action: () => this.close() });
     contextMenu(x, y, items);
   }
+}
+
+/** Abre con el programa de Windows (pregunta antes si el archivo ejecuta algo). */
+export async function openWithSystem(path: string) {
+  const { isRunnable } = await import("./filekinds");
+  if (isRunnable(path)) {
+    const ok = await confirm(`¿Ejecutar «${basename(path)}»?`, "Este tipo de archivo ejecuta un programa o script en tu equipo.", "Ejecutar", true);
+    if (!ok) return;
+  }
+  api.openWithSystem(path).catch((e) => toast(errMsg(e), "error"));
+}
+
+/** PowerShell como administrador, en una ventana aparte (Windows pide confirmación). */
+export function powershellAdmin(dir: string) {
+  api.powershellAdmin(dir).catch((e) => {
+    if (!String(errMsg(e)).startsWith("Cancelado")) toast(errMsg(e), "error");
+  });
 }
 
 function reveal(path: string) {

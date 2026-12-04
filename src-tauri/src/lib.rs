@@ -1,12 +1,15 @@
 //! Drakode: editor ligero con archivos remotos SFTP y visor de registros.
 
 mod backup;
+mod bitwarden;
+mod bwparse;
 mod dircmp;
 mod encoding;
 mod error;
 mod fsops;
 mod history;
 mod ide;
+mod localfiles;
 mod logs;
 mod profiles;
 mod pruebas;
@@ -397,6 +400,15 @@ pub fn run() {
             dircmp::dir_compare,
             dircmp::dir_compare_read,
             dircmp::hex_read,
+            localfiles::open_with_system,
+            localfiles::read_binary_file,
+            localfiles::powershell_admin,
+            localfiles::file_assoc_status,
+            localfiles::file_assoc_set,
+            localfiles::open_default_apps,
+            bitwarden::bw_status,
+            bitwarden::bw_parse_note,
+            bitwarden::bw_parse_name,
         ])
         .run(context)
         .expect("error al iniciar Drakode");

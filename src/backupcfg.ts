@@ -46,7 +46,7 @@ function describe(r: BackupReport): string {
 
 async function offerOpen(title: string, text: string, dir: string) {
   const open = await ask(title, text, [{ label: "Cerrar", value: false }, { label: "Abrir la carpeta", value: true, primary: true }], false);
-  if (open) import("@tauri-apps/plugin-opener").then(({ openPath }) => openPath(dir)).catch(() => toast(dir));
+  if (open) api.openWithSystem(dir).catch(() => toast(dir));
 }
 
 /** Un clic: baja los archivos clave del equipo a <copias>\<cliente>\<equipo>\<fecha>. */

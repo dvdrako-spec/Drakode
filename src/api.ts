@@ -61,6 +61,21 @@ export type RdpInput =
 export type Encoding = "utf-8" | "utf-8-bom" | "utf-16le" | "utf-16be" | "windows-1252";
 export type Eol = "LF" | "CRLF";
 
+export interface BwStatus {
+  installed: boolean;
+  path: string;
+  version: string;
+  status: "" | "unauthenticated" | "locked" | "unlocked";
+  serverUrl: string;
+  userEmail: string;
+  serverChanged: boolean;
+  warning: string;
+}
+export interface BwItemName { client: string; site: string; device: string; user: string; protocol: string; kind: "" | "ssh" | "rdp" | "web" }
+export interface BwHost { scheme: string; host: string; port: number | null }
+export interface BwNoteDevice { title: string; hosts: BwHost[]; entries: string[]; notes: string[]; vpn: boolean }
+export interface BwNoteSection { title: string; devices: BwNoteDevice[] }
+
 export interface TextDoc {
   path: string;
   text: string;
@@ -309,6 +324,19 @@ export const api = {
   testSavePng: (path: string, data: string) => invoke<string>("test_save_png", { path, data }),
   testCopy: (from: string, to: string) => invoke<void>("test_copy", { from, to }),
   testWriteCsv: (path: string, rows: string[][], hide: string[]) => invoke<string>("test_write_csv", { path, rows, hide }),
+
+  // Archivos de este equipo (1.5.4)
+  openWithSystem: (path: string) => invoke<void>("open_with_system", { path }),
+  readBinary: (path: string) => invoke<ArrayBuffer>("read_binary_file", { path }),
+  powershellAdmin: (cwd: string) => invoke<void>("powershell_admin", { cwd }),
+  fileAssocStatus: () => invoke<boolean>("file_assoc_status"),
+  fileAssocSet: (enable: boolean) => invoke<void>("file_assoc_set", { enable }),
+  openDefaultApps: () => invoke<void>("open_default_apps"),
+
+  // Bitwarden (1.5.4, preparación: solo estado y lectura de nombres/notas)
+  bwStatus: (server: string, cli: string) => invoke<BwStatus>("bw_status", { server, cli }),
+  bwParseNote: (text: string) => invoke<BwNoteSection[]>("bw_parse_note", { text }),
+  bwParseName: (name: string) => invoke<BwItemName | null>("bw_parse_name", { name }),
 
   profilesLoad: () => invoke<Profile[]>("profiles_load"),
   profilesSave: (profiles: Profile[]) => invoke<void>("profiles_save", { profiles }),

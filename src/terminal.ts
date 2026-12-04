@@ -30,7 +30,7 @@ function theme() {
   // Selección bien visible en los dos temas (en la 1.1 casi no se veía en oscuro).
   return isDark()
     // 1.5.3: colores Ayu Dark.
-    ? { background: "#0d1017", foreground: "#bfbdb6", cursor: "#e6b450", cursorAccent: "#0d1017", selectionBackground: "#2a5a8a", selectionForeground: "#ffffff", selectionInactiveBackground: "#253446",
+    ? { background: "#08090c", foreground: "#bfbdb6", cursor: "#e6b450", cursorAccent: "#08090c", selectionBackground: "#2a5a8a", selectionForeground: "#ffffff", selectionInactiveBackground: "#253446",
       black: "#1c1f25", red: "#ea6c73", green: "#7fd962", yellow: "#e6b450", blue: "#53bdfa", magenta: "#d2a6ff", cyan: "#90e1c6", white: "#c7c7c7",
       brightBlack: "#5c6773", brightRed: "#f07178", brightGreen: "#aad94c", brightYellow: "#ffb454", brightBlue: "#59c2ff", brightMagenta: "#e6b6ff", brightCyan: "#95e6cb", brightWhite: "#ffffff" }
     : { background: "#ffffff", foreground: "#1d1d1f", cursor: "#1d1d1f", selectionBackground: "#9cc3ff", selectionForeground: "#000000", selectionInactiveBackground: "#d3e3fb", black: "#1d1d1f", brightBlack: "#6e6e73",
@@ -598,11 +598,19 @@ export class TerminalTab extends CustomTab {
       items.push({ label: "Copiar ruta completa", action: () => go(async (p) => navigator.clipboard.writeText(p)) });
     }
     items.push({ separator: true, label: "" });
+    if (this.mode === "local") items.push(...this.tabMenuExtra());
     if (this.mode !== "tail") items.push({ label: "Duplicar la sesión", key: "Ctrl+Mayús+D", action: () => this.duplicate() });
     items.push({ label: "Guardar la salida en un archivo…", action: () => this.saveOutput() });
     if (this.logFile) items.push({ label: "Abrir el registro de esta sesión", action: () => app.ws.openLocal(this.logFile, { asText: true }) });
     items.push({ label: "Limpiar la pantalla", action: () => this.term.clear() });
     contextMenu(x, y, items);
+  }
+
+  /** 1.5.4: en PowerShell, abrir otra como administrador (ventana aparte, con aviso de Windows). */
+  tabMenuExtra(): MenuItem[] {
+    if (this.mode !== "local") return [];
+    const dir = this.cwd || app.sidebar.localRoot() || "";
+    return [{ label: "Abrir PowerShell como administrador", action: () => import("./sidebar").then((m) => m.powershellAdmin(dir)) }];
   }
 
   /** Otra pestaña con la misma conexión (otro canal de la misma sesión SSH). */
@@ -755,6 +763,7 @@ export async function openTerminal(connId?: string, group?: import("./workspace"
     contextMenu(r ? r.left : 200, r ? r.bottom + 4 : 120, [
       { title: true, label: "Abrir terminal en…" },
       { label: "PowerShell (este equipo)", key: "Ctrl+Alt+T", action: () => openLocalTerminal() },
+      { label: "PowerShell como administrador (ventana aparte)", action: () => import("./sidebar").then((m) => m.powershellAdmin(app.sidebar.localRoot() || "")) },
       ...(conns.length ? [{ separator: true, label: "" }] : []),
       ...conns.map((c) => ({ label: `${c.name}  ·  ${c.host}`, action: () => openTerminal(c.id) })),
       { separator: true, label: "" },

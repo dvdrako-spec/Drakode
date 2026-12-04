@@ -68,6 +68,7 @@ class SettingsTab extends CustomTab {
     item("editor", "Editor");
     item("conexiones", "Conexiones");
     item("perfiles", "Perfiles de logs");
+    item("bitwarden", "Bitwarden");
     item("pruebas", "Pruebas");
     item("acerca", "Acerca de Drakode");
     if (this.section === "perfiles") {
@@ -92,6 +93,7 @@ class SettingsTab extends CustomTab {
     }
     else if (this.section === "perfiles") this.profileEditor();
     else if (this.section === "pruebas") this.tests();
+    else if (this.section === "bitwarden") import("./bwsettings").then((m) => m.bitwardenSection(this.body, (l, d, c) => this.row(l, d, c)));
     else this.about();
     this.group?.renderTabs();
   }
@@ -121,7 +123,7 @@ class SettingsTab extends CustomTab {
     this.row("Seguir el final cada", "Con qué frecuencia se mira si el registro creció.", this.select(settings.logFollowSeconds, [[1, "1 segundo"], [2, "2 segundos"], [5, "5 segundos"], [10, "10 segundos"]], (v) => update({ logFollowSeconds: v })));
     this.row("Carpeta de datos", "Ajustes, conexiones (sin contraseñas), perfiles e historial local.", h("button.btn.small", { onclick: async () => {
       const d = await api.appDataDir();
-      import("@tauri-apps/plugin-opener").then(({ openPath }) => openPath(d)).catch(() => toast(d));
+      api.openWithSystem(d).catch(() => toast(d));
     } }, "Abrir carpeta"));
     const menuToggle = this.toggle(false, async (v) => {
       try {
@@ -134,6 +136,19 @@ class SettingsTab extends CustomTab {
     });
     api.contextMenuStatus().then((on) => (menuToggle.checked = on)).catch(() => {});
     this.row("«Abrir con Drakode» en el Explorador", "Clic derecho en archivos y carpetas. El instalador ya lo añade; aquí puedes quitarlo o volver a ponerlo.", menuToggle);
+    // 1.5.4: Drakode en el «Abrir con» de Windows para los archivos de texto.
+    const assoc = this.toggle(false, async (v) => {
+      try {
+        await api.fileAssocSet(v);
+        toast(v ? "Drakode ya sale en «Abrir con» para .txt, .log, .cfg, .sh, .conf, .ini… Para que sea el de siempre, pulsa «Elegir…»." : "Quitado de «Abrir con»", "info", 7000);
+      } catch (e) {
+        toast(errMsg(e), "error");
+        assoc.checked = !v;
+      }
+    });
+    api.fileAssocStatus().then((on) => (assoc.checked = on)).catch(() => {});
+    this.row("Drakode en «Abrir con» de Windows", "Para .txt, .log, .cfg, .conf, .sh, .ini, .json, .xml, .yaml, .md, .csv, .ps1 y .py. Windows no deja que un programa se ponga solo como predeterminado: con «Elegir…» abres Aplicaciones predeterminadas, o haz clic derecho en un archivo › Abrir con › Elegir otra aplicación › Drakode › Siempre.",
+      h("div", { style: { display: "flex", gap: "8px", alignItems: "center" } }, assoc, h("button.btn.small", { onclick: () => api.openDefaultApps().catch((e) => toast(errMsg(e), "error")) }, "Elegir…")));
     const name = h("input.input", { value: settings.userName, placeholder: "Tu usuario de Windows", style: { width: "220px" } }) as HTMLInputElement;
     name.onchange = () => update({ userName: name.value.trim() });
     this.row("Tu nombre", "Se usa en las plantillas ({{nombre}}).", name);
@@ -230,7 +245,7 @@ class SettingsTab extends CustomTab {
         h("button.btn.small", { onclick: async () => {
           const d = await import("./terminal").then((m) => m.sessionLogDir());
           await api.createDir(d).catch(() => {});
-          import("@tauri-apps/plugin-opener").then(({ openPath }) => openPath(d)).catch(() => toast(d));
+          api.openWithSystem(d).catch(() => toast(d));
         } }, "Abrir"),
         h("button.btn.small", { onclick: async () => {
           const d = await openDialog({ directory: true, title: "Carpeta de los registros de sesión" });
@@ -335,8 +350,7 @@ class SettingsTab extends CustomTab {
           h("button.btn.small", { onclick: async () => {
             const base = `${await api.documentsDir()}\\Drakode\\pruebas`;
             await api.createDir(base).catch(() => {});
-            const { openPath } = await import("@tauri-apps/plugin-opener");
-            openPath(base).catch((e) => toast(errMsg(e), "error"));
+            api.openWithSystem(base).catch((e) => toast(errMsg(e), "error"));
           } }, "Abrir carpeta"),
           h("button.btn.small", { onclick: () => import("./pruebas").then((m) => m.closeTestTabs()) }, "Cerrar pestañas de prueba"))));
   }
@@ -396,7 +410,7 @@ class SettingsTab extends CustomTab {
     const box = h("div.box", null, h("b", null, "Dónde guarda Drakode sus datos"));
     const grid = h("div", { style: { display: "grid", gridTemplateColumns: "150px 1fr auto", gap: "6px 12px", fontSize: "12.5px", alignItems: "center" } });
     box.appendChild(grid);
-    const open = (p: string) => import("@tauri-apps/plugin-opener").then(({ openPath }) => openPath(p)).catch(() => toast(p));
+    const open = (p: string) => api.openWithSystem(p).catch(() => toast(p));
     api.appPaths().then((p) => {
       const line = (label: string, path: string) => grid.append(h("span", null, label), h("code", { style: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }, title: path }, path), h("button.btn.small", { onclick: () => open(path) }, "Abrir"));
       line("Ajustes y conexiones", p.data);

@@ -3,6 +3,24 @@
 Todos los cambios relevantes de Drakode (hasta la 1.3.0, **Nodo**) se anotan aquí.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y las versiones, [Versionado Semántico](https://semver.org/lang/es/).
 
+## [1.5.4] - 2026-12-04
+
+### Añadido
+- **PDF en una pestaña**: se ven dentro de Drakode, con zoom (Ctrl + rueda, Ctrl++ / Ctrl+-, «Ancho») y el texto se puede seleccionar y copiar. Botón «Abrir con su programa» para lo demás.
+- **Word, Excel, PowerPoint, imágenes, vídeos, zip…** se abren con su programa de Windows con **doble clic** en el explorador (un clic solo los selecciona). También en el clic derecho: «Abrir con su programa de Windows». Si un archivo ejecuta algo (.exe, .bat, .ps1…), pregunta antes.
+- **PowerShell como administrador**: clic derecho en el icono de PowerShell, en la pestaña de PowerShell, en el menú «Nueva terminal» o en una carpeta del explorador. Se abre en una ventana aparte con el aviso de Windows (no puede ir dentro de Drakode, que no corre como administrador).
+- Explorador: botón **«Cerrar carpeta»** a la vista, «Plegar esta carpeta y las de dentro» y «Plegar todas las carpetas» en el clic derecho, y «Abrir PowerShell aquí» / «Mostrar en el Explorador de Windows» en las carpetas.
+- **Drakode en «Abrir con» de Windows** para .txt, .log, .cfg, .conf, .sh, .ini, .json, .xml, .yaml, .md, .csv, .ps1 y .py (Ajustes › General), con un botón para elegirlo como predeterminado.
+- **Ajustes › Bitwarden (preparación)**: servidor (bitwarden.com, bitwarden.eu o uno propio como Vaultwarden), CLI «bw» (automática o a mano), botón «Comprobar» (versión, sesión, servidor y cuenta, sin pedir la contraseña maestra) y una prueba del lector de los nombres «CLIENTE\SEDE > EQUIPO - USUARIO - PROTOCOLO» y de la nota «CLIENTE\CONEXIONES». Drakode usa su propia sesión de «bw» y todavía no lee contraseñas.
+
+### Cambiado
+- **Tema oscuro negro puro**: fondo negro y paneles casi negros, con los colores Ayu Dark; con Mica también se ve oscuro.
+- Los botones del explorador (actualizar, plegar, cerrar) se ven siempre; nuevo archivo, nueva carpeta y filtrar siguen apareciendo al pasar el ratón.
+
+### Corregido
+- Los botones «Abrir carpeta» (Ajustes, fragmentos, respaldos, informe de pruebas, descargas web) no hacían nada: Windows no dejaba abrir rutas desde la interfaz.
+- Un archivo binario ya ofrece «Abrir con su programa» además de texto y hexadecimal.
+
 ## [1.5.3] - 2026-12-03
 
 ### Cambiado
@@ -25,7 +43,6 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 - Ctrl+/ comenta con «#» en SSH config y en texto plano.
 - Esc ya no cierra el buscador cuando el editor lo necesita (autocompletar o varios cursores); el contador de resultados no recorre todo el archivo en cada tecla.
 - Ctrl+Alt+D no abría la fecha (lo cogía «Comparar»).
-- Pruebas automáticas: la prueba de la web no intentaba entrar con el usuario si la página dibujaba el formulario con JavaScript, y esa fila no salía en el CSV. Ahora siempre se prueba y se apunta como ok o fallo.
 - Pruebas automáticas: la prueba de la web no intentaba entrar con el usuario si la página dibujaba el formulario con JavaScript, y esa fila no salía en el CSV. Ahora siempre se prueba y se apunta como ok o fallo.
 - Web en pestaña: «Entrar» y la entrada automática esperan hasta 15 s a que aparezca el formulario.
 
