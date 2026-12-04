@@ -299,6 +299,12 @@ pub async fn web_login(app: AppHandle, webs: tauri::State<'_, Webs>, label: Stri
                 logins.insert(conn, Login { host, user, pass: Secret::new(p), tries: 2 });
             }
             None => {
+                if !logins.contains_key(&conn) {
+                    // 1.5.5: la contraseña de Bitwarden, si la bóveda está desbloqueada.
+                    let saved = crate::sftp::conn_by_id(&app, &conn);
+                    let pass = saved.as_ref().and_then(crate::secrets::lookup).ok_or_else(|| E::code("need_secret", "Escribe la contraseña"))?;
+                    logins.insert(conn.clone(), Login { host: host.clone(), user: user.clone(), pass, tries: 2 });
+                }
                 let l = logins.get_mut(&conn).ok_or_else(|| E::code("need_secret", "Escribe la contraseña"))?;
                 l.host = host;
                 l.tries = 2;

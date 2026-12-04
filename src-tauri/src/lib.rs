@@ -409,6 +409,10 @@ pub fn run() {
             bitwarden::bw_status,
             bitwarden::bw_parse_note,
             bitwarden::bw_parse_name,
+            bitwarden::bw_unlock,
+            bitwarden::bw_lock,
+            bitwarden::bw_import_plan,
+            bitwarden::bw_import_apply,
         ])
         .run(context)
         .expect("error al iniciar Drakode");

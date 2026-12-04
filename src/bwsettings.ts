@@ -2,11 +2,12 @@
 // y una prueba del lector de nombres y de la nota «CLIENTE\CONEXIONES».
 // Drakode aún no abre la bóveda ni lee contraseñas.
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { api, BwNoteSection, BwStatus } from "./api";
+import { api, BwImportPlan, BwNoteSection, BwPlannedConn, BwStatus } from "./api";
+import { app } from "./app";
 import { settings, update } from "./settings";
-import { toast } from "./ui";
+import { confirm, prompt, toast } from "./ui";
 import { I } from "./icons";
-import { clear, errMsg, h, svg } from "./util";
+import { clear, errCode, errMsg, h, svg } from "./util";
 
 type Row = (label: string, desc: string, control: HTMLElement) => void;
 
@@ -88,17 +89,25 @@ export function bitwardenSection(body: HTMLElement, row: Row) {
   row("Estado", "Solo mira; no inicia sesión ni pide la contraseña maestra.", check);
   body.append(out);
 
+  // ----- sesión e importación (1.5.5) -----
+  sessionSection(body, row);
+
   // ----- prueba del lector -----
   body.append(h("h3", null, "Probar el lector de tus entradas"),
     h("p.desc", null, "Pega el nombre de una entrada o la nota de «CLIENTE\\CONEXIONES» y mira qué entiende Drakode. No se guarda nada y no se conecta a Bitwarden."));
   const nameIn = h("input.input", { placeholder: "DEMO LANMEDIA\\TORRE > MX-ONE - MXONE_ADMIN - SSH", style: { width: "100%" } }) as HTMLInputElement;
   const nameOut = h("div.bw-parsed");
   nameIn.oninput = async () => {
-    const n = nameIn.value.trim() ? await api.bwParseName(nameIn.value).catch(() => null) : null;
+    const r = nameIn.value.trim() ? await api.bwParseName(nameIn.value).catch(() => null) : null;
     clear(nameOut);
     if (!nameIn.value.trim()) return;
+    if (r?.connections) {
+      nameOut.append(h("span.ok", null, `Es la guía de conexiones del cliente «${r.connections}». Pega su nota abajo para ver qué equipos entiende Drakode.`));
+      return;
+    }
+    const n = r?.item;
     if (!n) {
-      nameOut.append(h("span.err", null, "No sigue el formato «CLIENTE\\SEDE > EQUIPO - USUARIO - PROTOCOLO»."));
+      nameOut.append(h("span.err", null, "No sigue el formato «CLIENTE\\SEDE > EQUIPO - USUARIO - PROTOCOLO» ni es «CLIENTE\\CONEXIONES»."));
       return;
     }
     nameOut.append(kv("Cliente", n.client), kv("Sede", n.site || "—"), kv("Equipo", n.device), kv("Usuario", n.user || "—"),
@@ -114,6 +123,107 @@ export function bitwardenSection(body: HTMLElement, row: Row) {
     renderNote(noteOut, secs, !!t.trim());
   };
   body.append(noteIn, noteOut);
+}
+
+function sessionSection(body: HTMLElement, row: Row) {
+  const cfg = () => settings.bitwarden || { server: PRESETS[0][0], cli: "" };
+  body.append(h("h3", null, "Sesión y conexiones"),
+    h("p.desc", null, "Desbloquea Bitwarden una vez y durante 30 minutos Drakode rellena solo las contraseñas al conectar (SSH, escritorio remoto y web) y puede cargar tus carpetas de Conexiones. Solo lee: nunca cambia la bóveda ni guarda contraseñas; en cada conexión se guarda únicamente qué entrada usar."));
+  const email = h("input.input", { value: cfg().email || "", placeholder: "correo de la cuenta", style: { width: "260px" } }) as HTMLInputElement;
+  email.onchange = () => update({ bitwarden: { ...cfg(), email: email.value.trim() } });
+  row("Cuenta", "Solo hace falta la primera vez (para iniciar sesión en la CLI de Drakode).", email);
+  const state = h("span.muted");
+  const lockBtn = h("button.btn.small", { style: { display: "none" }, onclick: async () => {
+    await api.bwLock().catch(() => {});
+    paint(false, 0);
+  } }, "Bloquear");
+  const paint = (on: boolean, min: number) => {
+    state.textContent = on ? `Desbloqueada · quedan ${min} min` : "Bloqueada";
+    state.className = on ? "ok" : "muted";
+    lockBtn.style.display = on ? "" : "none";
+    unlockBtn.style.display = on ? "none" : "";
+    importBtn.toggleAttribute("disabled", !on);
+  };
+  const unlock = async (code: string | null = null): Promise<void> => {
+    const pw = await prompt("Desbloquear Bitwarden", `Contraseña maestra de ${email.value.trim() || "tu cuenta"} (no se guarda)`, "", { password: true, okLabel: "Desbloquear" });
+    if (!pw) return;
+    unlockBtn.setAttribute("disabled", "");
+    state.textContent = "Desbloqueando…";
+    try {
+      const st = await api.bwUnlock(cfg().server, cfg().cli, email.value.trim(), pw, code);
+      paint(st.unlocked, st.minutesLeft);
+      if (!st.unlocked) toast("Bitwarden no se ha desbloqueado", "error");
+    } catch (e) {
+      paint(false, 0);
+      if (errCode(e) === "need_2fa") {
+        const c = await prompt("Verificación en dos pasos", "Código de tu app de autenticación", "", { okLabel: "Seguir" });
+        if (c) return unlock(c.trim());
+      } else toast(errMsg(e), "error");
+    } finally {
+      unlockBtn.removeAttribute("disabled");
+    }
+  };
+  const unlockBtn = h("button.btn.small.primary", { onclick: () => unlock() }, "Desbloquear…");
+  const importBtn = h("button.btn.small", { disabled: true, onclick: () => importPreview(out) }, "Cargar conexiones…");
+  row("Estado de la bóveda", "El desbloqueo dura 30 minutos; después Drakode vuelve a pedir las contraseñas a mano.", h("div", { style: { display: "flex", gap: "8px", alignItems: "center" } }, state, lockBtn, unlockBtn));
+  row("Carpetas de Conexiones", "Crea el árbol cliente › sede › equipo con las entradas «CLIENTE\\SEDE > EQUIPO - USUARIO - PROTOCOLO» y la IP de la entrada o de su «CLIENTE\\CONEXIONES». Antes de guardar enseña lo que va a hacer.", importBtn);
+  const out = h("div.bw-tree");
+  body.append(out);
+  api.bwStatus(cfg().server, cfg().cli).then((st) => paint(st.unlocked, st.minutesLeft)).catch(() => paint(false, 0));
+}
+
+async function importPreview(out: HTMLElement) {
+  clear(out);
+  out.append(h("span.muted", null, "Leyendo la bóveda…"));
+  let plan: BwImportPlan;
+  try {
+    plan = await api.bwImportPlan();
+  } catch (e) {
+    clear(out);
+    out.append(h("span.err", null, errMsg(e)));
+    return;
+  }
+  clear(out);
+  const groups = new Map<string, BwPlannedConn[]>();
+  for (const c of plan.conns) groups.set(c.group, [...(groups.get(c.group) || []), c]);
+  out.append(h("div", null, h("b", null, `${plan.conns.length} conexion${plan.conns.length === 1 ? "" : "es"} en ${groups.size} carpeta${groups.size === 1 ? "" : "s"}`),
+    h("span.muted", null, ` · guías CONEXIONES: ${plan.guides.length ? plan.guides.join(", ") : "ninguna"}${plan.skipped.length ? ` · ${plan.skipped.length} sin cargar (abajo)` : ""}`)));
+  if (plan.conns.length) {
+    out.append(h("div", { style: { display: "flex", gap: "8px", flexWrap: "wrap" } },
+      h("button.btn.small.danger", { onclick: () => apply(plan, true, out) }, "Sustituir todas mis conexiones"),
+      h("button.btn.small", { onclick: () => apply(plan, false, out) }, "Añadir y actualizar (conservar las demás)")));
+  }
+  for (const [g, cs] of groups) {
+    const sec = h("div.bw-sec", null, h("div.bw-sec-title", null, g.split("/").join(" › ")));
+    for (const c of cs) {
+      sec.append(h("div.bw-dev", null,
+        h("div.bw-dev-title", null, c.name, h("span.bw-tag", null, c.protocol.toUpperCase())),
+        h("div.bw-line", null, h("b.mono", null, c.protocol === "web" ? c.url : `${c.user ? c.user + "@" : ""}${c.host}:${c.port}`)),
+        h("div.bw-line.mono.muted", null, svg(I.key), c.itemName)));
+    }
+    out.append(sec);
+  }
+  if (plan.skipped.length) {
+    const sk = h("div.bw-sec", null, h("div.bw-sec-title", null, "No se cargan"));
+    for (const s of plan.skipped) sk.append(h("div.bw-line", null, h("span.mono", null, s.name), h("span.muted", null, ` · ${s.reason}`)));
+    out.append(sk);
+  }
+}
+
+async function apply(plan: BwImportPlan, replace: boolean, out: HTMLElement) {
+  if (replace) {
+    const ok = await confirm("¿Sustituir todas tus conexiones?", `Se borran las conexiones que tienes ahora y quedan las ${plan.conns.length} de Bitwarden. Haz antes una copia si la necesitas (Ajustes › Conexiones › Exportar).`, "Sustituir", true);
+    if (!ok) return;
+  }
+  try {
+    const n = await api.bwImportApply(plan.conns, replace);
+    await app.remote.reloadConns();
+    app.sidebar.connsChanged();
+    clear(out);
+    out.append(h("span.ok", null, `Listo: ${n} conexiones cargadas desde Bitwarden. Las tienes en Conexiones (Ctrl+Mayús+K).`));
+  } catch (e) {
+    toast(errMsg(e), "error");
+  }
 }
 
 function kv(k: string, v: string) {

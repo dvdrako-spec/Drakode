@@ -70,7 +70,7 @@ export interface Settings {
   /** 1.5.2: equipos de la prueba de conexión (IP, puerto y usuario; nunca la contraseña). */
   testEnv: TestEnv;
   /** 1.5.4: Bitwarden (preparación): servidor y ruta de la CLI `bw` (vacía = buscarla). */
-  bitwarden: { server: string; cli: string };
+  bitwarden: { server: string; cli: string; email?: string };
 }
 
 export interface TestHost {

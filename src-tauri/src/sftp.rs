@@ -410,11 +410,11 @@ pub fn load_conns() -> Vec<Conn> {
     store::read_json("connections.json").unwrap_or_default()
 }
 
-fn save_conns(v: &[Conn]) -> CmdResult<()> {
+pub(crate) fn save_conns(v: &[Conn]) -> CmdResult<()> {
     store::write_json("connections.json", &v)
 }
 
-fn new_id() -> String {
+pub(crate) fn new_id() -> String {
     use sha2::{Digest, Sha256};
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
     let h = Sha256::digest(format!("{:?}{}", now, std::process::id()).as_bytes());

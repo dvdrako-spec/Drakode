@@ -377,8 +377,8 @@ pub async fn rdp_connect(
     let conn = crate::sftp::conn_by_id(&app, &conn_id).ok_or_else(|| E::msg("La conexión ya no existe"))?;
     let secret: Secret = match password {
         Some(p) if !p.is_empty() => Secret::new(p),
-        _ => match lock(&rdps.secrets).get(&conn_id) {
-            Some(s) => s.clone(),
+        _ => match lock(&rdps.secrets).get(&conn_id).cloned().or_else(|| crate::secrets::lookup(&conn)) {
+            Some(s) => s,
             None => return Err(E::code("need_secret", "Escribe la contraseña")),
         },
     };

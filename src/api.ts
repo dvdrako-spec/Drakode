@@ -70,7 +70,11 @@ export interface BwStatus {
   userEmail: string;
   serverChanged: boolean;
   warning: string;
+  unlocked: boolean;
+  minutesLeft: number;
 }
+export interface BwPlannedConn { itemId: string; itemName: string; name: string; group: string; host: string; port: number; user: string; protocol: "ssh" | "rdp" | "web"; kind: string; url: string; notes: string }
+export interface BwImportPlan { conns: BwPlannedConn[]; skipped: { name: string; reason: string }[]; guides: string[] }
 export interface BwItemName { client: string; site: string; device: string; user: string; protocol: string; kind: "" | "ssh" | "rdp" | "web" }
 export interface BwHost { scheme: string; host: string; port: number | null }
 export interface BwNoteDevice { title: string; hosts: BwHost[]; entries: string[]; notes: string[]; vpn: boolean }
@@ -336,7 +340,11 @@ export const api = {
   // Bitwarden (1.5.4, preparación: solo estado y lectura de nombres/notas)
   bwStatus: (server: string, cli: string) => invoke<BwStatus>("bw_status", { server, cli }),
   bwParseNote: (text: string) => invoke<BwNoteSection[]>("bw_parse_note", { text }),
-  bwParseName: (name: string) => invoke<BwItemName | null>("bw_parse_name", { name }),
+  bwParseName: (name: string) => invoke<{ item: BwItemName | null; connections: string | null }>("bw_parse_name", { name }),
+  bwUnlock: (server: string, cli: string, email: string, password: string, code: string | null) => invoke<BwStatus>("bw_unlock", { server, cli, email, password, code }),
+  bwLock: () => invoke<void>("bw_lock"),
+  bwImportPlan: () => invoke<BwImportPlan>("bw_import_plan"),
+  bwImportApply: (conns: BwPlannedConn[], replace: boolean) => invoke<number>("bw_import_apply", { conns, replace }),
 
   profilesLoad: () => invoke<Profile[]>("profiles_load"),
   profilesSave: (profiles: Profile[]) => invoke<void>("profiles_save", { profiles }),

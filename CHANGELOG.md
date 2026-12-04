@@ -3,6 +3,17 @@
 Todos los cambios relevantes de Drakode (hasta la 1.3.0, **Nodo**) se anotan aquí.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y las versiones, [Versionado Semántico](https://semver.org/lang/es/).
 
+## [1.5.5] - 2026-12-04
+
+### Añadido
+- **Bitwarden: desbloquear y cargar Conexiones**. En Ajustes › Bitwarden se desbloquea la bóveda (correo + contraseña maestra, y código de dos pasos si la cuenta lo pide) durante 30 minutos. «Cargar conexiones…» crea el árbol **cliente › sede › equipo** a partir de las entradas «CLIENTE\SEDE > EQUIPO - USUARIO - PROTOCOLO», con la IP y el puerto de la propia entrada o de la guía «CLIENTE\CONEXIONES». Enseña lo que va a hacer antes de guardar y deja elegir entre sustituir todas las conexiones o añadir y actualizar. En cada conexión solo se guarda qué entrada usar, nunca la contraseña.
+- **Contraseñas desde Bitwarden al conectar**: con la bóveda desbloqueada, SSH, escritorio remoto y web entran sin pedir la contraseña. Bloqueada o caducada, se pide a mano como siempre.
+
+### Corregido
+- El lector de la nota «CLIENTE\CONEXIONES» no veía las secciones con adornos (`━━━ 【VOZ】 ━━━`) y juntaba el último equipo de una sección con el primero de la siguiente.
+- Al pegar la nota copiada desde PowerShell llegaba con caracteres raros («Ôöü», «├│», «ÒÇÉ»): ahora se repara sola (también «Ã³» de Windows-1252).
+- «CLIENTE\CONEXIONES» en la casilla de nombre ya se reconoce como la guía del cliente.
+
 ## [1.5.4] - 2026-12-04
 
 ### Añadido
