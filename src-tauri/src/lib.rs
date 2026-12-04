@@ -410,6 +410,8 @@ pub fn run() {
             bitwarden::bw_parse_note,
             bitwarden::bw_parse_name,
             bitwarden::bw_unlock,
+            bitwarden::bw_login_code,
+            bitwarden::bw_login_cancel,
             bitwarden::bw_lock,
             bitwarden::bw_import_plan,
             bitwarden::bw_import_apply,

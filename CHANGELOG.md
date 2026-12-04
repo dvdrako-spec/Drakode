@@ -3,6 +3,11 @@
 Todos los cambios relevantes de Drakode (hasta la 1.3.0, **Nodo**) se anotan aquí.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y las versiones, [Versionado Semántico](https://semver.org/lang/es/).
 
+## [1.5.6] - 2026-12-04
+
+### Corregido
+- **Bitwarden: el desbloqueo se quedaba en bucle** (contraseña, código, contraseña, código…). La primera vez, Bitwarden ve Drakode como un dispositivo nuevo y manda un código al correo; cada intento volvía a iniciar sesión, llegaba otro código y el anterior dejaba de valer. Ahora el inicio de sesión se queda esperando, Drakode pide solo el código (sin volver a pedir la contraseña) y se lo pasa a Bitwarden. Vale igual para el código de dos pasos. Si el código es incorrecto o caduca, lo dice claro y basta con volver a pulsar «Desbloquear…». Después de esa primera vez solo se pide la contraseña maestra.
+
 ## [1.5.5] - 2026-12-04
 
 ### Añadido
