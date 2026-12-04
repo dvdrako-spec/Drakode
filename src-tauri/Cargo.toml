@@ -1,6 +1,6 @@
 [package]
 name = "drakode"
-version = "1.5.3"
+version = "1.5.4"
 description = "Drakode: editor ligero con archivos remotos SFTP y visor de logs"
 authors = ["Dany"]
 license = "MIT"
