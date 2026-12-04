@@ -146,7 +146,7 @@ mod tests {
 
     #[test]
     fn json_tras_avisos() {
-        let out = "KeyIdBackfillError: 404\n{\"serverUrl\":\"https://vw.lanmedia.com\",\"status\":\"locked\",\"userEmail\":\"a@b.c\"}\n";
+        let out = "KeyIdBackfillError: 404\n{\"serverUrl\":\"https://vw.ejemplo.com\",\"status\":\"locked\",\"userEmail\":\"a@b.c\"}\n";
         let j = last_json(out).unwrap();
         assert_eq!(j["status"], "locked");
         assert!(last_json("nada").is_none());
@@ -154,7 +154,7 @@ mod tests {
 
     #[test]
     fn compara_servidores() {
-        assert_eq!(norm_url("https://VW.lanmedia.com/"), norm_url("https://vw.lanmedia.com"));
+        assert_eq!(norm_url("https://VW.ejemplo.com/"), norm_url("https://vw.ejemplo.com"));
     }
 
     #[test]
