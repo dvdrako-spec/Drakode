@@ -144,21 +144,39 @@ function sessionSection(body: HTMLElement, row: Row) {
     unlockBtn.style.display = on ? "none" : "";
     importBtn.toggleAttribute("disabled", !on);
   };
-  const unlock = async (code: string | null = null): Promise<void> => {
+  const unlock = async (): Promise<void> => {
     const pw = await prompt("Desbloquear Bitwarden", `Contraseña maestra de ${email.value.trim() || "tu cuenta"} (no se guarda)`, "", { password: true, okLabel: "Desbloquear" });
     if (!pw) return;
     unlockBtn.setAttribute("disabled", "");
     state.textContent = "Desbloqueando…";
     try {
-      const st = await api.bwUnlock(cfg().server, cfg().cli, email.value.trim(), pw, code);
-      paint(st.unlocked, st.minutesLeft);
-      if (!st.unlocked) toast("Bitwarden no se ha desbloqueado", "error");
+      let call = () => api.bwUnlock(cfg().server, cfg().cli, email.value.trim(), pw);
+      // Bitwarden puede pedir un código (correo de dispositivo nuevo o dos
+      // pasos). El inicio de sesión se queda esperando: se pide solo el
+      // código, sin volver a pedir la contraseña.
+      for (;;) {
+        try {
+          const st = await call();
+          paint(st.unlocked, st.minutesLeft);
+          if (st.unlocked) toast("Bitwarden desbloqueado durante 30 minutos");
+          else toast("Bitwarden no se ha desbloqueado", "error");
+          return;
+        } catch (e) {
+          if (errCode(e) !== "need_code") throw e;
+          state.textContent = "Esperando el código…";
+          const c = await prompt("Código de verificación", errMsg(e), "", { okLabel: "Seguir" });
+          if (!c || !c.trim()) {
+            await api.bwLoginCancel().catch(() => {});
+            paint(false, 0);
+            return;
+          }
+          state.textContent = "Comprobando el código…";
+          call = () => api.bwLoginCode(c.trim());
+        }
+      }
     } catch (e) {
       paint(false, 0);
-      if (errCode(e) === "need_2fa") {
-        const c = await prompt("Verificación en dos pasos", "Código de tu app de autenticación", "", { okLabel: "Seguir" });
-        if (c) return unlock(c.trim());
-      } else toast(errMsg(e), "error");
+      toast(errMsg(e), "error");
     } finally {
       unlockBtn.removeAttribute("disabled");
     }

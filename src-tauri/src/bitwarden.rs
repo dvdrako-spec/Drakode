@@ -188,63 +188,325 @@ pub async fn bw_parse_name(name: String) -> CmdResult<NameInfo> {
     Ok(bwparse::name_info(&name))
 }
 
+// ---------- Inicio de sesión con código (1.5.6) ----------
+//
+// La primera vez que Drakode inicia sesión, Bitwarden lo ve como un
+// dispositivo nuevo y manda un código al correo (o pide el de la
+// verificación en dos pasos). La CLI solo acepta ese código preguntándolo
+// por consola, en el mismo `bw login`: cada `bw login` nuevo manda otro
+// código y anula el anterior, que era el bucle de la 1.5.5. Ahora el
+// `bw login` se queda abierto esperando, Drakode pide el código y se lo
+// escribe por su entrada estándar.
+
+/// Lo que pregunta la CLI por consola durante el login.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Ask {
+    /// Código de dispositivo nuevo (llega al correo).
+    NewDevice,
+    /// Código de la verificación en dos pasos.
+    TwoFactor,
+    /// Elegir método de verificación en dos pasos (varios configurados).
+    Method,
+}
+
+fn ask_in(text: &str) -> Option<Ask> {
+    if text.contains("New device verification") {
+        Some(Ask::NewDevice)
+    } else if text.contains("Two-step login code") {
+        Some(Ask::TwoFactor)
+    } else if text.contains("Two-step login method") {
+        Some(Ask::Method)
+    } else {
+        None
+    }
+}
+
+/// Quita los códigos de color/cursor de la salida de la consola.
+fn strip_ansi(s: &str) -> String {
+    let re = regex::Regex::new(r"\x1b\[[0-9;?]*[A-Za-z]").expect("regex");
+    re.replace_all(s, "").to_string()
+}
+
+/// La última línea con texto del error de `bw`, sin las preguntas.
+fn bw_error(stderr: &str, stdout: &str) -> String {
+    let all = strip_ansi(&format!("{stderr}\n{stdout}"));
+    all.lines().map(str::trim).rfind(|l| !l.is_empty() && !l.starts_with('?')).unwrap_or("bw terminó con error").to_string()
+}
+
+struct Pending {
+    child: tokio::process::Child,
+    stdin: tokio::process::ChildStdin,
+    out: std::sync::Arc<Mutex<Vec<u8>>>,
+    err: std::sync::Arc<Mutex<String>>,
+    readers: Vec<tokio::task::JoinHandle<()>>,
+    /// Hasta dónde se ha mirado ya la salida de errores.
+    seen: usize,
+    last: Option<Ask>,
+    bw: PathBuf,
+    password: Secret,
+    server: String,
+    cli: String,
+    started: Instant,
+}
+
+impl Drop for Pending {
+    fn drop(&mut self) {
+        let _ = self.child.start_kill();
+        let mut o = lock(&self.out);
+        zeroize::Zeroize::zeroize(&mut *o);
+    }
+}
+
+static PENDING: tokio::sync::Mutex<Option<Pending>> = tokio::sync::Mutex::const_new(None);
+
+/// Cuánto espera un `bw login` abierto a que se escriba el código.
+const CODE_WAIT: Duration = Duration::from_secs(10 * 60);
+
+enum Step {
+    /// La CLI terminó: sesión o error.
+    Done(Result<Secret, E>),
+    /// La CLI pregunta algo.
+    Asks(Ask),
+}
+
+/// Espera a que la CLI termine o pregunte algo nuevo.
+async fn drive(p: &mut Pending) -> Step {
+    let deadline = Instant::now() + Duration::from_secs(90);
+    loop {
+        if let Ok(Some(status)) = p.child.try_wait() {
+            for r in p.readers.drain(..) {
+                let _ = r.await;
+            }
+            let raw = zeroize::Zeroizing::new(std::mem::take(&mut *lock(&p.out)));
+            let text = String::from_utf8_lossy(&raw).into_owned();
+            let err = lock(&p.err).clone();
+            let key = text.lines().map(str::trim).rfind(|l| !l.is_empty() && !l.contains(' ') && !l.starts_with('?')).map(str::to_string);
+            return Step::Done(match key {
+                Some(k) if status.success() => Ok(Secret::new(k)),
+                _ => Err(E::msg(bw_error(&err, &text))),
+            });
+        }
+        {
+            let err = lock(&p.err);
+            if err.len() > p.seen {
+                let new = &err[p.seen..];
+                if let Some(a) = ask_in(new).filter(|a| Some(*a) != p.last) {
+                    p.seen = err.len();
+                    return Step::Asks(a);
+                }
+            }
+        }
+        if Instant::now() > deadline {
+            return Step::Done(Err(E::msg("La CLI de Bitwarden no responde (90 s)")));
+        }
+        tokio::time::sleep(Duration::from_millis(150)).await;
+    }
+}
+
+/// Arranca `bw login` dejando que pregunte (sin --nointeraction).
+fn spawn_login(bw: &Path, email: &str, method: Option<&str>, password: &Secret) -> CmdResult<Pending> {
+    use tokio::io::AsyncReadExt;
+    let dir = data_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let mut cmd = tokio::process::Command::new(bw);
+    cmd.args(["login", email, "--passwordenv", "DRAKODE_BW_PASSWORD", "--raw"]);
+    if let Some(m) = method {
+        cmd.args(["--method", m]);
+    }
+    cmd.env("BITWARDENCLI_APPDATA_DIR", &dir)
+        .env("DRAKODE_BW_PASSWORD", password.as_str())
+        .env_remove("BW_NOINTERACTION")
+        .env_remove("BW_SESSION")
+        .env("NO_COLOR", "1")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true);
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut child = cmd.spawn().map_err(|e| E::msg(format!("No se pudo ejecutar «{}»: {e}", bw.display())))?;
+    let stdin = child.stdin.take().ok_or_else(|| E::msg("bw sin entrada estándar"))?;
+    let out = std::sync::Arc::new(Mutex::new(Vec::new()));
+    let err = std::sync::Arc::new(Mutex::new(String::new()));
+    let mut readers = Vec::new();
+    if let Some(mut so) = child.stdout.take() {
+        let out = out.clone();
+        readers.push(tokio::spawn(async move {
+            let mut buf = [0u8; 4096];
+            while let Ok(n) = so.read(&mut buf).await {
+                if n == 0 {
+                    break;
+                }
+                lock(&out).extend_from_slice(&buf[..n]);
+            }
+            zeroize::Zeroize::zeroize(&mut buf);
+        }));
+    }
+    if let Some(mut se) = child.stderr.take() {
+        let err = err.clone();
+        readers.push(tokio::spawn(async move {
+            let mut buf = [0u8; 4096];
+            while let Ok(n) = se.read(&mut buf).await {
+                if n == 0 {
+                    break;
+                }
+                lock(&err).push_str(&String::from_utf8_lossy(&buf[..n]));
+            }
+        }));
+    }
+    Ok(Pending {
+        child,
+        stdin,
+        out,
+        err,
+        readers,
+        seen: 0,
+        last: None,
+        bw: bw.to_path_buf(),
+        password: password.clone(),
+        server: String::new(),
+        cli: String::new(),
+        started: Instant::now(),
+    })
+}
+
+fn ask_error(a: Ask) -> E {
+    match a {
+        Ask::NewDevice => E::code(
+            "need_code",
+            "Bitwarden te ha mandado un código al correo para dar de alta Drakode como dispositivo nuevo. Escríbelo aquí (solo se pide la primera vez).",
+        ),
+        _ => E::code("need_code", "Escribe el código de la verificación en dos pasos."),
+    }
+}
+
+/// Mira el resultado de un paso del login: o pide código (y deja el login
+/// abierto), o termina y desbloquea.
+async fn after_step(mut p: Pending, step: Step) -> CmdResult<BwStatus> {
+    match step {
+        Step::Asks(Ask::Method) => {
+            // Varios métodos: se usa el correo (Bitwarden lo manda solo).
+            drop(p);
+            Err(E::msg("Tu cuenta tiene varios métodos de verificación en dos pasos; inténtalo de nuevo (se usará el código por correo)."))
+        }
+        Step::Asks(a) => {
+            p.last = Some(a);
+            *PENDING.lock().await = Some(p);
+            Err(ask_error(a))
+        }
+        Step::Done(Ok(key)) => {
+            *lock(&SESSION) = Some(Session { key, until: Instant::now() + UNLOCK_FOR, bw: p.bw.clone() });
+            let (server, cli) = (p.server.clone(), p.cli.clone());
+            drop(p);
+            bw_status(server, cli).await
+        }
+        Step::Done(Err(e)) => {
+            let (server, cli, bw, password, last) = (p.server.clone(), p.cli.clone(), p.bw.clone(), p.password.clone(), p.last);
+            drop(p);
+            let m = e.message.to_lowercase();
+            if last.is_some() && (m.contains("code") || m.contains("token") || m.contains("invalid") || m.contains("expired")) {
+                return Err(E::code("bad_code", "El código no es correcto o ha caducado. Vuelve a pulsar «Desbloquear…» y usa el código del correo nuevo."));
+            }
+            // Vaultwarden y la CLI nueva: «KeyIdBackfillError 404» aunque el
+            // login haya ido bien. Se mira el estado antes de dar error.
+            let after = bw_status(server.clone(), cli.clone()).await?;
+            if after.status == "locked" {
+                return unlock_with(&bw, &password, server, cli).await;
+            }
+            if m.contains("password") || m.contains("credentials") || m.contains("incorrect") {
+                return Err(E::code("auth_failed", "Correo o contraseña maestra incorrectos"));
+            }
+            Err(e)
+        }
+    }
+}
+
+/// `bw unlock` con la sesión ya iniciada.
+async fn unlock_with(bw: &Path, password: &Secret, server: String, cli: String) -> CmdResult<BwStatus> {
+    let env = [("DRAKODE_BW_PASSWORD", password.as_str())];
+    let out = run_bw_env(bw, &["unlock", "--passwordenv", "DRAKODE_BW_PASSWORD", "--raw"], &env).await.map_err(|e| {
+        if e.message.to_lowercase().contains("invalid") {
+            E::code("auth_failed", "Contraseña maestra incorrecta")
+        } else {
+            e
+        }
+    })?;
+    let k = out.trim();
+    if k.is_empty() || k.contains(' ') {
+        return Err(E::code("auth_failed", "Bitwarden no se ha desbloqueado (¿contraseña maestra incorrecta?)"));
+    }
+    *lock(&SESSION) = Some(Session { key: Secret::new(k.to_string()), until: Instant::now() + UNLOCK_FOR, bw: bw.to_path_buf() });
+    bw_status(server, cli).await
+}
+
 /// Inicia sesión (si hace falta) y desbloquea la bóveda durante 30 minutos.
 /// La contraseña maestra va a `bw` por una variable de entorno y no se guarda.
-/// `code`: el código de verificación en dos pasos, si la cuenta lo pide.
+/// Si Bitwarden pide un código, devuelve `need_code` y el login se queda
+/// esperando a `bw_login_code`.
 #[tauri::command]
-pub async fn bw_unlock(server: String, cli: String, email: String, password: Secret, code: Option<String>) -> CmdResult<BwStatus> {
+pub async fn bw_unlock(server: String, cli: String, email: String, password: Secret) -> CmdResult<BwStatus> {
+    *PENDING.lock().await = None;
     let st = bw_status(server.clone(), cli.clone()).await?;
     if !st.installed {
         return Err(E::msg("No encuentro la CLI de Bitwarden (bw). Instálala con «winget install Bitwarden.CLI»."));
     }
     let bw = PathBuf::from(&st.path);
-    let env = [("DRAKODE_BW_PASSWORD", password.as_str())];
-    let mut key: Option<Secret> = None;
-    if st.status == "unauthenticated" || st.status.is_empty() {
-        if email.trim().is_empty() {
-            return Err(E::msg("Escribe el correo de la cuenta de Bitwarden"));
-        }
-        let code = code.unwrap_or_default();
-        let mut args = vec!["login", email.trim(), "--passwordenv", "DRAKODE_BW_PASSWORD", "--raw"];
-        if !code.trim().is_empty() {
-            args.extend(["--method", "0", "--code", code.trim()]);
-        }
-        match run_bw_env(&bw, &args, &env).await {
-            Ok(k) if !k.trim().is_empty() && !k.contains(' ') => key = Some(Secret::new(k.trim().to_string())),
-            Ok(_) => {}
-            Err(e) => {
-                let m = e.message.to_lowercase();
-                if m.contains("two-step") || m.contains("code") || m.contains("2fa") {
-                    return Err(E::code("need_2fa", "Escribe el código de verificación en dos pasos (la app de autenticación)"));
-                }
-                if m.contains("password") || m.contains("credentials") || m.contains("invalid") {
-                    return Err(E::code("auth_failed", "Correo o contraseña maestra incorrectos"));
-                }
-                // Vaultwarden y la CLI nueva: «KeyIdBackfillError 404» aunque el
-                // login haya ido bien. Se mira el estado antes de dar error.
-                let after = bw_status(server.clone(), cli.clone()).await?;
-                if after.status != "locked" {
-                    return Err(e);
-                }
-            }
-        }
+    if st.status != "unauthenticated" && !st.status.is_empty() {
+        // Ya hay sesión iniciada en este equipo: solo desbloquear, sin código.
+        return unlock_with(&bw, &password, server, cli).await;
     }
-    if key.is_none() {
-        let out = run_bw_env(&bw, &["unlock", "--passwordenv", "DRAKODE_BW_PASSWORD", "--raw"], &env).await.map_err(|e| {
-            if e.message.to_lowercase().contains("invalid") {
-                E::code("auth_failed", "Contraseña maestra incorrecta")
-            } else {
-                e
-            }
-        })?;
-        let k = out.trim();
-        if k.is_empty() || k.contains(' ') {
-            return Err(E::code("auth_failed", "Bitwarden no se ha desbloqueado (¿contraseña maestra incorrecta?)"));
-        }
-        key = Some(Secret::new(k.to_string()));
+    if email.trim().is_empty() {
+        return Err(E::msg("Escribe el correo de la cuenta de Bitwarden"));
     }
-    *lock(&SESSION) = key.map(|key| Session { key, until: Instant::now() + UNLOCK_FOR, bw: bw.clone() });
-    bw_status(server, cli).await
+    let mut method = None;
+    loop {
+        let mut p = spawn_login(&bw, email.trim(), method, &password)?;
+        p.server = server.clone();
+        p.cli = cli.clone();
+        let step = drive(&mut p).await;
+        if matches!(step, Step::Asks(Ask::Method)) && method.is_none() {
+            // Varios métodos de dos pasos configurados: el del correo.
+            drop(p);
+            method = Some("1");
+            continue;
+        }
+        return after_step(p, step).await;
+    }
+}
+
+/// El código del correo (o de dos pasos) para el login que está esperando.
+#[tauri::command]
+pub async fn bw_login_code(code: String) -> CmdResult<BwStatus> {
+    use tokio::io::AsyncWriteExt;
+    let mut p = PENDING
+        .lock()
+        .await
+        .take()
+        .ok_or_else(|| E::code("bad_code", "El inicio de sesión ya no está esperando el código. Vuelve a pulsar «Desbloquear…»."))?;
+    if p.started.elapsed() > CODE_WAIT {
+        return Err(E::code("bad_code", "Ha pasado demasiado tiempo. Vuelve a pulsar «Desbloquear…» y usa el código del correo nuevo."));
+    }
+    let code: String = code.chars().filter(|c| !c.is_whitespace()).collect();
+    if code.is_empty() {
+        let a = p.last.unwrap_or(Ask::NewDevice);
+        *PENDING.lock().await = Some(p);
+        return Err(ask_error(a));
+    }
+    p.stdin.write_all(format!("{code}\n").as_bytes()).await.map_err(|e| E::msg(format!("No se pudo pasar el código a bw: {e}")))?;
+    let _ = p.stdin.flush().await;
+    p.seen = lock(&p.err).len();
+    let step = drive(&mut p).await;
+    after_step(p, step).await
+}
+
+/// Cancela un login que esperaba código.
+#[tauri::command]
+pub async fn bw_login_cancel() -> CmdResult<()> {
+    *PENDING.lock().await = None;
+    Ok(())
 }
 
 /// Bloquea ya (y olvida la sesión).
@@ -380,6 +642,16 @@ mod tests {
     #[test]
     fn compara_servidores() {
         assert_eq!(norm_url("https://VW.ejemplo.com/"), norm_url("https://vw.ejemplo.com"));
+    }
+
+    #[test]
+    fn preguntas_de_bw() {
+        let raw = "\x1b[2K\x1b[G? New device verification required. Enter OTP sent to login email: \x1b[67D";
+        assert_eq!(ask_in(raw), Some(Ask::NewDevice));
+        assert_eq!(ask_in("? Two-step login code: "), Some(Ask::TwoFactor));
+        assert_eq!(ask_in("? Two-step login method: (Use arrow keys)"), Some(Ask::Method));
+        assert_eq!(ask_in("KeyIdBackfillError: 404"), None);
+        assert_eq!(bw_error("? New device verification required. Enter OTP: 123\nInvalid code.\n", ""), "Invalid code.");
     }
 
     #[test]
