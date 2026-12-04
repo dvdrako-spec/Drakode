@@ -14,7 +14,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 - **Ajustes › Bitwarden (preparación)**: servidor (bitwarden.com, bitwarden.eu o uno propio como Vaultwarden), CLI «bw» (automática o a mano), botón «Comprobar» (versión, sesión, servidor y cuenta, sin pedir la contraseña maestra) y una prueba del lector de los nombres «CLIENTE\SEDE > EQUIPO - USUARIO - PROTOCOLO» y de la nota «CLIENTE\CONEXIONES». Drakode usa su propia sesión de «bw» y todavía no lee contraseñas.
 
 ### Cambiado
-- **Tema oscuro más negro**: fondo casi negro y paneles negro azulado (Ayu Dark de Zed); con Mica también se ve oscuro.
+- **Tema oscuro negro puro**: fondo negro y paneles casi negros, con los colores Ayu Dark; con Mica también se ve oscuro.
 - Los botones del explorador (actualizar, plegar, cerrar) se ven siempre; nuevo archivo, nueva carpeta y filtrar siguen apareciendo al pasar el ratón.
 
 ### Corregido

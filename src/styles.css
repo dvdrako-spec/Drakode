@@ -61,23 +61,23 @@
 }
 
 :root.dark {
-  /* 1.5.3: colores del tema Ayu Dark (Zed). 1.5.4: fondo casi negro (antes se veía gris). */
-  --frame: #050608;
+  /* 1.5.3: colores del tema Ayu Dark (Zed). 1.5.4: fondo negro puro (antes se veía gris). */
+  --frame: #000000;
   --accent: #5ac1fe;
   --accent-hover: #7fcfff;
   --accent-soft: rgba(90, 193, 254, 0.14);
   --accent-text: #0d1017;
-  --bg: #0b0e14;
-  --bg-chrome: #0b0e14;
-  --bg-toolbar: #0b0e14;
-  --bg-tabs: #0b0e14;
-  --bg-input: #12161d;
+  --bg: #08090c;
+  --bg-chrome: #08090c;
+  --bg-toolbar: #08090c;
+  --bg-tabs: #08090c;
+  --bg-input: #101318;
   --bg-hover: rgba(255, 255, 255, 0.06);
-  --bg-pressed: #1a1f27;
-  --bg-active-line: #0f131a;
-  --border: #181c23;
-  --border-strong: #252a33;
-  --sep: #1d2129;
+  --bg-pressed: #171a21;
+  --bg-active-line: #0d1015;
+  --border: #16191f;
+  --border-strong: #22262e;
+  --sep: #1a1d24;
   --text: #bfbdb6;
   --text-2: #b3b1ab;
   --text-3: #9a9892;
@@ -117,7 +117,7 @@
 
 /* Mica: la ventana es transparente y las zonas de «cromo» dejan ver el efecto. */
 :root.mica { --bg-chrome: rgba(242, 242, 245, 0.72); --bg-toolbar: rgba(250, 250, 252, 0.6); }
-:root.mica.dark { --bg-chrome: rgba(11, 14, 20, 0.92); --bg-toolbar: transparent; --frame: rgba(5, 6, 8, 0.9); }
+:root.mica.dark { --bg-chrome: rgba(8, 9, 12, 0.94); --bg-toolbar: transparent; --frame: rgba(0, 0, 0, 0.9); }
 :root.mica { --frame: rgba(233, 234, 238, 0.72); }
 
 * { box-sizing: border-box; }
@@ -945,7 +945,7 @@ body { background: var(--frame); }
 :root.dark .node.selected { background: var(--accent-soft); color: var(--text); }
 :root.dark .node.selected .ftype, :root.dark .node.selected .chev { color: var(--text); }
 :root.dark .node.selected .meta { color: var(--muted); }
-:root.dark .menu { background: #10131a; border-color: #252a33; }
+:root.dark .menu { background: #0e1015; border-color: #22262e; }
 :root.dark .menu button:hover, :root.dark .menu button.active { background: var(--accent-soft); color: var(--text); }
 :root.dark .conn-item.active, :root.dark .pane.focused .frow.sel, :root.dark .qo .qrow.active { background: var(--accent-soft); color: var(--text); }
 :root.dark .tooltip { background: #161a21; color: var(--text); border: 1px solid var(--border-strong); }
