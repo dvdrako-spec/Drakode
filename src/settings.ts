@@ -69,6 +69,8 @@ export interface Settings {
   rdpHiDpi: boolean;
   /** 1.5.2: equipos de la prueba de conexión (IP, puerto y usuario; nunca la contraseña). */
   testEnv: TestEnv;
+  /** 1.5.4: Bitwarden (preparación): servidor y ruta de la CLI `bw` (vacía = buscarla). */
+  bitwarden: { server: string; cli: string };
 }
 
 export interface TestHost {
@@ -122,6 +124,7 @@ export const defaults: Settings = {
   rdpMode: "tab",
   rdpHiDpi: true,
   testEnv: { linux: { host: "", port: 22, user: "" }, rdp: { host: "", port: 3389, user: "" }, web: { host: "", port: 443, user: "" } },
+  bitwarden: { server: "https://vault.bitwarden.com", cli: "" },
 };
 
 export interface Recent {

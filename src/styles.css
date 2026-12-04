@@ -61,23 +61,23 @@
 }
 
 :root.dark {
-  /* 1.5.3: colores del tema Ayu Dark (Zed) */
-  --frame: #1c1f25;
+  /* 1.5.3: colores del tema Ayu Dark (Zed). 1.5.4: fondo casi negro (antes se veía gris). */
+  --frame: #050608;
   --accent: #5ac1fe;
   --accent-hover: #7fcfff;
   --accent-soft: rgba(90, 193, 254, 0.14);
   --accent-text: #0d1017;
-  --bg: #0d1017;
-  --bg-chrome: #13161c;
-  --bg-toolbar: #1c1f25;
-  --bg-tabs: #0d1017;
-  --bg-input: #1a1e26;
+  --bg: #0b0e14;
+  --bg-chrome: #0b0e14;
+  --bg-toolbar: #0b0e14;
+  --bg-tabs: #0b0e14;
+  --bg-input: #12161d;
   --bg-hover: rgba(255, 255, 255, 0.06);
-  --bg-pressed: #252a33;
-  --bg-active-line: #131721;
-  --border: #262a31;
-  --border-strong: #323843;
-  --sep: #2b3039;
+  --bg-pressed: #1a1f27;
+  --bg-active-line: #0f131a;
+  --border: #181c23;
+  --border-strong: #252a33;
+  --sep: #1d2129;
   --text: #bfbdb6;
   --text-2: #b3b1ab;
   --text-3: #9a9892;
@@ -117,7 +117,7 @@
 
 /* Mica: la ventana es transparente y las zonas de «cromo» dejan ver el efecto. */
 :root.mica { --bg-chrome: rgba(242, 242, 245, 0.72); --bg-toolbar: rgba(250, 250, 252, 0.6); }
-:root.mica.dark { --bg-chrome: rgba(19, 22, 28, 0.8); --bg-toolbar: transparent; --frame: rgba(28, 31, 37, 0.72); }
+:root.mica.dark { --bg-chrome: rgba(11, 14, 20, 0.92); --bg-toolbar: transparent; --frame: rgba(5, 6, 8, 0.9); }
 :root.mica { --frame: rgba(233, 234, 238, 0.72); }
 
 * { box-sizing: border-box; }
@@ -190,8 +190,11 @@ input, textarea { user-select: text; }
 .activity .act[aria-pressed="true"]::before { content: ""; position: absolute; left: -6px; top: 8px; bottom: 8px; width: 3px; border-radius: 2px; background: var(--accent); }
 .act-spacer { flex-grow: 1; }
 .side-head { display: flex; align-items: center; gap: 2px; padding: 12px 10px 6px 18px; min-height: 42px; }
-.side-head .icon-btn { display: none; }
-.sidebar:hover .side-head .icon-btn, .sidebar:focus-within .side-head .icon-btn { display: grid; }
+.side-head .icon-btn { opacity: 0.55; }
+/* Nuevo archivo, nueva carpeta y filtrar: solo al pasar el ratón (no ocupan sitio). */
+.side-head .icon-btn.hov { display: none; }
+.sidebar:hover .side-head .icon-btn.hov, .sidebar:focus-within .side-head .icon-btn.hov { display: grid; }
+.side-head .icon-btn:hover, .side-head .icon-btn:focus-visible { opacity: 1; }
 .side-title { font-size: 11px; font-weight: 600; color: var(--muted); letter-spacing: 0.04em; text-transform: uppercase; flex-grow: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .side-sub { font-size: 12px; color: var(--muted); padding: 0 18px 6px; display: flex; align-items: center; gap: 6px; }
 .side-filter { margin: 0 10px 6px; height: 28px; padding: 0 10px; border-radius: 7px; border: 1px solid var(--border); background: var(--bg); width: calc(100% - 20px); }
@@ -942,10 +945,10 @@ body { background: var(--frame); }
 :root.dark .node.selected { background: var(--accent-soft); color: var(--text); }
 :root.dark .node.selected .ftype, :root.dark .node.selected .chev { color: var(--text); }
 :root.dark .node.selected .meta { color: var(--muted); }
-:root.dark .menu { background: #151820; border-color: #2d323b; }
+:root.dark .menu { background: #10131a; border-color: #252a33; }
 :root.dark .menu button:hover, :root.dark .menu button.active { background: var(--accent-soft); color: var(--text); }
 :root.dark .conn-item.active, :root.dark .pane.focused .frow.sel, :root.dark .qo .qrow.active { background: var(--accent-soft); color: var(--text); }
-:root.dark .tooltip { background: #1f232b; color: var(--text); border: 1px solid var(--border-strong); }
+:root.dark .tooltip { background: #161a21; color: var(--text); border: 1px solid var(--border-strong); }
 :root.dark .tooltip .kbd { color: var(--muted); }
 :root.dark .cm-cursor { border-left-color: #e6b450 !important; border-left-width: 2px !important; }
 :root.dark .cm-selectionBackground { background: rgba(64, 159, 255, 0.25) !important; }
@@ -957,3 +960,41 @@ body { background: var(--frame); }
 .cm-highlightTab { background-size: auto 100%; opacity: 0.6; }
 .cm-trailingSpace { background-color: rgba(242, 109, 120, 0.22) !important; }
 body.focus-mode .titlebar .toolbar { display: flex !important; }
+
+/* ---------- 1.5.4: visor de PDF ---------- */
+.pdf-tab { flex-grow: 1; display: flex; flex-direction: column; min-height: 0; }
+.pdf-tab .term-bar .btn.small { display: inline-flex; align-items: center; gap: 6px; }
+.pdf-info { color: var(--muted); font-size: 12px; margin-right: 6px; }
+.pdf-zoom { min-width: 58px; justify-content: center; }
+.pdf-scroll { flex-grow: 1; overflow: auto; background: var(--bg); outline: none; }
+.pdf-pages { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 16px 24px 32px; min-width: min-content; }
+.pdf-page { position: relative; background: #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35); flex: none; }
+.pdf-page canvas { display: block; }
+.pdf-error { padding: 40px; color: var(--text); display: flex; flex-direction: column; gap: 12px; align-items: flex-start; }
+.textLayer { position: absolute; inset: 0; overflow: clip; opacity: 1; line-height: 1; text-align: initial; transform-origin: 0 0; z-index: 0; --min-font-size: 1; --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size)); --min-font-size-inv: calc(1 / var(--min-font-size)); }
+.textLayer :is(span, br) { color: transparent; position: absolute; white-space: pre; cursor: text; transform-origin: 0% 0%; user-select: text; }
+.textLayer > :not(.markedContent), .textLayer .markedContent span:not(.markedContent) { z-index: 1; --font-height: 0; font-size: calc(var(--text-scale-factor) * var(--font-height)); --scale-x: 1; --rotate: 0deg; transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv)); }
+.textLayer .markedContent { display: contents; }
+.textLayer ::selection { background: rgba(64, 159, 255, 0.35); color: transparent; }
+.textLayer .endOfContent { display: block; position: absolute; inset: 100% 0 0; z-index: 0; cursor: default; user-select: none; }
+.pdf-pm { min-width: 28px; justify-content: center; font-size: 15px; }
+
+/* ---------- 1.5.4: Ajustes › Bitwarden ---------- */
+.bw-status { display: flex; flex-direction: column; gap: 4px; padding: 10px 14px; margin: 4px 0 16px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-input); font-size: 12.5px; }
+.bw-status .muted, .bw-tree .muted, .bw-line.muted { color: var(--muted); }
+.bw-status .err, .bw-parsed .err, .bw-tree .err { color: var(--danger); }
+.bw-status .ok { color: var(--ok); }
+.bw-kv { display: flex; gap: 10px; }
+.bw-kv span { width: 90px; flex: none; color: var(--muted); }
+.bw-kv b { font-weight: 500; overflow-wrap: anywhere; user-select: text; }
+.bw-parsed { display: flex; flex-direction: column; gap: 3px; margin: 8px 0 16px; font-size: 12.5px; }
+.bw-note { width: 100%; min-height: 160px; resize: vertical; font-family: var(--mono, "JetBrains Mono Variable", monospace); font-size: 12px; line-height: 1.5; padding: 8px 10px; }
+.bw-tree { display: flex; flex-direction: column; gap: 10px; margin: 10px 0 24px; font-size: 12.5px; }
+.bw-sec { border: 1px solid var(--border); border-radius: 10px; padding: 8px 12px; display: flex; flex-direction: column; gap: 8px; }
+.bw-sec-title { font-weight: 700; color: var(--accent); }
+.bw-dev { padding-left: 10px; border-left: 2px solid var(--border-strong); display: flex; flex-direction: column; gap: 2px; }
+.bw-dev-title { font-weight: 600; display: flex; align-items: center; gap: 8px; }
+.bw-tag { font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 4px; background: var(--warn-soft); color: var(--warn); }
+.bw-line { display: flex; align-items: center; gap: 6px; overflow-wrap: anywhere; user-select: text; }
+.bw-line svg { width: 12px; height: 12px; flex: none; color: var(--warn); }
+.bw-line.mono, .bw-line .mono { font-family: var(--mono, "JetBrains Mono Variable", monospace); font-size: 12px; }
