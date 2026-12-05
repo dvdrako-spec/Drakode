@@ -50,6 +50,10 @@ function renderClosed() {
 
 const t0 = performance.now();
 
+// 1.6: los fallos de la interfaz también van al informe de errores.
+window.addEventListener("error", (e) => import("./ui").then((m) => m.noteError(`JS: ${e.message} (${e.filename?.split("/").pop()}:${e.lineno})`)));
+window.addEventListener("unhandledrejection", (e) => import("./ui").then((m) => m.noteError(`Promesa: ${errMsg(e.reason)}`)));
+
 async function main() {
   await loadSettings();
   initTooltips();
