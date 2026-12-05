@@ -1,8 +1,8 @@
 <div align="center">
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.webp">
-  <img alt="Drakode" src="docs/assets/banner-light.webp" width="840">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.png">
+  <img alt="Drakode" src="docs/assets/logo-light.png" width="420">
 </picture>
 
 <p>

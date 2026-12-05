@@ -3,12 +3,22 @@ import { EditorState, Text } from "@codemirror/state";
 import { Encoding, Eol } from "./api";
 import { byId, Lang } from "./languages";
 import type { Group } from "./group";
+import type { MenuItem } from "./ui";
 import { basename, isWin } from "./util";
 
 export type Source =
   | { kind: "local"; path: string }
   | { kind: "remote"; connId: string; connName: string; path: string }
   | { kind: "untitled"; n: number };
+
+/** 1.6: botón flotante discreto abajo a la derecha de la sesión. */
+export interface QuickAction {
+  icon: string;
+  label: string;
+  key?: string;
+  pressed?: boolean;
+  run: (btn: HTMLElement) => void;
+}
 
 export interface StatusItem {
   text: string;
@@ -60,6 +70,26 @@ export abstract class Tab {
     return false;
   }
   status(): StatusItem[] {
+    return [];
+  }
+  /** 1.6: icono de la pestaña (SVG); vacío = punto de color del tipo de archivo. */
+  icon(): string {
+    return "";
+  }
+  /** 1.6: punto verde si la sesión está abierta, gris si no; null = sin punto. */
+  live(): boolean | null {
+    return null;
+  }
+  /** 1.6: «usuario@ip:puerto» para la barra de título (vacío = nada). */
+  where(): string {
+    return "";
+  }
+  /** 1.6: botones flotantes abajo a la derecha (comandos, buscar, dividir…). */
+  quick(): QuickAction[] {
+    return [];
+  }
+  /** 1.6: lo propio de la pestaña al principio del menú ⋯. */
+  sessionMenu(): MenuItem[] {
     return [];
   }
   /** Clave para no abrir dos veces lo mismo. */

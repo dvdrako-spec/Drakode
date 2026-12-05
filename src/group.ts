@@ -29,7 +29,8 @@ export class Group {
     this.el = h("div.group", null, this.tabbar, this.content);
     this.el.addEventListener("mousedown", () => ws.focusGroup(this), true);
     this.tabbar.addEventListener("dblclick", (e) => {
-      if (e.target === this.tabbar) ws.newFile(this);
+      // 1.6: en la barra de título el doble clic maximiza la ventana.
+      if (e.target === this.tabbar && !this.tabbar.closest(".titlebar")) ws.newFile(this);
     });
     this.tabbar.addEventListener("wheel", (e) => {
       if (e.deltaY) this.tabbar.scrollLeft += e.deltaY;
@@ -89,10 +90,11 @@ export class Group {
           if (id) this.ws.moveTabBefore(id, t);
         },
       },
-        h("span.ftype", { style: { background: t.color() } }),
+        t.icon() ? h("span.ticon", { style: { color: t.color() } }, svg(t.icon())) : h("span.ftype", { style: { background: t.color() } }),
         t.title(),
         t.subtitle() ? h("span.tsub", null, t.subtitle()) : null,
         badge ? h("span.trec", { title: badge.tip, "aria-label": badge.tip }, badge.text) : null,
+        t.live() === null ? null : h(`span.tlive${t.live() ? ".on" : ""}`, { "aria-label": t.live() ? "Conectada" : "Sin conectar" }),
         dirty ? h("span.dirty", { "aria-label": "Sin guardar" }) : null,
         close,
       );
@@ -113,6 +115,7 @@ export class Group {
     }
     if (t instanceof CustomTab) {
       this.content.appendChild(t.el);
+      this.addQuick(t);
       t.onShow();
       return;
     }
@@ -149,9 +152,6 @@ export class Group {
         local ? h("button.btn.small", { onclick: () => this.ws.clearReadonly(tt) }, "Quitar solo lectura") : null,
       ));
     }
-    const crumbs = this.ws.breadcrumb(tt);
-    if (crumbs) this.content.appendChild(crumbs);
-
     const host = h("div.editor-host");
     const showEditor = !(tt.lang.id === "markdown" && tt.mdMode === "preview");
     const showPreview = tt.lang.id === "markdown" && tt.mdMode !== "editor";
@@ -178,7 +178,21 @@ export class Group {
     }
     if (this.find) this.content.appendChild(this.find.el);
     if (tt.historyOpen) this.ws.historyPanel?.(tt, this.content);
+    this.addQuick(tt);
     view.requestMeasure();
+  }
+
+  /** 1.6: botones flotantes discretos abajo a la derecha (en vez de barras fijas). */
+  private addQuick(t: Tab) {
+    const acts = t.quick();
+    if (!acts.length) return;
+    const bar = h(`div.fab${t instanceof CustomTab && t.type === "rdp" ? ".hide-idle" : ""}`, { role: "toolbar", "aria-label": "Acciones rápidas" });
+    for (const a of acts) {
+      const b: HTMLElement = iconButton(a.icon, a.label, a.key || null, () => a.run(b), "fab-btn");
+      if (a.pressed !== undefined) b.setAttribute("aria-pressed", String(a.pressed));
+      bar.appendChild(b);
+    }
+    this.content.appendChild(bar);
   }
 
   updateStructure = debounce(() => {

@@ -5,7 +5,7 @@ import { app } from "./app";
 import { refreshChrome } from "./chrome";
 import { I } from "./icons";
 import { byId, langFor } from "./languages";
-import { addRecent, recents, removeRecent, settings, update } from "./settings";
+import { addRecent, extra, recents, removeRecent, settings, update } from "./settings";
 import { confirm, contextMenu, iconButton, MenuItem, prompt, toast } from "./ui";
 import { basename, clear, dirname, errMsg, fmtSize, h, joinLocal, joinRemote, remoteParent, svg } from "./util";
 import { looksLikeLog } from "./workspace";
@@ -40,7 +40,7 @@ export class Sidebar {
   private nodes: Node[] = [];
   private selected = "";
   private compareMark: { path: string; remote: boolean; connId?: string } | null = null;
-  view: SideView = "files";
+  view: SideView = "conns";
   private switcher: HTMLElement;
   private explorerEl: HTMLElement;
   private paneHost: HTMLElement;
@@ -76,11 +76,12 @@ export class Sidebar {
 
   private renderSwitcher() {
     clear(this.switcher);
+    // 1.6 (opción A): conexiones primero; clic en el icono activo esconde el panel (Ctrl+B).
     const views: [SideView, string, string, string][] = [
-      ["files", I.folder, "Explorador", "Ctrl+Mayús+E"],
+      ["conns", I.servers, "Conexiones (clic otra vez: esconder)", "Ctrl+B"],
+      ["files", I.openFile, "Explorador de archivos", "Ctrl+Mayús+E"],
       ["search", I.folderSearch, "Buscar en la carpeta", "Ctrl+Mayús+F"],
       ["snippets", I.snippet, "Fragmentos y plantillas", "Ctrl+Mayús+I"],
-      ["conns", I.servers, "Conexiones", "Ctrl+Mayús+K"],
     ];
     for (const [v, icon, label, key] of views) {
       const on = this.view === v && settings.sidebar;
@@ -92,18 +93,7 @@ export class Sidebar {
       this.switcher.appendChild(b);
     }
     this.switcher.appendChild(h("div.act-spacer"));
-    const ps = iconButton(I.powershell, "Terminal PowerShell (clic derecho: como administrador)", "Ctrl+Alt+T", async () => {
-      (await import("./terminal")).openLocalTerminal(this.localRoot() || "");
-    }, "act");
-    ps.addEventListener("contextmenu", (e) => {
-      e.preventDefault();
-      contextMenu(e.clientX, e.clientY, [
-        { label: "Abrir PowerShell", key: "Ctrl+Alt+T", action: async () => (await import("./terminal")).openLocalTerminal(this.localRoot() || "") },
-        { label: "Abrir PowerShell como administrador", action: () => powershellAdmin(this.localRoot() || "") },
-      ]);
-    });
-    this.switcher.appendChild(ps);
-    this.switcher.appendChild(iconButton(I.sidebar, settings.sidebar ? "Esconder el panel" : "Mostrar el panel", "Ctrl+B", () => this.toggle(), "act"));
+    this.switcher.appendChild(iconButton(I.settings, "Ajustes", "Ctrl+,", () => import("./settingsview").then((m) => m.openSettings()), "act"));
   }
 
   /** Clic en un icono de la barra de actividad: abre esa sección, o pliega si ya estaba abierta. */
@@ -119,12 +109,13 @@ export class Sidebar {
   }
 
   /** Cambia de panel (explorador, buscar, fragmentos, conexiones). */
-  async setView(v: SideView) {
-    if (!settings.sidebar) {
+  async setView(v: SideView, show = true) {
+    if (!settings.sidebar && show) {
       update({ sidebar: true });
       this.setVisible(true);
     }
     this.view = v;
+    if (settings.sideView !== v) update({ sideView: v });
     clear(this.paneHost);
     if (v === "files") {
       this.paneHost.appendChild(this.explorerEl);
@@ -523,7 +514,7 @@ export class Sidebar {
       if (r.kind === "local") m.openLogLocal(e.path);
       else if (r.kind === "remote") m.openLogRemote(r.connId, r.connName, e.path);
     } });
-    items.push({ label: "Ver en hexadecimal", action: async () => (await import("./hexview")).openHex(r.kind === "remote" ? r.connId : "", r.kind === "remote" ? r.connName : "", e.path) });
+    if (extra("hex")) items.push({ label: "Ver en hexadecimal", action: async () => (await import("./hexview")).openHex(r.kind === "remote" ? r.connId : "", r.kind === "remote" ? r.connName : "", e.path) });
     if (r.kind === "remote") {
       items.push({ label: "Ver en directo (tail -F)", action: async () => (await import("./terminal")).openTail(r.connId, e.path) });
       items.push({ label: "Comparar con el mismo en otra conexión…", action: async () => {
@@ -568,7 +559,7 @@ export class Sidebar {
         if (r.kind === "local") this.openLocalFolder(n.entry.path);
         else if (r.kind === "remote") this.openRemoteFolder(r.connId, r.connName, n.entry.path);
       } });
-      items.push({ label: "Comparar con otra carpeta…", action: async () => {
+      if (extra("dirCompare")) items.push({ label: "Comparar con otra carpeta…", action: async () => {
         const r = this.root;
         (await import("./dircompare")).compareFolderWith({ conn: r.kind === "remote" ? r.connId : "", path: n.entry.path });
       } });

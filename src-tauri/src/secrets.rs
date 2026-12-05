@@ -43,7 +43,7 @@ impl SecretProvider for Bitwarden {
         "bitwarden"
     }
     fn get(&self, conn: &Conn) -> Option<Secret> {
-        crate::bitwarden::password_for(&conn.secret_ref)
+        crate::bitwarden::password_for(conn)
     }
 }
 

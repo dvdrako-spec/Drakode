@@ -10,7 +10,7 @@ import { FindPanel, setFindVisible } from "./find";
 import { countProblems, problemsMenu, STRUCTURED } from "./lint";
 import { Lang, langFor, LANGS } from "./languages";
 import { wordCount } from "./markdown";
-import { addRecent, settings } from "./settings";
+import { addRecent, extra, settings } from "./settings";
 import { ask, contextMenu, MenuItem, toast } from "./ui";
 import { basename, clear, debounce, errCode, errMsg, fmtNum, h, isWin } from "./util";
 import { Group } from "./group";
@@ -48,6 +48,8 @@ export class Workspace {
   historyPanel: ((t: TextTab, parent: HTMLElement) => void) | null = null;
   onChange: () => void = () => {};
   closed: TabRef[] = [];
+  /** 1.6: las pestañas del primer grupo van en la barra de título (main.ts lo rellena). */
+  private tabHost: HTMLElement | null = null;
 
   constructor() {
     this.el = h("div.groups");
@@ -67,6 +69,20 @@ export class Workspace {
   }
 
   /** Coloca los grupos con un separador arrastrable entre cada dos; siempre a partes iguales al empezar. */
+  /** 1.6: pone las pestañas del primer grupo en la barra de título. */
+  setTabHost(host: HTMLElement) {
+    this.tabHost = host;
+    this.layoutGroups();
+  }
+
+  private placeTabbars() {
+    this.groups.forEach((g, i) => {
+      const where = i === 0 && this.tabHost ? this.tabHost : g.el;
+      if (g.tabbar.parentElement !== where) where.insertBefore(g.tabbar, where.firstChild);
+      g.el.classList.toggle("tabs-up", where !== g.el);
+    });
+  }
+
   private layoutGroups() {
     clear(this.el);
     this.groups.forEach((g, i) => {
@@ -78,6 +94,7 @@ export class Workspace {
       }
       this.el.appendChild(g.el);
     });
+    this.placeTabbars();
     this.resetSplit();
   }
 
@@ -498,7 +515,7 @@ export class Workspace {
       const go = await ask("Archivo binario", `«${basename(path)}» parece un archivo binario.`, [
         { label: "Cancelar", value: "no" },
         { label: "Abrir como texto", value: "text" },
-        { label: "Ver en hexadecimal", value: "hex" },
+        ...(extra("hex") ? [{ label: "Ver en hexadecimal", value: "hex" }] : []),
         { label: "Abrir con su programa", value: "sys", primary: true },
       ], "no");
       if (go === "no") return null;
@@ -545,7 +562,7 @@ export class Workspace {
       const go = await ask("Archivo binario", `«${basename(path)}» parece un archivo binario.`, [
         { label: "Cancelar", value: "no" },
         { label: "Abrir como texto", value: "text" },
-        { label: "Ver en hexadecimal", value: "hex", primary: true },
+        ...(extra("hex") ? [{ label: "Ver en hexadecimal", value: "hex", primary: true }] : []),
       ], "no");
       if (go === "no") return null;
       if (go === "hex") {
@@ -1041,6 +1058,7 @@ export class Workspace {
     const i = this.groups.indexOf(g);
     if (i < 0) return;
     g.view?.destroy();
+    g.tabbar.remove();
     g.el.remove();
     this.groups.splice(i, 1);
     this.layoutGroups();

@@ -6,7 +6,7 @@ import { app } from "./app";
 import { setMode } from "./chrome";
 import { I } from "./icons";
 import { langFor } from "./languages";
-import { settings } from "./settings";
+import { extra, settings } from "./settings";
 import { ask, confirm, contextMenu, iconButton, modal, prompt, toast } from "./ui";
 import { basename, clear, dirname, errCode, errMsg, fmtDate, fmtSize, h, joinLocal, joinRemote, remoteParent, svg } from "./util";
 
@@ -51,8 +51,25 @@ export class RemoteView {
     listen<Progress>("transfer", (e) => this.onProgress(e.payload));
   }
 
-  async init() {
+  /** 1.6: error al leer el árbol común (se enseña en el árbol, sin molestar). */
+  teamError = "";
+
+  /** 1.6: vuelve a leer el archivo del árbol común del equipo (Ajustes › Conexiones). */
+  async loadTeam(quiet = true) {
+    this.teamError = "";
+    try {
+      const l = await api.teamLoad(settings.teamFile || "");
+      if (!quiet && settings.teamFile) toast(`Árbol común: ${l.length} conexiones`);
+    } catch (e) {
+      this.teamError = errMsg(e);
+      if (!quiet) toast(this.teamError, "error");
+    }
     await this.reloadConns();
+  }
+
+  async init() {
+    if (settings.teamFile) await this.loadTeam();
+    else await this.reloadConns();
     try {
       this.connected = new Set(await api.sftpConnected());
     } catch {}
@@ -538,14 +555,14 @@ export class RemoteView {
   private paneMenu(p: PaneState, e: Entry | null, x: number, y: number) {
     const items = [];
     if (e && !e.dir) items.push({ label: "Abrir en el editor", action: () => this.openEntry(p, e) });
-    if (e && !e.dir) {
+    if (e && !e.dir && extra("hex")) {
       const c = p.side === "remote" ? this.current : null;
       items.push({ label: "Ver en hexadecimal", action: async () => {
         setMode("editor");
         (await import("./hexview")).openHex(c?.id || "", c?.name || "", e.path);
       } });
     }
-    if (e?.dir || !e) {
+    if ((e?.dir || !e) && extra("dirCompare")) {
       const c = p.side === "remote" ? this.current : null;
       const path = e ? e.path : p.path;
       items.push({ label: "Comparar carpeta con…", action: async () => {

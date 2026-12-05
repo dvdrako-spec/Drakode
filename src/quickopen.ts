@@ -2,6 +2,7 @@
 import { api } from "./api";
 import { app } from "./app";
 import { recents } from "./settings";
+import { TextTab } from "./tabs";
 import { basename, clear, dirname, fmtAgo, fuzzy, h, marked, remoteParent } from "./util";
 
 interface Item {
@@ -15,11 +16,17 @@ interface Item {
 
 let walkCache: { root: string; files: string[]; at: number } | null = null;
 
-export async function quickOpen() {
-  const input = h("input", { placeholder: "Buscar archivo, carpeta o conexión", "aria-label": "Buscar archivo, carpeta o conexión", spellcheck: false }) as HTMLInputElement;
+/**
+ * Ctrl+P: archivos recientes primero. 1.6, `global` (Ctrl+K): búsqueda en las
+ * pestañas abiertas y en todo el árbol de conexiones (común y personal), y
+ * «usuario@ip» para conectar sin guardar.
+ */
+export async function quickOpen(global = false) {
+  const ph = global ? "Buscar pestaña o conexión (o usuario@ip)" : "Buscar archivo, carpeta o conexión";
+  const input = h("input", { placeholder: ph, "aria-label": ph, spellcheck: false }) as HTMLInputElement;
   const list = h("div.ql", { role: "listbox" });
-  const box = h("div.qo", { role: "dialog", "aria-label": "Abrir rápido" },
-    h("div.qi", null, input, h("span.k", null, "Ctrl P")),
+  const box = h("div.qo", { role: "dialog", "aria-label": global ? "Búsqueda global" : "Abrir rápido" },
+    h("div.qi", null, input, h("span.k", null, global ? "Ctrl K" : "Ctrl P")),
     list,
     h("div.qf", null, h("span", null, h("b", null, "↑ ↓"), " moverse"), h("span", null, h("b", null, "Intro"), " abrir"), h("span", null, h("b", null, "Ctrl Intro"), " abrir al lado"), h("span", null, h("b", null, "Esc"), " cerrar")),
   );
@@ -27,16 +34,35 @@ export async function quickOpen() {
   const close = () => {
     scrim.remove();
     document.removeEventListener("keydown", onKey, true);
+    document.dispatchEvent(new Event("drakode-overlay"));
   };
   scrim.addEventListener("mousedown", (e) => {
     if (e.target === scrim) close();
   });
   document.body.appendChild(scrim);
+  // Las pestañas web (navegador nativo) se apartan mientras está abierto.
+  document.dispatchEvent(new Event("drakode-overlay"));
   input.focus();
 
   // Fuentes
   const base: Item[] = [];
-  for (const r of recents.filter((r) => r.kind === "file" || r.kind === "remote").slice(0, 25)) {
+  if (global) {
+    for (const t of app.ws.allTabs()) {
+      const w = t.where();
+      base.push({
+        section: "Pestañas abiertas",
+        name: t.title(),
+        meta: [((t as any).conn?.group || "").replace(/\//g, " › "), t.subtitle(), w, t instanceof TextTab ? t.displayPath() : ""].filter(Boolean).join(" · "),
+        right: t === app.ws.active ? "Activa" : "",
+        dot: t.live() === null ? undefined : t.live() ? "on" : "off",
+        run: () => {
+          close();
+          app.ws.activate(t);
+        },
+      });
+    }
+  }
+  for (const r of (global ? [] : recents).filter((r) => r.kind === "file" || r.kind === "remote").slice(0, 25)) {
     const remote = r.kind === "remote";
     base.push({
       section: "Archivos recientes",
@@ -54,19 +80,22 @@ export async function quickOpen() {
   }
   for (const c of app.remote.conns) {
     const on = app.remote.connected.has(c.id);
+    const p = c.protocol || "ssh";
     base.push({
       section: "Conexiones guardadas",
       name: c.name,
-      meta: `${c.user ? c.user + "@" : ""}${c.host}`,
-      right: "Terminal",
-      dot: on ? "on" : "off",
+      // El cliente y la sede también cuentan al buscar (se buscan en «meta» abajo).
+      meta: `${c.group ? c.group.replace(/\//g, " › ") + " · " : ""}${c.user ? c.user + "@" : ""}${p === "web" ? c.url || c.host : c.host}`,
+      right: `${c.shared ? "Equipo · " : ""}${p === "ssh" ? "Terminal" : p === "rdp" ? "Escritorio" : p === "web" ? "Web" : "Credencial"}`,
+      dot: p === "ssh" ? (on ? "on" : "off") : undefined,
       run: async () => {
         close();
-        import("./terminal").then((m) => m.openTerminal(c.id));
+        if (global) import("./connections").then((m) => m.openConn(c));
+        else import("./terminal").then((m) => m.openTerminal(c.id));
       },
     });
   }
-  for (const r of recents.filter((r) => r.kind === "folder" || r.kind === "remote-folder").slice(0, 10)) {
+  for (const r of (global ? [] : recents).filter((r) => r.kind === "folder" || r.kind === "remote-folder").slice(0, 10)) {
     base.push({
       section: "Carpetas",
       name: basename(r.path) || r.path,
@@ -81,7 +110,7 @@ export async function quickOpen() {
 
   let folderFiles: string[] = [];
   const root = app.sidebar.localRoot();
-  if (root) {
+  if (root && !global) {
     if (walkCache && walkCache.root === root && Date.now() - walkCache.at < 60_000) folderFiles = walkCache.files;
     else {
       api.walkFiles(root, 30000).then((f) => {
@@ -101,8 +130,15 @@ export async function quickOpen() {
     for (const it of base) {
       const f = fuzzy(q, it.name);
       if (f.score >= 0) scored.push({ it, score: f.score, marks: f.marks });
+      else if (global && q && it.meta.toLowerCase().includes(q.toLowerCase())) scored.push({ it, score: 0, marks: [] });
     }
-    if (q && root) {
+    if (global && /^[^\s@]+@[^\s@]+$/.test(q)) {
+      scored.unshift({ it: { section: "Conexión rápida", name: q, meta: "Conectar por SSH sin guardar", right: "Intro", run: async () => {
+        close();
+        (await import("./connections")).quickConnect(q);
+      } }, score: 999, marks: [] });
+    }
+    if (q && root && !global) {
       const seen = new Set(base.map((b) => b.meta + b.name));
       for (const p of folderFiles) {
         const name = basename(p);
@@ -119,7 +155,7 @@ export async function quickOpen() {
       }
     }
     // Agrupar por sección conservando el orden de secciones
-    const order = ["Archivos recientes", ...(root ? [`En ${basename(root)}`] : []), "Conexiones guardadas", "Carpetas"];
+    const order = global ? ["Conexión rápida", "Pestañas abiertas", "Conexiones guardadas"] : ["Archivos recientes", ...(root ? [`En ${basename(root)}`] : []), "Conexiones guardadas", "Carpetas"];
     const bySec = new Map<string, typeof scored>();
     for (const s of scored) {
       if (!bySec.has(s.it.section)) bySec.set(s.it.section, []);

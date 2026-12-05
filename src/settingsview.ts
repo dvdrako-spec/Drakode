@@ -6,7 +6,8 @@ import { api, Group, Profile, slowCalls } from "./api";
 import { app } from "./app";
 import { startupTimes } from "./chrome";
 import { invalidateProfiles, LogTab } from "./logview";
-import { settings, update } from "./settings";
+import { extra, EXTRAS, settings, update } from "./settings";
+import { refreshChrome } from "./chrome";
 import { ask, confirm, toast } from "./ui";
 import { clear, errMsg, fmtNum, h } from "./util";
 import { CustomTab, StatusItem } from "./workspace";
@@ -69,6 +70,8 @@ class SettingsTab extends CustomTab {
     item("conexiones", "Conexiones");
     item("perfiles", "Perfiles de logs");
     item("bitwarden", "Bitwarden");
+    item("avanzado", "Avanzado");
+    item("copia", "Copia y errores");
     item("pruebas", "Pruebas");
     item("acerca", "Acerca de Drakode");
     if (this.section === "perfiles") {
@@ -93,6 +96,8 @@ class SettingsTab extends CustomTab {
     }
     else if (this.section === "perfiles") this.profileEditor();
     else if (this.section === "pruebas") this.tests();
+    else if (this.section === "avanzado") this.advanced();
+    else if (this.section === "copia") this.backupSection();
     else if (this.section === "bitwarden") import("./bwsettings").then((m) => m.bitwardenSection(this.body, (l, d, c) => this.row(l, d, c)));
     else this.about();
     this.group?.renderTabs();
@@ -168,7 +173,7 @@ class SettingsTab extends CustomTab {
     this.row("Final de línea de archivos nuevos", "Los archivos existentes conservan el suyo (CRLF o LF).", this.select(settings.defaultEol, [["auto", "Como Windows (CRLF)"], ["CRLF", "CRLF"], ["LF", "LF (Linux)"]], (v) => update({ defaultEol: v })));
     this.row("Formatear al guardar", "JSON, YAML y XML siempre; scripts de shell con shfmt y Python con ruff si están instalados.", this.toggle(settings.formatOnSave, (v) => update({ formatOnSave: v })));
     this.row("Revisar scripts con ShellCheck", "Subraya los fallos típicos de bash y sh mientras escribes.", this.toggle(settings.shellcheck, (v) => { update({ shellcheck: v }); app.ws.applySettings(); }));
-    this.row("Errores en vivo y autocompletado (LSP)", "Para bash, Python y Rust, con el servidor de lenguaje de cada uno si está instalado.", this.toggle(settings.lsp, (v) => update({ lsp: v })));
+    if (extra("lsp")) this.row("Errores en vivo y autocompletado (LSP)", "Para bash, Python y Rust, con el servidor de lenguaje de cada uno si está instalado.", this.toggle(settings.lsp, (v) => update({ lsp: v })));
     const tools = h("div.tools-list", { style: { display: "flex", flexDirection: "column", gap: "4px", alignItems: "flex-end" } }, "…");
     const NAMES: Record<string, string> = { shellcheck: "ShellCheck", shfmt: "shfmt", ruff: "ruff (Python)", "bash-language-server": "bash-language-server", pylsp: "pylsp (Python)", "pyright-langserver": "pyright (Python)", "rust-analyzer": "rust-analyzer" };
     const fillTools = () => api.ideTools().then((list) => {
@@ -214,8 +219,47 @@ class SettingsTab extends CustomTab {
       h("p.desc", null, "La huella identifica a cada servidor. Si cambia, Drakode avisa antes de conectar. Olvida aquí la de un equipo reinstalado."), kh);
   }
 
+  /** 1.6: funciones que no se ven salvo que se activen aquí (la pantalla principal queda limpia). */
+  private advanced() {
+    this.body.append(h("h2", null, "Avanzado"), h("p.desc", null, "Funciones que la mayoría no necesita. Están escondidas para que la pantalla quede limpia; actívalas si las usas."));
+    for (const [k, label, desc] of EXTRAS) {
+      this.row(label, desc, this.toggle(extra(k), (v) => {
+        update({ extras: { ...settings.extras, [k]: v } });
+        if (k === "lsp" || k === "f12") toast("Se aplica a las pestañas que abras a partir de ahora");
+        refreshChrome();
+      }));
+    }
+  }
+
+  /** 1.6: copia de toda la configuración e informe de errores. */
+  private backupSection() {
+    this.body.append(h("h2", null, "Copia y errores"), h("p.desc", null, "Toda la configuración de Drakode en un archivo (ajustes, conexiones, comandos guardados, perfiles de logs, filtros y fragmentos), para otro PC o para no perderla. Nunca lleva contraseñas."));
+    this.row("Exportar la configuración", "Un solo archivo .json.", h("button.btn.small", { onclick: () => import("./configio").then((m) => m.exportConfig()) }, "Exportar…"));
+    this.row("Importar la configuración", "Antes de importar se hace una copia de la actual.", h("button.btn.small", { onclick: () => import("./configio").then((m) => m.importConfig()) }, "Importar…"));
+    this.body.append(h("h3.sh3", null, "Informe de errores"));
+    this.row("Informe de errores", "Junta versión, Windows, el registro de diagnóstico y los últimos errores, sin contraseñas ni datos de Bitwarden. Se guarda en un .txt y se copia al portapapeles para mandarlo.", h("button.btn.small", { onclick: () => import("./report").then((m) => m.bugReport()) }, "Crear informe"));
+  }
+
   private connections() {
     this.body.append(h("h2", null, "Conexiones"), h("p.desc", null, "Drakode guarda nombre, IP, puerto, usuario, carpeta y túneles. La contraseña se pide al conectar y no se guarda en disco; mientras Drakode está abierto se recuerda en memoria para reconectar con Enter, y se olvida al desconectar."));
+    {
+      // 1.6: árbol común del equipo (solo lectura) + el personal de cada uno.
+      const where = h("span.meta.mono", { style: { fontSize: "11.5px", overflowWrap: "anywhere" } }, settings.teamFile || "Sin árbol común");
+      const set = async (path: string) => {
+        update({ teamFile: path });
+        where.textContent = path || "Sin árbol común";
+        await app.remote.loadTeam(false);
+        app.sidebar.connsChanged();
+      };
+      this.row("Árbol común del equipo", "Un archivo de conexiones compartido (carpeta de red, OneDrive o Teams) que todos ven en «Equipo» y nadie puede cambiar desde Drakode. Tus conexiones siguen en «Personal». Para crearlo: Conexiones › + › Exportar conexiones y guárdalo en la carpeta compartida.", h("div", { style: { display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap", justifyContent: "flex-end", maxWidth: "420px" } },
+        where,
+        h("button.btn.small", { onclick: async () => {
+          const p = await openDialog({ title: "Archivo del árbol común", filters: [{ name: "Conexiones de Drakode", extensions: ["json"] }] });
+          if (typeof p === "string") await set(p);
+        } }, "Elegir…"),
+        settings.teamFile ? h("button.btn.small", { onclick: () => app.remote.loadTeam(false).then(() => app.sidebar.connsChanged()) }, "Volver a leer") : null,
+        settings.teamFile ? h("button.btn.small", { onclick: () => set("") }, "Quitar") : null));
+    }
     this.row("Mantener viva la sesión", "Manda un aviso al servidor cada cierto tiempo para que no corte la conexión por inactividad.", this.select(settings.keepAlive, [[0, "No"], [15, "Cada 15 s"], [30, "Cada 30 s"], [60, "Cada minuto"], [120, "Cada 2 minutos"]], (v) => update({ keepAlive: v })));
     this.row("Ratón como PuTTY", "En la terminal, seleccionar copia y el clic derecho pega. El menú queda en Ctrl+clic derecho y en el botón ⋯.", this.toggle(settings.puttyMouse, (v) => update({ puttyMouse: v })));
     this.row("Avisar antes de pegar varias líneas", "Para no lanzar varios comandos sin querer.", this.toggle(settings.confirmPaste, (v) => update({ confirmPaste: v })));
