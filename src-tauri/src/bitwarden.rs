@@ -599,15 +599,77 @@ pub async fn bw_import_apply(conns: Vec<PlannedConn>, replace: bool) -> CmdResul
     Ok(conns.len())
 }
 
-/// La contraseña de una entrada, si la bóveda está desbloqueada (al conectar).
-/// Bloqueante: se llama desde el proveedor de contraseñas.
-pub fn password_for(item_id: &str) -> Option<Secret> {
-    let (key, bw) = session()?;
-    if item_id.is_empty() {
+/// 1.6 (revisión de seguridad): los ids de Bitwarden son UUID. Cualquier otra
+/// cosa (p. ej. «--algo» en un archivo de conexiones manipulado) no se pasa a `bw`.
+pub fn valid_item_id(id: &str) -> bool {
+    id.len() == 36 && id.chars().enumerate().all(|(i, c)| if matches!(i, 8 | 13 | 18 | 23) { c == '-' } else { c.is_ascii_hexdigit() })
+}
+
+/// ¿La entrada de la bóveda es de este equipo? Para conexiones del árbol común
+/// (archivo compartido): su IP o nombre de equipo tiene que salir en el nombre o
+/// en las direcciones de la entrada; si no, no se da la contraseña (se pide a mano).
+/// Así un archivo común manipulado no puede mandar tu contraseña a otro equipo.
+pub fn item_matches(item: &serde_json::Value, host: &str) -> bool {
+    let host = host.trim().to_lowercase();
+    if host.is_empty() {
+        return false;
+    }
+    let s = |x: Option<&serde_json::Value>| x.and_then(|x| x.as_str()).unwrap_or_default().to_lowercase();
+    let mut hay = vec![s(item.get("name"))];
+    if let Some(u) = item.get("login").and_then(|l| l.get("uris")).and_then(|u| u.as_array()) {
+        hay.extend(u.iter().map(|x| s(x.get("uri"))));
+    }
+    hay.iter().any(|h| {
+        // Coincidencia de la IP o nombre completo, no de un trozo (10.1.1.1 ≠ 10.1.1.10).
+        h.match_indices(&host).any(|(i, _)| {
+            let before = h[..i].chars().next_back();
+            let after = h[i + host.len()..].chars().next();
+            let edge = |c: Option<char>| c.is_none_or(|c| !(c.is_ascii_alphanumeric() || c == '.' || c == '-'));
+            edge(before) && edge(after)
+        })
+    })
+}
+
+/// Ejecuta `bw` (bloqueante) con un límite de tiempo, para que una CLI colgada
+/// no deje la conexión esperando para siempre.
+fn output_with_timeout(mut cmd: std::process::Command, limit: Duration) -> Option<std::process::Output> {
+    use std::io::Read;
+    let mut child = cmd.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().ok()?;
+    let mut stdout = child.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = stdout.read_to_end(&mut buf);
+        buf
+    });
+    let start = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break st,
+            Ok(None) if start.elapsed() < limit => std::thread::sleep(Duration::from_millis(50)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = reader.join().map(|mut b| zeroize::Zeroize::zeroize(&mut b));
+                return None;
+            }
+        }
+    };
+    let stdout = reader.join().ok()?;
+    Some(std::process::Output { status, stdout, stderr: Vec::new() })
+}
+
+/// La contraseña de la entrada enlazada a la conexión, si la bóveda está
+/// desbloqueada (al conectar). Bloqueante: se llama desde el proveedor de contraseñas.
+pub fn password_for(conn: &Conn) -> Option<Secret> {
+    let item_id = conn.secret_ref.trim();
+    if !valid_item_id(item_id) {
         return None;
     }
+    let (key, bw) = session()?;
     let mut cmd = std::process::Command::new(&bw);
-    cmd.args(["get", "password", item_id, "--nointeraction"])
+    // Árbol común: se lee la entrada entera para comprobar que es de este equipo.
+    let args: [&str; 4] = if conn.shared { ["get", "item", item_id, "--nointeraction"] } else { ["get", "password", item_id, "--nointeraction"] };
+    cmd.args(args)
         .env("BITWARDENCLI_APPDATA_DIR", data_dir())
         .env("BW_NOINTERACTION", "true")
         .env("BW_SESSION", key.as_str())
@@ -618,18 +680,59 @@ pub fn password_for(item_id: &str) -> Option<Secret> {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
-    let out = cmd.output().ok()?;
+    let out = output_with_timeout(cmd, Duration::from_secs(30))?;
     let raw = zeroize::Zeroizing::new(out.stdout);
     if !out.status.success() {
         return None;
     }
     let s = std::str::from_utf8(&raw).ok()?.trim_end_matches(['\r', '\n']);
+    if conn.shared {
+        let start = s.find('{')?;
+        let mut item: serde_json::Value = serde_json::from_str(&s[start..]).ok()?;
+        let ok = item_matches(&item, &conn.host) || (!conn.url.is_empty() && url_host(&conn.url).is_some_and(|h| item_matches(&item, &h)));
+        let pw = item.get("login").and_then(|l| l.get("password")).and_then(|p| p.as_str()).map(|p| Secret::new(p.to_string()));
+        if let Some(l) = item.get_mut("login").and_then(|l| l.as_object_mut()) {
+            if let Some(serde_json::Value::String(p)) = l.get_mut("password") {
+                zeroize::Zeroize::zeroize(p);
+            }
+        }
+        return if ok { pw.filter(|p| !p.is_empty()) } else { None };
+    }
     (!s.is_empty()).then(|| Secret::new(s.to_string()))
+}
+
+fn url_host(u: &str) -> Option<String> {
+    let rest = u.split("://").nth(1).unwrap_or(u);
+    let h = rest.split(['/', '?', '#']).next()?.rsplit('@').next()?;
+    let h = if let Some(x) = h.strip_prefix('[') { x.split(']').next()? } else { h.split(':').next()? };
+    (!h.is_empty()).then(|| h.to_string())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ids_de_bitwarden() {
+        assert!(valid_item_id("0f8fad5b-d9cb-469f-a165-70867728950e"));
+        assert!(!valid_item_id("--session"));
+        assert!(!valid_item_id("0f8fad5b-d9cb-469f-a165-70867728950"));
+        assert!(!valid_item_id("0f8fad5b d9cb-469f-a165-70867728950e"));
+        assert!(!valid_item_id(""));
+    }
+
+    #[test]
+    fn entrada_del_mismo_equipo() {
+        let item = serde_json::json!({"name": "KUTXA\\TORRE > MX-ONE - admin - SSH", "login": {"uris": [{"uri": "ssh://10.1.1.10:22"}]}});
+        assert!(item_matches(&item, "10.1.1.10"));
+        assert!(item_matches(&item, "mx-one"));
+        assert!(!item_matches(&item, "10.1.1.1"));
+        assert!(!item_matches(&item, "1.1.10"));
+        assert!(!item_matches(&item, "malo.com"));
+        assert!(!item_matches(&item, ""));
+        assert_eq!(url_host("https://user@10.129.0.50:8443/x").as_deref(), Some("10.129.0.50"));
+        assert_eq!(url_host("portal.lan").as_deref(), Some("portal.lan"));
+    }
 
     #[test]
     fn json_tras_avisos() {

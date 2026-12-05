@@ -81,6 +81,8 @@ async function readSnippets(): Promise<Snippet[]> {
 export async function collectConfig(): Promise<ConfigFile> {
   const ajustes: Partial<Settings> = { ...settings };
   for (const k of LOCAL_ONLY) delete ajustes[k];
+  // La ruta de la CLI de Bitwarden es de este PC (y un programa que se ejecuta): no viaja.
+  if (ajustes.bitwarden) ajustes.bitwarden = { ...ajustes.bitwarden, cli: "" };
   const conexiones = app.remote.conns.filter((c) => !c.temporary && !c.shared);
   return sanitize({
     app: "Drakode",
@@ -156,6 +158,8 @@ export async function importConfig() {
     const known = Object.keys(defaults);
     const patch: Partial<Settings> = {};
     for (const [k, v] of Object.entries(sanitize(cfg.ajustes))) if (known.includes(k)) (patch as any)[k] = v;
+    // Seguridad: nunca se toma de un archivo qué programa ejecutar para Bitwarden.
+    if (patch.bitwarden) patch.bitwarden = { ...settings.bitwarden, ...patch.bitwarden, cli: settings.bitwarden.cli };
     update({ ...patch, ...keep });
 
     // Conexiones personales.

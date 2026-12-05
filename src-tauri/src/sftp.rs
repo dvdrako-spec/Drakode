@@ -464,7 +464,8 @@ fn is_team_id(id: &str) -> bool {
 /// Nunca trae contraseñas (las exportaciones no las tienen) y las conexiones
 /// rápidas se saltan.
 pub fn parse_team(text: &str) -> CmdResult<Vec<Conn>> {
-    let v: serde_json::Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| E::msg(format!("El archivo del árbol común no es válido: {e}")))?;
+    let v: serde_json::Value =
+        serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| E::msg(format!("El archivo del árbol común no es válido: {e}")))?;
     let list = match &v {
         serde_json::Value::Array(a) => a.clone(),
         serde_json::Value::Object(o) => match o.get("conexiones") {
