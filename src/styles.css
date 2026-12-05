@@ -1072,3 +1072,6 @@ body.term-full .body { padding: 0; }
 :root.dark .term-tab { background: #08090c; }
 :root:not(.dark) .conn-row.selected { color: var(--text); }
 :root:not(.dark) .conn-row.selected .meta, :root:not(.dark) .conn-row.selected .cmeta { color: var(--muted); }
+
+/* 1.6.1: las filas de conexión reciben el foco (Supr) sin marco del navegador */
+.conn-row:focus { outline: none; }

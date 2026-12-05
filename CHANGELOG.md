@@ -3,6 +3,11 @@
 Todos los cambios relevantes de Drakode (hasta la 1.3.0, **Nodo**) se anotan aquí.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y las versiones, [Versionado Semántico](https://semver.org/lang/es/).
 
+## [1.6.1] - 2026-12-05
+
+### Añadido
+- **Borrar conexiones y carpetas desde el árbol**: clic derecho › «Borrar…» o tecla Supr en una conexión; clic derecho en una carpeta › «Borrar carpeta…» (con sus subcarpetas). Siempre pide confirmación. Las del árbol común no se pueden borrar (son de solo lectura).
+
 ## [1.6.0] - 2026-12-05
 
 ### Cambiado
