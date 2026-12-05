@@ -244,6 +244,15 @@ export class ConnPanel implements SidePanel {
       }
     });
     this.list = h("nav.tree.conn-tree", { "aria-label": "Conexiones" });
+    // 1.6.1: Supr borra la conexión marcada (solo las del árbol personal).
+    this.list.addEventListener("keydown", (e) => {
+      if (e.key !== "Delete" || !this.selected) return;
+      const c = app.remote.conns.find((x) => x.id === this.selected);
+      if (!c) return;
+      e.preventDefault();
+      if (c.shared) toast("Es del árbol común del equipo (solo lectura): no se puede borrar aquí", "info");
+      else this.deleteConns([c]);
+    });
     this.list.addEventListener("contextmenu", (e) => {
       if (e.target === this.list) {
         e.preventDefault();
@@ -406,7 +415,9 @@ export class ConnPanel implements SidePanel {
       style: { paddingLeft: `${18 + depth * 14}px` },
       title: `${c.name}\n${typeLabel(c)} · ${c.user ? c.user + "@" : ""}${p === "web" ? c.url : `${c.host}${c.port ? ":" + c.port : ""}`}${c.notes ? "\n" + c.notes : ""}\nDoble clic: abrir · Clic derecho: más opciones`,
       draggable: c.shared ? "false" : "true",
+      tabindex: "-1",
       onclick: () => {
+        el.focus({ preventScroll: true });
         this.selected = c.id;
         this.list.querySelectorAll(".conn-row.selected").forEach((x) => x.classList.remove("selected"));
         el.classList.add("selected");
@@ -415,6 +426,7 @@ export class ConnPanel implements SidePanel {
       ondragstart: (e: DragEvent) => e.dataTransfer?.setData("text/drakode-conn", c.id),
       oncontextmenu: (e: MouseEvent) => {
         e.preventDefault();
+        this.selected = c.id;
         this.connMenu(c, e.clientX, e.clientY);
       },
     },
@@ -504,6 +516,8 @@ export class ConnPanel implements SidePanel {
       await app.remote.reloadConns();
       this.render();
     } });
+    items.push({ separator: true, label: "" });
+    items.push({ label: "Borrar…", key: "Supr", action: () => this.deleteConns([c]) });
     contextMenu(x, y, items);
   }
 
@@ -535,6 +549,8 @@ export class ConnPanel implements SidePanel {
     } });
     if (f) {
       items.push({ label: "Renombrar carpeta…", action: () => this.renameFolder(f) });
+      const n = this.all(f).length;
+      items.push({ label: `Borrar carpeta… (${n} ${n === 1 ? "conexión" : "conexiones"})`, action: () => this.deleteConns(this.all(f), f.path) });
     }
     items.push({ separator: true, label: "" });
     items.push({ label: "Plegar todas", action: () => {
@@ -546,6 +562,32 @@ export class ConnPanel implements SidePanel {
     } });
     items.push({ label: "Desplegar todas", action: () => { update({ connFolded: [] }); this.render(); } });
     contextMenu(x, y, items);
+  }
+
+  /** Borra conexiones del árbol personal (una, o todas las de una carpeta). */
+  private async deleteConns(list: Conn[], folder = "") {
+    const mine = list.filter((c) => !c.shared);
+    if (!mine.length) return;
+    const title = folder ? `¿Borrar la carpeta «${folder}»?` : `¿Borrar la conexión «${mine[0].name}»?`;
+    const text = folder
+      ? `Se borran sus ${mine.length} ${mine.length === 1 ? "conexión" : "conexiones"} (también las de sus subcarpetas). No afecta a los servidores ni a Bitwarden.`
+      : "Se quita de tu árbol. No afecta al servidor ni a Bitwarden.";
+    if (!(await confirm(title, text, "Borrar", true))) return;
+    let fail = 0;
+    for (const c of mine) {
+      await app.remote.disconnect(c.id).catch(() => {});
+      await api.connDelete(c.id).catch(() => fail++);
+      if (app.remote.current?.id === c.id) app.remote.current = null;
+    }
+    if (folder) {
+      const set = new Set((settings.connFolded || []).filter((k) => k !== folder && !k.startsWith(folder + "/")));
+      update({ connFolded: [...set] });
+    }
+    this.selected = "";
+    await app.remote.reloadConns();
+    this.render();
+    const ok = mine.length - fail;
+    toast(fail ? `Borradas ${ok}; ${fail} no se pudieron borrar` : folder ? `Carpeta borrada (${ok} ${ok === 1 ? "conexión" : "conexiones"})` : `«${mine[0].name}» borrada`, fail ? "error" : "info");
   }
 
   /** Copia una conexión del árbol común al personal (editable). */
