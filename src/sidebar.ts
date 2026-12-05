@@ -2,9 +2,10 @@
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { api, Entry } from "./api";
 import { app } from "./app";
+import { refreshChrome } from "./chrome";
 import { I } from "./icons";
 import { byId, langFor } from "./languages";
-import { addRecent, recents, removeRecent, settings, update } from "./settings";
+import { addRecent, extra, recents, removeRecent, settings, update } from "./settings";
 import { confirm, contextMenu, iconButton, MenuItem, prompt, toast } from "./ui";
 import { basename, clear, dirname, errMsg, fmtSize, h, joinLocal, joinRemote, remoteParent, svg } from "./util";
 import { looksLikeLog } from "./workspace";
@@ -39,7 +40,7 @@ export class Sidebar {
   private nodes: Node[] = [];
   private selected = "";
   private compareMark: { path: string; remote: boolean; connId?: string } | null = null;
-  view: SideView = "files";
+  view: SideView = "conns";
   private switcher: HTMLElement;
   private explorerEl: HTMLElement;
   private paneHost: HTMLElement;
@@ -75,11 +76,12 @@ export class Sidebar {
 
   private renderSwitcher() {
     clear(this.switcher);
+    // 1.6 (opción A): conexiones primero; clic en el icono activo esconde el panel (Ctrl+B).
     const views: [SideView, string, string, string][] = [
-      ["files", I.folder, "Explorador", "Ctrl+Mayús+E"],
+      ["conns", I.servers, "Conexiones (clic otra vez: esconder)", "Ctrl+B"],
+      ["files", I.openFile, "Explorador de archivos", "Ctrl+Mayús+E"],
       ["search", I.folderSearch, "Buscar en la carpeta", "Ctrl+Mayús+F"],
       ["snippets", I.snippet, "Fragmentos y plantillas", "Ctrl+Mayús+I"],
-      ["conns", I.servers, "Conexiones", "Ctrl+Mayús+K"],
     ];
     for (const [v, icon, label, key] of views) {
       const on = this.view === v && settings.sidebar;
@@ -91,10 +93,7 @@ export class Sidebar {
       this.switcher.appendChild(b);
     }
     this.switcher.appendChild(h("div.act-spacer"));
-    this.switcher.appendChild(iconButton(I.powershell, "Terminal PowerShell", "Ctrl+Alt+T", async () => {
-      (await import("./terminal")).openLocalTerminal(this.localRoot() || "");
-    }, "act"));
-    this.switcher.appendChild(iconButton(I.sidebar, settings.sidebar ? "Esconder el panel" : "Mostrar el panel", "Ctrl+B", () => this.toggle(), "act"));
+    this.switcher.appendChild(iconButton(I.settings, "Ajustes", "Ctrl+,", () => import("./settingsview").then((m) => m.openSettings()), "act"));
   }
 
   /** Clic en un icono de la barra de actividad: abre esa sección, o pliega si ya estaba abierta. */
@@ -110,12 +109,13 @@ export class Sidebar {
   }
 
   /** Cambia de panel (explorador, buscar, fragmentos, conexiones). */
-  async setView(v: SideView) {
-    if (!settings.sidebar) {
+  async setView(v: SideView, show = true) {
+    if (!settings.sidebar && show) {
       update({ sidebar: true });
       this.setVisible(true);
     }
     this.view = v;
+    if (settings.sideView !== v) update({ sideView: v });
     clear(this.paneHost);
     if (v === "files") {
       this.paneHost.appendChild(this.explorerEl);
@@ -170,14 +170,14 @@ export class Sidebar {
     this.root = { kind: "local", path };
     addRecent({ path, kind: "folder" });
     await this.load();
-    app.refreshChrome();
+    refreshChrome();
   }
 
   async openRemoteFolder(connId: string, connName: string, path: string) {
     this.root = { kind: "remote", connId, connName, path };
     addRecent({ path, kind: "remote-folder", connId, connName });
     await this.load();
-    app.refreshChrome();
+    refreshChrome();
   }
 
   async pickFolder() {
@@ -189,7 +189,7 @@ export class Sidebar {
     this.root = { kind: "none" };
     this.nodes = [];
     this.render();
-    app.refreshChrome();
+    refreshChrome();
   }
 
   private async list(path: string): Promise<Entry[]> {
@@ -249,6 +249,16 @@ export class Sidebar {
     if (render) this.renderTree();
   }
 
+  /** 1.5.4: pliega una carpeta y todas las de dentro. */
+  collapseNode(n: Node) {
+    const walk = (x: Node) => {
+      x.open = false;
+      x.children?.forEach(walk);
+    };
+    walk(n);
+    this.renderTree();
+  }
+
   collapseAll() {
     const walk = (ns: Node[]) => ns.forEach((n) => {
       n.open = false;
@@ -291,14 +301,16 @@ export class Sidebar {
     }
     const title = r.kind === "local" ? basename(r.path) || r.path : r.connName;
     this.head.appendChild(h("div.side-title", { title: r.path }, title));
-    this.head.appendChild(iconButton(I.newFile, "Nuevo archivo", null, () => this.newEntry(null, false), "icon-btn"));
-    this.head.appendChild(iconButton(I.newFolder, "Nueva carpeta", null, () => this.newEntry(null, true), "icon-btn"));
+    this.head.appendChild(iconButton(I.newFile, "Nuevo archivo", null, () => this.newEntry(null, false), "icon-btn.hov"));
+    this.head.appendChild(iconButton(I.newFolder, "Nueva carpeta", null, () => this.newEntry(null, true), "icon-btn.hov"));
     this.head.appendChild(iconButton(I.refresh, "Actualizar", null, () => this.refresh(), "icon-btn"));
-    this.head.appendChild(iconButton(I.collapse, "Contraer todo", null, () => this.collapseAll(), "icon-btn"));
+    this.head.appendChild(iconButton(I.collapse, "Plegar todas las carpetas", null, () => this.collapseAll(), "icon-btn"));
     this.head.appendChild(iconButton(I.filter, "Filtrar archivos", null, () => {
       this.filterInput.style.display = "";
       this.filterInput.focus();
-    }, "icon-btn"));
+    }, "icon-btn.hov"));
+    // 1.5.4: cerrar la carpeta entera a la vista (antes solo en el clic derecho).
+    this.head.appendChild(iconButton(I.x, "Cerrar carpeta", null, () => this.close(), "icon-btn"));
     if (r.kind === "remote") {
       this.sub.appendChild(h("span.dot.on", { "aria-label": "Conectado" }));
       this.sub.appendChild(h("span", { style: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, `${r.connName} · ${r.path}`));
@@ -389,6 +401,7 @@ export class Sidebar {
       "data-dir": e.dir ? "1" : undefined,
       draggable: !remote ? "true" : undefined,
       onclick: () => this.activateNode(n),
+      ondblclick: () => this.activateNode(n, true),
       oncontextmenu: (ev: MouseEvent) => {
         ev.preventDefault();
         this.selected = e.path;
@@ -404,15 +417,26 @@ export class Sidebar {
     return el;
   }
 
-  private async activateNode(n: Node) {
+  private async activateNode(n: Node, dbl = false) {
     this.selected = n.entry.path;
     if (n.entry.dir) {
+      if (dbl) return;
       if (n.open) n.open = false;
       else await this.expand(n, false);
       this.renderTree();
       return;
     }
     this.renderTree();
+    // 1.5.4: Word, Excel, imágenes… se abren en su programa de Windows con doble clic
+    // (un clic solo los selecciona, para no lanzar Word sin querer).
+    if (this.root.kind === "local") {
+      const { opensWithSystem } = await import("./filekinds");
+      if (opensWithSystem(n.entry.path)) {
+        if (dbl) await openWithSystem(n.entry.path);
+        return;
+      }
+    }
+    if (dbl) return;
     await this.openEntry(n.entry, false);
   }
 
@@ -483,12 +507,14 @@ export class Sidebar {
     const items: MenuItem[] = [
       { label: "Abrir", action: () => this.openEntry(e, false) },
     ];
+    if (r.kind === "local") items.push({ label: "Abrir con su programa de Windows", action: () => openWithSystem(e.path) });
     if (looksLikeLog(e.path)) items.push({ label: "Abrir como texto (editable)", action: () => this.openEntry(e, true) });
     else items.push({ label: "Abrir en el visor de registros", action: async () => {
       const m = await import("./logview");
       if (r.kind === "local") m.openLogLocal(e.path);
       else if (r.kind === "remote") m.openLogRemote(r.connId, r.connName, e.path);
     } });
+    if (extra("hex")) items.push({ label: "Ver en hexadecimal", action: async () => (await import("./hexview")).openHex(r.kind === "remote" ? r.connId : "", r.kind === "remote" ? r.connName : "", e.path) });
     if (r.kind === "remote") {
       items.push({ label: "Ver en directo (tail -F)", action: async () => (await import("./terminal")).openTail(r.connId, e.path) });
       items.push({ label: "Comparar con el mismo en otra conexión…", action: async () => {
@@ -527,10 +553,15 @@ export class Sidebar {
     ];
     if (n) {
       items.push({ separator: true, label: "" });
+      if (n.open) items.push({ label: "Plegar esta carpeta y las de dentro", action: () => this.collapseNode(n) });
       items.push({ label: "Abrir como carpeta raíz", action: () => {
         const r = this.root;
         if (r.kind === "local") this.openLocalFolder(n.entry.path);
         else if (r.kind === "remote") this.openRemoteFolder(r.connId, r.connName, n.entry.path);
+      } });
+      if (extra("dirCompare")) items.push({ label: "Comparar con otra carpeta…", action: async () => {
+        const r = this.root;
+        (await import("./dircompare")).compareFolderWith({ conn: r.kind === "remote" ? r.connId : "", path: n.entry.path });
       } });
       items.push({ label: "Renombrar", action: () => this.renameNode(n) });
       items.push({ label: "Eliminar", action: () => this.deleteNode(n) });
@@ -538,9 +569,34 @@ export class Sidebar {
     }
     items.push({ separator: true, label: "" });
     items.push({ label: settings.showHidden ? "Ocultar archivos ocultos" : "Mostrar archivos ocultos", action: () => { update({ showHidden: !settings.showHidden }); this.refresh(); } });
+    if (this.root.kind === "local") {
+      const dir = n ? n.entry.path : this.root.path;
+      items.push({ label: "Abrir PowerShell aquí", action: async () => (await import("./terminal")).openLocalTerminal(dir) });
+      items.push({ label: "Abrir PowerShell aquí como administrador", action: () => powershellAdmin(dir) });
+      items.push({ label: "Mostrar en el Explorador de Windows", action: () => reveal(dir) });
+    }
+    items.push({ separator: true, label: "" });
+    items.push({ label: "Plegar todas las carpetas", action: () => this.collapseAll() });
     items.push({ label: "Cerrar carpeta", action: () => this.close() });
     contextMenu(x, y, items);
   }
+}
+
+/** Abre con el programa de Windows (pregunta antes si el archivo ejecuta algo). */
+export async function openWithSystem(path: string) {
+  const { isRunnable } = await import("./filekinds");
+  if (isRunnable(path)) {
+    const ok = await confirm(`¿Ejecutar «${basename(path)}»?`, "Este tipo de archivo ejecuta un programa o script en tu equipo.", "Ejecutar", true);
+    if (!ok) return;
+  }
+  api.openWithSystem(path).catch((e) => toast(errMsg(e), "error"));
+}
+
+/** PowerShell como administrador, en una ventana aparte (Windows pide confirmación). */
+export function powershellAdmin(dir: string) {
+  api.powershellAdmin(dir).catch((e) => {
+    if (!String(errMsg(e)).startsWith("Cancelado")) toast(errMsg(e), "error");
+  });
 }
 
 function reveal(path: string) {

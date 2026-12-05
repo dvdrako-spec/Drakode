@@ -91,10 +91,10 @@ mod tests {
     #[tokio::test]
     async fn keygen_writes_both_files() {
         let dir = tempfile::tempdir().unwrap();
-        let p = dir.path().join("id_nodo").to_string_lossy().to_string();
-        let k = ssh_keygen(p.clone(), "frase".into(), "dany@nodo".into()).await.unwrap();
+        let p = dir.path().join("id_drakode").to_string_lossy().to_string();
+        let k = ssh_keygen(p.clone(), "frase".into(), "dany@drakode".into()).await.unwrap();
         assert!(k.public.starts_with("ssh-ed25519 "));
-        assert!(k.public.ends_with("dany@nodo"));
+        assert!(k.public.ends_with("dany@drakode"));
         // La privada se puede abrir con su frase (la misma función que usa la conexión).
         assert!(russh::keys::load_secret_key(&p, Some("frase")).is_ok());
         assert!(russh::keys::load_secret_key(&p, None).is_err());

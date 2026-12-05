@@ -1,0 +1,585 @@
+//! Web en una pestaña (1.5): un navegador dentro de Drakode (WebView2 en
+//! Windows) colocado encima de la pestaña.
+//!
+//! - Va por el SSH del cliente si la conexión lo indica (proxy SOCKS local),
+//!   así se ven las webs que solo existen en la red del cliente.
+//! - Cada cliente tiene su propia carpeta de datos: cookies y sesiones no se
+//!   mezclan entre clientes.
+//! - Certificado autofirmado: se pregunta la primera vez y se recuerda su
+//!   huella por equipo (known_web.json); si cambia, se vuelve a preguntar.
+//! - Descargas y capturas van a la carpeta del cliente.
+//! - Entrar con el usuario guardado: la contraseña se pide una vez y queda
+//!   en memoria mientras la pestaña está abierta.
+
+use crate::error::{lock, CmdResult, E};
+use crate::secrets::Secret;
+use serde::Serialize;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Mutex;
+use tauri::webview::{DownloadEvent, NewWindowResponse, PageLoadEvent, WebviewBuilder};
+use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Url, WebviewUrl};
+
+struct Login {
+    host: String,
+    user: String,
+    pass: Secret,
+    /// Intentos automáticos que quedan (para no repetir con una contraseña mala).
+    tries: u32,
+}
+
+#[derive(Default)]
+pub struct Webs {
+    next: AtomicU32,
+    /// Contraseña para entrar en la web, por conexión (se olvida al cerrar Drakode).
+    logins: Mutex<HashMap<String, Login>>,
+    /// Pestaña → conexión.
+    conns: Mutex<HashMap<String, String>>,
+    /// Carpeta de descargas de cada pestaña.
+    dirs: Mutex<HashMap<String, PathBuf>>,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct WebEvent {
+    label: String,
+    /// "nav" | "title" | "loaded" | "cert" | "download"
+    kind: &'static str,
+    text: String,
+    extra: String,
+    ok: bool,
+}
+
+fn emit(app: &AppHandle, label: &str, kind: &'static str, text: String, extra: String, ok: bool) {
+    let _ = app.emit("web", WebEvent { label: label.to_string(), kind, text, extra, ok });
+}
+
+/// Nombre válido como carpeta («CLIENTE EJEMPLO» → «CLIENTE EJEMPLO»; quita / \ : …).
+pub fn safe_name(s: &str) -> String {
+    let t: String = s.chars().map(|c| if c.is_alphanumeric() || " -_.".contains(c) { c } else { '_' }).collect();
+    let t = t.trim().trim_matches('.').to_string();
+    if t.is_empty() {
+        "web".into()
+    } else {
+        t.chars().take(60).collect()
+    }
+}
+
+/// Cliente de la conexión: la primera carpeta de su grupo, o su nombre.
+pub fn client_of(group: &str, name: &str) -> String {
+    let g = group.split('/').map(str::trim).find(|x| !x.is_empty()).unwrap_or("");
+    if g.is_empty() {
+        name.to_string()
+    } else {
+        g.to_string()
+    }
+}
+
+fn known() -> HashMap<String, String> {
+    crate::store::read_json("known_web.json").unwrap_or_default()
+}
+
+#[cfg(windows)]
+fn host_port(u: &Url) -> String {
+    format!("{}:{}", u.host_str().unwrap_or(""), u.port_or_known_default().unwrap_or(443))
+}
+
+/// Nombre libre en la carpeta: «informe.pdf», «informe (2).pdf»…
+fn unique(dir: &Path, name: &str) -> PathBuf {
+    let p = dir.join(name);
+    if !p.exists() {
+        return p;
+    }
+    let (stem, ext) = match name.rsplit_once('.') {
+        Some((s, e)) if !s.is_empty() => (s.to_string(), format!(".{e}")),
+        _ => (name.to_string(), String::new()),
+    };
+    for i in 2..1000 {
+        let p = dir.join(format!("{stem} ({i}){ext}"));
+        if !p.exists() {
+            return p;
+        }
+    }
+    p
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WebOpened {
+    label: String,
+    url: String,
+    client: String,
+    downloads: String,
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn web_open(
+    app: AppHandle,
+    window: tauri::Window,
+    webs: tauri::State<'_, Webs>,
+    conn_id: String,
+    via: Option<String>,
+    url: Option<String>,
+    downloads: String,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    devtools: Option<bool>,
+) -> CmdResult<WebOpened> {
+    let conn = crate::sftp::conn_by_id(&app, &conn_id).ok_or_else(|| E::msg("La conexión ya no existe"))?;
+    let mut target = url.filter(|u| !u.trim().is_empty()).unwrap_or_else(|| if conn.url.trim().is_empty() { conn.host.clone() } else { conn.url.clone() });
+    if !target.contains("://") {
+        target = format!("https://{target}");
+    }
+    let target = Url::parse(target.trim()).map_err(|e| E::msg(format!("Dirección no válida: {e}")))?;
+    let client = client_of(&conn.group, &conn.name);
+    // Por qué SSH sale: el indicado (web de un equipo SSH) o el de la conexión web.
+    let via = via.unwrap_or_else(|| conn.via.clone());
+    let n = webs.next.fetch_add(1, Ordering::Relaxed) + 1;
+    let label = format!("web-{n}");
+
+    // Datos (cookies, sesiones) separados por cliente y por camino de red.
+    let base = match crate::store::portable_root() {
+        Some(p) => p,
+        None => app.path().app_local_data_dir().map_err(|e| E::msg(e.to_string()))?,
+    };
+    let data_dir = base.join("web").join(format!("{}{}", safe_name(&client), if via.is_empty() { String::new() } else { format!("-{}", safe_name(&via)) }));
+    let _ = std::fs::create_dir_all(&data_dir);
+    let dl_base = if downloads.trim().is_empty() {
+        app.path().download_dir().map_err(|e| E::msg(e.to_string()))?.join("Drakode")
+    } else {
+        PathBuf::from(downloads.trim())
+    };
+    let dl_dir = dl_base.join(safe_name(&client));
+    lock(&webs.dirs).insert(label.clone(), dl_dir.clone());
+    lock(&webs.conns).insert(label.clone(), conn_id.clone());
+
+    let start = if cfg!(windows) { Url::parse("about:blank").expect("url fija") } else { target.clone() };
+    let mut b = WebviewBuilder::new(&label, WebviewUrl::External(start)).data_directory(data_dir).devtools(devtools.unwrap_or(false));
+    if !via.trim().is_empty() {
+        let p = crate::tunnels::socks_local(&app, &via).await?;
+        b = b.proxy_url(Url::parse(&format!("socks5://127.0.0.1:{p}")).expect("url fija"));
+    }
+    let (a1, l1) = (app.clone(), label.clone());
+    b = b.on_navigation(move |u| {
+        emit(&a1, &l1, "nav", u.to_string(), String::new(), true);
+        true
+    });
+    let (a2, l2) = (app.clone(), label.clone());
+    b = b.on_document_title_changed(move |_w, t| emit(&a2, &l2, "title", t, String::new(), true));
+    let (a3, l3) = (app.clone(), label.clone());
+    b = b.on_page_load(move |w, p| {
+        if p.event() != PageLoadEvent::Finished {
+            return;
+        }
+        emit(&a3, &l3, "loaded", p.url().to_string(), String::new(), true);
+        auto_login(&a3, &w, p.url());
+    });
+    let (a4, l4, d4) = (app.clone(), label.clone(), dl_dir.clone());
+    b = b.on_download(move |_w, ev| {
+        match ev {
+            DownloadEvent::Requested { url, destination } => {
+                let name = destination
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .filter(|n| !n.is_empty())
+                    .or_else(|| url.path_segments().and_then(|mut s| s.next_back().map(str::to_string)).filter(|n| !n.is_empty()))
+                    .unwrap_or_else(|| "descarga".into());
+                let _ = std::fs::create_dir_all(&d4);
+                *destination = unique(&d4, &safe_name(&name));
+            }
+            DownloadEvent::Finished { url, path, success } => {
+                emit(&a4, &l4, "download", path.map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(), url.to_string(), success);
+            }
+            _ => {}
+        }
+        true
+    });
+    // Ventanas nuevas (target=_blank): se abren en la misma pestaña.
+    let (a5, l5) = (app.clone(), label.clone());
+    b = b.on_new_window(move |u, _f| {
+        let (a, l) = (a5.clone(), l5.clone());
+        tauri::async_runtime::spawn(async move {
+            if let Some(w) = a.get_webview(&l) {
+                let _ = w.navigate(u);
+            }
+        });
+        NewWindowResponse::Deny
+    });
+
+    let wv = window
+        .add_child(b, LogicalPosition::new(x, y), LogicalSize::new(width.max(1.0), height.max(1.0)))
+        .map_err(|e| E::msg(format!("No se pudo abrir el navegador: {e}")))?;
+    #[cfg(windows)]
+    win::setup(&app, &wv, &label, target.clone());
+    #[cfg(not(windows))]
+    let _ = &wv;
+    Ok(WebOpened { label, url: target.to_string(), client, downloads: dl_dir.to_string_lossy().into_owned() })
+}
+
+fn webview(app: &AppHandle, label: &str) -> CmdResult<tauri::Webview> {
+    app.get_webview(label).ok_or_else(|| E::code("closed", "La pestaña web ya está cerrada"))
+}
+
+/// Coloca el navegador encima del hueco de la pestaña (coordenadas lógicas).
+#[tauri::command]
+pub async fn web_bounds(app: AppHandle, label: String, x: f64, y: f64, width: f64, height: f64) -> CmdResult<()> {
+    let w = webview(&app, &label)?;
+    w.set_position(LogicalPosition::new(x, y)).map_err(|e| E::msg(e.to_string()))?;
+    w.set_size(LogicalSize::new(width.max(1.0), height.max(1.0))).map_err(|e| E::msg(e.to_string()))
+}
+
+#[tauri::command]
+pub async fn web_visible(app: AppHandle, label: String, visible: bool) -> CmdResult<()> {
+    let w = webview(&app, &label)?;
+    if visible { w.show() } else { w.hide() }.map_err(|e| E::msg(e.to_string()))
+}
+
+/// "back" | "forward" | "reload" | "go" (con `url`).
+#[tauri::command]
+pub async fn web_nav(app: AppHandle, label: String, action: String, url: Option<String>) -> CmdResult<()> {
+    let w = webview(&app, &label)?;
+    let r = match action.as_str() {
+        "back" => w.eval("history.back()"),
+        "forward" => w.eval("history.forward()"),
+        "reload" => w.reload(),
+        "go" => {
+            let mut u = url.unwrap_or_default().trim().to_string();
+            if !u.contains("://") {
+                u = format!("https://{u}");
+            }
+            w.navigate(Url::parse(&u).map_err(|e| E::msg(format!("Dirección no válida: {e}")))?)
+        }
+        _ => return Err(E::msg("Acción no válida")),
+    };
+    r.map_err(|e| E::msg(e.to_string()))
+}
+
+#[tauri::command]
+pub async fn web_close(app: AppHandle, webs: tauri::State<'_, Webs>, label: String) -> CmdResult<()> {
+    lock(&webs.conns).remove(&label);
+    lock(&webs.dirs).remove(&label);
+    if let Some(w) = app.get_webview(&label) {
+        let _ = w.close();
+    }
+    Ok(())
+}
+
+/// Herramientas de desarrollador (también con F12 dentro de la página).
+#[tauri::command]
+pub async fn web_devtools(app: AppHandle, label: String) -> CmdResult<()> {
+    webview(&app, &label)?.open_devtools();
+    Ok(())
+}
+
+/// Acepta el certificado de un equipo y vuelve a cargar la página.
+#[tauri::command]
+pub async fn web_cert_accept(app: AppHandle, label: String, host: String, fingerprint: String) -> CmdResult<()> {
+    let mut m = known();
+    m.insert(host, fingerprint);
+    crate::store::write_json("known_web.json", &m)?;
+    webview(&app, &label)?.reload().map_err(|e| E::msg(e.to_string()))
+}
+
+/// Entra con el usuario guardado del equipo: rellena el formulario y lo envía.
+/// La contraseña queda en memoria para las siguientes veces (sesión caducada,
+/// otra pestaña del mismo equipo). Sin `password` se usa la recordada.
+#[tauri::command]
+pub async fn web_login(app: AppHandle, webs: tauri::State<'_, Webs>, label: String, user: String, password: Option<String>) -> CmdResult<()> {
+    let w = webview(&app, &label)?;
+    let url = w.url().map_err(|e| E::msg(e.to_string()))?;
+    let host = url.host_str().unwrap_or("").to_string();
+    let conn = lock(&webs.conns).get(&label).cloned().unwrap_or_default();
+    {
+        let mut logins = lock(&webs.logins);
+        match password {
+            Some(p) => {
+                logins.insert(conn, Login { host, user, pass: Secret::new(p), tries: 2 });
+            }
+            None => {
+                if !logins.contains_key(&conn) {
+                    // 1.5.5: la contraseña de Bitwarden, si la bóveda está desbloqueada.
+                    let saved = crate::sftp::conn_by_id(&app, &conn);
+                    let pass = saved.as_ref().and_then(crate::secrets::lookup).ok_or_else(|| E::code("need_secret", "Escribe la contraseña"))?;
+                    logins.insert(conn.clone(), Login { host: host.clone(), user: user.clone(), pass, tries: 2 });
+                }
+                let l = logins.get_mut(&conn).ok_or_else(|| E::code("need_secret", "Escribe la contraseña"))?;
+                l.host = host;
+                l.tries = 2;
+            }
+        }
+    }
+    auto_login(&app, &w, &url);
+    Ok(())
+}
+
+/// ¿Hay contraseña recordada para la conexión de esta pestaña?
+#[tauri::command]
+pub async fn web_has_login(webs: tauri::State<'_, Webs>, label: String) -> CmdResult<bool> {
+    let conn = lock(&webs.conns).get(&label).cloned().unwrap_or_default();
+    Ok(lock(&webs.logins).contains_key(&conn))
+}
+
+fn auto_login(app: &AppHandle, w: &tauri::Webview, url: &Url) {
+    let webs = app.state::<Webs>();
+    let Some(conn) = lock(&webs.conns).get(w.label()).cloned() else { return };
+    let mut logins = lock(&webs.logins);
+    let Some(l) = logins.get_mut(&conn) else { return };
+    // Solo en el propio equipo, nunca en otra web a la que se haya saltado.
+    if url.host_str().unwrap_or("") != l.host || l.tries == 0 {
+        return;
+    }
+    l.tries -= 1;
+    let js = fill_script(&l.user, l.pass.as_str());
+    let _ = w.eval(js);
+}
+
+/// Rellena usuario y contraseña del formulario visible y lo envía. Muchas
+/// webs (Cockpit, consolas de equipos, páginas con React…) dibujan el
+/// formulario con JavaScript después de cargar: se espera hasta 15 s a que
+/// aparezca un campo de contraseña visible.
+pub fn fill_script(user: &str, pass: &str) -> String {
+    let u = serde_json::to_string(user).unwrap_or_else(|_| "\"\"".into());
+    let p = serde_json::to_string(pass).unwrap_or_else(|_| "\"\"".into());
+    format!(
+        r#"(function(u,p){{
+if(window.__drakodeFill)clearInterval(window.__drakodeFill);
+const vis=e=>e&&e.getClientRects().length>0&&getComputedStyle(e).visibility!=='hidden'&&!e.disabled&&!e.readOnly;
+const set=(e,v)=>{{e.focus();Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(e,v);e.dispatchEvent(new Event('input',{{bubbles:true}}));e.dispatchEvent(new Event('change',{{bubbles:true}}));}};
+const fill=()=>{{
+const pw=[...document.querySelectorAll('input[type=password]')].find(vis);
+if(!pw)return false;
+const scope=pw.form||document;
+let user=null;
+for(const e of scope.querySelectorAll('input:not([type=hidden]):not([type=password]):not([type=checkbox]):not([type=radio]):not([type=submit]):not([type=button])')){{if(vis(e)&&(e.compareDocumentPosition(pw)&Node.DOCUMENT_POSITION_FOLLOWING))user=e;}}
+if(user&&u)set(user,u);
+set(pw,p);
+setTimeout(()=>{{
+const re=/log ?in|sign ?in|entrar|iniciar|acceder|aceptar|conectar|^ok$/i;
+const b=(pw.form&&[...pw.form.querySelectorAll('button[type=submit],input[type=submit],button:not([type])')].find(vis))||[...document.querySelectorAll('button,input[type=submit],a,[role=button]')].find(x=>vis(x)&&re.test(((x.textContent||'')+' '+(x.value||'')).trim()));
+if(b)b.click();
+else if(pw.form){{pw.form.requestSubmit?pw.form.requestSubmit():pw.form.submit();}}
+else pw.dispatchEvent(new KeyboardEvent('keydown',{{key:'Enter',code:'Enter',keyCode:13,bubbles:true}}));
+}},200);
+return true;
+}};
+if(fill())return;
+let n=0;
+window.__drakodeFill=setInterval(()=>{{if(fill()||++n>50){{clearInterval(window.__drakodeFill);window.__drakodeFill=0;}}}},300);
+}})({u},{p});"#
+    )
+}
+
+/// ¿Se ve un formulario de entrada (un campo de contraseña visible)?
+/// "form", "none" o "unknown" (fuera de Windows no se puede preguntar a la página).
+#[tauri::command]
+pub async fn web_login_state(app: AppHandle, label: String) -> CmdResult<String> {
+    let w = webview(&app, &label)?;
+    #[cfg(windows)]
+    {
+        let js = "(()=>{const vis=e=>e&&e.getClientRects().length>0&&getComputedStyle(e).visibility!=='hidden';return [...document.querySelectorAll('input[type=password]')].some(vis)?'form':'none';})()";
+        let out = win::eval(&w, js).await?;
+        Ok(serde_json::from_str::<String>(&out).unwrap_or_else(|_| "unknown".into()))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = w;
+        Ok("unknown".into())
+    }
+}
+
+/// Captura de la página (PNG) en la carpeta del cliente. Devuelve la ruta.
+#[tauri::command]
+pub async fn web_capture(app: AppHandle, webs: tauri::State<'_, Webs>, label: String) -> CmdResult<String> {
+    let w = webview(&app, &label)?;
+    let dir = lock(&webs.dirs).get(&label).cloned().ok_or_else(|| E::msg("La pestaña web ya está cerrada"))?;
+    #[cfg(windows)]
+    {
+        let png = win::capture(&w).await?;
+        std::fs::create_dir_all(&dir).map_err(|e| E::msg(e.to_string()))?;
+        let host = w.url().ok().and_then(|u| u.host_str().map(str::to_string)).unwrap_or_else(|| "web".into());
+        let name = format!("captura {} {}.png", safe_name(&host), chrono::Local::now().format("%Y-%m-%d %H.%M.%S"));
+        let path = unique(&dir, &name);
+        std::fs::write(&path, png).map_err(|e| E::msg(format!("No se pudo guardar la captura: {e}")))?;
+        Ok(path.to_string_lossy().into_owned())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (w, dir);
+        Err(E::msg("La captura de página solo está disponible en Windows"))
+    }
+}
+
+/// ¿Responde la web? (conexión TCP al puerto, directa o por el SSH del cliente).
+#[tauri::command]
+pub async fn web_ping(app: AppHandle, conn_id: String, via: Option<String>, url: String) -> CmdResult<bool> {
+    let conn = crate::sftp::conn_by_id(&app, &conn_id).ok_or_else(|| E::msg("La conexión ya no existe"))?;
+    let via = via.unwrap_or(conn.via);
+    let u = Url::parse(&url).map_err(|e| E::msg(e.to_string()))?;
+    let host = u.host_str().unwrap_or("").to_string();
+    let port = u.port_or_known_default().unwrap_or(443);
+    let wait = std::time::Duration::from_secs(8);
+    if via.trim().is_empty() {
+        return Ok(matches!(tokio::time::timeout(wait, tokio::net::TcpStream::connect((host.as_str(), port))).await, Ok(Ok(_))));
+    }
+    let live = app.state::<crate::sftp::Sftp>().get(&via).await?;
+    let r = tokio::time::timeout(wait, live.handle.channel_open_direct_tcpip(host, port as u32, "127.0.0.1", 0)).await;
+    Ok(match r {
+        Ok(Ok(ch)) => {
+            let _ = ch.close().await;
+            true
+        }
+        _ => false,
+    })
+}
+
+#[cfg(windows)]
+mod win {
+    //! Lo que solo da WebView2: certificados autofirmados y captura.
+    use super::*;
+    use webview2_com::Microsoft::Web::WebView2::Win32::*;
+    use webview2_com::{CallDevToolsProtocolMethodCompletedHandler, ExecuteScriptCompletedHandler, ServerCertificateErrorDetectedEventHandler};
+    use windows_core::{Interface, HSTRING, PWSTR};
+
+    pub fn setup(app: &AppHandle, wv: &tauri::Webview, label: &str, target: Url) {
+        let (app, label) = (app.clone(), label.to_string());
+        let _ = wv.with_webview(move |pw| unsafe {
+            let Ok(core) = pw.controller().CoreWebView2() else { return };
+            if let Ok(c14) = core.cast::<ICoreWebView2_14>() {
+                let (app2, label2) = (app.clone(), label.clone());
+                let handler = ServerCertificateErrorDetectedEventHandler::create(Box::new(move |_s, args| {
+                    let Some(args) = args else { return Ok(()) };
+                    let mut uri = PWSTR::null();
+                    args.RequestUri(&mut uri)?;
+                    let uri = webview2_com::take_pwstr(uri);
+                    let cert = args.ServerCertificate()?;
+                    let mut pem = PWSTR::null();
+                    cert.ToPemEncoding(&mut pem)?;
+                    let fp = pem_fingerprint(&webview2_com::take_pwstr(pem));
+                    let host = Url::parse(&uri).map(|u| host_port(&u)).unwrap_or_default();
+                    let saved = known().get(&host).cloned();
+                    if saved.as_deref() == Some(fp.as_str()) {
+                        args.SetAction(COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_ALWAYS_ALLOW)?;
+                    } else {
+                        args.SetAction(COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_CANCEL)?;
+                        emit(&app2, &label2, "cert", host, format!("{fp}|{}", saved.unwrap_or_default()), false);
+                    }
+                    Ok(())
+                }));
+                let mut token = 0i64;
+                let _ = c14.add_ServerCertificateErrorDetected(&handler, &mut token);
+            }
+            let _ = core.Navigate(&HSTRING::from(target.as_str()));
+        });
+    }
+
+    fn pem_fingerprint(pem: &str) -> String {
+        use base64::Engine;
+        let body: String = pem.lines().filter(|l| !l.starts_with("-----")).collect();
+        let der = base64::engine::general_purpose::STANDARD.decode(body.trim()).unwrap_or_default();
+        crate::rdp::cert_fingerprint(&der)
+    }
+
+    /// Ejecuta JavaScript en la página y devuelve el resultado en JSON.
+    pub async fn eval(wv: &tauri::Webview, js: &str) -> CmdResult<String> {
+        let (tx, rx) = tokio::sync::oneshot::channel::<Result<String, String>>();
+        let tx = std::sync::Arc::new(Mutex::new(Some(tx)));
+        let js = js.to_string();
+        wv.with_webview(move |pw| unsafe {
+            let send = |r: Result<String, String>| {
+                if let Some(t) = lock(&tx).take() {
+                    let _ = t.send(r);
+                }
+            };
+            let core = match pw.controller().CoreWebView2() {
+                Ok(c) => c,
+                Err(e) => return send(Err(e.to_string())),
+            };
+            let tx2 = tx.clone();
+            let handler = ExecuteScriptCompletedHandler::create(Box::new(move |hr, json| {
+                let r = hr.map(|_| json).map_err(|e| e.to_string());
+                if let Some(t) = lock(&tx2).take() {
+                    let _ = t.send(r);
+                }
+                Ok(())
+            }));
+            if let Err(e) = core.ExecuteScript(&HSTRING::from(js.as_str()), &handler) {
+                send(Err(e.to_string()));
+            }
+        })
+        .map_err(|e| E::msg(e.to_string()))?;
+        tokio::time::timeout(std::time::Duration::from_secs(10), rx)
+            .await
+            .map_err(|_| E::msg("La página no respondió"))?
+            .map_err(|_| E::msg("Sin respuesta del navegador"))?
+            .map_err(E::msg)
+    }
+
+    pub async fn capture(wv: &tauri::Webview) -> CmdResult<Vec<u8>> {
+        let (tx, rx) = tokio::sync::oneshot::channel::<Result<String, String>>();
+        let tx = std::sync::Arc::new(Mutex::new(Some(tx)));
+        wv.with_webview(move |pw| unsafe {
+            let send = |r: Result<String, String>| {
+                if let Some(t) = lock(&tx).take() {
+                    let _ = t.send(r);
+                }
+            };
+            let core = match pw.controller().CoreWebView2() {
+                Ok(c) => c,
+                Err(e) => return send(Err(e.to_string())),
+            };
+            let tx2 = tx.clone();
+            let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |hr, json| {
+                let r = hr.map(|_| json).map_err(|e| e.to_string());
+                if let Some(t) = lock(&tx2).take() {
+                    let _ = t.send(r);
+                }
+                Ok(())
+            }));
+            if let Err(e) = core.CallDevToolsProtocolMethod(&HSTRING::from("Page.captureScreenshot"), &HSTRING::from(r#"{"format":"png"}"#), &handler) {
+                send(Err(e.to_string()));
+            }
+        })
+        .map_err(|e| E::msg(e.to_string()))?;
+        let json = rx.await.map_err(|_| E::msg("Sin respuesta del navegador"))?.map_err(|e| E::msg(format!("No se pudo capturar: {e}")))?;
+        let v: serde_json::Value = serde_json::from_str(&json).map_err(|e| E::msg(e.to_string()))?;
+        use base64::Engine;
+        base64::engine::general_purpose::STANDARD.decode(v["data"].as_str().unwrap_or("")).map_err(|e| E::msg(e.to_string()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn client_from_group() {
+        assert_eq!(client_of("CLIENTE EJEMPLO/Sede norte", "SBC"), "CLIENTE EJEMPLO");
+        assert_eq!(client_of("", "SBC"), "SBC");
+    }
+
+    #[test]
+    fn folder_names() {
+        assert_eq!(safe_name("ACME: sede/1"), "ACME_ sede_1");
+        assert_eq!(safe_name(".."), "web");
+    }
+
+    #[test]
+    fn script_escapes_quotes() {
+        let s = fill_script("adm\"in", "p'a\\ss</script>");
+        assert!(s.contains(r#"("adm\"in","p'a\\ss</script>")"#));
+    }
+
+    #[test]
+    fn unique_names() {
+        let d = std::env::temp_dir().join(format!("drakode-web-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("a.txt"), "x").unwrap();
+        assert_eq!(unique(&d, "a.txt").file_name().unwrap(), "a (2).txt");
+        assert_eq!(unique(&d, "b.txt").file_name().unwrap(), "b.txt");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}

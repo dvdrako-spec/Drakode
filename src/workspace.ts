@@ -1,38 +1,28 @@
 // Pestañas, grupos (editor dividido), edición y guardado.
-import { Annotation, ChangeSet, Compartment, EditorState, Extension, Text } from "@codemirror/state";
+import { Annotation, ChangeSet, EditorState } from "@codemirror/state";
 import {
-  EditorView, keymap, lineNumbers, highlightActiveLine, highlightActiveLineGutter, drawSelection,
-  dropCursor, rectangularSelection, crosshairCursor, highlightSpecialChars, ViewUpdate,
-} from "@codemirror/view";
-import { defaultKeymap, history, historyKeymap, indentWithTab, undo, redo } from "@codemirror/commands";
-import { indentOnInput, bracketMatching, indentUnit, foldKeymap } from "@codemirror/language";
-import { highlightSelectionMatches, search } from "@codemirror/search";
+  EditorView, ViewUpdate } from "@codemirror/view";
+import { undo, redo } from "@codemirror/commands";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
-import { api, Encoding, Eol, ENCODING_LABEL, TextDoc } from "./api";
+import { api, Encoding, ENCODING_LABEL, TextDoc } from "./api";
 import { app } from "./app";
-import { FindPanel, findHighlight, setFindVisible } from "./find";
-import { countProblems, lintFor, problemsMenu, renderStructure, STRUCTURED } from "./lint";
-import { I } from "./icons";
-import { byId, highlight, Lang, langFor, LANGS } from "./languages";
-import { renderMarkdown, taskLine, wordCount } from "./markdown";
-import { addRecent, settings } from "./settings";
-import { ask, contextMenu, iconButton, MenuItem, toast } from "./ui";
-import { basename, clear, debounce, dirname, errCode, errMsg, fmtNum, h, isWin, svg } from "./util";
+import { FindPanel, setFindVisible } from "./find";
+import { countProblems, problemsMenu, STRUCTURED } from "./lint";
+import { Lang, langFor, LANGS } from "./languages";
+import { wordCount } from "./markdown";
+import { addRecent, extra, settings } from "./settings";
+import { ask, contextMenu, MenuItem, toast } from "./ui";
+import { basename, clear, debounce, errCode, errMsg, fmtNum, h, isWin } from "./util";
+import { Group } from "./group";
+import { CustomTab, StatusItem, Tab, TAB_COLORS, TabRef, TextTab } from "./tabs";
+import { baseExtensions, langC, langExt, roC, tabC, tabExt, wrapC, wsC } from "./editorext";
+import { whitespaceExt } from "./editmenu";
+import { formatForSave, ideC, ideClose, ideExt } from "./ide";
+import { renderBreadcrumbs, updateBreadcrumbs } from "./breadcrumbs";
 
-export type Source =
-  | { kind: "local"; path: string }
-  | { kind: "remote"; connId: string; connName: string; path: string }
-  | { kind: "untitled"; n: number };
-
-export interface StatusItem {
-  text: string;
-  tip?: string;
-  strong?: boolean;
-  badge?: boolean;
-  onClick?: (e: MouseEvent) => void;
-}
-
-let nextId = 1;
+// Lo de siempre se sigue importando de aquí.
+export * from "./tabs";
+export { Group } from "./group";
 
 const DRAFTS = "borrador-emergencia";
 interface EmergencyDraft {
@@ -46,373 +36,6 @@ const fromTwin = Annotation.define<boolean>();
 
 const PS1 = /\.(ps1|psm1|psd1)$/i;
 
-export const TAB_COLORS: [string, string][] = [
-  ["", "Sin color"], ["#d93025", "Rojo"], ["#e8710a", "Naranja"], ["#1e8e3e", "Verde"], ["#0a5fcc", "Azul"], ["#8e44ad", "Morado"],
-];
-
-/** Lo necesario para volver a abrir una pestaña (sesión y «cerrados recientemente»). */
-export interface TabRef {
-  kind: "local" | "remote" | "log-local" | "log-remote";
-  path: string;
-  connId?: string;
-  connName?: string;
-  title: string;
-  color?: string;
-  at?: number;
-}
-
-export abstract class Tab {
-  id = nextId++;
-  group: Group | null = null;
-  pinned = false;
-  tagColor = "";
-  /** Para guardar la sesión y reabrir; null si no se puede reabrir. */
-  ref(): TabRef | null {
-    return null;
-  }
-  abstract kind: "text" | "custom";
-  abstract title(): string;
-  subtitle(): string {
-    return "";
-  }
-  color(): string {
-    return "#9a9aa0";
-  }
-  /** Marca pequeña junto al título (p. ej. «REC» si la terminal se graba). */
-  badge(): { text: string; tip: string } | null {
-    return null;
-  }
-  isDirty(): boolean {
-    return false;
-  }
-  status(): StatusItem[] {
-    return [];
-  }
-  /** Clave para no abrir dos veces lo mismo. */
-  key(): string {
-    return `tab:${this.id}`;
-  }
-}
-
-export class TextTab extends Tab {
-  kind = "text" as const;
-  state!: EditorState;
-  saved!: Text;
-  encoding: Encoding = "utf-8";
-  eol: Eol = isWin ? "CRLF" : "LF";
-  lang: Lang = byId("text");
-  mdMode: "editor" | "split" | "preview" = "editor";
-  readonly = false;
-  mtime = 0;
-  externalChange = false;
-  historyOpen = false;
-  structureOpen = false;
-  /** La misma pestaña abierta en el otro lado de la pantalla dividida. */
-  twin: TextTab | null = null;
-  isTwin = false;
-  /** Borrador recuperado tras un cierre inesperado: de dónde venía. */
-  recoveredFrom = "";
-  constructor(public source: Source) {
-    super();
-  }
-  title() {
-    if (this.source.kind === "untitled") return `Sin título ${this.source.n}`;
-    return basename(this.source.path);
-  }
-  subtitle() {
-    if (this.recoveredFrom) return `recuperado · ${basename(this.recoveredFrom)}`;
-    return this.source.kind === "remote" ? this.source.connName : "";
-  }
-  color() {
-    return this.lang.color;
-  }
-  isDirty() {
-    return !this.state.doc.eq(this.saved);
-  }
-  key() {
-    const s = this.source;
-    const twin = this.isTwin ? "#2" : "";
-    if (s.kind === "local") return `local:${isWin ? s.path.toLowerCase() : s.path}${twin}`;
-    if (s.kind === "remote") return `remote:${s.connId}:${s.path}${twin}`;
-    return `untitled:${s.n}${twin}`;
-  }
-  /** Clave del historial local. */
-  historyKey(): string {
-    const s = this.source;
-    if (s.kind === "remote") return `${s.connId}:${s.path}`;
-    if (s.kind === "local") return `local:${isWin ? s.path.toLowerCase() : s.path}`;
-    return "";
-  }
-  displayPath(): string {
-    const s = this.source;
-    if (s.kind === "remote") return `${s.connName}:${s.path}`;
-    if (s.kind === "local") return s.path;
-    return this.title();
-  }
-  ref(): TabRef | null {
-    const s = this.source;
-    if (this.isTwin) return null;
-    if (s.kind === "local") return { kind: "local", path: s.path, title: this.title() };
-    if (s.kind === "remote") return { kind: "remote", path: s.path, connId: s.connId, connName: s.connName, title: this.title() };
-    return null;
-  }
-}
-
-/** Pestañas especiales: registros, comparar, ajustes. */
-export abstract class CustomTab extends Tab {
-  kind = "custom" as const;
-  abstract el: HTMLElement;
-  abstract type: "log" | "compare" | "settings" | "terminal" | "files" | "follow";
-  onShow() {}
-  onHide() {}
-  /** Devuelve false para cancelar el cierre. */
-  async beforeClose(): Promise<boolean> {
-    return true;
-  }
-  dispose() {}
-}
-
-// ---------- extensiones del editor ----------
-
-const langC = new Compartment();
-const wrapC = new Compartment();
-const roC = new Compartment();
-const tabC = new Compartment();
-
-function baseExtensions(onUpdate: (u: ViewUpdate) => void): Extension[] {
-  return [
-    lineNumbers(),
-    highlightActiveLineGutter(),
-    highlightSpecialChars(),
-    history(),
-    drawSelection(),
-    dropCursor(),
-    EditorState.allowMultipleSelections.of(true),
-    indentOnInput(),
-    bracketMatching(),
-    rectangularSelection(),
-    crosshairCursor(),
-    highlightActiveLine(),
-    highlightSelectionMatches(),
-    search({ top: true }),
-    findHighlight,
-    highlight,
-    keymap.of([indentWithTab, ...defaultKeymap.filter((k) => k.key !== "Mod-d" && k.key !== "Mod-Shift-l" && k.key !== "Mod-Alt-\\"), ...historyKeymap, ...foldKeymap]),
-    EditorView.updateListener.of(onUpdate),
-    EditorView.contentAttributes.of({ spellcheck: "false", autocorrect: "off", autocapitalize: "off" }),
-  ];
-}
-
-function langExt(l: Lang): Extension {
-  return [l.load(), lintFor(l.id)];
-}
-
-function tabExt(): Extension {
-  const unit = settings.insertSpaces ? " ".repeat(settings.tabSize) : "\t";
-  return [EditorState.tabSize.of(settings.tabSize), indentUnit.of(unit)];
-}
-
-// ---------- grupo (columna de pestañas) ----------
-
-export class Group {
-  tabs: Tab[] = [];
-  active: Tab | null = null;
-  el: HTMLElement;
-  tabbar: HTMLElement;
-  content: HTMLElement;
-  view: EditorView | null = null;
-  find: FindPanel | null = null;
-  private previewEl: HTMLElement | null = null;
-  structureEl: HTMLElement | null = null;
-
-  constructor(public ws: Workspace) {
-    this.tabbar = h("div.tabbar", { role: "tablist" });
-    this.content = h("div.content");
-    this.el = h("div.group", null, this.tabbar, this.content);
-    this.el.addEventListener("mousedown", () => ws.focusGroup(this), true);
-    this.tabbar.addEventListener("dblclick", (e) => {
-      if (e.target === this.tabbar) ws.newFile(this);
-    });
-    this.tabbar.addEventListener("wheel", (e) => {
-      if (e.deltaY) this.tabbar.scrollLeft += e.deltaY;
-    }, { passive: true });
-  }
-
-  ensureView(): EditorView {
-    if (!this.view) {
-      this.view = new EditorView({ state: EditorState.create({ doc: "" }) });
-    }
-    return this.view;
-  }
-
-  renderTabs() {
-    clear(this.tabbar);
-    // Las fijadas van siempre primero.
-    this.tabs.sort((a, b) => Number(b.pinned) - Number(a.pinned));
-    for (const t of this.tabs) {
-      const dirty = t.isDirty();
-      const badge = t.badge();
-      const close = t.pinned
-        ? iconButton(I.pin, "Fijada: clic para desfijar", null, (e) => {
-          e.stopPropagation();
-          this.ws.setPinned(t, false);
-        }, "tclose.pinned")
-        : iconButton(I.x, "Cerrar pestaña", "Ctrl+W", (e) => {
-          e.stopPropagation();
-          this.ws.closeTab(t);
-        }, "tclose");
-      const el = h(`button.tab${t === this.active ? ".active" : ""}${dirty ? ".is-dirty" : ""}${t.pinned ? ".pinned" : ""}`, {
-        style: t.tagColor ? { boxShadow: `inset 0 -3px 0 ${t.tagColor}` } : undefined,
-        role: "tab",
-        "aria-selected": String(t === this.active),
-        title: t instanceof TextTab ? t.displayPath() : badge ? `${t.title()} · ${badge.tip}` : t.title(),
-        draggable: "true",
-        onclick: () => this.ws.activate(t),
-        onauxclick: (e: MouseEvent) => {
-          if (e.button === 1 && !t.pinned) this.ws.closeTab(t);
-        },
-        oncontextmenu: (e: MouseEvent) => {
-          e.preventDefault();
-          this.ws.tabMenu(t, e.clientX, e.clientY);
-        },
-        ondragstart: (e: DragEvent) => {
-          e.dataTransfer?.setData("text/nodo-tab", String(t.id));
-        },
-        ondragover: (e: DragEvent) => {
-          if (e.dataTransfer?.types.includes("text/nodo-tab")) {
-            e.preventDefault();
-            el.classList.add("drag-over");
-          }
-        },
-        ondragleave: () => el.classList.remove("drag-over"),
-        ondrop: (e: DragEvent) => {
-          el.classList.remove("drag-over");
-          const id = Number(e.dataTransfer?.getData("text/nodo-tab"));
-          if (id) this.ws.moveTabBefore(id, t);
-        },
-      },
-        h("span.ftype", { style: { background: t.color() } }),
-        t.title(),
-        t.subtitle() ? h("span.tsub", null, t.subtitle()) : null,
-        badge ? h("span.trec", { title: badge.tip, "aria-label": badge.tip }, badge.text) : null,
-        dirty ? h("span.dirty", { "aria-label": "Sin guardar" }) : null,
-        close,
-      );
-      this.tabbar.appendChild(el);
-    }
-    this.tabbar.querySelector(".tab.active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }
-
-  /** Monta el contenido de la pestaña activa. */
-  renderContent() {
-    clear(this.content);
-    this.previewEl = null;
-    this.structureEl = null;
-    const t = this.active;
-    if (!t) {
-      this.content.appendChild(h("div.empty", null, this.ws.groups.length > 1 ? "Arrastra aquí una pestaña o ábrela desde el explorador." : ""));
-      return;
-    }
-    if (t instanceof CustomTab) {
-      this.content.appendChild(t.el);
-      t.onShow();
-      return;
-    }
-    const tt = t as TextTab;
-    const view = this.ensureView();
-    if (view.state !== tt.state) view.setState(tt.state);
-
-    if (tt.source.kind === "remote") {
-      this.content.appendChild(h("div.banner.info", null,
-        svg(I.servers),
-        h("span.grow", null, "Estás editando el archivo del servidor. Al guardar se sube y antes se guarda una copia en el historial local."),
-        h("button.btn.primary.small", { onclick: () => this.ws.save(tt) }, "Guardar y subir"),
-      ));
-    }
-    if (tt.externalChange) {
-      this.content.appendChild(h("div.banner", null,
-        h("span.grow", null, "El archivo cambió fuera de Nodo y tienes cambios sin guardar."),
-        h("button.btn.small", { onclick: () => this.ws.reload(tt, true) }, "Cargar la versión del disco"),
-        h("button.btn.small", { onclick: () => { tt.externalChange = false; this.renderContent(); } }, "Mantener la mía"),
-      ));
-    }
-    const crumbs = this.ws.breadcrumb(tt);
-    if (crumbs) this.content.appendChild(crumbs);
-
-    const host = h("div.editor-host");
-    const showEditor = !(tt.lang.id === "markdown" && tt.mdMode === "preview");
-    const showPreview = tt.lang.id === "markdown" && tt.mdMode !== "editor";
-    if (showEditor && showPreview) {
-      const split = h("div.split-md");
-      split.appendChild(view.dom);
-      this.previewEl = h("div.md-preview");
-      split.appendChild(this.previewEl);
-      host.appendChild(split);
-    } else if (showPreview) {
-      this.previewEl = h("div.md-preview.alone");
-      host.appendChild(h("div", { style: { flexGrow: "1", overflow: "auto", display: "flex" } }, this.previewEl));
-    } else if (tt.structureOpen && STRUCTURED.has(tt.lang.id)) {
-      this.structureEl = h("aside.structure", { "aria-label": "Estructura" });
-      host.appendChild(h("div.with-structure", null, view.dom, this.structureEl));
-      renderStructure(tt, this.structureEl);
-    } else {
-      host.appendChild(view.dom);
-    }
-    this.content.appendChild(host);
-    if (this.previewEl) {
-      this.previewEl.addEventListener("click", (e) => this.onPreviewClick(e, tt));
-      this.updatePreview();
-    }
-    if (this.find) this.content.appendChild(this.find.el);
-    if (tt.historyOpen) this.ws.historyPanel?.(tt, this.content);
-    view.requestMeasure();
-  }
-
-  updateStructure = debounce(() => {
-    const t = this.active;
-    if (this.structureEl && t instanceof TextTab) renderStructure(t, this.structureEl);
-  }, 500);
-
-  updatePreview = debounce(() => {
-    const t = this.active;
-    if (this.previewEl && t instanceof TextTab) {
-      const scroll = this.previewEl.scrollTop;
-      this.previewEl.innerHTML = renderMarkdown(t.state.doc.toString());
-      this.previewEl.scrollTop = scroll;
-    }
-  }, 150);
-
-  private onPreviewClick(e: MouseEvent, tt: TextTab) {
-    const target = e.target as HTMLElement;
-    if (target instanceof HTMLInputElement && target.dataset.task !== undefined && this.previewEl) {
-      const boxes = Array.from(this.previewEl.querySelectorAll("input[data-task]"));
-      const n = boxes.indexOf(target);
-      const line = taskLine(tt.state.doc.toString(), n);
-      const view = this.view;
-      if (line >= 0 && view && !tt.readonly) {
-        const l = view.state.doc.line(line + 1);
-        const m = /\[([ xX])\]/.exec(l.text);
-        if (m) {
-          const pos = l.from + m.index + 1;
-          view.dispatch({ changes: { from: pos, to: pos + 1, insert: m[1] === " " ? "x" : " " } });
-        }
-      }
-      return;
-    }
-    const a = target.closest("a");
-    if (a) {
-      e.preventDefault();
-      const href = a.getAttribute("href") || "";
-      if (/^https?:/i.test(href)) {
-        import("@tauri-apps/plugin-opener").then(({ openUrl }) => openUrl(href)).catch(() => toast(href));
-      } else if (href && tt.source.kind === "local" && !href.startsWith("#")) {
-        const p = dirname(tt.source.path) + (isWin ? "\\" : "/") + decodeURIComponent(href).replace(/\//g, isWin ? "\\" : "/");
-        this.ws.openLocal(p);
-      }
-    }
-  }
-}
-
 // ---------- espacio de trabajo ----------
 
 export class Workspace {
@@ -425,6 +48,8 @@ export class Workspace {
   historyPanel: ((t: TextTab, parent: HTMLElement) => void) | null = null;
   onChange: () => void = () => {};
   closed: TabRef[] = [];
+  /** 1.6: las pestañas del primer grupo van en la barra de título (main.ts lo rellena). */
+  private tabHost: HTMLElement | null = null;
 
   constructor() {
     this.el = h("div.groups");
@@ -444,6 +69,20 @@ export class Workspace {
   }
 
   /** Coloca los grupos con un separador arrastrable entre cada dos; siempre a partes iguales al empezar. */
+  /** 1.6: pone las pestañas del primer grupo en la barra de título. */
+  setTabHost(host: HTMLElement) {
+    this.tabHost = host;
+    this.layoutGroups();
+  }
+
+  private placeTabbars() {
+    this.groups.forEach((g, i) => {
+      const where = i === 0 && this.tabHost ? this.tabHost : g.el;
+      if (g.tabbar.parentElement !== where) where.insertBefore(g.tabbar, where.firstChild);
+      g.el.classList.toggle("tabs-up", where !== g.el);
+    });
+  }
+
   private layoutGroups() {
     clear(this.el);
     this.groups.forEach((g, i) => {
@@ -455,6 +94,7 @@ export class Workspace {
       }
       this.el.appendChild(g.el);
     });
+    this.placeTabbars();
     this.resetSplit();
   }
 
@@ -497,7 +137,7 @@ export class Workspace {
     n = Math.max(1, Math.min(n, Workspace.MAX_GROUPS));
     while (this.groups.length < n) this.addGroup();
     this.groups.forEach((g) => { g.renderTabs(); g.renderContent(); });
-    document.dispatchEvent(new Event("nodo-view-change"));
+    document.dispatchEvent(new Event("drakode-view-change"));
     return this.groups.slice(0, n);
   }
 
@@ -616,7 +256,7 @@ export class Workspace {
 
   // ----- borrador de emergencia -----
   // Cada pocos segundos se copian las pestañas sin guardar a la carpeta de
-  // ajustes. Al cerrar Nodo con normalidad se vacía; si Nodo se cierra de
+  // ajustes. Al cerrar Drakode con normalidad se vacía; si Drakode se cierra de
   // golpe (fallo, corte de luz), al reabrir se ofrece recuperarlas.
 
   private draftCount = 0;
@@ -639,19 +279,19 @@ export class Workspace {
     api.saveStore(DRAFTS, { at: Date.now(), drafts }).catch(() => {});
   }
 
-  /** Al cerrar Nodo con normalidad ya no hace falta el borrador. */
+  /** Al cerrar Drakode con normalidad ya no hace falta el borrador. */
   async clearDrafts() {
     this.draftCount = 0;
     await api.saveStore(DRAFTS, { at: Date.now(), drafts: [] }).catch(() => {});
   }
 
-  /** Al arrancar: si quedó un borrador, Nodo se cerró sin avisar. */
+  /** Al arrancar: si quedó un borrador, Drakode se cerró sin avisar. */
   async offerRecovery() {
     const s = await api.loadStore<{ at: number; drafts: EmergencyDraft[] }>(DRAFTS).catch(() => null);
     if (!s || !Array.isArray(s.drafts) || s.drafts.length === 0) return;
     const names = s.drafts.map((d) => d.where).join(", ");
     const r = await ask<string>(
-      s.drafts.length === 1 ? "Nodo se cerró con 1 archivo sin guardar" : `Nodo se cerró con ${s.drafts.length} archivos sin guardar`,
+      s.drafts.length === 1 ? "Drakode se cerró con 1 archivo sin guardar" : `Drakode se cerró con ${s.drafts.length} archivos sin guardar`,
       `${names}. Se abren como pestañas nuevas sin título para que decidas qué guardar.`,
       [
         { label: "Descartar", value: "discard" },
@@ -690,10 +330,11 @@ export class Workspace {
       }
       g.updatePreview();
       g.updateStructure();
-      g.find?.updateCount();
+      g.find?.scheduleCount();
     }
     if (u.docChanged || u.selectionSet || u.transactions.some((tr) => tr.effects.length)) {
       this.renderStatus();
+      updateBreadcrumbs(g.content, u.view);
       if (!u.docChanged && u.transactions.some((tr) => tr.effects.length)) g.updateStructure();
     }
   };
@@ -750,7 +391,7 @@ export class Workspace {
     o.twin = t;
     t.twin = o;
     this.addTab(o, other);
-    document.dispatchEvent(new Event("nodo-view-change"));
+    document.dispatchEvent(new Event("drakode-view-change"));
   }
 
   makeState(doc: string, t: TextTab): EditorState {
@@ -762,6 +403,7 @@ export class Workspace {
         wrapC.of(settings.wrap ? EditorView.lineWrapping : []),
         roC.of([EditorState.readOnly.of(t.readonly), EditorView.editable.of(!t.readonly)]),
         tabC.of(tabExt()),
+        ideC.of(ideExt(t)),
       ],
     });
   }
@@ -770,7 +412,7 @@ export class Workspace {
   applySettings() {
     for (const t of this.allTabs()) {
       if (!(t instanceof TextTab)) continue;
-      const effects = [wrapC.reconfigure(settings.wrap ? EditorView.lineWrapping : []), tabC.reconfigure(tabExt())];
+      const effects = [wrapC.reconfigure(settings.wrap ? EditorView.lineWrapping : []), tabC.reconfigure(tabExt()), ideC.reconfigure(ideExt(t)), wsC.reconfigure(whitespaceExt())];
       const g = t.group;
       if (g && g.active === t && g.view) {
         g.view.dispatch({ effects });
@@ -786,6 +428,7 @@ export class Workspace {
   setLanguage(t: TextTab, lang: Lang) {
     t.lang = lang;
     this.reconfigure(t, langC.reconfigure(langExt(lang)));
+    this.reconfigure(t, ideC.reconfigure(ideExt(t)));
     t.group?.renderTabs();
     t.group?.renderContent();
     this.changed();
@@ -847,6 +490,15 @@ export class Workspace {
       const { openLogLocal } = await import("./logview");
       return openLogLocal(path);
     }
+    // 1.5.4: PDF en una pestaña; Word, Excel, imágenes… con su programa de Windows.
+    if (!opts.asText) {
+      const fk = await import("./filekinds");
+      if (fk.isPdf(path)) return (await import("./pdfview")).openPdf(path, opts.group);
+      if (fk.opensWithSystem(path)) {
+        (await import("./sidebar")).openWithSystem(path);
+        return null;
+      }
+    }
     let doc: TextDoc;
     try {
       doc = await api.readText(path);
@@ -860,11 +512,21 @@ export class Workspace {
       return null;
     }
     if (doc.binary) {
-      const go = await ask("Archivo binario", `«${basename(path)}» parece un archivo binario. ¿Abrirlo como texto de todos modos?`, [
-        { label: "Cancelar", value: false },
-        { label: "Abrir", value: true, primary: true },
-      ], false);
-      if (!go) return null;
+      const go = await ask("Archivo binario", `«${basename(path)}» parece un archivo binario.`, [
+        { label: "Cancelar", value: "no" },
+        { label: "Abrir como texto", value: "text" },
+        ...(extra("hex") ? [{ label: "Ver en hexadecimal", value: "hex" }] : []),
+        { label: "Abrir con su programa", value: "sys", primary: true },
+      ], "no");
+      if (go === "no") return null;
+      if (go === "sys") {
+        (await import("./sidebar")).openWithSystem(path);
+        return null;
+      }
+      if (go === "hex") {
+        (await import("./hexview")).openHex("", "", path);
+        return null;
+      }
     }
     const t = new TextTab({ kind: "local", path });
     this.fillFromDoc(t, doc);
@@ -895,6 +557,18 @@ export class Workspace {
       }
       toast(errMsg(e), "error");
       return null;
+    }
+    if (doc.binary) {
+      const go = await ask("Archivo binario", `«${basename(path)}» parece un archivo binario.`, [
+        { label: "Cancelar", value: "no" },
+        { label: "Abrir como texto", value: "text" },
+        ...(extra("hex") ? [{ label: "Ver en hexadecimal", value: "hex", primary: true }] : []),
+      ], "no");
+      if (go === "no") return null;
+      if (go === "hex") {
+        (await import("./hexview")).openHex(connId, connName, path);
+        return null;
+      }
     }
     const t = new TextTab({ kind: "remote", connId, connName, path });
     this.fillFromDoc(t, doc);
@@ -932,7 +606,9 @@ export class Workspace {
       const g = t.group;
       t.encoding = doc.encoding;
       t.eol = doc.eol;
+      t.markFormatSaved();
       t.externalChange = false;
+      t.deletedOutside = false;
       if (g && g.active === t && g.view) t.state = g.view.state;
       this.applyChanges(t, { from: 0, to: t.state.doc.length, insert: doc.text });
       t.saved = t.state.doc;
@@ -953,7 +629,19 @@ export class Workspace {
       if (!(t instanceof TextTab) || t.source.kind !== "local" || !t.mtime || t.isTwin) continue;
       try {
         const st = await api.stat(t.source.path);
-        if (!st.exists || st.modified === t.mtime) continue;
+        if (!st.exists) {
+          // 1.5.3: avisar si el archivo se borró o se movió fuera.
+          if (!t.deletedOutside) {
+            t.deletedOutside = true;
+            if (t.group?.active === t) t.group.renderContent();
+          }
+          continue;
+        }
+        if (t.deletedOutside) {
+          t.deletedOutside = false;
+          if (t.group?.active === t) t.group.renderContent();
+        }
+        if (st.modified === t.mtime) continue;
         if (t.isDirty()) {
           if (!t.externalChange) {
             t.externalChange = true;
@@ -973,7 +661,79 @@ export class Workspace {
     if (!(t instanceof TextTab)) return true;
     void force;
     if (t.group?.active === t && t.group.view) t.state = t.group.view.state;
-    const text = t.state.doc.toString();
+    let text = t.state.doc.toString();
+    // 1.5: formatear al guardar (JSON, YAML, XML, shell con shfmt, Python con ruff).
+    if (settings.formatOnSave && !t.readonly && !saveAs && t.source.kind !== "untitled") {
+      const f = await formatForSave(t, text);
+      if (f !== null && f !== text) {
+        this.replaceContent(t, f);
+        text = t.state.doc.toString();
+      }
+    }
+    // 1.5.3: Ctrl+S sin cambios no reescribe (ni vuelve a subir) el archivo.
+    if (!saveAs && t.source.kind !== "untitled" && !t.isDirty() && !t.deletedOutside) {
+      toast("No hay cambios que guardar");
+      return true;
+    }
+    // 1.5.3: Windows-1252 no tiene →, ✓, emojis…: avisar antes de perderlos.
+    if (t.encoding === "windows-1252") {
+      const lost = lost1252(text);
+      if (lost.length) {
+        const r = await ask(
+          "Hay caracteres que no caben en Windows-1252",
+          `Estos caracteres se perderían al guardar: ${lost.slice(0, 12).join(" ")}${lost.length > 12 ? " …" : ""}`,
+          [
+            { label: "Cancelar", value: "cancel" },
+            { label: "Guardar igualmente", value: "lossy" },
+            { label: "Guardar en UTF-8", value: "utf8", primary: true },
+          ],
+          "cancel",
+        );
+        if (r === "cancel") return false;
+        if (r === "utf8") {
+          if (t.origEncoding === null) t.origEncoding = t.encoding;
+          t.encoding = "utf-8";
+        }
+      }
+    }
+    // 1.5.3: «Guardar como» de un archivo del servidor: en el servidor o en este equipo.
+    if (saveAs && t.source.kind === "remote") {
+      const s = t.source;
+      const where = await ask("Guardar como", `¿Dónde quieres guardar la copia de «${basename(s.path)}»?`, [
+        { label: "Cancelar", value: "cancel" },
+        { label: "En este equipo…", value: "local" },
+        { label: `En ${s.connName}…`, value: "remote", primary: true },
+      ], "cancel");
+      if (where === "cancel") return false;
+      if (where === "remote") {
+        const { prompt } = await import("./ui");
+        const dest = (await prompt("Guardar en el servidor", "Ruta completa en el servidor", s.path))?.trim();
+        if (!dest || dest === s.path) return dest === s.path ? this.save(t) : false;
+        try {
+          const st = await api.sftpStat(s.connId, dest);
+          if (st.exists) {
+            const ok = await ask("Ya existe", `«${dest}» ya existe en ${s.connName}. ¿Sustituirlo?`, [
+              { label: "Cancelar", value: "no" }, { label: "Sustituir", value: "yes", primary: true }], "no");
+            if (ok !== "yes") return false;
+          }
+          t.mtime = await api.sftpWriteText(s.connId, dest, text, t.encoding, t.eol);
+        } catch (e) {
+          toast(errMsg(e), "error");
+          return false;
+        }
+        const old = this.find(`remote:${s.connId}:${dest}`);
+        if (old && old !== t) await this.closeTab(old, true);
+        t.source = { kind: "remote", connId: s.connId, connName: s.connName, path: dest };
+        t.lang = langFor(dest);
+        this.reconfigure(t, langC.reconfigure(langExt(t.lang)));
+        t.saved = t.state.doc;
+        await api.historyAdd(t.historyKey(), t.displayPath(), text, "subido").catch(() => null);
+        addRecent({ path: dest, kind: "remote", connId: s.connId, connName: s.connName });
+        toast(`Guardado en ${s.connName}: ${dest}`);
+        this.afterSave(t);
+        return true;
+      }
+    }
     if (t.source.kind === "untitled" || saveAs) {
       const base = t.source.kind === "local" ? t.source.path : t.source.kind === "remote" ? basename(t.source.path) : "sin-titulo.txt";
       const path = await saveDialog({ defaultPath: base, title: "Guardar como" });
@@ -991,6 +751,7 @@ export class Workspace {
       t.source = { kind: "local", path };
       t.lang = langFor(path);
       this.reconfigure(t, langC.reconfigure(langExt(t.lang)));
+      this.reconfigure(t, ideC.reconfigure(ideExt(t)));
       t.saved = t.state.doc;
       t.mtime = (await api.stat(path)).modified;
       addRecent({ path, kind: "file" });
@@ -1045,7 +806,12 @@ export class Workspace {
       this.afterSave(t);
       return true;
     } catch (e) {
-      if (errCode(e) === "not_connected") {
+      if (errCode(e) === "not_connected" && !force) {
+        // 1.5: se reconecta sola y vuelve a intentar guardar una vez.
+        toast("La conexión se había cerrado: reconectando…");
+        if (await app.remote.ensureConnected(s.connId)) return this.save(t, false, true);
+        toast("No se pudo reconectar. Guarda de nuevo cuando vuelva la conexión.", "error");
+      } else if (errCode(e) === "not_connected") {
         toast("La conexión se cerró. Vuelve a conectar desde Archivos remotos y guarda de nuevo.", "error");
       } else toast(errMsg(e), "error");
       return false;
@@ -1053,6 +819,8 @@ export class Workspace {
   }
 
   private afterSave(t: TextTab) {
+    t.markFormatSaved();
+    t.deletedOutside = false;
     const o = t.twin;
     if (o) {
       o.saved = t.saved;
@@ -1069,7 +837,90 @@ export class Workspace {
   }
 
   async saveAll() {
-    for (const t of this.allTabs()) if (t.isDirty()) await this.save(t);
+    let n = 0;
+    for (const t of this.allTabs()) {
+      if (t instanceof TextTab && t.isTwin) continue;
+      if (t.isDirty()) {
+        if (!(await this.save(t))) return;
+        n++;
+      }
+    }
+    toast(n ? (n === 1 ? "1 archivo guardado" : `${n} archivos guardados`) : "No hay cambios que guardar");
+  }
+
+  /** 1.5.3: busca un texto en todas las pestañas de texto abiertas. */
+  async searchOpenTabs() {
+    const { prompt } = await import("./ui");
+    const v = this.view;
+    const sel = v ? v.state.sliceDoc(v.state.selection.main.from, v.state.selection.main.to) : "";
+    const q = (await prompt("Buscar en las pestañas abiertas", "Texto a buscar", sel.includes("\n") ? "" : sel))?.trim();
+    if (!q) return;
+    const ql = q.toLocaleLowerCase("es");
+    const hits: MenuItem[] = [];
+    let total = 0;
+    for (const t of this.allTabs()) {
+      if (!(t instanceof TextTab) || t.isTwin) continue;
+      const st = t.group?.active === t && t.group.view ? t.group.view.state : t.state;
+      for (let n = 1; n <= st.doc.lines; n++) {
+        const line = st.doc.line(n).text;
+        if (!line.toLocaleLowerCase("es").includes(ql)) continue;
+        total++;
+        if (hits.length < 40) {
+          hits.push({ label: `${t.title()} · ${n}: ${line.trim().slice(0, 70)}`, action: () => { this.activate(t); this.goToLine(n, 1); } });
+        }
+      }
+    }
+    if (!total) return toast(`«${q}» no aparece en las pestañas abiertas`);
+    contextMenu(window.innerWidth / 2 - 220, 90, [
+      { title: true, label: `${total} ${total === 1 ? "línea" : "líneas"} con «${q}»${total > hits.length ? ` (se muestran ${hits.length})` : ""}` },
+      ...hits,
+    ]);
+  }
+
+  /** 1.5.3: quita el atributo de solo lectura de un archivo local. */
+  async clearReadonly(t: TextTab) {
+    if (t.source.kind !== "local") return;
+    try {
+      await api.clearReadonly(t.source.path);
+      t.readonly = false;
+      this.reconfigure(t, roC.reconfigure([EditorState.readOnly.of(false), EditorView.editable.of(true)]));
+      t.group?.renderContent();
+      this.changed();
+      toast("Ya se puede modificar");
+    } catch (e) {
+      toast(errMsg(e), "error");
+    }
+  }
+
+  /** 1.5.3: recargar a mano desde el disco o desde el servidor (descarta cambios propios tras preguntar). */
+  async reloadManual(t: TextTab) {
+    if (t.isDirty()) {
+      const r = await ask("¿Recargar?", `Tienes cambios sin guardar en «${t.title()}». Si recargas, se pierden.`, [
+        { label: "Cancelar", value: "no" }, { label: "Recargar", value: "yes", primary: true }], "no");
+      if (r !== "yes") return;
+    }
+    if (t.source.kind === "local") return this.reload(t, true);
+    if (t.source.kind !== "remote") return;
+    const s = t.source;
+    try {
+      const doc = await api.sftpReadText(s.connId, s.path);
+      const g = t.group;
+      if (g && g.active === t && g.view) t.state = g.view.state;
+      t.encoding = doc.encoding;
+      t.eol = doc.eol;
+      t.readonly = !!doc.readonly;
+      t.markFormatSaved();
+      this.applyChanges(t, { from: 0, to: t.state.doc.length, insert: doc.text });
+      t.saved = t.state.doc;
+      t.mtime = doc.modified || 0;
+      this.reconfigure(t, roC.reconfigure([EditorState.readOnly.of(t.readonly), EditorView.editable.of(!t.readonly)]));
+      g?.renderTabs();
+      g?.renderContent();
+      this.changed();
+      toast(`Recargado desde ${s.connName}`);
+    } catch (e) {
+      toast(errMsg(e), "error");
+    }
   }
 
   // ----- cerrar -----
@@ -1099,6 +950,7 @@ export class Workspace {
     const i = g.tabs.indexOf(t);
     if (i < 0) return true;
     g.tabs.splice(i, 1);
+    if (t instanceof TextTab && !t.isTwin) ideClose(t).catch(() => {});
     this.rememberClosed(t);
     if (t.pinned) {
       t.pinned = false;
@@ -1173,7 +1025,7 @@ export class Workspace {
       a.renderTabs();
       a.renderContent();
       this.changed();
-      document.dispatchEvent(new Event("nodo-view-change"));
+      document.dispatchEvent(new Event("drakode-view-change"));
       return;
     }
     const src = this.focused;
@@ -1190,7 +1042,7 @@ export class Workspace {
       this.focusGroup(g);
     }
     this.changed();
-    document.dispatchEvent(new Event("nodo-view-change"));
+    document.dispatchEvent(new Event("drakode-view-change"));
   }
 
   /** Pone la pestaña en el lado derecho (vista dividida). */
@@ -1199,13 +1051,14 @@ export class Workspace {
     const right = this.groups[this.groups.length - 1];
     if (t.group !== right) this.moveTab(t, right);
     this.changed();
-    document.dispatchEvent(new Event("nodo-view-change"));
+    document.dispatchEvent(new Event("drakode-view-change"));
   }
 
   private removeGroup(g: Group) {
     const i = this.groups.indexOf(g);
     if (i < 0) return;
     g.view?.destroy();
+    g.tabbar.remove();
     g.el.remove();
     this.groups.splice(i, 1);
     this.layoutGroups();
@@ -1250,13 +1103,14 @@ export class Workspace {
 
   tabMenu(t: Tab, x: number, y: number) {
     const items: MenuItem[] = [
-      { label: t.pinned ? "Desfijar" : "Fijar (se recupera al abrir Nodo)", action: () => this.setPinned(t, !t.pinned) },
+      { label: t.pinned ? "Desfijar" : "Fijar (se recupera al abrir Drakode)", action: () => this.setPinned(t, !t.pinned) },
       ...TAB_COLORS.map(([c, name]) => ({ label: `${t.tagColor === c ? "✓ " : "   "}${c ? "Color: " + name : name}`, swatch: c || undefined, action: () => this.setTagColor(t, c) })),
       { separator: true, label: "" },
       { label: "Cerrar", key: "Ctrl+W", action: () => this.closeTab(t) },
       { label: "Cerrar las demás", action: () => this.closeAll(t) },
       { label: "Cerrar todas (menos las fijadas)", action: () => this.closeAll() },
       { label: "Reabrir la última cerrada", key: "Ctrl+Mayús+T", action: () => this.reopenLast() },
+      { label: "Guardar todo", key: "Ctrl+Alt+S", action: () => this.saveAll() },
       { separator: true, label: "" },
       { label: this.groups.length > 1 ? "Mover al otro lado" : "Abrir a un lado", key: "Ctrl+\\", action: () => {
         if (this.groups.length === 1) this.addGroup();
@@ -1270,10 +1124,14 @@ export class Workspace {
     if (t instanceof TextTab && t.source.kind !== "untitled") {
       items.push({ separator: true, label: "" });
       items.push({ label: "Copiar ruta", action: () => navigator.clipboard.writeText(t.source.kind === "untitled" ? "" : t.source.path) });
+      items.push({ label: t.source.kind === "remote" ? "Recargar desde el servidor" : "Recargar desde el disco", action: () => this.reloadManual(t) });
       items.push({ label: "Comparar con…", key: "Ctrl+D", action: () => import("./compare").then((m) => m.compareMenu(t, x, y)) });
       items.push({ label: "Historial local", key: "Ctrl+Mayús+H", action: () => this.toggleHistory(t) });
       if (t.source.kind === "local") items.push({ label: "Mostrar en el explorador", action: () => app.sidebar.reveal(t.source.kind === "local" ? t.source.path : "") });
     }
+    // 1.5.4: opciones propias de la pestaña (p. ej. PowerShell como administrador).
+    const extra = (t as { tabMenuExtra?: () => MenuItem[] }).tabMenuExtra?.() || [];
+    if (extra.length) items.push({ separator: true, label: "" }, ...extra);
     contextMenu(x, y, items);
   }
 
@@ -1362,18 +1220,7 @@ export class Workspace {
   }
 
   breadcrumb(t: TextTab): HTMLElement | null {
-    if (t.source.kind !== "local") return null;
-    const root = app.sidebar?.localRoot();
-    const p = t.source.path;
-    if (!root || !p.toLowerCase().startsWith(root.toLowerCase())) return null;
-    const rel = p.slice(root.length).replace(/^[\\/]+/, "");
-    const parts = [basename(root), ...rel.split(/[\\/]/)];
-    const el = h("div.breadcrumb");
-    parts.forEach((part, i) => {
-      if (i) el.appendChild(h("span", null, "›"));
-      el.appendChild(i === parts.length - 1 ? h("b", null, part) : h("span", null, part));
-    });
-    return el;
+    return renderBreadcrumbs(t);
   }
 
   // ----- bienvenida -----
@@ -1410,9 +1257,9 @@ export class Workspace {
       else items.push({ text: settings.insertSpaces ? `Espacios: ${settings.tabSize}` : `Tabulación: ${settings.tabSize}`, tip: "Sangría", onClick: (e) => this.indentMenu(e) });
       items.push({ text: ENCODING_LABEL[t.encoding], tip: "Codificación al guardar", onClick: (e) => this.encodingMenu(t, e) });
       items.push({ text: t.eol, tip: "Final de línea: clic para cambiar", onClick: () => {
+        if (t.origEol === null) t.origEol = t.eol;
         t.eol = t.eol === "CRLF" ? "LF" : "CRLF";
-        // Marca la pestaña como modificada para que se pueda guardar el cambio.
-        t.saved = Text.of(["\u0000"]);
+        // 1.5.3: queda «sin guardar» solo si es distinto de lo guardado (volver atrás lo limpia).
         t.group?.renderTabs();
         this.changed();
       } });
@@ -1467,8 +1314,8 @@ export class Workspace {
     for (const enc of Object.keys(ENCODING_LABEL) as Encoding[]) {
       items.push({ label: (enc === t.encoding ? "✓ " : "   ") + ENCODING_LABEL[enc], action: () => {
         if (t.encoding === enc) return;
+        if (t.origEncoding === null) t.origEncoding = t.encoding;
         t.encoding = enc;
-        t.saved = Text.of(["\u0000"]);
         t.group?.renderTabs();
         this.changed();
         toast(`Se guardará como ${ENCODING_LABEL[enc]}`);
@@ -1484,6 +1331,19 @@ export class Workspace {
     }));
     contextMenu(e.clientX, e.clientY - 420, items);
   }
+}
+
+/** 1.5.3: caracteres que no existen en Windows-1252 (se perderían al guardar). */
+const CP1252_EXTRA = new Set("€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ");
+export function lost1252(text: string): string[] {
+  const out = new Set<string>();
+  for (const ch of text) {
+    const c = ch.codePointAt(0)!;
+    if (c < 0x80 || (c >= 0xa0 && c <= 0xff) || CP1252_EXTRA.has(ch)) continue;
+    out.add(ch);
+    if (out.size > 40) break;
+  }
+  return [...out];
 }
 
 /** Registros: se abren en el visor de solo lectura. */

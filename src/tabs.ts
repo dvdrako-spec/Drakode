@@ -1,0 +1,190 @@
+// Pestañas: la de texto y la base de las especiales (registros, terminal…).
+import { EditorState, Text } from "@codemirror/state";
+import { Encoding, Eol } from "./api";
+import { byId, Lang } from "./languages";
+import type { Group } from "./group";
+import type { MenuItem } from "./ui";
+import { basename, isWin } from "./util";
+
+export type Source =
+  | { kind: "local"; path: string }
+  | { kind: "remote"; connId: string; connName: string; path: string }
+  | { kind: "untitled"; n: number };
+
+/** 1.6: botón flotante discreto abajo a la derecha de la sesión. */
+export interface QuickAction {
+  icon: string;
+  label: string;
+  key?: string;
+  pressed?: boolean;
+  run: (btn: HTMLElement) => void;
+}
+
+export interface StatusItem {
+  text: string;
+  tip?: string;
+  strong?: boolean;
+  badge?: boolean;
+  onClick?: (e: MouseEvent) => void;
+}
+
+let nextId = 1;
+
+export const TAB_COLORS: [string, string][] = [
+  ["", "Sin color"], ["#d93025", "Rojo"], ["#e8710a", "Naranja"], ["#1e8e3e", "Verde"], ["#0a5fcc", "Azul"], ["#8e44ad", "Morado"],
+];
+
+/** Lo necesario para volver a abrir una pestaña (sesión y «cerrados recientemente»). */
+export interface TabRef {
+  kind: "local" | "remote" | "log-local" | "log-remote";
+  path: string;
+  connId?: string;
+  connName?: string;
+  title: string;
+  color?: string;
+  at?: number;
+}
+
+export abstract class Tab {
+  id = nextId++;
+  group: Group | null = null;
+  pinned = false;
+  tagColor = "";
+  /** Para guardar la sesión y reabrir; null si no se puede reabrir. */
+  ref(): TabRef | null {
+    return null;
+  }
+  abstract kind: "text" | "custom";
+  abstract title(): string;
+  subtitle(): string {
+    return "";
+  }
+  color(): string {
+    return "#9a9aa0";
+  }
+  /** Marca pequeña junto al título (p. ej. «REC» si la terminal se graba). */
+  badge(): { text: string; tip: string } | null {
+    return null;
+  }
+  isDirty(): boolean {
+    return false;
+  }
+  status(): StatusItem[] {
+    return [];
+  }
+  /** 1.6: icono de la pestaña (SVG); vacío = punto de color del tipo de archivo. */
+  icon(): string {
+    return "";
+  }
+  /** 1.6: punto verde si la sesión está abierta, gris si no; null = sin punto. */
+  live(): boolean | null {
+    return null;
+  }
+  /** 1.6: «usuario@ip:puerto» para la barra de título (vacío = nada). */
+  where(): string {
+    return "";
+  }
+  /** 1.6: botones flotantes abajo a la derecha (comandos, buscar, dividir…). */
+  quick(): QuickAction[] {
+    return [];
+  }
+  /** 1.6: lo propio de la pestaña al principio del menú ⋯. */
+  sessionMenu(): MenuItem[] {
+    return [];
+  }
+  /** Clave para no abrir dos veces lo mismo. */
+  key(): string {
+    return `tab:${this.id}`;
+  }
+}
+
+export class TextTab extends Tab {
+  kind = "text" as const;
+  state!: EditorState;
+  saved!: Text;
+  encoding: Encoding = "utf-8";
+  eol: Eol = isWin ? "CRLF" : "LF";
+  lang: Lang = byId("text");
+  mdMode: "editor" | "split" | "preview" = "editor";
+  readonly = false;
+  mtime = 0;
+  externalChange = false;
+  /** 1.5.3: el archivo local ya no existe en el disco (se borró o se movió fuera). */
+  deletedOutside = false;
+  /** 1.5.3: codificación y final de línea con los que se guardó por última vez
+   *  (solo se rellenan cuando el usuario los cambia; al guardar se vacían). */
+  origEncoding: Encoding | null = null;
+  origEol: Eol | null = null;
+  historyOpen = false;
+  structureOpen = false;
+  /** La misma pestaña abierta en el otro lado de la pantalla dividida. */
+  twin: TextTab | null = null;
+  isTwin = false;
+  /** Borrador recuperado tras un cierre inesperado: de dónde venía. */
+  recoveredFrom = "";
+  constructor(public source: Source) {
+    super();
+  }
+  title() {
+    if (this.source.kind === "untitled") return `Sin título ${this.source.n}`;
+    return basename(this.source.path);
+  }
+  subtitle() {
+    if (this.recoveredFrom) return `recuperado · ${basename(this.recoveredFrom)}`;
+    return this.source.kind === "remote" ? this.source.connName : "";
+  }
+  color() {
+    return this.lang.color;
+  }
+  isDirty() {
+    if (this.origEncoding !== null && this.origEncoding !== this.encoding) return true;
+    if (this.origEol !== null && this.origEol !== this.eol) return true;
+    return !this.state.doc.eq(this.saved);
+  }
+  /** Lo guardado ya coincide con codificación y final de línea actuales. */
+  markFormatSaved() {
+    this.origEncoding = null;
+    this.origEol = null;
+  }
+  key() {
+    const s = this.source;
+    const twin = this.isTwin ? "#2" : "";
+    if (s.kind === "local") return `local:${isWin ? s.path.toLowerCase() : s.path}${twin}`;
+    if (s.kind === "remote") return `remote:${s.connId}:${s.path}${twin}`;
+    return `untitled:${s.n}${twin}`;
+  }
+  /** Clave del historial local. */
+  historyKey(): string {
+    const s = this.source;
+    if (s.kind === "remote") return `${s.connId}:${s.path}`;
+    if (s.kind === "local") return `local:${isWin ? s.path.toLowerCase() : s.path}`;
+    return "";
+  }
+  displayPath(): string {
+    const s = this.source;
+    if (s.kind === "remote") return `${s.connName}:${s.path}`;
+    if (s.kind === "local") return s.path;
+    return this.title();
+  }
+  ref(): TabRef | null {
+    const s = this.source;
+    if (this.isTwin) return null;
+    if (s.kind === "local") return { kind: "local", path: s.path, title: this.title() };
+    if (s.kind === "remote") return { kind: "remote", path: s.path, connId: s.connId, connName: s.connName, title: this.title() };
+    return null;
+  }
+}
+
+/** Pestañas especiales: registros, comparar, ajustes. */
+export abstract class CustomTab extends Tab {
+  kind = "custom" as const;
+  abstract el: HTMLElement;
+  abstract type: "log" | "compare" | "settings" | "terminal" | "files" | "follow" | "hex" | "dircompare" | "rdp" | "web" | "panel" | "pdf";
+  onShow() {}
+  onHide() {}
+  /** Devuelve false para cancelar el cierre. */
+  async beforeClose(): Promise<boolean> {
+    return true;
+  }
+  dispose() {}
+}

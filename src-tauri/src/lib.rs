@@ -1,21 +1,33 @@
-//! Nodo: editor ligero con archivos remotos SFTP y visor de registros.
+//! Drakode: editor ligero con archivos remotos SFTP y visor de registros.
 
+mod backup;
+mod bitwarden;
+mod bwparse;
+mod dircmp;
 mod encoding;
 mod error;
 mod fsops;
 mod history;
+mod ide;
+mod localfiles;
 mod logs;
 mod profiles;
+mod pruebas;
+mod rdm;
+mod rdp;
 mod run;
 mod search;
 mod secrets;
 mod sftp;
 mod sshconfig;
+mod sshx;
 mod store;
+mod sync;
 mod term;
 mod tools;
 mod transfers;
 mod tunnels;
+mod web;
 
 use std::sync::Arc;
 use tauri::{Emitter, Manager};
@@ -61,7 +73,7 @@ fn args_paths(args: &[String]) -> Vec<String> {
     args.iter().skip(1).filter(|a| !a.starts_with('-')).cloned().collect()
 }
 
-/// Rutas pasadas al abrir Nodo («Abrir con…» o arrastrar sobre el icono).
+/// Rutas pasadas al abrir Drakode («Abrir con…» o arrastrar sobre el icono).
 #[tauri::command]
 async fn startup_paths() -> Result<Vec<String>, String> {
     Ok(args_paths(&std::env::args().collect::<Vec<_>>()))
@@ -102,11 +114,29 @@ async fn diag_path() -> Result<String, String> {
     Ok(store::cache_dir().join("diagnostico.log").to_string_lossy().to_string())
 }
 
-// ---------- «Abrir con Nodo» en el menú contextual del Explorador ----------
+// ---------- «Abrir con Drakode» en el menú contextual del Explorador ----------
 
 #[cfg(windows)]
-const MENU_KEYS: [(&str, &str); 3] =
-    [(r"Software\Classes\*\shell\Nodo", "%1"), (r"Software\Classes\Directory\shell\Nodo", "%1"), (r"Software\Classes\Directory\Background\shell\Nodo", "%V")];
+const MENU_KEYS: [(&str, &str); 3] = [
+    (r"Software\Classes\*\shell\Drakode", "%1"),
+    (r"Software\Classes\Directory\shell\Drakode", "%1"),
+    (r"Software\Classes\Directory\Background\shell\Drakode", "%V"),
+];
+
+/// Quita el «Abrir con Nodo» de las versiones anteriores (solo si apunta a nodo.exe).
+fn remove_old_context_menu() {
+    #[cfg(windows)]
+    {
+        use winreg::enums::HKEY_CURRENT_USER;
+        let hk = winreg::RegKey::predef(HKEY_CURRENT_USER);
+        for key in [r"Software\Classes\*\shell\Nodo", r"Software\Classes\Directory\shell\Nodo", r"Software\Classes\Directory\Background\shell\Nodo"] {
+            let cmd: String = hk.open_subkey(format!(r"{key}\command")).and_then(|k| k.get_value("")).unwrap_or_default();
+            if cmd.to_lowercase().contains("nodo.exe") {
+                let _ = hk.delete_subkey_all(key);
+            }
+        }
+    }
+}
 
 #[tauri::command]
 async fn context_menu_status() -> Result<bool, String> {
@@ -130,7 +160,7 @@ async fn context_menu_set(enable: bool) -> Result<(), String> {
         for (key, arg) in MENU_KEYS {
             if enable {
                 let (k, _) = hk.create_subkey(key).map_err(|e| e.to_string())?;
-                k.set_value("", &"Abrir con Nodo").map_err(|e| e.to_string())?;
+                k.set_value("", &"Abrir con Drakode").map_err(|e| e.to_string())?;
                 k.set_value("Icon", &format!("\"{exe}\",0")).map_err(|e| e.to_string())?;
                 let (c, _) = k.create_subkey("command").map_err(|e| e.to_string())?;
                 c.set_value("", &format!("\"{exe}\" \"{arg}\"")).map_err(|e| e.to_string())?;
@@ -150,7 +180,7 @@ async fn context_menu_set(enable: bool) -> Result<(), String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 /// Si algo falla por dentro, se apunta en diagnostico.log en vez de perderse.
 /// La interfaz guarda un borrador de emergencia de las pestañas sin guardar,
-/// así que aunque Nodo llegara a cerrarse se pueden recuperar al reabrir.
+/// así que aunque Drakode llegara a cerrarse se pueden recuperar al reabrir.
 fn install_panic_hook() {
     let default = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -170,9 +200,24 @@ fn install_panic_hook() {
 pub fn run() {
     let _ = START.set(std::time::Instant::now());
     install_panic_hook();
-    tauri::Builder::default()
-        // Una sola ventana: «Abrir con Nodo» con Nodo ya abierto pasa la ruta
-        // a la ventana existente (casi instantáneo) en vez de arrancar otro Nodo.
+    let context = tauri::generate_context!();
+    // Actualización automática: solo si tauri.conf.json lleva la clave pública
+    // de verdad (la release no deja publicar sin ella).
+    let updater = context
+        .config()
+        .plugins
+        .0
+        .get("updater")
+        .and_then(|u| u.get("pubkey"))
+        .and_then(|p| p.as_str())
+        .is_some_and(|p| !p.trim().is_empty() && !p.starts_with("PENDIENTE"));
+    let mut builder = tauri::Builder::default();
+    if updater {
+        builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+    }
+    builder
+        // Una sola ventana: «Abrir con Drakode» con Drakode ya abierto pasa la ruta
+        // a la ventana existente (casi instantáneo) en vez de arrancar otro Drakode.
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             let paths = args_paths(&argv);
             let _ = app.emit("open-paths", paths);
@@ -189,7 +234,14 @@ pub fn run() {
         .manage(term::Terms::default())
         .manage(run::Runs::default())
         .manage(tunnels::Tunnels::default())
+        .manage(ide::Lsp::default())
+        .manage(rdp::Rdps::default())
+        .manage(web::Webs::default())
         .setup(|app| {
+            // Antes de nada: traer los datos de Nodo (nombre hasta la 1.3.0) si es la primera vez.
+            let _ = store::app_dir();
+            store::migrate_documents();
+            std::thread::spawn(remove_old_context_menu);
             transfers::spawn_worker(app.handle().clone());
             // Limpieza de caché y restos de la 1.1, sin retrasar el arranque.
             std::thread::spawn(store::cleanup);
@@ -197,7 +249,9 @@ pub fn run() {
             // portable. Se enseña desde la interfaz tras el primer pintado
             // (sin parpadeo en blanco); por si acaso, a los 2 s se enseña igual.
             if let Some(cfg) = app.config().app.windows.first().cloned() {
-                let mut b = tauri::WebviewWindowBuilder::from_config(app.handle(), &cfg)?;
+                // Sin herramientas de desarrollador en la ventana principal (las
+                // tienen solo las pestañas web).
+                let mut b = tauri::WebviewWindowBuilder::from_config(app.handle(), &cfg)?.devtools(cfg!(debug_assertions));
                 if let Some(dir) = store::webview_dir() {
                     b = b.data_directory(dir);
                 }
@@ -246,6 +300,7 @@ pub fn run() {
             logs::log_open_merged,
             fsops::read_text_file,
             fsops::write_text_file,
+            fsops::clear_readonly,
             fsops::list_dir,
             fsops::stat_path,
             fsops::create_file,
@@ -261,6 +316,11 @@ pub fn run() {
             sshconfig::import_ssh_config,
             sftp::conn_list,
             sftp::conn_save,
+            sftp::conn_quick,
+            rdm::import_rdm,
+            sync::sync_plan,
+            sync::sync_apply,
+            backup::config_backup,
             sftp::conn_delete,
             sftp::sftp_test,
             sftp::sftp_connect,
@@ -277,6 +337,8 @@ pub fn run() {
             sftp::sftp_realpath,
             transfers::transfer_enqueue,
             transfers::transfer_cancel,
+            transfers::transfer_pause,
+            transfers::transfer_resume,
             history::history_add,
             history::history_list,
             history::history_read,
@@ -291,7 +353,70 @@ pub fn run() {
             profiles::profiles_load,
             profiles::profiles_save,
             profiles::profiles_defaults,
+            sshx::ssh_agent_keys,
+            sshx::sftp_perms,
+            sshx::sftp_chmod,
+            sshx::known_hosts_list,
+            sshx::known_hosts_remove,
+            rdp::rdp_connect,
+            rdp::rdp_input,
+            rdp::rdp_resize,
+            rdp::rdp_clipboard,
+            rdp::rdp_redraw,
+            rdp::rdp_close,
+            rdp::rdp_cad,
+            rdp::rdp_check,
+            sftp::conn_temp,
+            sftp::team_load,
+            pruebas::test_probe,
+            pruebas::test_web_check,
+            pruebas::test_files_prepare,
+            pruebas::test_sha256,
+            pruebas::test_touch,
+            pruebas::test_drop,
+            pruebas::test_report_dir,
+            pruebas::test_save_png,
+            pruebas::test_copy,
+            pruebas::test_write_csv,
+            web::web_open,
+            web::web_bounds,
+            web::web_visible,
+            web::web_nav,
+            web::web_close,
+            web::web_devtools,
+            web::web_cert_accept,
+            web::web_login,
+            web::web_has_login,
+            web::web_login_state,
+            web::web_capture,
+            web::web_ping,
+            ide::ide_tools,
+            ide::ide_tool_install,
+            ide::shellcheck_run,
+            ide::format_external,
+            ide::lsp_start,
+            ide::lsp_send,
+            ide::lsp_stop,
+            ide::lsp_shadow_dir,
+            dircmp::dir_compare,
+            dircmp::dir_compare_read,
+            dircmp::hex_read,
+            localfiles::open_with_system,
+            localfiles::read_binary_file,
+            localfiles::powershell_admin,
+            localfiles::file_assoc_status,
+            localfiles::file_assoc_set,
+            localfiles::open_default_apps,
+            bitwarden::bw_status,
+            bitwarden::bw_parse_note,
+            bitwarden::bw_parse_name,
+            bitwarden::bw_unlock,
+            bitwarden::bw_login_code,
+            bitwarden::bw_login_cancel,
+            bitwarden::bw_lock,
+            bitwarden::bw_import_plan,
+            bitwarden::bw_import_apply,
         ])
-        .run(tauri::generate_context!())
-        .expect("error al iniciar Nodo");
+        .run(context)
+        .expect("error al iniciar Drakode");
 }

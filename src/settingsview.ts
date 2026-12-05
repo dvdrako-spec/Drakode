@@ -1,9 +1,13 @@
 // Ajustes (Ctrl+,) y editor de perfiles de logs (maqueta 13).
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
+import { DEFAULT_DANGEROUS } from "./danger";
+import { backupCfg } from "./backupcfg";
 import { api, Group, Profile, slowCalls } from "./api";
 import { app } from "./app";
+import { startupTimes } from "./chrome";
 import { invalidateProfiles, LogTab } from "./logview";
-import { settings, update } from "./settings";
+import { extra, EXTRAS, settings, update } from "./settings";
+import { refreshChrome } from "./chrome";
 import { ask, confirm, toast } from "./ui";
 import { clear, errMsg, fmtNum, h } from "./util";
 import { CustomTab, StatusItem } from "./workspace";
@@ -65,7 +69,11 @@ class SettingsTab extends CustomTab {
     item("editor", "Editor");
     item("conexiones", "Conexiones");
     item("perfiles", "Perfiles de logs");
-    item("acerca", "Acerca de Nodo");
+    item("bitwarden", "Bitwarden");
+    item("avanzado", "Avanzado");
+    item("copia", "Copia y errores");
+    item("pruebas", "Pruebas");
+    item("acerca", "Acerca de Drakode");
     if (this.section === "perfiles") {
       this.nav.appendChild(h("div.side-section", null, "Perfiles"));
       this.profiles.forEach((p, i) => {
@@ -82,8 +90,15 @@ class SettingsTab extends CustomTab {
     clear(this.body);
     if (this.section === "general") this.general();
     else if (this.section === "editor") this.editorSection();
-    else if (this.section === "conexiones") this.connections();
+    else if (this.section === "conexiones") {
+      this.connections();
+      this.knownHosts();
+    }
     else if (this.section === "perfiles") this.profileEditor();
+    else if (this.section === "pruebas") this.tests();
+    else if (this.section === "avanzado") this.advanced();
+    else if (this.section === "copia") this.backupSection();
+    else if (this.section === "bitwarden") import("./bwsettings").then((m) => m.bitwardenSection(this.body, (l, d, c) => this.row(l, d, c)));
     else this.about();
     this.group?.renderTabs();
   }
@@ -105,7 +120,7 @@ class SettingsTab extends CustomTab {
   }
 
   private general() {
-    this.body.append(h("h2", null, "General"), h("p.desc", null, "Aspecto de Nodo."));
+    this.body.append(h("h2", null, "General"), h("p.desc", null, "Aspecto de Drakode."));
     this.row("Tema", "Claro, oscuro o el de Windows.", this.select(settings.theme, [["light", "Claro"], ["dark", "Oscuro"], ["system", "Como Windows"]], (v) => update({ theme: v })));
     this.row("Efecto Mica", "Fondo translúcido de Windows 11 en la barra lateral y la de título. En Windows 10 no hace nada.", this.toggle(settings.mica, (v) => update({ mica: v })));
     this.row("Barra lateral", "También con Ctrl+B.", this.toggle(settings.sidebar, (v) => { update({ sidebar: v }); app.sidebar.setVisible(v); }));
@@ -113,23 +128,36 @@ class SettingsTab extends CustomTab {
     this.row("Seguir el final cada", "Con qué frecuencia se mira si el registro creció.", this.select(settings.logFollowSeconds, [[1, "1 segundo"], [2, "2 segundos"], [5, "5 segundos"], [10, "10 segundos"]], (v) => update({ logFollowSeconds: v })));
     this.row("Carpeta de datos", "Ajustes, conexiones (sin contraseñas), perfiles e historial local.", h("button.btn.small", { onclick: async () => {
       const d = await api.appDataDir();
-      import("@tauri-apps/plugin-opener").then(({ openPath }) => openPath(d)).catch(() => toast(d));
+      api.openWithSystem(d).catch(() => toast(d));
     } }, "Abrir carpeta"));
     const menuToggle = this.toggle(false, async (v) => {
       try {
         await api.contextMenuSet(v);
-        toast(v ? "Añadido «Abrir con Nodo» al clic derecho del Explorador (en Windows 11, dentro de «Mostrar más opciones»)." : "Quitado del menú del Explorador", "info", 6000);
+        toast(v ? "Añadido «Abrir con Drakode» al clic derecho del Explorador (en Windows 11, dentro de «Mostrar más opciones»)." : "Quitado del menú del Explorador", "info", 6000);
       } catch (e) {
         toast(errMsg(e), "error");
         menuToggle.checked = !v;
       }
     });
     api.contextMenuStatus().then((on) => (menuToggle.checked = on)).catch(() => {});
-    this.row("«Abrir con Nodo» en el Explorador", "Clic derecho en archivos y carpetas. El instalador ya lo añade; aquí puedes quitarlo o volver a ponerlo.", menuToggle);
+    this.row("«Abrir con Drakode» en el Explorador", "Clic derecho en archivos y carpetas. El instalador ya lo añade; aquí puedes quitarlo o volver a ponerlo.", menuToggle);
+    // 1.5.4: Drakode en el «Abrir con» de Windows para los archivos de texto.
+    const assoc = this.toggle(false, async (v) => {
+      try {
+        await api.fileAssocSet(v);
+        toast(v ? "Drakode ya sale en «Abrir con» para .txt, .log, .cfg, .sh, .conf, .ini… Para que sea el de siempre, pulsa «Elegir…»." : "Quitado de «Abrir con»", "info", 7000);
+      } catch (e) {
+        toast(errMsg(e), "error");
+        assoc.checked = !v;
+      }
+    });
+    api.fileAssocStatus().then((on) => (assoc.checked = on)).catch(() => {});
+    this.row("Drakode en «Abrir con» de Windows", "Para .txt, .log, .cfg, .conf, .sh, .ini, .json, .xml, .yaml, .md, .csv, .ps1 y .py. Windows no deja que un programa se ponga solo como predeterminado: con «Elegir…» abres Aplicaciones predeterminadas, o haz clic derecho en un archivo › Abrir con › Elegir otra aplicación › Drakode › Siempre.",
+      h("div", { style: { display: "flex", gap: "8px", alignItems: "center" } }, assoc, h("button.btn.small", { onclick: () => api.openDefaultApps().catch((e) => toast(errMsg(e), "error")) }, "Elegir…")));
     const name = h("input.input", { value: settings.userName, placeholder: "Tu usuario de Windows", style: { width: "220px" } }) as HTMLInputElement;
     name.onchange = () => update({ userName: name.value.trim() });
     this.row("Tu nombre", "Se usa en las plantillas ({{nombre}}).", name);
-    this.row("Carpeta de fragmentos", settings.snippetsDir || "Documentos\\nodo-fragmentos (por defecto). Puedes llevarla a tus VMs.", h("button.btn.small", { onclick: async () => {
+    this.row("Carpeta de fragmentos", settings.snippetsDir || "Documentos\\drakode-fragmentos (por defecto). Puedes llevarla a tus VMs.", h("button.btn.small", { onclick: async () => {
       const d = await openDialog({ directory: true, title: "Carpeta de fragmentos" });
       if (typeof d === "string") { update({ snippetsDir: d }); this.render(); }
     } }, "Cambiar…"));
@@ -139,16 +167,119 @@ class SettingsTab extends CustomTab {
     this.body.append(h("h2", null, "Editor"), h("p.desc", null, "Se aplica a todas las pestañas."));
     this.row("Tamaño de letra", "También con Ctrl+más y Ctrl+menos.", this.select(settings.fontSize, [11, 12, 13, 14, 15, 16, 18, 20].map((n) => [n, `${n} px`] as [number, string]), (v) => { update({ fontSize: v }); app.ws.applySettings(); }));
     this.row("Ajuste de línea", "Parte las líneas largas (Alt+Z).", this.toggle(settings.wrap, (v) => { update({ wrap: v }); app.ws.applySettings(); }));
+    this.row("Mostrar espacios y tabulaciones", "Puntos y flechas donde hay espacios y tabulaciones; los espacios al final de la línea se marcan en rojo.", this.toggle(settings.showWhitespace, (v) => { update({ showWhitespace: v }); app.ws.applySettings(); }));
     this.row("Sangría", "Al pulsar Tab.", this.select(settings.insertSpaces ? "spaces" : "tabs", [["spaces", "Espacios"], ["tabs", "Tabulaciones"]], (v) => { update({ insertSpaces: v === "spaces" }); app.ws.applySettings(); }));
     this.row("Tamaño de la sangría", "", this.select(settings.tabSize, [[2, "2"], [4, "4"], [8, "8"]], (v) => { update({ tabSize: v }); app.ws.applySettings(); }));
     this.row("Final de línea de archivos nuevos", "Los archivos existentes conservan el suyo (CRLF o LF).", this.select(settings.defaultEol, [["auto", "Como Windows (CRLF)"], ["CRLF", "CRLF"], ["LF", "LF (Linux)"]], (v) => update({ defaultEol: v })));
+    this.row("Formatear al guardar", "JSON, YAML y XML siempre; scripts de shell con shfmt y Python con ruff si están instalados.", this.toggle(settings.formatOnSave, (v) => update({ formatOnSave: v })));
+    this.row("Revisar scripts con ShellCheck", "Subraya los fallos típicos de bash y sh mientras escribes.", this.toggle(settings.shellcheck, (v) => { update({ shellcheck: v }); app.ws.applySettings(); }));
+    if (extra("lsp")) this.row("Errores en vivo y autocompletado (LSP)", "Para bash, Python y Rust, con el servidor de lenguaje de cada uno si está instalado.", this.toggle(settings.lsp, (v) => update({ lsp: v })));
+    const tools = h("div.tools-list", { style: { display: "flex", flexDirection: "column", gap: "4px", alignItems: "flex-end" } }, "…");
+    const NAMES: Record<string, string> = { shellcheck: "ShellCheck", shfmt: "shfmt", ruff: "ruff (Python)", "bash-language-server": "bash-language-server", pylsp: "pylsp (Python)", "pyright-langserver": "pyright (Python)", "rust-analyzer": "rust-analyzer" };
+    const fillTools = () => api.ideTools().then((list) => {
+      clear(tools);
+      for (const t of list) {
+        tools.appendChild(h("div", { style: { display: "flex", gap: "8px", alignItems: "center", fontSize: "12px" } },
+          h("span", null, NAMES[t.name] || t.name),
+          h("span.meta", { "data-tip": t.path || undefined }, t.path ? "instalado" : "no instalado"),
+          !t.path && t.downloadable ? h("button.btn.small", { onclick: async () => {
+            try {
+              toast(`Descargando ${NAMES[t.name]}…`);
+              await api.ideToolInstall(t.name);
+              toast(`${NAMES[t.name]} instalado`);
+              fillTools();
+            } catch (e) {
+              toast(errMsg(e), "error", 8000);
+            }
+          } }, "Descargar") : null));
+      }
+    }).catch(() => {});
+    fillTools();
+    this.row("Herramientas del IDE", "Las descargadas van a la carpeta «herramientas» de Drakode. bash-language-server y pyright se instalan con npm; pylsp y ruff con pip.", tools);
+  }
+
+  private knownHosts() {
+    const kh = h("div", { style: { width: "100%" } }, "…");
+    const fillKh = () => api.knownHostsList().then((list) => {
+      clear(kh);
+      if (!list.length) kh.appendChild(h("div.side-note", { style: { padding: "0" } }, "Aún no hay huellas guardadas."));
+      for (const k of list) {
+        kh.appendChild(h("div.kh-row", null,
+          h("div", null, h("b", null, k.host), k.conns.length ? h("div.meta", null, k.conns.join(", ")) : null),
+          h("div.fp.mono", null, k.fingerprint),
+          h("button.btn.small", { "data-tip": "La próxima vez que conectes se volverá a preguntar", onclick: async () => {
+            if (!(await confirm(`¿Olvidar la huella de ${k.host}?`, "La próxima conexión pedirá confirmar la huella otra vez.", "Olvidar"))) return;
+            await api.knownHostsRemove(k.host).catch((e) => toast(errMsg(e), "error"));
+            fillKh();
+          } }, "Olvidar")));
+      }
+    }).catch((e) => (kh.textContent = errMsg(e)));
+    fillKh();
+    this.body.append(h("h3.sh3", null, "Huellas de los servidores (known_hosts)"),
+      h("p.desc", null, "La huella identifica a cada servidor. Si cambia, Drakode avisa antes de conectar. Olvida aquí la de un equipo reinstalado."), kh);
+  }
+
+  /** 1.6: funciones que no se ven salvo que se activen aquí (la pantalla principal queda limpia). */
+  private advanced() {
+    this.body.append(h("h2", null, "Avanzado"), h("p.desc", null, "Funciones que la mayoría no necesita. Están escondidas para que la pantalla quede limpia; actívalas si las usas."));
+    for (const [k, label, desc] of EXTRAS) {
+      this.row(label, desc, this.toggle(extra(k), (v) => {
+        update({ extras: { ...settings.extras, [k]: v } });
+        if (k === "lsp" || k === "f12") toast("Se aplica a las pestañas que abras a partir de ahora");
+        refreshChrome();
+      }));
+    }
+  }
+
+  /** 1.6: copia de toda la configuración e informe de errores. */
+  private backupSection() {
+    this.body.append(h("h2", null, "Copia y errores"), h("p.desc", null, "Toda la configuración de Drakode en un archivo (ajustes, conexiones, comandos guardados, perfiles de logs, filtros y fragmentos), para otro PC o para no perderla. Nunca lleva contraseñas."));
+    this.row("Exportar la configuración", "Un solo archivo .json.", h("button.btn.small", { onclick: () => import("./configio").then((m) => m.exportConfig()) }, "Exportar…"));
+    this.row("Importar la configuración", "Antes de importar se hace una copia de la actual.", h("button.btn.small", { onclick: () => import("./configio").then((m) => m.importConfig()) }, "Importar…"));
+    this.body.append(h("h3.sh3", null, "Informe de errores"));
+    this.row("Informe de errores", "Junta versión, Windows, el registro de diagnóstico y los últimos errores, sin contraseñas ni datos de Bitwarden. Se guarda en un .txt y se copia al portapapeles para mandarlo.", h("button.btn.small", { onclick: () => import("./report").then((m) => m.bugReport()) }, "Crear informe"));
   }
 
   private connections() {
-    this.body.append(h("h2", null, "Conexiones"), h("p.desc", null, "Nodo guarda nombre, IP, puerto, usuario, carpeta y túneles. La contraseña se pide al conectar y no se guarda en disco; mientras Nodo está abierto se recuerda en memoria para reconectar con Enter, y se olvida al desconectar."));
+    this.body.append(h("h2", null, "Conexiones"), h("p.desc", null, "Drakode guarda nombre, IP, puerto, usuario, carpeta y túneles. La contraseña se pide al conectar y no se guarda en disco; mientras Drakode está abierto se recuerda en memoria para reconectar con Enter, y se olvida al desconectar."));
+    {
+      // 1.6: árbol común del equipo (solo lectura) + el personal de cada uno.
+      const where = h("span.meta.mono", { style: { fontSize: "11.5px", overflowWrap: "anywhere" } }, settings.teamFile || "Sin árbol común");
+      const set = async (path: string) => {
+        update({ teamFile: path });
+        where.textContent = path || "Sin árbol común";
+        await app.remote.loadTeam(false);
+        app.sidebar.connsChanged();
+      };
+      this.row("Árbol común del equipo", "Un archivo de conexiones compartido (carpeta de red, OneDrive o Teams) que todos ven en «Equipo» y nadie puede cambiar desde Drakode. Tus conexiones siguen en «Personal». Para crearlo: Conexiones › + › Exportar conexiones y guárdalo en la carpeta compartida.", h("div", { style: { display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap", justifyContent: "flex-end", maxWidth: "420px" } },
+        where,
+        h("button.btn.small", { onclick: async () => {
+          const p = await openDialog({ title: "Archivo del árbol común", filters: [{ name: "Conexiones de Drakode", extensions: ["json"] }] });
+          if (typeof p === "string") await set(p);
+        } }, "Elegir…"),
+        settings.teamFile ? h("button.btn.small", { onclick: () => app.remote.loadTeam(false).then(() => app.sidebar.connsChanged()) }, "Volver a leer") : null,
+        settings.teamFile ? h("button.btn.small", { onclick: () => set("") }, "Quitar") : null));
+    }
     this.row("Mantener viva la sesión", "Manda un aviso al servidor cada cierto tiempo para que no corte la conexión por inactividad.", this.select(settings.keepAlive, [[0, "No"], [15, "Cada 15 s"], [30, "Cada 30 s"], [60, "Cada minuto"], [120, "Cada 2 minutos"]], (v) => update({ keepAlive: v })));
     this.row("Ratón como PuTTY", "En la terminal, seleccionar copia y el clic derecho pega. El menú queda en Ctrl+clic derecho y en el botón ⋯.", this.toggle(settings.puttyMouse, (v) => update({ puttyMouse: v })));
     this.row("Avisar antes de pegar varias líneas", "Para no lanzar varios comandos sin querer.", this.toggle(settings.confirmPaste, (v) => update({ confirmPaste: v })));
+    this.row("Reconectar sola si se corta", "La terminal vuelve a conectar en la misma pestaña (2 s, 5 s, 10 s…) sin perder lo que había en pantalla.", this.toggle(settings.autoReconnect, (v) => update({ autoReconnect: v })));
+    this.row("Escritorio remoto", "En una pestaña de Drakode (se adapta al tamaño, portapapeles, Ctrl+Alt+Supr…) o con el Escritorio remoto de Windows (mstsc).", this.select(settings.rdpMode, [["tab", "En una pestaña"], ["mstsc", "Con mstsc"]], (v) => update({ rdpMode: v })));
+    this.row("Escritorio remoto nítido en pantallas HiDPI", "Pide la resolución real de la pantalla y la escala de Windows (125 %, 150 %…). Desactívalo si la conexión es lenta.", this.toggle(settings.rdpHiDpi, (v) => update({ rdpHiDpi: v })));
+    this.row("Webs de los equipos", "En una pestaña de Drakode (por el SSH del cliente, cookies separadas por cliente, certificados recordados) o en el navegador de Windows.", this.select(settings.webMode, [["tab", "En una pestaña"], ["browser", "En el navegador"]], (v) => update({ webMode: v })));
+    {
+      const where = h("span.meta.mono", { style: { fontSize: "11.5px" } }, settings.webDownloads || "Descargas\\Drakode");
+      this.row("Descargas y capturas web", "Dentro, una carpeta por cliente.", h("div", { style: { display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap", justifyContent: "flex-end", maxWidth: "420px" } },
+        where,
+        h("button.btn.small", { onclick: async () => {
+          const { open } = await import("@tauri-apps/plugin-dialog");
+          const d = await open({ directory: true, title: "Carpeta para descargas y capturas web" });
+          if (typeof d === "string") { update({ webDownloads: d }); where.textContent = d; }
+        } }, "Cambiar…"),
+        settings.webDownloads ? h("button.btn.small", { onclick: () => { update({ webDownloads: "" }); where.textContent = "Descargas\\Drakode"; } }, "Por defecto") : null));
+    }
+    this.row("Colorear la salida de la terminal", "Títulos en azul, IPs en verde, errores en rojo y el comando en amarillo (como MobaXterm). No toca programas que ya usan colores.", this.toggle(settings.termHighlight, (v) => update({ termHighlight: v })));
+    this.row("Pasar solo las páginas «--More--»", "Para listados largos de MX-ONE sin pulsar espacio a cada página.", this.select(settings.autoMore, [["mxone", "Solo en MX-ONE"], ["all", "En todos los equipos"], ["off", "No"]], (v) => update({ autoMore: v })));
     this.row("Registro de sesión", "Guarda todo lo que pasa en cada terminal: un archivo por cliente, equipo y día, con la hora en cada línea.", this.toggle(settings.sessionLog, (v) => { update({ sessionLog: v }); this.render(); }));
     if (settings.sessionLog) {
       const where = h("span", null, "…");
@@ -158,7 +289,7 @@ class SettingsTab extends CustomTab {
         h("button.btn.small", { onclick: async () => {
           const d = await import("./terminal").then((m) => m.sessionLogDir());
           await api.createDir(d).catch(() => {});
-          import("@tauri-apps/plugin-opener").then(({ openPath }) => openPath(d)).catch(() => toast(d));
+          api.openWithSystem(d).catch(() => toast(d));
         } }, "Abrir"),
         h("button.btn.small", { onclick: async () => {
           const d = await openDialog({ directory: true, title: "Carpeta de los registros de sesión" });
@@ -177,6 +308,52 @@ class SettingsTab extends CustomTab {
         update({ userByKind: m });
       };
       this.row(label, "", inp);
+    }
+
+    // ----- 1.4: protección en producción -----
+    this.body.append(h("h3.sh3", null, "Equipos en producción"),
+      h("p.desc", null, "En las conexiones marcadas «Equipo en producción», la terminal pide confirmación antes de mandar un comando que coincida con alguna de estas expresiones regulares (una por línea; # para comentarios). Vacío = la lista de partida."));
+    const danger = h("textarea.input.mono", { rows: 7, spellcheck: false, style: { height: "auto", padding: "8px 10px", width: "100%" }, placeholder: DEFAULT_DANGEROUS.join("\n") }) as HTMLTextAreaElement;
+    danger.value = settings.dangerousCommands || "";
+    danger.onchange = () => update({ dangerousCommands: danger.value });
+    this.body.append(danger, h("div", { style: { display: "flex", gap: "8px", margin: "6px 0 0" } },
+      h("button.btn.small", { onclick: () => { danger.value = DEFAULT_DANGEROUS.join("\n"); update({ dangerousCommands: danger.value }); } }, "Poner la lista de partida para editarla")));
+
+    // ----- 1.4: copia de configuración -----
+    this.body.append(h("h3.sh3", null, "Copia de configuración"),
+      h("p.desc", null, "Clic derecho en una conexión › «Copia de configuración»: baja estos archivos o carpetas del servidor y guarda la salida de estos comandos en <carpeta>\\<cliente>\\<equipo>\\<fecha>, con un resumen.txt. Las rutas que no existan solo se apuntan. Revisa la lista de cada tipo de equipo."));
+    const bdir = h("span.meta.mono", { style: { fontSize: "11.5px" } }, settings.backupDir || "Documentos\\Drakode\\copias");
+    this.row("Carpeta de las copias", "", h("div", { style: { display: "flex", gap: "6px", alignItems: "center" } }, bdir,
+      h("button.btn.small", { onclick: async () => {
+        const d = await openDialog({ directory: true, title: "Carpeta de las copias de configuración" });
+        if (typeof d === "string") { update({ backupDir: d }); this.render(); }
+      } }, "Cambiar…"),
+      settings.backupDir ? h("button.btn.small", { onclick: () => { update({ backupDir: "" }); this.render(); } }, "Por defecto") : null));
+    for (const [kind, label] of Object.entries(KIND_LABEL)) {
+      const cfg = backupCfg(kind as keyof typeof KIND_LABEL);
+      const ta = (v: string[], ph: string) => {
+        const t = h("textarea.input.mono", { rows: 4, spellcheck: false, placeholder: ph, style: { height: "auto", padding: "6px 8px", width: "100%" } }) as HTMLTextAreaElement;
+        t.value = v.join("\n");
+        return t;
+      };
+      const paths = ta(cfg.paths, "Una ruta por línea, p. ej. /etc/hosts");
+      const cmds = ta(cfg.commands, "Un comando por línea (solo lectura: se guarda su salida)");
+      const save = () => {
+        const m = { ...(settings.backupByKind || {}) };
+        m[kind] = { paths: paths.value.split("\n").map((x) => x.trim()).filter(Boolean), commands: cmds.value.split("\n").map((x) => x.trim()).filter(Boolean) };
+        update({ backupByKind: m });
+      };
+      paths.onchange = save;
+      cmds.onchange = save;
+      this.body.append(h("div.box", { style: { display: "flex", flexDirection: "column", gap: "6px", marginBottom: "8px" } },
+        h("div", { style: { display: "flex", alignItems: "center" } }, h("b", { style: { flexGrow: "1" } }, label),
+          h("button.btn.small", { onclick: () => {
+            const m = { ...(settings.backupByKind || {}) };
+            delete m[kind];
+            update({ backupByKind: m });
+            this.render();
+          } }, "Lista de partida")),
+        h("div.frow2", null, h("label.field-label", { style: { flexGrow: "1", minWidth: "0" } }, "Archivos y carpetas", paths), h("label.field-label", { style: { flexGrow: "1", minWidth: "0" } }, "Comandos", cmds))));
     }
 
     this.body.append(h("h3.sh3", null, "Tus conexiones"));
@@ -198,23 +375,58 @@ class SettingsTab extends CustomTab {
     this.body.appendChild(box);
   }
 
+  /** 1.5.2: prueba de conexión y pruebas automáticas (fuera de la pantalla principal). */
+  private tests() {
+    const env = settings.testEnv;
+    const line = (label: string, t: { host: string; port: number; user: string }) =>
+      h("span", { style: { fontSize: "12px", color: "var(--muted)" } }, `${label}: ${t.host ? `${t.user ? t.user + "@" : ""}${t.host}:${t.port}` : "sin rellenar"}`);
+    this.body.append(h("h2", null, "Pruebas"),
+      h("p.desc", null, "Comprueba Drakode contra tu entorno de pruebas (un Linux por SSH/SFTP, un Windows por escritorio remoto y una web). Las pruebas abren las pestañas de verdad para que veas cada paso y dejan un informe CSV en Documentos\\Drakode\\pruebas."),
+      h("div.box", null,
+        h("div", { style: { display: "flex", alignItems: "center", gap: "10px" } },
+          h("div", { style: { flexGrow: "1", display: "flex", flexDirection: "column", gap: "2px" } }, h("b", null, "Prueba de conexión"),
+            line("Linux", env.linux), line("Windows", env.rdp), line("Web", env.web)),
+          h("button.btn.primary", { onclick: () => import("./pruebas").then((m) => m.openTestDialog()) }, "Abrir…"))),
+      h("div.box", null,
+        h("div", { style: { display: "flex", alignItems: "center", gap: "10px" } },
+          h("div", { style: { flexGrow: "1", display: "flex", flexDirection: "column" } }, h("b", null, "Informes anteriores"),
+            h("span", { style: { fontSize: "12px", color: "var(--muted)" } }, "Cada tanda de pruebas deja su carpeta con el CSV y las capturas de lo que falló.")),
+          h("button.btn.small", { onclick: async () => {
+            const base = `${await api.documentsDir()}\\Drakode\\pruebas`;
+            await api.createDir(base).catch(() => {});
+            api.openWithSystem(base).catch((e) => toast(errMsg(e), "error"));
+          } }, "Abrir carpeta"),
+          h("button.btn.small", { onclick: () => import("./pruebas").then((m) => m.closeTestTabs()) }, "Cerrar pestañas de prueba"))));
+  }
+
   private async about() {
     const v = await api.version().catch(() => "1.0.0");
     this.body.append(
-      h("h2", null, `Nodo ${v}`),
+      h("h2", null, `Drakode ${v}`),
       h("p.desc", null, "Editor ligero con archivos remotos SFTP, historial local y visor de registros con perfiles Mitel."),
+      h("div.box", null,
+        h("div", { style: { display: "flex", alignItems: "center", gap: "10px" } },
+          h("div", { style: { flexGrow: "1", display: "flex", flexDirection: "column" } }, h("b", null, "Actualizaciones"),
+            h("span", { style: { fontSize: "12px", color: "var(--muted)" } }, "Al arrancar se mira si hay una versión nueva en GitHub. Antes de instalarla se comprueba su firma.")),
+          this.toggle(settings.autoUpdate, (v) => update({ autoUpdate: v })),
+          h("button.btn.small", { onclick: () => import("./updates").then((m) => m.checkForUpdates(true)) }, "Buscar ahora"))),
       h("div.box", null,
         h("b", null, "Atajos principales"),
         h("div", { style: { display: "grid", gridTemplateColumns: "180px 1fr", gap: "6px 12px", fontSize: "12.5px" } },
           ...[
             ["Ctrl+P", "Abrir rápido"], ["Ctrl+E", "Archivos remotos / volver al editor"], ["Ctrl+S", "Guardar (y subir si es remoto)"],
             ["Ctrl+F / Ctrl+H", "Buscar / reemplazar"], ["Ctrl+D", "Comparar con…"], ["Ctrl+Mayús+H", "Historial local"],
+            ["Ctrl+Alt+S", "Guardar todo"], ["F3 / Mayús+F3", "Buscar siguiente / anterior"],
+            ["Ctrl+L", "Borrar línea (en el editor)"], ["Ctrl+U / Ctrl+Mayús+U", "minúsculas / MAYÚSCULAS"],
+            ["Ctrl+Alt+D", "Insertar fecha y hora"], ["Alt+J", "Seleccionar la siguiente igual (varios cursores)"],
+            ["Ctrl+/", "Comentar / descomentar"], ["Mayús+Alt+↓ / Alt+↑↓", "Duplicar / mover la línea"],
+            ["Ctrl + rueda", "Tamaño de letra"], ["Clic derecho (editor)", "Menú de edición"],
             ["Ctrl+\\", "Dividir el editor"], ["Ctrl+Mayús+V", "Vista previa de Markdown"], ["Ctrl+Mayús+L", "Filtrar líneas (registros)"],
             ["F8", "Buscar fallos (registros)"], ["Alt+Z", "Ajuste de línea"], ["Ctrl+G", "Ir a la línea"],
             ["F5 / F6 / F7 / F2 / Supr", "Subir / bajar / carpeta / renombrar / eliminar (archivos remotos)"],
             ["F5 / Mayús+F5 / Ctrl+J", "Ejecutar script / detener / panel de salida"],
             ["Ctrl+Mayús+F", "Buscar y reemplazar en la carpeta"], ["Ctrl+Mayús+I", "Fragmentos y plantillas"],
-            ["Ctrl+Mayús+K", "Conexiones"], ["Ctrl+Mayús+T", "Reabrir la pestaña cerrada"],
+            ["Ctrl+Mayús+K", "Conexiones y conexión rápida (usuario@ip)"], ["Ctrl+Mayús+S (archivos)", "Sincronizar carpetas"], ["Ctrl+Mayús+T", "Reabrir la pestaña cerrada"],
             ["Mayús+Alt+F", "Formatear JSON, YAML o XML"], ["F11", "Pantalla completa (terminal) / modo concentración"],
             ["Ctrl+F2 / F2", "Marcador en el log / siguiente marcador"],
             ["Ctrl+B", "Plegar o abrir el panel lateral"], ["Ctrl+Alt+T", "Terminal PowerShell"],
@@ -223,9 +435,9 @@ class SettingsTab extends CustomTab {
       this.placesBox(),
       h("div.box", null,
         h("b", null, "Diagnóstico"),
-        h("p.desc", { style: { margin: "0" } }, "Si algo va lento, Nodo anota aquí las operaciones que tardaron más de 1,5 s. Mándame este archivo si vuelve a pasar."),
-        h("div", { style: { fontSize: "12.5px" } }, app.startup
-          ? `Arranque de esta vez: ventana lista en ${fmtNum(app.startup.total)} ms (objetivo: menos de 1 s).`
+        h("p.desc", { style: { margin: "0" } }, "Si algo va lento, Drakode anota aquí las operaciones que tardaron más de 1,5 s. Mándame este archivo si vuelve a pasar."),
+        h("div", { style: { fontSize: "12.5px" } }, startupTimes()
+          ? `Arranque de esta vez: ventana lista en ${fmtNum(startupTimes()!.total)} ms (objetivo: menos de 1 s).`
           : "Arranque: aún midiendo…"),
         h("div", { class: "mono", style: { whiteSpace: "pre-wrap", fontSize: "12px" } }, slowCalls.length ? slowCalls.slice(-10).join("\n") : "Nada lento en esta sesión."),
         h("div", null, h("button.btn.small", { onclick: async () => {
@@ -237,19 +449,19 @@ class SettingsTab extends CustomTab {
     );
   }
 
-  /** Dónde guarda Nodo sus cosas y el modo portable. */
+  /** Dónde guarda Drakode sus cosas y el modo portable. */
   private placesBox() {
-    const box = h("div.box", null, h("b", null, "Dónde guarda Nodo sus datos"));
+    const box = h("div.box", null, h("b", null, "Dónde guarda Drakode sus datos"));
     const grid = h("div", { style: { display: "grid", gridTemplateColumns: "150px 1fr auto", gap: "6px 12px", fontSize: "12.5px", alignItems: "center" } });
     box.appendChild(grid);
-    const open = (p: string) => import("@tauri-apps/plugin-opener").then(({ openPath }) => openPath(p)).catch(() => toast(p));
+    const open = (p: string) => api.openWithSystem(p).catch(() => toast(p));
     api.appPaths().then((p) => {
       const line = (label: string, path: string) => grid.append(h("span", null, label), h("code", { style: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }, title: path }, path), h("button.btn.small", { onclick: () => open(path) }, "Abrir"));
       line("Ajustes y conexiones", p.data);
       line("Copias de seguridad", p.backups);
       line("Caché (se limpia sola)", p.cache);
       box.appendChild(h("p.desc", { style: { margin: "4px 0 0" } }, p.portable
-        ? "Estás usando Nodo en modo portable: todo se guarda en la carpeta «datos» junto al programa."
+        ? "Estás usando Drakode en modo portable: todo se guarda en la carpeta «datos» junto al programa."
         : "La caché se borra sola a los 3 días y las copias de seguridad a los 60."));
       if (!p.portable) {
         box.appendChild(h("div", null, h("button.btn.small", { onclick: () => this.makePortable() }, "Crear copia portable…")));
@@ -259,7 +471,7 @@ class SettingsTab extends CustomTab {
   }
 
   private async makePortable() {
-    const dir = await openDialog({ directory: true, title: "Carpeta para Nodo portable (por ejemplo, un USB)" });
+    const dir = await openDialog({ directory: true, title: "Carpeta para Drakode portable (por ejemplo, un USB)" });
     if (typeof dir !== "string") return;
     const copy = await ask<boolean | null>("¿Llevar también tus ajustes y conexiones?", "Se copian los ajustes, las conexiones (sin contraseñas) y los perfiles. El historial y las copias de seguridad no.",
       [{ label: "Cancelar", value: null }, { label: "Solo el programa", value: false }, { label: "Sí, copiarlos", value: true, primary: true }], null);
@@ -288,14 +500,14 @@ class SettingsTab extends CustomTab {
   }
 
   private async importProfiles() {
-    const p = await openDialog({ filters: [{ name: "Perfiles de Nodo", extensions: ["json"] }] });
+    const p = await openDialog({ filters: [{ name: "Perfiles de Drakode", extensions: ["json"] }] });
     if (typeof p !== "string") return;
     try {
       const doc = await api.readText(p);
       const data = JSON.parse(doc.text);
       const list: Profile[] = Array.isArray(data) ? data : [data];
       for (const np of list) {
-        if (!np.name || !Array.isArray(np.groups)) throw new Error("El archivo no tiene el formato de perfiles de Nodo");
+        if (!np.name || !Array.isArray(np.groups)) throw new Error("El archivo no tiene el formato de perfiles de Drakode");
         np.rules = np.rules || { paths: [], connKinds: [] };
         const i = this.profiles.findIndex((x) => x.id === np.id);
         if (i >= 0) this.profiles[i] = np;
@@ -310,7 +522,7 @@ class SettingsTab extends CustomTab {
   }
 
   private async exportProfiles() {
-    const path = await saveDialog({ defaultPath: "perfiles-nodo.json", filters: [{ name: "JSON", extensions: ["json"] }] });
+    const path = await saveDialog({ defaultPath: "perfiles-drakode.json", filters: [{ name: "JSON", extensions: ["json"] }] });
     if (!path) return;
     try {
       await api.writeText(path, JSON.stringify(this.profiles, null, 2), "utf-8", "CRLF");
@@ -423,7 +635,7 @@ class SettingsTab extends CustomTab {
       result,
       h("span.grow"),
       h("button.btn", { onclick: async () => {
-        if (!(await confirm("¿Restaurar los perfiles de fábrica?", "Se sustituyen todos los perfiles por los que trae Nodo.", "Restaurar", true))) return;
+        if (!(await confirm("¿Restaurar los perfiles de fábrica?", "Se sustituyen todos los perfiles por los que trae Drakode.", "Restaurar", true))) return;
         this.profiles = await api.profilesDefaults();
         this.selProfile = 0;
         this.markDirty();

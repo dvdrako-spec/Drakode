@@ -13,7 +13,7 @@ export interface Settings {
   showHidden: boolean;
   logFollowSeconds: number;
   defaultEol: "auto" | "CRLF" | "LF";
-  /** Carpeta portátil de fragmentos; vacío = Documentos\nodo-fragmentos */
+  /** Carpeta portátil de fragmentos; vacío = Documentos\drakode-fragmentos */
   snippetsDir: string;
   /** Nombre para {{nombre}} en las plantillas; vacío = usuario de Windows */
   userName: string;
@@ -21,7 +21,7 @@ export interface Settings {
   keepAlive: number;
   /** Registro automático de las sesiones de terminal */
   sessionLog: boolean;
-  /** Carpeta de los registros; vacío = Documentos\Nodo\registros */
+  /** Carpeta de los registros; vacío = Documentos\Drakode\registros */
   sessionLogDir: string;
   /** Terminal: seleccionar copia y clic derecho pega (como PuTTY) */
   puttyMouse: boolean;
@@ -31,6 +31,84 @@ export interface Settings {
   userByKind: Record<string, string>;
   /** Carpetas plegadas del árbol de conexiones */
   connFolded: string[];
+  /** Sincronizar carpetas: patrones que se dejan fuera (separados por comas) */
+  syncExclude: string;
+  /** Equipos en producción: comandos que piden confirmación (expresiones regulares, una por línea) */
+  dangerousCommands: string;
+  /** Copia de configuración: carpeta base (vacío = Documentos\Drakode\copias) */
+  backupDir: string;
+  /** Copia de configuración por tipo de equipo: rutas y comandos */
+  backupByKind: Record<string, { paths: string[]; commands: string[] }>;
+  /** Buscar versiones nuevas al arrancar */
+  autoUpdate: boolean;
+  /** Versión nueva que se decidió saltar */
+  skipVersion: string;
+  /** Webs abiertas por el túnel de cada conexión (id → dirección) */
+  webVia: Record<string, string>;
+  /** Webs: en una pestaña de Drakode o en el navegador de Windows. */
+  webMode: "tab" | "browser";
+  /** Carpeta base de descargas y capturas web (vacía: Descargas\\Drakode). Dentro, una por cliente. */
+  webDownloads: string;
+  /** 1.5: resaltado de la salida del terminal (títulos, IPs, errores…). */
+  termHighlight: boolean;
+  /** 1.5.3: mostrar espacios y tabulaciones en el editor. */
+  showWhitespace: boolean;
+  /** 1.5: pasar solo las páginas «--More--». */
+  autoMore: "mxone" | "all" | "off";
+  /** 1.5: formatear JSON/YAML/XML/scripts al guardar. */
+  formatOnSave: boolean;
+  /** 1.5: revisar scripts de shell con ShellCheck. */
+  shellcheck: boolean;
+  /** 1.5: servidores de lenguaje (errores en vivo y autocompletado). */
+  lsp: boolean;
+  /** 1.5: reconectar sola la terminal si se corta. */
+  autoReconnect: boolean;
+  /** Escritorio remoto: en una pestaña de Drakode o con mstsc. */
+  rdpMode: "tab" | "mstsc";
+  /** Escritorio remoto a la resolución real de la pantalla (HiDPI). */
+  rdpHiDpi: boolean;
+  /** 1.5.2: equipos de la prueba de conexión (IP, puerto y usuario; nunca la contraseña). */
+  testEnv: TestEnv;
+  /** 1.5.4: Bitwarden (preparación): servidor y ruta de la CLI `bw` (vacía = buscarla). */
+  bitwarden: { server: string; cli: string; email?: string };
+  /** 1.6: funciones avanzadas escondidas por defecto (Ajustes › Avanzado). */
+  extras: Record<ExtraKey, boolean>;
+  /** 1.6: último panel lateral (conexiones, archivos…); se recuerda al reiniciar. */
+  sideView: "files" | "search" | "snippets" | "conns";
+  /** 1.6: archivo del árbol común del equipo (solo lectura); vacío = sin árbol común. */
+  teamFile: string;
+  /** 1.6: comandos guardados propios para equipos del árbol común (id → comandos). */
+  sharedCmds: Record<string, string[]>;
+  /** 1.6: «Abrir varias»: lo que se marcó la última vez en cada carpeta (ruta → ids). */
+  openSets: Record<string, string[]>;
+}
+
+/** 1.6: funciones que no se ven salvo que se activen en Ajustes. */
+export type ExtraKey = "hex" | "f12" | "lsp" | "dirCompare" | "thumbs" | "capture";
+export const EXTRAS: [ExtraKey, string, string][] = [
+  ["hex", "Visor hexadecimal", "Abrir archivos binarios en vista hexadecimal (menú del explorador)."],
+  ["f12", "Herramientas de desarrollador (F12) en las webs", "Botón F12 y tecla F12 en las pestañas web."],
+  ["lsp", "Servidores de lenguaje (Rust, Python…)", "Errores en vivo y autocompletado con rust-analyzer, pyright… (consume memoria)."],
+  ["dirCompare", "Comparar carpetas", "Comparar dos carpetas (locales o del servidor) desde el menú del explorador."],
+  ["thumbs", "Miniaturas de las sesiones de escritorio remoto", "Vista con miniaturas de todos los escritorios remotos abiertos."],
+  ["capture", "Captura de página web", "Botón para guardar una imagen de la web en la carpeta del cliente."],
+];
+
+/** 1.6: ¿está activada esta función avanzada? */
+export function extra(k: ExtraKey): boolean {
+  return !!settings.extras?.[k];
+}
+
+export interface TestHost {
+  host: string;
+  port: number;
+  user: string;
+}
+
+export interface TestEnv {
+  linux: TestHost;
+  rdp: TestHost;
+  web: TestHost;
 }
 
 export const defaults: Settings = {
@@ -53,6 +131,31 @@ export const defaults: Settings = {
   confirmPaste: true,
   userByKind: {},
   connFolded: [],
+  syncExclude: "",
+  dangerousCommands: "",
+  backupDir: "",
+  backupByKind: {},
+  autoUpdate: true,
+  skipVersion: "",
+  webVia: {},
+  webMode: "tab",
+  webDownloads: "",
+  termHighlight: true,
+  showWhitespace: false,
+  autoMore: "mxone",
+  formatOnSave: false,
+  shellcheck: true,
+  lsp: true,
+  autoReconnect: true,
+  rdpMode: "tab",
+  rdpHiDpi: true,
+  testEnv: { linux: { host: "", port: 22, user: "" }, rdp: { host: "", port: 3389, user: "" }, web: { host: "", port: 443, user: "" } },
+  bitwarden: { server: "https://vault.bitwarden.com", cli: "" },
+  extras: { hex: false, f12: false, lsp: false, dirCompare: false, thumbs: false, capture: false },
+  sideView: "conns",
+  teamFile: "",
+  sharedCmds: {},
+  openSets: {},
 };
 
 export interface Recent {

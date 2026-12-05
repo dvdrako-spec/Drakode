@@ -12,10 +12,12 @@ import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialo
 import { api, Conn, LogSpec } from "./api";
 import { app } from "./app";
 import { I } from "./icons";
-import { isDark, onSettingsChange, settings } from "./settings";
+import { isDark, onSettingsChange, settings, update } from "./settings";
 import { ask, confirm, contextMenu, iconButton, MenuItem, prompt, toast } from "./ui";
 import { basename, clear, errMsg, h, joinLocal, svg } from "./util";
-import { CustomTab, StatusItem } from "./workspace";
+import { CustomTab, QuickAction, StatusItem } from "./workspace";
+import { dangerous, stripPrompt } from "./danger";
+import { MORE_RE, OutputHighlighter, palette, splitPrompt } from "./termcolor";
 
 interface TermEvent { id: number; kind: "data" | "closed"; data: string; code: number | null; dropped: boolean }
 
@@ -27,7 +29,10 @@ listen<TermEvent>("term", (e) => live.get(e.payload.id)?.onEvent(e.payload));
 function theme() {
   // Selección bien visible en los dos temas (en la 1.1 casi no se veía en oscuro).
   return isDark()
-    ? { background: "#1c1c1e", foreground: "#e6e6e9", cursor: "#e6e6e9", selectionBackground: "#2f6fd6", selectionForeground: "#ffffff", selectionInactiveBackground: "#3b4f75", black: "#1c1c1e", brightBlack: "#6e6e73" }
+    // 1.5.3: colores Ayu Dark.
+    ? { background: "#08090c", foreground: "#bfbdb6", cursor: "#e6b450", cursorAccent: "#08090c", selectionBackground: "#2a5a8a", selectionForeground: "#ffffff", selectionInactiveBackground: "#253446",
+      black: "#1c1f25", red: "#ea6c73", green: "#7fd962", yellow: "#e6b450", blue: "#53bdfa", magenta: "#d2a6ff", cyan: "#90e1c6", white: "#c7c7c7",
+      brightBlack: "#5c6773", brightRed: "#f07178", brightGreen: "#aad94c", brightYellow: "#ffb454", brightBlue: "#59c2ff", brightMagenta: "#e6b6ff", brightCyan: "#95e6cb", brightWhite: "#ffffff" }
     : { background: "#ffffff", foreground: "#1d1d1f", cursor: "#1d1d1f", selectionBackground: "#9cc3ff", selectionForeground: "#000000", selectionInactiveBackground: "#d3e3fb", black: "#1d1d1f", brightBlack: "#6e6e73",
       white: "#c7c7cc", brightWhite: "#8e8e93", yellow: "#946200", brightYellow: "#7a5200", green: "#1a7f4b", brightGreen: "#13663b" };
 }
@@ -41,16 +46,15 @@ function stamp(): string {
 /** Carpeta de los registros de sesión. */
 export async function sessionLogDir(): Promise<string> {
   if (settings.sessionLogDir.trim()) return settings.sessionLogDir.trim();
-  return joinLocal(joinLocal(await api.documentsDir(), "Nodo"), "registros");
+  return joinLocal(joinLocal(await api.documentsDir(), "Drakode"), "registros");
 }
 
-const LOCAL_CONN: Conn = { id: "", name: "PowerShell", host: "este equipo", port: 0, user: "", auth: "password", keyPath: "", remoteDir: "", kind: "generic", group: "", commands: [], protocol: "ssh", tunnels: [], jump: "", via: "", url: "", notes: "" };
+const LOCAL_CONN: Conn = { id: "", name: "PowerShell", host: "este equipo", port: 0, user: "", auth: "password", keyPath: "", remoteDir: "", kind: "generic", group: "", commands: [], protocol: "ssh", tunnels: [], jump: "", via: "", url: "", notes: "", production: false };
 
 export class TerminalTab extends CustomTab {
   type = "terminal" as const;
   el: HTMLElement;
   private host: HTMLElement;
-  private cmdBar: HTMLElement;
   private banner: HTMLElement;
   private findBar: HTMLElement;
   private findInput: HTMLInputElement;
@@ -62,7 +66,14 @@ export class TerminalTab extends CustomTab {
   private ro: ResizeObserver;
   private n: number;
   private logFile = "";
+  /** Mientras se pega algo que ya se confirmó, no se vuelve a preguntar. */
+  private guardOff = false;
   private static count = 0;
+  private hl = new OutputHighlighter(palette(isDark()));
+  private decoder = new TextDecoder("utf-8");
+  private flushTimer: number | undefined;
+  /** Último trozo de salida (para detectar «--More--» partido en dos). */
+  private tail = "";
 
   constructor(public conn: Conn, public mode: TermMode = "ssh", public tailPath = "", private cwd = "") {
     super();
@@ -82,10 +93,11 @@ export class TerminalTab extends CustomTab {
     this.term.loadAddon(this.search);
     this.host = h("div.term-host");
     this.banner = h("div.term-banner");
-    this.cmdBar = h("div.term-cmds");
     this.findInput = h("input.input.small", { placeholder: "Buscar en la terminal", "aria-label": "Buscar en la terminal", spellcheck: false }) as HTMLInputElement;
     this.findBar = this.makeFindBar();
-    this.el = h("div.term-tab", null, this.viewBar(), this.banner, this.findBar, this.host, mode === "ssh" ? this.cmdBar : null);
+    // 1.6: sin barra de arriba ni de comandos: la sesión ocupa todo. Lo que había
+    // está en los botones flotantes (Group.addQuick) y en el menú ⋯ de la barra de título.
+    this.el = h("div.term-tab", null, this.banner, this.findBar, this.host);
     this.term.open(this.host);
     this.term.onData((d) => this.onInput(d));
     this.term.onBinary((d) => this.send(d));
@@ -110,71 +122,90 @@ export class TerminalTab extends CustomTab {
     });
     this.ro = new ResizeObserver(() => this.onResize());
     this.ro.observe(this.host);
-    onSettingsChange(() => (this.term.options.theme = theme()));
-    this.renderCmds();
+    onSettingsChange(() => {
+      this.term.options.theme = theme();
+      this.hl.palette = palette(isDark());
+    });
   }
 
   title() {
     if (this.mode === "local") return `PowerShell${this.n > 1 ? ` (${this.n})` : ""}`;
     if (this.mode === "tail") return `En directo · ${basename(this.tailPath)}`;
-    return `Terminal · ${this.conn.name}${this.n > 1 ? ` (${this.n})` : ""}`;
+    const same = app.ws.allTabs().filter((t) => t instanceof TerminalTab && t.mode === "ssh" && t.conn.id === this.conn.id);
+    const i = same.indexOf(this);
+    return `${this.conn.name}${i > 0 ? ` (${i + 1})` : ""}`;
+  }
+  icon() {
+    return this.mode === "local" ? I.powershell : I.terminal;
+  }
+  live() {
+    return this.state === "open";
+  }
+  quick(): QuickAction[] {
+    const out: QuickAction[] = [];
+    if (this.mode === "ssh") out.push({ icon: I.bolt, label: "Comandos guardados", run: (b) => this.cmdsPopover(b) });
+    out.push({ icon: I.search, label: "Buscar en la terminal", key: "Ctrl+F", run: () => this.openFind() });
+    out.push({ icon: I.split, label: "Dividir la sesión", key: "Ctrl+\\", pressed: app.ws.groups.length > 1, run: () => this.splitView() });
+    out.push({ icon: I.focus, label: "Pantalla completa", key: "F11", pressed: isFull(), run: () => setFull(!isFull()) });
+    return out;
+  }
+  sessionMenu(): MenuItem[] {
+    const items: MenuItem[] = [
+      { label: app.ws.groups.length > 1 ? "Quitar la división" : "Dividir sesión", key: "Ctrl+\\", action: () => this.splitView() },
+      { label: isFull() ? "Salir de pantalla completa" : "Pantalla completa", key: "F11", action: () => setFull(!isFull()) },
+      { label: "Buscar en terminal", key: "Ctrl+F", action: () => this.openFind() },
+    ];
+    if (this.mode === "ssh") {
+      items.push({ separator: true, label: "" });
+      items.push({ label: "Comandos guardados…", action: () => this.cmdsPopover(null) });
+      items.push({ label: "Abrir SFTP de esta conexión", key: "Ctrl+E", action: () => import("./filestab").then((m) => m.openFiles(this.conn.id)) });
+    }
+    if (this.mode !== "tail") items.push({ label: "Duplicar la sesión", key: "Ctrl+Mayús+D", action: () => this.duplicate() });
+    items.push({ label: "Guardar la salida en un archivo…", action: () => this.saveOutput() });
+    if (this.logFile) items.push({ label: "Abrir el registro de esta sesión", action: () => app.ws.openLocal(this.logFile, { asText: true }) });
+    const st = this.state === "open" ? (this.mode === "tail" ? "En directo" : "Conectada") : this.state === "connecting" ? "Conectando…" : "Desconectada";
+    items.push({ label: `Detalles: ${this.term.cols} × ${this.term.rows} · ${st}${this.guarded() ? " · PRODUCCIÓN" : ""}`, disabled: true, action: () => {} });
+    return items;
+  }
+
+  /** Dividida: sola en su grupo pone los archivos de la misma conexión al lado. */
+  private async splitView() {
+    setFull(false);
+    if (app.ws.groups.length > 1) {
+      app.ws.toggleSplit();
+      return;
+    }
+    if (this.mode === "ssh" && this.group && this.group.tabs.length === 1) {
+      const m = await import("./filestab");
+      await m.openFiles(this.conn.id);
+    }
+    app.ws.splitWith(this);
+    app.ws.activate(this);
   }
   subtitle() {
     return this.mode === "tail" ? this.conn.name : "";
   }
   color() {
+    if (this.guarded()) return this.state === "open" ? "#c4302b" : "#9a9aa0";
     return this.state === "open" ? (this.mode === "local" ? "#2f6fc2" : "#1a7f4b") : "#9a9aa0";
   }
   badge() {
-    return this.state === "open" && this.logFile ? { text: "REC", tip: `Grabando la sesión en ${this.logFile}` } : null;
+    const rec = this.state === "open" && !!this.logFile;
+    if (this.guarded()) return { text: rec ? "PROD · REC" : "PROD", tip: `Equipo en producción: se pide confirmación antes de comandos peligrosos${rec ? `. Grabando la sesión en ${this.logFile}` : ""}` };
+    return rec ? { text: "REC", tip: `Grabando la sesión en ${this.logFile}` } : null;
+  }
+  /** Conexión marcada «en producción»: se confirman los comandos peligrosos. */
+  guarded() {
+    return this.mode === "ssh" && !!this.conn.production;
   }
   key() {
     return `term:${this.id}`;
   }
 
-  private where(): string {
+  where(): string {
     if (this.mode === "local") return "PowerShell · este equipo";
     const at = `${this.conn.user ? this.conn.user + "@" : ""}${this.conn.host}:${this.conn.port}`;
     return this.mode === "tail" ? `tail -F ${this.tailPath} · ${at}` : at;
-  }
-
-  private viewBar(): HTMLElement {
-    const seg = (label: string, fn: () => void, on: () => boolean) => {
-      const b = h("button", { onclick: () => { fn(); sync(); } }, label);
-      (b as any)._on = on;
-      return b;
-    };
-    const btns = [
-      seg("Pestaña", () => { if (app.ws.groups.length > 1) app.ws.toggleSplit(); setFull(false); }, () => app.ws.groups.length === 1 && !isFull()),
-      seg("Dividida", async () => {
-        setFull(false);
-        // Sola en su grupo: pone los archivos de la misma conexión a la izquierda.
-        if (this.mode === "ssh" && app.ws.groups.length === 1 && this.group && this.group.tabs.length === 1) {
-          const m = await import("./filestab");
-          await m.openFiles(this.conn.id);
-        }
-        app.ws.splitWith(this);
-        app.ws.activate(this);
-        sync();
-      }, () => app.ws.groups.length > 1 && !isFull()),
-      seg("Pantalla completa", () => setFull(true), () => isFull()),
-    ];
-    const sync = () => btns.forEach((b) => b.setAttribute("aria-pressed", String((b as any)._on())));
-    const bar = h("div.term-bar", null,
-      h("span.dot", { class: "dot" }),
-      h("span.term-where", null, this.where()),
-      h("span.grow"),
-      h("div.segmented", { role: "group", "aria-label": "Vista de la terminal" }, ...btns),
-      iconButton(I.search, "Buscar en la terminal", "Ctrl+F", () => this.openFind(), "icon-btn"),
-      this.mode === "ssh" ? iconButton(I.servers, "Abrir los archivos de esta conexión", "Ctrl+E", () => import("./filestab").then((m) => m.openFiles(this.conn.id)), "icon-btn") : null,
-      iconButton(I.more, "Más opciones (también Ctrl+clic derecho)", null, (e) => {
-        const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-        this.menu(r.left - 180, r.bottom + 4);
-      }, "icon-btn"),
-    );
-    setTimeout(sync, 0);
-    document.addEventListener("nodo-view-change", sync);
-    return bar;
   }
 
   private makeFindBar(): HTMLElement {
@@ -265,10 +296,15 @@ export class TerminalTab extends CustomTab {
       live.set(this.termId, this);
       this.state = "open";
       const msg = this.mode === "local" ? "PowerShell de este equipo" : this.mode === "tail" ? `Siguiendo ${this.tailPath} en directo (no se descarga). Ctrl+C lo para.` : `Conectado a ${this.conn.host}:${this.conn.port}`;
-      this.setBanner(`${msg}${this.logFile ? " · se registra la sesión" : ""}`, "info");
-      setTimeout(() => {
-        if (this.state === "open") this.setBanner("", "");
-      }, 4000);
+      if (this.guarded()) {
+        // En producción el aviso se queda visible.
+        this.setBanner(`${msg} · EQUIPO EN PRODUCCIÓN: se pide confirmación antes de reboot, rm, kill…${this.logFile ? " · se registra la sesión" : ""}`, "error");
+      } else {
+        this.setBanner(`${msg}${this.logFile ? " · se registra la sesión" : ""}`, "info");
+        setTimeout(() => {
+          if (this.state === "open") this.setBanner("", "");
+        }, 4000);
+      }
       this.term.focus();
     } catch (e) {
       this.state = "closed";
@@ -283,11 +319,23 @@ export class TerminalTab extends CustomTab {
       const bin = atob(ev.data);
       const bytes = new Uint8Array(bin.length);
       for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-      this.term.write(bytes);
+      const text = this.decoder.decode(bytes, { stream: true });
+      const alt = this.term.buffer.active.type === "alternate";
+      if (settings.termHighlight && !alt) {
+        this.term.write(this.hl.feed(text));
+        clearTimeout(this.flushTimer);
+        if (this.hl.pending) this.flushTimer = window.setTimeout(() => this.term.write(this.hl.flush()), 40);
+      } else this.term.write(this.hl.flush() + text);
+      this.autoMore(text);
     } else {
+      clearTimeout(this.flushTimer);
+      this.term.write(this.hl.flush());
       live.delete(ev.id);
       this.state = "closed";
-      if (ev.dropped) {
+      if (ev.dropped && settings.autoReconnect && this.mode !== "local") {
+        this.term.write("\r\n\x1b[33m[se cortó la conexión · reconectando…]\x1b[0m\r\n");
+        this.autoReconnect(0);
+      } else if (ev.dropped) {
         this.term.write("\r\n\x1b[33m[se cortó la conexión · pulsa Intro para reconectar]\x1b[0m\r\n");
         this.setBanner("Se cortó la conexión con el servidor.", "error", ["Reconectar (Intro)", () => this.restart()]);
       } else if (this.mode === "tail") {
@@ -302,11 +350,67 @@ export class TerminalTab extends CustomTab {
     }
   }
 
+  private reconnectTimer: number | undefined;
+
+  /**
+   * 1.5: reconexión automática en la misma pestaña (se conserva todo lo que
+   * había en pantalla). Reintenta con esperas crecientes; Intro o el botón
+   * reintentan ya, y «Dejarlo» para.
+   */
+  private autoReconnect(attempt: number) {
+    const waits = [2, 5, 10, 20, 30, 60, 60, 60];
+    clearInterval(this.reconnectTimer);
+    if (attempt >= waits.length) {
+      this.setBanner("No se pudo reconectar. Pulsa Intro para intentarlo otra vez.", "error", ["Reconectar (Intro)", () => this.restart()]);
+      return;
+    }
+    let left = waits[attempt];
+    const show = () => this.setBanner(`Se cortó la conexión. Reconectando en ${left} s (intento ${attempt + 1} de ${waits.length})…`, "error", ["Reconectar ya", () => this.restart()]);
+    show();
+    this.reconnectTimer = window.setInterval(async () => {
+      if (this.state !== "closed") return clearInterval(this.reconnectTimer);
+      left--;
+      if (left > 0) return show();
+      clearInterval(this.reconnectTimer);
+      this.term.write("\r\n");
+      await this.start();
+      if ((this.state as string) !== "open") this.autoReconnect(attempt + 1);
+      else this.term.write("\x1b[32m[reconectado]\x1b[0m\r\n");
+    }, 1000);
+  }
+
   /** Vuelve a abrir en la misma pestaña (reconecta si la sesión SSH se cayó). */
   private restart() {
+    clearInterval(this.reconnectTimer);
     if (this.state === "connecting") return;
     this.term.write("\r\n");
     this.start();
+  }
+
+  /** Pasa solo las páginas «--More--» (MX-ONE y, si se quiere, todos los equipos). */
+  private autoMore(text: string) {
+    if (this.mode !== "ssh" || settings.autoMore === "off") return;
+    if (settings.autoMore === "mxone" && this.conn.kind !== "mxone") return;
+    this.tail = (this.tail + text).slice(-200);
+    const plain = this.tail.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "");
+    if (MORE_RE.test(plain)) {
+      this.tail = "";
+      this.send(" ");
+    }
+  }
+
+  /** Al pulsar Intro, el comando de la línea del prompt se pinta en amarillo. */
+  private paintCommand() {
+    if (!settings.termHighlight || this.mode === "tail") return;
+    const b = this.term.buffer.active;
+    if (b.type === "alternate") return;
+    const y = b.baseY + b.cursorY;
+    const line = b.getLine(y);
+    if (!line || line.isWrapped || b.getLine(y + 1)?.isWrapped) return;
+    const sp = splitPrompt(line.translateToString(true));
+    if (!sp || /[^\x20-\x7e\u00a0-\u024f]/.test(sp.prompt + sp.command)) return;
+    const p = palette(isDark());
+    this.term.write(`\x1b7\x1b[${sp.prompt.length + 1}G\x1b[1;38;2;${p.command}m${sp.command}\x1b[0m\x1b8`);
   }
 
   private onInput(d: string) {
@@ -314,12 +418,59 @@ export class TerminalTab extends CustomTab {
       if (d.includes("\r")) this.restart();
       return;
     }
+    if (d === "\r") this.paintCommand();
+    if (this.guarded() && !this.guardOff && d.includes("\r")) {
+      this.guardedSend(d);
+      return;
+    }
     this.send(d);
+  }
+
+  /** La línea que se está escribiendo (lo que hay tras la petición del sistema). */
+  private currentLine(): string {
+    const buf = this.term.buffer.active;
+    let y = buf.cursorY + buf.baseY;
+    let text = buf.getLine(y)?.translateToString(true) || "";
+    while (y > 0 && buf.getLine(y)?.isWrapped) {
+      y--;
+      text = (buf.getLine(y)?.translateToString(true) || "") + text;
+    }
+    return stripPrompt(text);
+  }
+
+  /** En producción: antes de mandar un Intro, mira si el comando es peligroso. */
+  private async guardedSend(d: string) {
+    const parts = d.split("\r");
+    // Lo que va antes del primer Intro se suma a lo ya escrito en la línea.
+    const lines = [this.currentLine() + parts[0], ...parts.slice(1, -1)];
+    const bad = lines.map((l) => [l.trim(), dangerous(l)] as const).filter(([, p]) => p);
+    if (!bad.length) return this.send(d);
+    const list = bad.map(([l]) => `  ${l}`).join("\n");
+    const ok = await ask(`¿Ejecutar en ${this.conn.name}?`, `Este equipo está marcado como EN PRODUCCIÓN y el comando parece peligroso:\n\n${list}\n\nSi no, se queda escrito sin ejecutar para que lo cambies.`, [
+      { label: "No ejecutar", value: false, primary: true },
+      { label: "Ejecutar", value: true, danger: true },
+    ], false);
+    if (ok) this.send(d);
+    else if (parts[0]) this.send(parts[0]);
+    this.term.focus();
   }
 
   private send(d: string) {
     if (this.state !== "open") return;
     api.termWrite(this.termId, d).catch(() => {});
+  }
+
+  /** Prueba automática (1.5.2): escribe una orden como si se tecleara y pulsa Intro. */
+  typeLine(cmd: string) {
+    this.send(cmd + "\r");
+  }
+
+  /** Prueba automática: el texto de las últimas líneas de la pantalla. */
+  screenText(lines = 300): string {
+    const b = this.term.buffer.active;
+    const out: string[] = [];
+    for (let y = Math.max(0, b.length - lines); y < b.length; y++) out.push(b.getLine(y)?.translateToString(true) || "");
+    return out.join("\n");
   }
 
   /** Ctrl+C copia si hay selección; Ctrl+V o Ctrl+Mayús+V pegan; Ctrl+F busca. */
@@ -342,7 +493,7 @@ export class TerminalTab extends CustomTab {
       this.openFind();
       return false;
     }
-    // Atajos de Nodo que la terminal no debe tragarse.
+    // Atajos de Drakode que la terminal no debe tragarse.
     if ((e.ctrlKey && e.key === "Tab") || e.key === "F11" || (e.ctrlKey && e.shiftKey && (k === "w" || k === "t" || k === "d"))) return false;
     return true;
   }
@@ -368,11 +519,26 @@ export class TerminalTab extends CustomTab {
       if (r === "no") { this.term.focus(); return; }
       if (r === "one") t = lines.join(" ");
     }
-    this.term.paste(t);
+    if (this.guarded()) {
+      const bad = lines.filter((l) => dangerous(l));
+      if (bad.length) {
+        const ok = await ask(`¿Pegar en ${this.conn.name}?`, `Este equipo está marcado como EN PRODUCCIÓN y lo que vas a pegar tiene comandos peligrosos:\n\n${bad.slice(0, 8).map((l) => "  " + l).join("\n")}`, [
+          { label: "Cancelar", value: false, primary: true },
+          { label: "Pegar igualmente", value: true, danger: true },
+        ], false);
+        if (!ok) { this.term.focus(); return; }
+      }
+    }
+    this.guardOff = true;
+    try {
+      this.term.paste(t);
+    } finally {
+      this.guardOff = false;
+    }
     this.term.focus();
   }
 
-  // ----- clic derecho sobre una ruta: abrir en Nodo, buscar fallos, descargar -----
+  // ----- clic derecho sobre una ruta: abrir en Drakode, buscar fallos, descargar -----
 
   private guessCwd(): string {
     const buf = this.term.buffer.active;
@@ -425,7 +591,7 @@ export class TerminalTab extends CustomTab {
           toast(errMsg(e), "error");
         }
       };
-      items.push({ label: "Abrir en una pestaña de Nodo", action: () => go((p) => app.ws.openRemote(this.conn.id, this.conn.name, p)) });
+      items.push({ label: "Abrir en una pestaña de Drakode", action: () => go((p) => app.ws.openRemote(this.conn.id, this.conn.name, p)) });
       items.push({ label: "Ver en directo (tail -F)", action: () => go(async (p) => openTail(this.conn.id, p)) });
       items.push({ label: "Buscar fallos (perfil del log)", action: () => go(async (p) => {
         const m = await import("./logview");
@@ -441,11 +607,19 @@ export class TerminalTab extends CustomTab {
       items.push({ label: "Copiar ruta completa", action: () => go(async (p) => navigator.clipboard.writeText(p)) });
     }
     items.push({ separator: true, label: "" });
+    if (this.mode === "local") items.push(...this.tabMenuExtra());
     if (this.mode !== "tail") items.push({ label: "Duplicar la sesión", key: "Ctrl+Mayús+D", action: () => this.duplicate() });
     items.push({ label: "Guardar la salida en un archivo…", action: () => this.saveOutput() });
     if (this.logFile) items.push({ label: "Abrir el registro de esta sesión", action: () => app.ws.openLocal(this.logFile, { asText: true }) });
     items.push({ label: "Limpiar la pantalla", action: () => this.term.clear() });
     contextMenu(x, y, items);
+  }
+
+  /** 1.5.4: en PowerShell, abrir otra como administrador (ventana aparte, con aviso de Windows). */
+  tabMenuExtra(): MenuItem[] {
+    if (this.mode !== "local") return [];
+    const dir = this.cwd || app.sidebar.localRoot() || "";
+    return [{ label: "Abrir PowerShell como administrador", action: () => import("./sidebar").then((m) => m.powershellAdmin(dir)) }];
   }
 
   /** Otra pestaña con la misma conexión (otro canal de la misma sesión SSH). */
@@ -462,7 +636,7 @@ export class TerminalTab extends CustomTab {
     for (let i = 0; i < buf.length; i++) lines.push(buf.getLine(i)?.translateToString(true) || "");
     while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
     const safe = (this.mode === "local" ? "PowerShell" : this.conn.name).replace(/[\\/:*?"<>|]+/g, "_");
-    const dir = joinLocal(await api.documentsDir(), "Nodo");
+    const dir = joinLocal(await api.documentsDir(), "Drakode");
     await api.createDir(dir).catch(() => {});
     const path = await saveDialog({ title: "Guardar la salida", defaultPath: joinLocal(dir, `${safe}_${stamp()}.txt`) });
     if (!path) return;
@@ -476,34 +650,51 @@ export class TerminalTab extends CustomTab {
 
   // ----- comandos guardados -----
 
-  private renderCmds() {
-    clear(this.cmdBar);
-    this.cmdBar.append(h("span.term-cmds-title", null, "Comandos guardados"));
-    for (const c of this.conn.commands || []) {
-      this.cmdBar.append(h("button.chip.mono", {
-        "data-tip": `Enviar «${c}»`,
-        onclick: () => {
-          this.send(c + "\r");
-          this.term.focus();
-        },
-        oncontextmenu: (e: MouseEvent) => {
-          e.preventDefault();
-          contextMenu(e.clientX, e.clientY, [
-            { label: "Escribir sin enviar", action: () => { this.send(c); this.term.focus(); } },
-            { label: "Quitar de la lista", action: () => this.saveCmds((this.conn.commands || []).filter((x) => x !== c)) },
-          ]);
-        },
-      }, c));
+  /** 1.6: ventanita «COMANDOS GUARDADOS · EQUIPO» sobre el botón ⚡ (antes era una barra fija). */
+  cmdsPopover(anchor: HTMLElement | null) {
+    const list = this.cmdList();
+    const r = (anchor || this.host).getBoundingClientRect();
+    const items: MenuItem[] = [{ title: true, label: `Comandos guardados · ${this.conn.name}` }];
+    for (const c of list) {
+      items.push({ label: c, action: () => {
+        if (this.guarded()) this.guardedSend(c + "\r");
+        else this.send(c + "\r");
+        this.term.focus();
+      } });
     }
-    this.cmdBar.append(iconButton(I.plus, "Guardar un comando", null, async () => {
+    if (!list.length) items.push({ label: "Aún no hay comandos para este equipo", disabled: true, action: () => {} });
+    items.push({ separator: true, label: "" });
+    items.push({ label: "Nuevo comando…", action: async () => {
       const sel = this.term.getSelection().trim();
       const c = await prompt("Guardar comando", "Comando", sel.includes("\n") ? "" : sel, { okLabel: "Guardar" });
-      if (c) this.saveCmds([...(this.conn.commands || []), c]);
-    }, "icon-btn"));
-    this.cmdBar.append(h("span.grow"), h("span.term-hint", null, settings.puttyMouse ? "Seleccionar copia · clic derecho pega · Ctrl+clic derecho: menú" : "Clic derecho en una ruta: abrir en Nodo o descargar"));
+      if (c) this.saveCmds([...this.cmdList(), c]);
+    } });
+    if (list.length) {
+      items.push({ label: "Escribir sin enviar…", action: () => this.pickCmd((c) => { this.send(c); this.term.focus(); }) });
+      items.push({ label: "Quitar un comando…", action: () => this.pickCmd((c) => this.saveCmds(this.cmdList().filter((x) => x !== c))) });
+    }
+    const x = anchor ? Math.max(8, r.right - 250) : r.right - 340;
+    const y = anchor ? r.top - 8 - (items.length * 30 + 16) : r.bottom - 60 - items.length * 30;
+    contextMenu(x, Math.max(48, y), items);
+  }
+
+  private pickCmd(fn: (c: string) => void) {
+    const r = this.host.getBoundingClientRect();
+    const list = this.cmdList();
+    contextMenu(r.right - 340, Math.max(48, r.bottom - 60 - list.length * 30), [{ title: true, label: "Elige el comando" }, ...list.map((c) => ({ label: c, action: () => fn(c) }))]);
+  }
+
+  /** Comandos del equipo: los de la conexión o, si es del árbol común (solo lectura), los míos guardados aparte. */
+  private cmdList(): string[] {
+    if (this.conn.shared) return settings.sharedCmds?.[this.conn.id] || this.conn.commands || [];
+    return this.conn.commands || [];
   }
 
   private async saveCmds(list: string[]) {
+    if (this.conn.shared) {
+      update({ sharedCmds: { ...(settings.sharedCmds || {}), [this.conn.id]: list } });
+      return;
+    }
     this.conn.commands = list;
     try {
       const saved = await api.connSave(this.conn);
@@ -512,7 +703,6 @@ export class TerminalTab extends CustomTab {
     } catch (e) {
       toast(errMsg(e), "error");
     }
-    this.renderCmds();
   }
 
   // ----- pestaña -----
@@ -538,6 +728,7 @@ export class TerminalTab extends CustomTab {
     items.push({ text: this.state === "open" ? (this.mode === "tail" ? "En directo" : "Conectada") : this.state === "connecting" ? "Conectando…" : "Desconectada · Intro para reabrir" });
     if (this.logFile) items.push({ text: "Registrando", tip: this.logFile, onClick: () => app.ws.openLocal(this.logFile, { asText: true }) });
     items.push({ text: `${this.term.cols} × ${this.term.rows}` });
+    if (this.guarded()) items.push({ text: "PRODUCCIÓN", tip: "Se pide confirmación antes de comandos peligrosos", strong: true });
     items.push({ text: this.mode === "local" ? "Local" : "SSH", strong: true });
     return items;
   }
@@ -548,6 +739,7 @@ export class TerminalTab extends CustomTab {
   }
 
   dispose() {
+    clearInterval(this.reconnectTimer);
     this.ro.disconnect();
     if (this.termId) {
       live.delete(this.termId);
@@ -584,7 +776,7 @@ export function setFull(on: boolean) {
   function onMove(e: MouseEvent) {
     if (e.clientY < 60) show();
   }
-  document.dispatchEvent(new Event("nodo-view-change"));
+  document.dispatchEvent(new Event("drakode-view-change"));
   setTimeout(() => app.ws.groups.forEach((g) => (g.active as any)?.onResize?.()), 100);
 }
 
@@ -595,6 +787,7 @@ export async function openTerminal(connId?: string, group?: import("./workspace"
     contextMenu(r ? r.left : 200, r ? r.bottom + 4 : 120, [
       { title: true, label: "Abrir terminal en…" },
       { label: "PowerShell (este equipo)", key: "Ctrl+Alt+T", action: () => openLocalTerminal() },
+      { label: "PowerShell como administrador (ventana aparte)", action: () => import("./sidebar").then((m) => m.powershellAdmin(app.sidebar.localRoot() || "")) },
       ...(conns.length ? [{ separator: true, label: "" }] : []),
       ...conns.map((c) => ({ label: `${c.name}  ·  ${c.host}`, action: () => openTerminal(c.id) })),
       { separator: true, label: "" },

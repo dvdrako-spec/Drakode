@@ -1,6 +1,6 @@
 //! De dónde salen las contraseñas de las conexiones.
 //!
-//! En Nodo 1.1 la contraseña (o la frase de paso de la clave) se pide cada vez
+//! En la 1.1 la contraseña (o la frase de paso de la clave) se pide cada vez
 //! que se abre la conexión y no se guarda en ningún sitio: solo vive en memoria
 //! mientras dura la sesión SSH.
 //!
@@ -34,8 +34,21 @@ impl SecretProvider for AskEveryTime {
     }
 }
 
+/// Bitwarden (1.5.5): si la bóveda está desbloqueada en Drakode, la contraseña
+/// de la entrada enlazada (`secret_ref`). Si no, None y la interfaz la pide.
+pub struct Bitwarden;
+
+impl SecretProvider for Bitwarden {
+    fn id(&self) -> &'static str {
+        "bitwarden"
+    }
+    fn get(&self, conn: &Conn) -> Option<Secret> {
+        crate::bitwarden::password_for(conn)
+    }
+}
+
 fn providers() -> Vec<Box<dyn SecretProvider>> {
-    vec![Box::new(AskEveryTime)]
+    vec![Box::new(AskEveryTime), Box::new(Bitwarden)]
 }
 
 /// Busca la contraseña en el proveedor que tenga asignado la conexión.

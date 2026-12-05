@@ -203,7 +203,7 @@ export class FolderSearchPanel implements SidePanel {
       const cb = h("input", { type: "checkbox", checked: true }) as HTMLInputElement;
       checks.set(f.path, cb);
       const isDirty = dirty.some((t) => t.source.kind === "local" && same(t.source.path, f.path));
-      list.appendChild(h("label.pv-file", null, cb, h("b", null, f.rel), h("span.meta", null, ` · ${f.count}`), isDirty ? h("span.warn", null, " · tiene cambios sin guardar en Nodo") : null));
+      list.appendChild(h("label.pv-file", null, cb, h("b", null, f.rel), h("span.meta", null, ` · ${f.count}`), isDirty ? h("span.warn", null, " · tiene cambios sin guardar en Drakode") : null));
       for (const hit of f.hits.slice(0, 50)) {
         list.appendChild(h("div.pv-line", null, h("span.ln2", null, String(hit.line)),
           h("div", null, h("div.pv-old", null, hit.text.trim()), h("div.pv-new", null, (hit.after || "").trim()))));

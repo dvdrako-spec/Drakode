@@ -42,8 +42,8 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
     let proto: Protocol = c.protocol;
     const name = inp(c.name);
     const group = inp(c.group || "", false, "text", "Opcional: CLIENTE/MX-ONE");
-    group.setAttribute("list", "nodo-groups");
-    const groupList = h("datalist", { id: "nodo-groups" }, ...folderPaths(rv.conns).map((g) => h("option", { value: g })));
+    group.setAttribute("list", "drakode-groups");
+    const groupList = h("datalist", { id: "drakode-groups" }, ...folderPaths(rv.conns).map((g) => h("option", { value: g })));
     const host = inp(c.host, true);
     const port = inp(c.port, false, "number");
     const user = inp(c.user);
@@ -72,6 +72,11 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
     const legacyRow = h("label", { style: { display: "flex", gap: "8px", alignItems: "center", cursor: "pointer" }, "data-tip": "Para equipos viejos (p. ej. MX-ONE antiguas) que solo tienen SHA1 o CBC. Son menos seguros: márcalo solo si no conecta sin ello." },
       legacy, h("span", null, "Servidor antiguo (permite algoritmos SHA1 y CBC)"));
 
+    // Equipo en producción: la terminal confirma los comandos peligrosos.
+    const prod = h("input", { type: "checkbox", checked: !!c.production, style: { width: "16px", height: "16px", accentColor: "var(--danger)", margin: "0" } }) as HTMLInputElement;
+    const prodRow = h("label", { style: { display: "flex", gap: "8px", alignItems: "center", cursor: "pointer" }, "data-tip": "La terminal pide confirmación antes de reboot, rm, kill… (la lista está en Ajustes › Conexiones) y la pestaña se ve en rojo." },
+      prod, h("span", null, "Equipo en producción (confirmar antes de comandos peligrosos)"));
+
     const sshConns = rv.conns.filter((x) => x.protocol === "ssh" && x.id !== c.id);
     const connSelect = (value: string, none: string) =>
       h("select.input", null, h("option", { value: "" }, none), ...sshConns.map((x) => h("option", { value: x.id, selected: x.id === value }, `${x.name} · ${x.host}`))) as HTMLSelectElement;
@@ -82,6 +87,11 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
     let auth = c.auth;
     const authPw = h("button", { type: "button", role: "radio" }, "Contraseña");
     const authKey = h("button", { type: "button", role: "radio" }, "Clave SSH");
+    const authAgent = h("button", { type: "button", role: "radio", "data-tip": "Usa las claves del agente de OpenSSH de Windows (ssh-add) o de Pageant, sin escribir nada" }, "Agente SSH");
+    const agentInfo = h("div.side-note", { style: { padding: "0" } });
+    const fwd = h("input", { type: "checkbox", checked: !!c.agentForward, style: { width: "16px", height: "16px", accentColor: "var(--accent)", margin: "0" } }) as HTMLInputElement;
+    const fwdRow = h("label", { style: { display: "flex", gap: "8px", alignItems: "center", cursor: "pointer" }, "data-tip": "Como ssh -A: desde este servidor puedes saltar a otros con tus claves sin copiarlas allí. Márcalo solo en equipos de confianza." },
+      fwd, h("span", null, "Reenviar el agente SSH (ssh -A)"));
     const keyRow = h("div", { style: { display: "flex", gap: "8px", alignItems: "flex-end" } },
       field("Archivo de clave", keyPath),
       h("button.btn", { type: "button", onclick: async () => {
@@ -98,12 +108,41 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
     const syncAuth = () => {
       authPw.setAttribute("aria-checked", String(auth === "password"));
       authKey.setAttribute("aria-checked", String(auth === "key"));
+      authAgent.setAttribute("aria-checked", String(auth === "agent"));
       keyRow.style.display = auth === "key" ? "flex" : "none";
+      secret.closest("label")?.toggleAttribute("hidden", auth === "agent");
+      agentInfo.hidden = auth !== "agent";
+      if (auth === "agent") {
+        agentInfo.textContent = "Buscando el agente…";
+        api.sshAgentKeys().then((k) => (agentInfo.textContent = k.length ? `Claves en el agente: ${k.join(" · ")}` : "El agente no tiene claves: añádelas con ssh-add."))
+          .catch((e) => (agentInfo.textContent = errMsg(e)));
+      }
       secretLabel.textContent = auth === "key" ? "Frase de paso de la clave (si tiene)" : "Contraseña";
     };
     authPw.onclick = () => { auth = "password"; syncAuth(); };
     authKey.onclick = () => { auth = "key"; syncAuth(); };
-    syncAuth();
+    authAgent.onclick = () => { auth = "agent"; syncAuth(); };
+
+    // Cadena de saltos (1.5): se ve por dónde pasa (A → B → C → este).
+    const chainInfo = h("div.side-note", { style: { padding: "0" } });
+    const syncChain = () => {
+      const names: string[] = [];
+      const seen = new Set<string>([c.id]);
+      let j = jump.value;
+      while (j && names.length < 10) {
+        if (seen.has(j)) {
+          names.push("⚠ vuelve a empezar (bucle)");
+          break;
+        }
+        seen.add(j);
+        const x = rv.conns.find((k) => k.id === j);
+        if (!x) break;
+        names.unshift(x.name);
+        j = x.jump;
+      }
+      chainInfo.textContent = names.length ? `Ruta: ${names.join(" → ")} → ${name.value.trim() || "este equipo"}. Al conectar se abren todos solos, en orden.` : "";
+    };
+    jump.addEventListener("change", syncChain);
 
     // ----- túneles -----
     const tunnels: Tunnel[] = (c.tunnels || []).map((t) => ({ ...t }));
@@ -139,17 +178,24 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
     const protoBtns = (Object.keys(PROTO_LABEL) as Protocol[]).map((p) => h("button", { type: "button", role: "radio", onclick: () => { proto = p; syncProto(); } }, PROTO_LABEL[p]));
     const sshOnly = h("div.fsec", null,
       h("div.field-label", null, h("span", null, "Autenticación"),
-        h("div.segmented.full", { role: "radiogroup", "aria-label": "Autenticación" }, authPw, authKey)),
+        h("div.segmented.full", { role: "radiogroup", "aria-label": "Autenticación" }, authPw, authKey, authAgent)),
       keyRow,
+      agentInfo,
       field(secretLabel, secret),
       row(field("Carpeta remota inicial", remoteDir), field("Tipo de equipo", kind, "190px")),
       legacyRow,
+      prodRow,
       field("Saltar por un bastión", jump),
+      chainInfo,
+      fwdRow,
       h("div.field-label", null, h("span", null, "Túneles"), tunList, h("div", null, addTunnel)),
       field("Comandos guardados para la terminal", cmds),
     );
+    syncAuth();
+    syncChain();
     const viaRow = field("Pasar por el SSH del cliente (túnel automático)", via);
-    const urlRow = field("Dirección", url);
+    const urlLabel = h("span", null, "Dirección");
+    const urlRow = field(urlLabel, url);
     const hostRow = row(field("Servidor (IP o nombre)", host), field("Puerto", port, "90px"));
     const userRow = field("Usuario", user);
     const note = h("div.side-note", { style: { padding: "0" } });
@@ -157,15 +203,17 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
       protoBtns.forEach((b, i) => b.setAttribute("aria-checked", String((Object.keys(PROTO_LABEL) as Protocol[])[i] === proto)));
       sshOnly.style.display = proto === "ssh" ? "" : "none";
       hostRow.style.display = proto === "ssh" || proto === "rdp" ? "" : "none";
-      urlRow.style.display = proto === "web" ? "" : "none";
+      urlRow.style.display = proto === "web" || proto === "ssh" ? "" : "none";
+      urlLabel.textContent = proto === "ssh" ? "Web del equipo (opcional: se abre por el túnel de esta conexión)" : "Dirección";
+      url.placeholder = proto === "ssh" ? "https://127.0.0.1:443 o la del SBC, p. ej. https://10.0.0.5" : "https://10.0.0.5:8443";
       viaRow.style.display = proto === "rdp" || proto === "web" ? "" : "none";
       testBtn.style.display = proto === "ssh" ? "" : "none";
       if (proto === "rdp" && (port.value === "22" || !port.value)) port.value = "3389";
       if (proto === "ssh" && port.value === "3389") port.value = "22";
       note.textContent = proto === "ssh"
-        ? "Nodo guarda el nombre, la IP, el puerto y el usuario. La contraseña se pide al conectar y no se guarda en disco."
-        : proto === "rdp" ? "Se abre con el Escritorio remoto de Windows (mstsc). La contraseña la pide Windows."
-        : proto === "web" ? "Se abre en tu navegador. Si pasa por el SSH del cliente, Nodo abre el túnel y cambia la dirección."
+        ? "Drakode guarda el nombre, la IP, el puerto y el usuario. La contraseña se pide al conectar y no se guarda en disco."
+        : proto === "rdp" ? "Se abre en una pestaña de Drakode (o con mstsc, según los ajustes). La contraseña se pide al conectar y no se guarda en disco."
+        : proto === "web" ? "Se abre en tu navegador. Si pasa por el SSH del cliente, Drakode abre el túnel y cambia la dirección."
         : "Guarda un usuario y una nota para tenerlos a mano (copiar con clic derecho). Nunca la contraseña.";
       submitBtn.textContent = existing ? "Guardar" : proto === "ssh" ? "Guardar y conectar" : "Guardar";
     };
@@ -189,6 +237,8 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
       url: url.value.trim(),
       notes: notes.value,
       legacyAlgorithms: legacy.checked,
+      production: proto === "ssh" && prod.checked,
+      agentForward: proto === "ssh" && fwd.checked,
     });
 
     const msg = h("div");
@@ -307,13 +357,13 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
 /** Genera una clave Ed25519 (con frase de paso opcional) y devuelve su ruta. */
 export async function generateKey(hint: string): Promise<string | null> {
   const home = await api.homeDir();
-  const safe = (hint || "nodo").toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "nodo";
+  const safe = (hint || "drakode").toLowerCase().replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || "drakode";
   const path = await saveDialog({ title: "Guardar la clave privada", defaultPath: joinLocal(joinLocal(home, ".ssh"), `id_ed25519_${safe}`) });
   if (!path) return null;
   const pass = await prompt("Frase de paso", "Opcional pero recomendable. Vacía = sin frase.", "", { password: true, okLabel: "Generar" });
   if (pass === null) return null;
   try {
-    const k = await api.sshKeygen(path, pass, `${settings.userName || "nodo"}@${safe}`);
+    const k = await api.sshKeygen(path, pass, `${settings.userName || "drakode"}@${safe}`);
     await navigator.clipboard.writeText(k.public).catch(() => {});
     toast(`Clave creada: ${basename(k.privatePath)}. La pública está copiada: pégala en authorized_keys (o usa «Instalar mi clave» en la conexión).`, "info", 8000);
     return k.privatePath;
@@ -342,14 +392,14 @@ export async function installPublicKey(c: Conn) {
   if (!(await confirm(`¿Instalar la clave en ${c.name}?`, `Se añade «${pub.slice(0, 40)}…» a ~/.ssh/authorized_keys de ${c.user || "tu usuario"}@${c.host}.`, "Instalar"))) return;
   if (!(await app.remote.ensureConnected(c.id))) return;
   const q = pub.replace(/'/g, "'\\''");
-  const cmd = `umask 077; mkdir -p ~/.ssh && touch ~/.ssh/authorized_keys && (grep -qxF '${q}' ~/.ssh/authorized_keys || echo '${q}' >> ~/.ssh/authorized_keys) && chmod 700 ~/.ssh && chmod 600 ~/.ssh/authorized_keys && echo NODO-OK`;
+  const cmd = `umask 077; mkdir -p ~/.ssh && touch ~/.ssh/authorized_keys && (grep -qxF '${q}' ~/.ssh/authorized_keys || echo '${q}' >> ~/.ssh/authorized_keys) && chmod 700 ~/.ssh && chmod 600 ~/.ssh/authorized_keys && echo DRAKODE-OK`;
   try {
     const r = await api.sshExec(c.id, cmd);
-    if (r.timedOut && !r.output.includes("NODO-OK")) {
+    if (r.timedOut && !r.output.includes("DRAKODE-OK")) {
       toast(`${c.name} no respondió en 30 s; no se sabe si la clave quedó instalada.`, "error");
-    } else if (r.output.includes("NODO-OK")) {
+    } else if (r.output.includes("DRAKODE-OK")) {
       toast(`Clave instalada en ${c.name}. La próxima vez puedes entrar con la clave.`);
-      if (c.auth !== "key" && (await confirm("¿Usar la clave en esta conexión?", "A partir de ahora Nodo entrará con la clave en vez de la contraseña.", "Usar la clave"))) {
+      if (c.auth !== "key" && (await confirm("¿Usar la clave en esta conexión?", "A partir de ahora Drakode entrará con la clave en vez de la contraseña.", "Usar la clave"))) {
         await api.connSave({ ...c, auth: "key", keyPath: keyFile });
         await app.remote.reloadConns();
       }

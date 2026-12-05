@@ -3,12 +3,15 @@ const S = (body: string, size = 16, sw = 1.7) =>
   `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
 
 export const I = {
-  logo: (size = 18, sw = 3.5) =>
-    `<svg width="${size}" height="${size}" viewBox="0 0 56 56" aria-hidden="true"><rect width="56" height="56" rx="14" fill="var(--logo-bg)"></rect><g stroke="var(--logo-fg)" stroke-width="${sw}" stroke-linecap="round"><path d="M17 19h22M17 19l11 19M39 19L28 38"></path></g><g fill="var(--logo-fg)"><circle cx="17" cy="19" r="4.5"></circle><circle cx="39" cy="19" r="4.5"></circle><circle cx="28" cy="38" r="4.5"></circle></g></svg>`,
+  // 1.6: logo de Dany tal cual (baldosa clara, chevron negro y azul).
+  logo: (size = 18, _sw = 0) =>
+    `<svg width="${size}" height="${size}" viewBox="0 0 100 100" aria-hidden="true"><rect x="0.75" y="0.75" width="98.5" height="98.5" rx="22" fill="#F4F5F7" stroke="#808794" stroke-opacity="0.45" stroke-width="1.5"></rect><polygon points="14,50 46,18 58,30 38,50 58,70 46,82" fill="#16181D"></polygon><polygon points="86,50 54,82 42,70 62,50 42,30 54,18" fill="#2D5BB8"></polygon></svg>`,
   min: `<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M0 5h10" stroke="currentColor"></path></svg>`,
   max: `<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><rect x="0.5" y="0.5" width="9" height="9" fill="none" stroke="currentColor"></rect></svg>`,
   close: `<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M0 0l10 10M10 0L0 10" stroke="currentColor"></path></svg>`,
   x: `<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M1 1l8 8M9 1L1 9" stroke="currentColor" stroke-width="1.6"></path></svg>`,
+  menu: S(`<path d="M4 7h16M4 12h16M4 17h16"></path>`),
+  pinMap: S(`<path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"></path><circle cx="12" cy="10" r="2.5"></circle>`, 14),
   sidebar: S(`<rect x="3" y="4" width="18" height="16" rx="3"></rect><path d="M9 4v16"></path>`),
   newFile: S(`<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"></path><path d="M14 3v6h6M12 12v6M9 15h6"></path>`),
   openFile: S(`<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"></path><path d="M14 3v6h6"></path>`),
@@ -31,12 +34,16 @@ export const I = {
   up: (s = 12) => S(`<path d="M6 15l6-6 6 6"></path>`, s, 2.2),
   down: (s = 12) => S(`<path d="M6 9l6 6 6-6"></path>`, s, 2.2),
   chevronRight: S(`<path d="M9 6l6 6-6 6"></path>`, 12, 2),
+  back: S(`<path d="M15 6l-6 6 6 6"></path>`),
+  forward: S(`<path d="M9 6l6 6-6 6"></path>`),
   chevronDown: S(`<path d="M6 9l6 6 6-6"></path>`, 12, 2),
   code: S(`<path d="M16 18l6-6-6-6M8 6l-6 6 6 6"></path>`),
   upload: S(`<path d="M12 16V4M7 9l5-5 5 5M4 20h16"></path>`),
   download: S(`<path d="M12 4v12M7 11l5 5 5-5M4 20h16"></path>`),
   rename: S(`<path d="M4 20h4L19 9l-4-4L4 16z"></path>`),
   trash: S(`<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"></path>`),
+  lock: S(`<rect x="5" y="11" width="14" height="9" rx="2"></rect><path d="M8 11V8a4 4 0 0 1 8 0v3"></path>`, 12),
+  keyboard: S(`<rect x="2" y="6" width="20" height="12" rx="2"></rect><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"></path>`),
   refresh: S(`<path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6"></path>`),
   openInEditor: S(`<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"></path><path d="M14 3v6h6M9 14l2 2 4-4"></path>`),
   power: S(`<path d="M18.4 5.6a9 9 0 1 1-12.8 0M12 3v9"></path>`),
@@ -79,4 +86,11 @@ export const I = {
   dup: S(`<rect x="8" y="8" width="12" height="12" rx="2"></rect><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2M14 11v6M11 14h6"></path>`),
   importIc: S(`<path d="M12 3v12M7 10l5 5 5-5M4 21h16"></path>`),
   exportIc: S(`<path d="M12 15V3M7 8l5-5 5 5M4 21h16"></path>`),
+  pause: S(`<path d="M9 5v14M15 5v14"></path>`),
+  resume: S(`<path d="M8 5v14l11-7z"></path>`),
+  retry: S(`<path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"></path>`),
+  sync: S(`<path d="M4 9a8 8 0 0 1 14-3l2 2M20 15a8 8 0 0 1-14 3l-2-2M20 4v4h-4M4 20v-4h4"></path>`),
+  shield: S(`<path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"></path><path d="M12 8v5M12 16h.01"></path>`),
+  bolt: S(`<path d="M13 3L5 14h6l-1 7 8-11h-6z"></path>`),
+  backup: S(`<path d="M4 7h16v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"></path><path d="M3 3h18v4H3zM10 11h4"></path>`),
 };

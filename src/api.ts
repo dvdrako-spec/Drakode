@@ -4,7 +4,7 @@ import { invoke as rawInvoke } from "@tauri-apps/api/core";
 /** Llamadas que tardan más de esto se anotan en el registro de diagnóstico. */
 const SLOW_MS = 1500;
 const SLOW_SKIP = new Set(["log_open_local", "log_open_remote", "log_filter", "log_find_faults", "log_refresh", "log_timeline", "log_only_new",
-  "log_open_merged", "log_search", "sftp_connect", "sftp_test", "folder_search", "folder_replace", "walk_files", "term_open", "transfer_enqueue", "diag_log"]);
+  "log_open_merged", "log_search", "sftp_connect", "test_probe", "test_web_check", "rdp_check", "test_sha256", "test_write_csv", "test_drop", "sftp_test", "folder_search", "folder_replace", "walk_files", "term_open", "transfer_enqueue", "diag_log", "sync_plan", "sync_apply", "config_backup", "import_rdm"]);
 export const slowCalls: string[] = [];
 
 async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
@@ -21,8 +21,64 @@ async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T
   }
 }
 
+// Tipos generados desde Rust con ts-rs (src-tauri: `cargo test` los
+// rehace; la CI avisa si no están al día). No se editan a mano.
+import type { Conn } from "./bindings/Conn";
+import type { Entry } from "./bindings/Entry";
+import type { Tunnel } from "./bindings/Tunnel";
+import type { TunnelState } from "./bindings/TunnelState";
+import type { ExecOut } from "./bindings/ExecOut";
+import type { Progress } from "./bindings/Progress";
+import type { TransferReq } from "./bindings/TransferReq";
+import type { Connected } from "./bindings/Connected";
+import type { SyncPlan } from "./bindings/SyncPlan";
+import type { SyncAction } from "./bindings/SyncAction";
+import type { SyncApplied } from "./bindings/SyncApplied";
+import type { RdmImport } from "./bindings/RdmImport";
+import type { BackupReq } from "./bindings/BackupReq";
+import type { BackupReport } from "./bindings/BackupReport";
+import type { ToolStatus } from "./bindings/ToolStatus";
+import type { ScDiag } from "./bindings/ScDiag";
+import type { Side } from "./bindings/Side";
+import type { CmpItem } from "./bindings/CmpItem";
+import type { CmpResult } from "./bindings/CmpResult";
+import type { HexChunk } from "./bindings/HexChunk";
+import type { Perms } from "./bindings/Perms";
+import type { KnownHost } from "./bindings/KnownHost";
+export type { Perms, KnownHost };
+export type { ToolStatus, ScDiag, Side, CmpItem, CmpResult, HexChunk };
+export type { Conn, Entry, Tunnel, TunnelState, ExecOut, Progress, TransferReq, Connected, SyncPlan, SyncAction, SyncApplied, RdmImport, BackupReq, BackupReport };
+export type Protocol = Conn["protocol"];
+/** Evento de ratón/teclado para el escritorio remoto (rdp.rs: InputEv). */
+export type RdpInput =
+  | { t: "move"; x: number; y: number }
+  | { t: "button"; b: number; down: boolean }
+  | { t: "wheel"; vertical: boolean; units: number }
+  | { t: "key"; code: number; down: boolean }
+  | { t: "unicode"; ch: string; down: boolean }
+  | { t: "releaseAll" };
+
 export type Encoding = "utf-8" | "utf-8-bom" | "utf-16le" | "utf-16be" | "windows-1252";
 export type Eol = "LF" | "CRLF";
+
+export interface BwStatus {
+  installed: boolean;
+  path: string;
+  version: string;
+  status: "" | "unauthenticated" | "locked" | "unlocked";
+  serverUrl: string;
+  userEmail: string;
+  serverChanged: boolean;
+  warning: string;
+  unlocked: boolean;
+  minutesLeft: number;
+}
+export interface BwPlannedConn { itemId: string; itemName: string; name: string; group: string; host: string; port: number; user: string; protocol: "ssh" | "rdp" | "web"; kind: string; url: string; notes: string }
+export interface BwImportPlan { conns: BwPlannedConn[]; skipped: { name: string; reason: string }[]; guides: string[] }
+export interface BwItemName { client: string; site: string; device: string; user: string; protocol: string; kind: "" | "ssh" | "rdp" | "web" }
+export interface BwHost { scheme: string; host: string; port: number | null }
+export interface BwNoteDevice { title: string; hosts: BwHost[]; entries: string[]; notes: string[]; vpn: boolean }
+export interface BwNoteSection { title: string; devices: BwNoteDevice[] }
 
 export interface TextDoc {
   path: string;
@@ -35,52 +91,8 @@ export interface TextDoc {
   modified?: number;
 }
 
-export interface Entry {
-  name: string;
-  path: string;
-  dir: boolean;
-  size: number;
-  modified: number;
-  hidden: boolean;
-}
 
-export interface Tunnel {
-  kind: "local" | "remote" | "socks";
-  bindPort: number;
-  host: string;
-  port: number;
-  label: string;
-}
-export interface TunnelState { label: string; ok: boolean; error: string; port: number }
 
-export type Protocol = "ssh" | "rdp" | "web" | "cred";
-
-export interface Conn {
-  id: string;
-  name: string;
-  host: string;
-  port: number;
-  user: string;
-  auth: "password" | "key";
-  keyPath: string;
-  remoteDir: string;
-  kind: "generic" | "mxone" | "micollab" | "micc";
-  /** Carpeta en el árbol: «CLIENTE/MX-ONE» */
-  group: string;
-  secretSource?: string;
-  secretRef?: string;
-  commands: string[];
-  protocol: Protocol;
-  tunnels: Tunnel[];
-  /** id de la conexión SSH que hace de bastión */
-  jump: string;
-  /** RDP: id de la conexión SSH por la que se pasa */
-  via: string;
-  url: string;
-  notes: string;
-  /** «Servidor antiguo»: permite SHA1 y CBC. Sin valor = solo las MX-ONE (conexiones de la 1.2). */
-  legacyAlgorithms?: boolean;
-}
 
 /** Si la conexión acepta algoritmos SSH antiguos (igual que Conn::legacy en Rust). */
 export function connLegacy(c: Conn): boolean {
@@ -88,20 +100,14 @@ export function connLegacy(c: Conn): boolean {
 }
 
 export function emptyConn(): Conn {
-  return { id: "", name: "", host: "", port: 22, user: "", auth: "password", keyPath: "", remoteDir: "", kind: "generic", group: "", commands: [], protocol: "ssh", tunnels: [], jump: "", via: "", url: "", notes: "" };
+  return { id: "", name: "", host: "", port: 22, user: "", auth: "password", keyPath: "", remoteDir: "", kind: "generic", group: "", commands: [], protocol: "ssh", tunnels: [], jump: "", via: "", url: "", notes: "", production: false };
 }
 
 /** Rellena los campos nuevos de conexiones antiguas o importadas. */
 export function normConn(c: Partial<Conn>): Conn {
-  return { ...emptyConn(), ...c, commands: c.commands || [], tunnels: c.tunnels || [], protocol: (c.protocol || "ssh") as Protocol };
+  return { ...emptyConn(), ...c, commands: c.commands || [], tunnels: c.tunnels || [], protocol: (c.protocol || "ssh") as Protocol, production: !!c.production };
 }
 
-/** Resultado de ssh_exec. timedOut: no terminó en 30 s y se cortó (la salida puede estar incompleta). */
-export interface ExecOut {
-  code: number | null;
-  output: string;
-  timedOut: boolean;
-}
 
 export interface LogSpec { dir: string; client: string; host: string }
 
@@ -162,15 +168,10 @@ export interface FaultGroup {
 }
 export interface FaultReport { groups: FaultGroup[]; linesWithFaults: number; scanned: number; referenceTime: string; ms: number }
 
-export interface TransferReq { connId: string; direction: "up" | "down"; local: string; remote: string }
-export interface Progress {
-  id: number; name: string; direction: "up" | "down"; dest: string;
-  state: "queued" | "running" | "done" | "error" | "cancelled";
-  done: number; total: number; message: string;
-}
 
 export const api = {
   readText: (path: string) => invoke<TextDoc>("read_text_file", { path }),
+  clearReadonly: (path: string) => invoke<void>("clear_readonly", { path }),
   writeText: (path: string, text: string, encoding: Encoding, eol: Eol) =>
     invoke<number>("write_text_file", { path, text, encoding, eol }),
   listDir: (path: string) => invoke<Entry[]>("list_dir", { path }),
@@ -197,7 +198,7 @@ export const api = {
     invoke<{ id: number; log: string }>("term_open", { connId, cols, rows, command: command || null, log: log || null }),
   termOpenLocal: (cols: number, rows: number, cwd?: string | null, log?: LogSpec | null) =>
     invoke<{ id: number; log: string }>("term_open_local", { cols, rows, cwd: cwd || null, log: log || null }),
-  appPaths: () => invoke<{ data: string; cache: string; backups: string; portable: boolean }>("app_paths"),
+  appPaths: () => invoke<{ data: string; cache: string; backups: string; portable: boolean; migrated: boolean }>("app_paths"),
   portableCreate: (dir: string, copyData: boolean) => invoke<string>("portable_create", { dir, copyData }),
   tunnelLocal: (connId: string, host: string, port: number) => invoke<number>("tunnel_local", { connId, host, port }),
   tunnelStates: (connId: string) => invoke<TunnelState[]>("tunnel_states", { connId }),
@@ -206,6 +207,27 @@ export const api = {
   sshPubkey: (path: string) => invoke<string>("ssh_pubkey", { path }),
   sshExec: (id: string, command: string) => invoke<ExecOut>("ssh_exec", { id, command }),
   rdpOpen: (host: string, port: number, user: string, name: string) => invoke<void>("rdp_open", { host, port, user, name }),
+  rdpConnect: (connId: string, password: string | null, accept: string | null, opts: { width: number; height: number; scale: number }, frames: import("@tauri-apps/api/core").Channel<ArrayBuffer>) =>
+    invoke<number>("rdp_connect", { connId, password, accept, opts, frames }),
+  rdpInput: (id: number, events: RdpInput[]) => rawInvoke<void>("rdp_input", { id, events }),
+  rdpResize: (id: number, width: number, height: number, scale: number) => invoke<void>("rdp_resize", { id, width, height, scale }),
+  rdpClipboard: (id: number) => invoke<void>("rdp_clipboard", { id }),
+  rdpRedraw: (id: number) => invoke<void>("rdp_redraw", { id }),
+  rdpClose: (id: number, connId: string, forget: boolean) => invoke<void>("rdp_close", { id, connId, forget }),
+  rdpCad: (id: number) => invoke<void>("rdp_cad", { id }),
+  webOpen: (connId: string, via: string | null, url: string, downloads: string, r: { x: number; y: number; width: number; height: number }, devtools = false) =>
+    invoke<{ label: string; url: string; client: string; downloads: string }>("web_open", { connId, via, url, downloads, ...r, devtools }),
+  webBounds: (label: string, r: { x: number; y: number; width: number; height: number }) => rawInvoke<void>("web_bounds", { label, ...r }),
+  webVisible: (label: string, visible: boolean) => rawInvoke<void>("web_visible", { label, visible }),
+  webNav: (label: string, action: "back" | "forward" | "reload" | "go", url?: string) => invoke<void>("web_nav", { label, action, url: url ?? null }),
+  webClose: (label: string) => invoke<void>("web_close", { label }),
+  webDevtools: (label: string) => invoke<void>("web_devtools", { label }),
+  webCertAccept: (label: string, host: string, fingerprint: string) => invoke<void>("web_cert_accept", { label, host, fingerprint }),
+  webLogin: (label: string, user: string, password: string | null) => invoke<void>("web_login", { label, user, password }),
+  webHasLogin: (label: string) => invoke<boolean>("web_has_login", { label }),
+  webLoginState: (label: string) => invoke<"form" | "none" | "unknown">("web_login_state", { label }),
+  webCapture: (label: string) => invoke<string>("web_capture", { label }),
+  webPing: (connId: string, via: string | null, url: string) => rawInvoke<boolean>("web_ping", { connId, via, url }),
   termWrite: (id: number, data: string) => invoke<void>("term_write", { id, data }),
   termResize: (id: number, cols: number, rows: number) => invoke<void>("term_resize", { id, cols, rows }),
   termClose: (id: number) => invoke<void>("term_close", { id }),
@@ -226,10 +248,18 @@ export const api = {
   importSshConfig: () => invoke<SshHost[]>("import_ssh_config"),
   connList: () => invoke<Conn[]>("conn_list").then((l) => l.map(normConn)),
   connSave: (conn: Conn) => invoke<Conn>("conn_save", { conn }),
+  teamLoad: (path: string) => invoke<Conn[]>("team_load", { path }).then((l) => l.map(normConn)),
+  connQuick: (spec: string) => invoke<Conn>("conn_quick", { spec }).then(normConn),
+  importRdm: (path: string) => invoke<RdmImport>("import_rdm", { path }),
+  syncPlan: (connId: string, local: string, remote: string, direction: "up" | "down", deleteExtra: boolean, exclude: string[]) =>
+    invoke<SyncPlan>("sync_plan", { connId, local, remote, direction, deleteExtra, exclude }),
+  syncApply: (connId: string, local: string, remote: string, actions: SyncAction[]) =>
+    invoke<SyncApplied>("sync_apply", { connId, local, remote, actions }),
+  configBackup: (req: BackupReq) => invoke<BackupReport>("config_backup", { req }),
   connDelete: (id: string) => invoke<void>("conn_delete", { id }),
   sftpTest: (conn: Conn, secret?: string, accept?: string) => invoke<string>("sftp_test", { conn, secret, accept }),
   sftpConnect: (id: string, secret?: string, accept?: string, keepalive?: number) =>
-    invoke<{ id: string; home: string; tunnels: TunnelState[] }>("sftp_connect", { id, secret, accept, keepalive }),
+    invoke<Connected>("sftp_connect", { id, secret, accept, keepalive }),
   sftpDisconnect: (id: string) => invoke<void>("sftp_disconnect", { id }),
   sftpConnected: () => invoke<string[]>("sftp_connected"),
   sftpList: (id: string, path: string) => invoke<Entry[]>("sftp_list", { id, path }),
@@ -244,6 +274,8 @@ export const api = {
     invoke<{ exists: boolean; dir: boolean; size: number; modified: number }>("sftp_stat", { id, path }),
   transferEnqueue: (items: TransferReq[]) => invoke<number[]>("transfer_enqueue", { items }),
   transferCancel: (id: number) => invoke<void>("transfer_cancel", { id }),
+  transferPause: (id: number) => invoke<void>("transfer_pause", { id }),
+  transferResume: (id: number) => invoke<void>("transfer_resume", { id }),
 
   historyAdd: (key: string, display: string, text: string, kind: string, label?: string) =>
     invoke<Version | null>("history_add", { key, display, text, kind, label }),
@@ -262,6 +294,60 @@ export const api = {
   logRefresh: (id: number) => invoke<RefreshInfo>("log_refresh", { id }),
   logFindFaults: (id: number, groups: Group[], period: string) =>
     invoke<FaultReport>("log_find_faults", { id, groups, period }),
+
+  // SSH (1.5)
+  sftpRealpath: (id: string, path: string) => invoke<string>("sftp_realpath", { id, path }),
+  sshAgentKeys: () => invoke<string[]>("ssh_agent_keys"),
+  sftpPerms: (id: string, path: string) => invoke<Perms>("sftp_perms", { id, path }),
+  sftpChmod: (id: string, paths: string[], mode: number, recursive: boolean) => invoke<number>("sftp_chmod", { id, paths, mode, recursive }),
+  knownHostsList: () => invoke<KnownHost[]>("known_hosts_list"),
+  knownHostsRemove: (host: string) => invoke<void>("known_hosts_remove", { host }),
+  // IDE (1.5)
+  ideTools: () => invoke<ToolStatus[]>("ide_tools"),
+  ideToolInstall: (tool: string) => invoke<string>("ide_tool_install", { tool }),
+  shellcheck: (text: string, shell: string) => invoke<ScDiag[]>("shellcheck_run", { text, shell }),
+  formatExternal: (lang: string, text: string, indent: number) => invoke<string>("format_external", { lang, text, indent }),
+  lspStart: (lang: string, root: string) => invoke<number>("lsp_start", { lang, root }),
+  lspSend: (id: number, msg: string) => invoke<void>("lsp_send", { id, msg }),
+  lspStop: (id: number) => invoke<void>("lsp_stop", { id }),
+  lspShadowDir: () => invoke<string>("lsp_shadow_dir"),
+  dirCompare: (left: Side, right: Side, exclude: string[], content: boolean) => invoke<CmpResult>("dir_compare", { left, right, exclude, content }),
+  dirCompareRead: (side: Side, rel: string) => invoke<string>("dir_compare_read", { side, rel }),
+  hexRead: (conn: string, path: string, offset: number, len: number) => invoke<HexChunk>("hex_read", { conn, path, offset, len }),
+
+  // Prueba de conexión y pruebas automáticas (1.5.2)
+  connTemp: (conn: Conn) => invoke<Conn>("conn_temp", { conn }).then(normConn),
+  rdpCheck: (connId: string, password: string, accept: string | null) => invoke<string>("rdp_check", { connId, password, accept }),
+  testProbe: (host: string, port: number) => invoke<{ ok: boolean; ms: number; error: string }>("test_probe", { host, port }),
+  testWebCheck: (url: string, user: string, password: string | null, accept: string | null) =>
+    invoke<{ status: number; login: "basic_ok" | "form" | "none"; detail: string; url: string }>("test_web_check", { url, user, password, accept }),
+  testFilesPrepare: (dir: string) => invoke<{ rel: string; size: number; sha256: string }[]>("test_files_prepare", { dir }),
+  testSha256: (paths: string[]) => invoke<string[]>("test_sha256", { paths }),
+  testTouch: (path: string) => invoke<string>("test_touch", { path }),
+  testDrop: (connId: string) => invoke<void>("test_drop", { connId }),
+  testReportDir: () => invoke<string>("test_report_dir"),
+  testSavePng: (path: string, data: string) => invoke<string>("test_save_png", { path, data }),
+  testCopy: (from: string, to: string) => invoke<void>("test_copy", { from, to }),
+  testWriteCsv: (path: string, rows: string[][], hide: string[]) => invoke<string>("test_write_csv", { path, rows, hide }),
+
+  // Archivos de este equipo (1.5.4)
+  openWithSystem: (path: string) => invoke<void>("open_with_system", { path }),
+  readBinary: (path: string) => invoke<ArrayBuffer>("read_binary_file", { path }),
+  powershellAdmin: (cwd: string) => invoke<void>("powershell_admin", { cwd }),
+  fileAssocStatus: () => invoke<boolean>("file_assoc_status"),
+  fileAssocSet: (enable: boolean) => invoke<void>("file_assoc_set", { enable }),
+  openDefaultApps: () => invoke<void>("open_default_apps"),
+
+  // Bitwarden (1.5.4, preparación: solo estado y lectura de nombres/notas)
+  bwStatus: (server: string, cli: string) => invoke<BwStatus>("bw_status", { server, cli }),
+  bwParseNote: (text: string) => invoke<BwNoteSection[]>("bw_parse_note", { text }),
+  bwParseName: (name: string) => invoke<{ item: BwItemName | null; connections: string | null }>("bw_parse_name", { name }),
+  bwUnlock: (server: string, cli: string, email: string, password: string) => invoke<BwStatus>("bw_unlock", { server, cli, email, password }),
+  bwLoginCode: (code: string) => invoke<BwStatus>("bw_login_code", { code }),
+  bwLoginCancel: () => invoke<void>("bw_login_cancel"),
+  bwLock: () => invoke<void>("bw_lock"),
+  bwImportPlan: () => invoke<BwImportPlan>("bw_import_plan"),
+  bwImportApply: (conns: BwPlannedConn[], replace: boolean) => invoke<number>("bw_import_apply", { conns, replace }),
 
   profilesLoad: () => invoke<Profile[]>("profiles_load"),
   profilesSave: (profiles: Profile[]) => invoke<void>("profiles_save", { profiles }),

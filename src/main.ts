@@ -1,10 +1,11 @@
-// Arranque de Nodo: monta la ventana y conecta las piezas.
+// Arranque de Drakode: monta la ventana y conecta las piezas.
 import "./styles.css";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { listen } from "@tauri-apps/api/event";
 import { api } from "./api";
-import { app } from "./app";
+import { app, initApp } from "./app";
+import { onRefreshChrome, onSetMode, refreshChrome, setStartupTimes } from "./chrome";
 import { commands, installShortcuts } from "./commands";
 import { installHistoryPanel } from "./historyview";
 import { I } from "./icons";
@@ -23,14 +24,14 @@ function welcome(): HTMLElement {
   return h("main.welcome", null,
     svg(I.logo(72, 3)),
     h("div", { style: { display: "flex", flexDirection: "column", alignItems: "center", gap: "6px" } },
-      h("h1", null, "Nodo"),
-      h("p", null, "Abre una carpeta o un archivo para empezar.")),
+      h("h1", null, "Drakode"),
+      h("p", null, "Abre una conexión del árbol o búscala.")),
     h("div.actions", null,
-      action(I.folder, "Abrir carpeta…", "Ctrl Mayús O", () => app.sidebar.pickFolder(), true),
-      action(I.openFile, "Abrir archivo…", "Ctrl O", () => commands.openFile()),
-      action(I.plus, "Nuevo archivo", "Ctrl N", () => app.ws.newFile()),
-      action(I.servers, "Conexiones…", "Ctrl Mayús K", () => app.sidebar.setView("conns")),
+      action(I.search, "Buscar conexión o pestaña…", "Ctrl K", () => import("./palette").then((m) => m.openPalette()), true),
+      action(I.servers, "Árbol de conexiones", "Ctrl B", () => app.sidebar.setView("conns")),
       action(I.powershell, "Terminal PowerShell", "Ctrl Alt T", async () => (await import("./terminal")).openLocalTerminal(app.sidebar.localRoot() || "")),
+      action(I.folder, "Abrir carpeta…", "Ctrl Mayús O", () => app.sidebar.pickFolder()),
+      action(I.openFile, "Abrir archivo…", "Ctrl O", () => commands.openFile()),
     ),
     closedBlock,
     h("p.hint", null, "También puedes arrastrar archivos o carpetas a esta ventana. Ctrl+P abre rápido lo reciente."),
@@ -49,6 +50,10 @@ function renderClosed() {
 
 const t0 = performance.now();
 
+// 1.6: los fallos de la interfaz también van al informe de errores.
+window.addEventListener("error", (e) => import("./ui").then((m) => m.noteError(`JS: ${e.message} (${e.filename?.split("/").pop()}:${e.lineno})`)));
+window.addEventListener("unhandledrejection", (e) => import("./ui").then((m) => m.noteError(`Promesa: ${errMsg(e.reason)}`)));
+
 async function main() {
   await loadSettings();
   initTooltips();
@@ -59,35 +64,18 @@ async function main() {
   const sidebar = new Sidebar();
   const toolbar = new Toolbar();
   const remote = new RemoteView();
-  app.ws = ws;
-  app.sidebar = sidebar;
-  app.toolbar = toolbar;
-  app.remote = remote;
+  initApp({ ws, sidebar, toolbar, remote });
   installHistoryPanel();
 
   const welcomeEl = welcome();
   ws.welcome = welcomeEl;
   const main = h("div.main", null, ws.el, welcomeEl);
   const editorBody = h("div.body", null, sidebar.el, main);
-  const toolbarSlot = h("div");
   const bodySlot = h("div", { style: { flexGrow: "1", display: "flex", flexDirection: "column", minHeight: "0" } });
   const statusSlot = h("div");
   const dropOverlay = h("div.drop-overlay", null, "Suelta para abrir");
-  root.append(tb.el, toolbarSlot, bodySlot, statusSlot, dropOverlay);
+  root.append(tb.el, bodySlot, statusSlot, dropOverlay);
 
-  // Segmentado Editor / Dividido / Vista previa en la barra de título (Markdown)
-  const refreshTitleCenter = () => {
-    clear(tb.center);
-    const t = ws.active;
-    if (t instanceof TextTab && t.lang.id === "markdown") {
-      const seg = h("div.segmented", { role: "group", "aria-label": "Modo de vista" },
-        ...([["editor", "Editor"], ["split", "Dividido"], ["preview", "Vista previa"]] as const).map(([m, l]) =>
-          h("button", { "aria-pressed": String(t.mdMode === m), onclick: () => ws.setMdMode(m) }, l)));
-      tb.center.appendChild(seg);
-    }
-  };
-
-  app.setTitle = tb.setTitle;
   const computeTitle = () => {
     const t = ws.active;
     if (!t) return "";
@@ -98,27 +86,25 @@ async function main() {
     return `${t.isDirty() ? "● " : ""}${t.title()}${where ? " — " + where : ""}`;
   };
   const syncChrome = () => {
-    toolbar.render();
-    refreshTitleCenter();
     tb.setTitle(computeTitle());
-    // La pestaña de archivos lleva su propia barra de herramientas y de estado.
-    const files = filesActive();
-    toolbarSlot.style.display = files ? "none" : "";
-    statusSlot.style.display = files ? "none" : "";
+    tb.renderWhere();
+    // 1.6: sin barra de estado abajo en las sesiones (terminal, escritorio, web…):
+    // solo se queda, fina, mientras se edita un archivo de texto.
+    statusSlot.style.display = ws.active instanceof TextTab && !filesActive() ? "" : "none";
     if (ws.isEmpty()) renderClosed();
   };
-  app.refreshChrome = () => {
+  onRefreshChrome(() => {
     syncChrome();
     sidebar.render();
-  };
+  });
   ws.onChange = syncChrome;
 
-  toolbarSlot.appendChild(toolbar.el);
+  // 1.6: las pestañas suben a la barra de título.
+  ws.setTabHost(tb.tabs);
   bodySlot.appendChild(editorBody);
   statusSlot.appendChild(ws.statusbar);
   // «remote» abre la pestaña de archivos; «editor» vuelve a la última pestaña que no sea esa.
-  app.setMode = (m) => {
-    app.mode = "editor";
+  onSetMode((m) => {
     if (m === "remote") {
       openFiles();
       return;
@@ -129,15 +115,17 @@ async function main() {
       if (other) ws.activate(other);
     }
     ws.groups.forEach((g) => g.view?.requestMeasure());
-  };
+  });
 
   onSettingsChange(() => {
     sidebar.setVisible(settings.sidebar);
-    app.refreshChrome();
+    refreshChrome();
   });
   sidebar.setVisible(settings.sidebar);
+  // 1.6: abre el último panel (por defecto, Conexiones) sin cambiar si estaba escondido.
+  sidebar.setView(settings.sideView || "conns", false).catch(() => {});
   ws.showWelcome();
-  app.refreshChrome();
+  refreshChrome();
   installShortcuts();
   remote.init().catch(() => {});
   remote.onConnChange = () => sidebar.connsChanged();
@@ -145,7 +133,7 @@ async function main() {
     await ws.offerRecovery().catch(() => {});
     if (ws.isEmpty()) renderClosed();
   }).catch(() => {});
-  // Otra ventana de Nodo (p. ej. «Abrir con Nodo») nos pasa sus rutas.
+  // Otra ventana de Drakode (p. ej. «Abrir con Drakode») nos pasa sus rutas.
   listen<string[]>("open-paths", async (e) => {
     for (const p of e.payload) await openPath(p);
   }).catch(() => {});
@@ -207,6 +195,17 @@ async function main() {
   // Evita el menú contextual del navegador fuera de campos de texto
   document.addEventListener("contextmenu", (e) => {
     const t = e.target as HTMLElement;
+    // 1.5.3: menú propio dentro del editor de texto (no el genérico del navegador).
+    const ed = t.closest(".editor-host .cm-editor");
+    const v = ed ? ws.groups.find((g) => g.view?.dom === ed)?.view : null;
+    if (v) {
+      e.preventDefault();
+      // Clic derecho fuera de la selección: mueve el cursor allí (como el Bloc de notas).
+      const pos = v.posAtCoords({ x: e.clientX, y: e.clientY });
+      if (pos !== null && !v.state.selection.ranges.some((r) => pos >= r.from && pos <= r.to)) v.dispatch({ selection: { anchor: pos } });
+      import("./editmenu").then((m) => m.editorMenu(v, e.clientX, e.clientY));
+      return;
+    }
     if (!t.closest("input, textarea, .cm-content, .md-preview, .log-scroll")) e.preventDefault();
   });
   // Evita que soltar un archivo abra la página
@@ -218,12 +217,20 @@ async function main() {
     win.show().catch(() => {});
     const ui = Math.round(performance.now() - t0);
     api.startupMs().then((total) => {
-      app.startup = { total, ui };
+      setStartupTimes({ total, ui });
       api.diagLog(`arranque: ventana lista en ${total} ms (interfaz ${ui} ms)`).catch(() => {});
     }).catch(() => {});
   }));
 
-  // Archivos pasados por línea de comandos («Abrir con Nodo»)
+  // Primera vez tras el cambio de nombre: se han traído los datos de Nodo.
+  api.appPaths().then((p) => {
+    if (p.migrated) toast("Drakode es el nuevo nombre de Nodo. Se han copiado tus conexiones, ajustes, fragmentos y registros; las carpetas de Nodo siguen intactas.", "info", 9000);
+  }).catch(() => {});
+
+  // ¿Hay una versión nueva en GitHub? (si está activado; no retrasa el arranque)
+  import("./updates").then((m) => m.scheduleUpdateCheck()).catch(() => {});
+
+  // Archivos pasados por línea de comandos («Abrir con Drakode»)
   try {
     for (const p of await api.startupPaths()) await openPath(p);
   } catch {}
@@ -242,5 +249,5 @@ async function openPath(path: string) {
 
 main().catch((e) => {
   console.error(e);
-  document.body.textContent = `Error al iniciar Nodo: ${errMsg(e)}`;
+  document.body.textContent = `Error al iniciar Drakode: ${errMsg(e)}`;
 });

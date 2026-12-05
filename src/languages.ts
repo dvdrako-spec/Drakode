@@ -14,7 +14,12 @@ import { properties } from "@codemirror/legacy-modes/mode/properties";
 import { shell } from "@codemirror/legacy-modes/mode/shell";
 import { toml } from "@codemirror/legacy-modes/mode/toml";
 import { nginx } from "@codemirror/legacy-modes/mode/nginx";
+import { rust } from "@codemirror/legacy-modes/mode/rust";
+import { EditorState } from "@codemirror/state";
 import { basename, extname } from "./util";
+
+// 1.5.3: en texto plano Ctrl+/ comenta con «#» (lo normal en archivos de configuración).
+const plainComments = EditorState.languageData.of(() => [{ commentTokens: { line: "#" } }]);
 
 export interface Lang {
   id: string;
@@ -26,6 +31,8 @@ export interface Lang {
 // Modo propio para ssh config: palabra clave al inicio, "Host"/"Match" destacados.
 const sshConfigMode = StreamLanguage.define<{ start: boolean }>({
   name: "sshconfig",
+  // 1.5.3: Ctrl+/ comenta con «#».
+  languageData: { commentTokens: { line: "#" } },
   startState: () => ({ start: true }),
   token(stream, state) {
     if (stream.sol()) state.start = true;
@@ -51,7 +58,7 @@ const sshConfigMode = StreamLanguage.define<{ start: boolean }>({
 const L: Lang[] = [
   { id: "python", label: "Python", color: "#3572a5", load: () => python() },
   { id: "markdown", label: "Markdown", color: "#0a5fcc", load: () => markdown({ base: markdownLanguage }) },
-  { id: "text", label: "Texto", color: "#9a9aa0", load: () => [] },
+  { id: "text", label: "Texto", color: "#9a9aa0", load: () => plainComments },
   { id: "powershell", label: "PowerShell", color: "#2f6fc2", load: () => StreamLanguage.define(powerShell) },
   { id: "javascript", label: "JavaScript", color: "#d4a017", load: () => javascript() },
   { id: "typescript", label: "TypeScript", color: "#3178c6", load: () => javascript({ typescript: true }) },
@@ -65,6 +72,7 @@ const L: Lang[] = [
   { id: "ini", label: "Config", color: "#6e6e73", load: () => StreamLanguage.define(properties) },
   { id: "shell", label: "Shell", color: "#3a8a3a", load: () => StreamLanguage.define(shell) },
   { id: "toml", label: "TOML", color: "#9c4221", load: () => StreamLanguage.define(toml) },
+  { id: "rust", label: "Rust", color: "#b7410e", load: () => StreamLanguage.define(rust) },
   { id: "nginx", label: "Nginx", color: "#009639", load: () => StreamLanguage.define(nginx) },
   { id: "log", label: "Registro", color: "#6e6e73", load: () => [] },
 ];
@@ -73,6 +81,7 @@ export const LANGS = L;
 
 const BY_EXT: Record<string, string> = {
   py: "python", pyw: "python",
+  rs: "rust",
   md: "markdown", markdown: "markdown",
   txt: "text",
   ps1: "powershell", psm1: "powershell", psd1: "powershell",

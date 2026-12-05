@@ -21,8 +21,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(export)]
 pub struct Conn {
     #[serde(default)]
     pub id: String,
@@ -31,8 +32,9 @@ pub struct Conn {
     #[serde(default = "default_port")]
     pub port: u16,
     pub user: String,
-    /// "password" | "key"
+    /// "password" | "key" | "agent" (agente SSH de Windows o Pageant, 1.5)
     #[serde(default = "default_auth")]
+    #[ts(type = "\"password\" | \"key\" | \"agent\"")]
     pub auth: String,
     #[serde(default)]
     pub key_path: String,
@@ -40,21 +42,25 @@ pub struct Conn {
     pub remote_dir: String,
     /// "generic" | "mxone" | "micollab" | "micc"
     #[serde(default = "default_kind")]
+    #[ts(type = "\"generic\" | \"mxone\" | \"micollab\" | \"micc\"")]
     pub kind: String,
     /// Grupo o sede para ordenar la lista (opcional).
     #[serde(default)]
     pub group: String,
     /// Proveedor de la contraseña: "ask" (preguntar cada vez).
     #[serde(default)]
+    #[ts(optional, as = "Option<String>")]
     pub secret_source: String,
     /// Referencia al elemento del gestor de contraseñas (para el futuro).
     #[serde(default)]
+    #[ts(optional, as = "Option<String>")]
     pub secret_ref: String,
     /// Comandos guardados para la terminal.
     #[serde(default)]
     pub commands: Vec<String>,
     /// "ssh" | "rdp" | "web" | "cred" (credenciales: solo usuario y nota).
     #[serde(default = "default_protocol")]
+    #[ts(type = "\"ssh\" | \"rdp\" | \"web\" | \"cred\"")]
     pub protocol: String,
     /// Túneles que se abren al conectar y se cierran al desconectar.
     #[serde(default)]
@@ -74,7 +80,25 @@ pub struct Conn {
     /// «Servidor antiguo»: permite algoritmos SSH viejos (SHA1, CBC).
     /// None en conexiones guardadas antes de la 1.3: ver `legacy()`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub legacy_algorithms: Option<bool>,
+    /// Equipo en producción: la terminal pide confirmación antes de comandos
+    /// peligrosos (reboot, rm…).
+    #[serde(default)]
+    pub production: bool,
+    /// Reenviar el agente SSH (ssh -A): el servidor puede usar tus claves
+    /// para saltar a otro equipo sin copiarlas allí. Solo en equipos de confianza.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub agent_forward: bool,
+    /// Conexión rápida (usuario@ip) que no se ha guardado: vive solo en memoria.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub temporary: bool,
+    /// 1.6: del árbol común del equipo (solo lectura; no se guarda en connections.json).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub shared: bool,
 }
 
 impl Conn {
@@ -119,11 +143,15 @@ impl Live {
 #[derive(Default)]
 pub struct Sftp {
     pub live: tokio::sync::Mutex<HashMap<String, Arc<Live>>>,
-    /// Contraseñas en memoria mientras Nodo está abierto, solo para volver a
+    /// Contraseñas en memoria mientras Drakode está abierto, solo para volver a
     /// conectar una sesión que se cayó. Nunca se escriben en disco y se
-    /// olvidan al desconectar a mano o al cerrar Nodo. Al olvidarlas se
+    /// olvidan al desconectar a mano o al cerrar Drakode. Al olvidarlas se
     /// borran con ceros (Zeroizing).
     secrets: Mutex<HashMap<String, Secret>>,
+    /// Conexiones rápidas sin guardar (se pierden al cerrar Drakode).
+    temp: Mutex<HashMap<String, Conn>>,
+    /// 1.6: árbol común del equipo, leído del archivo compartido (solo lectura).
+    team: Mutex<Vec<Conn>>,
 }
 
 pub type Forwards = Arc<Mutex<HashMap<u32, (String, u16)>>>;
@@ -161,6 +189,8 @@ pub struct Client {
     accept: Option<String>,
     check: Arc<Mutex<HostCheck>>,
     forwards: Forwards,
+    /// Solo si la conexión lo pide se aceptan canales del agente.
+    agent_forward: bool,
 }
 
 impl client::Handler for Client {
@@ -186,6 +216,24 @@ impl client::Handler for Client {
             return Ok(true);
         }
         Ok(false)
+    }
+
+    /// El servidor pide usar el agente (ssh -A): se une el canal con el agente local.
+    async fn server_channel_open_agent_forward(
+        &mut self,
+        channel: russh::Channel<client::Msg>,
+        reply: client::ChannelOpenHandle,
+        _session: &mut client::Session,
+    ) -> Result<(), Self::Error> {
+        if !self.agent_forward {
+            reply.reject(russh::ChannelOpenFailure::AdministrativelyProhibited).await;
+            return Ok(());
+        }
+        reply.accept().await;
+        tokio::spawn(async move {
+            let _ = crate::sshx::pipe_agent(channel).await;
+        });
+        Ok(())
     }
 
     /// Conexión entrante por un túnel remoto (-R): se une con el equipo local.
@@ -272,7 +320,7 @@ pub async fn open_with(conn: &Conn, secret: Option<Secret>, accept: Option<Strin
     let host_key = format!("{}:{}", conn.host, conn.port);
     let check = Arc::new(Mutex::new(HostCheck::default()));
     let forwards: Forwards = Arc::default();
-    let handler = Client { host_key, accept, check: check.clone(), forwards: forwards.clone() };
+    let handler = Client { host_key, accept, check: check.clone(), forwards: forwards.clone(), agent_forward: conn.agent_forward };
     let config = Arc::new(ssh_config(if opts.keepalive == 0 { 30 } else { opts.keepalive }, conn.legacy()));
     let res = if let Some(j) = &opts.jump {
         // Salto por bastión: un canal direct-tcpip del bastión hasta el equipo final.
@@ -312,7 +360,9 @@ pub async fn open_with(conn: &Conn, secret: Option<Secret>, accept: Option<Strin
         }
     };
 
-    let ok = if conn.auth == "key" {
+    let ok = if conn.auth == "agent" {
+        crate::sshx::auth_with_agent(&mut handle, &conn.user).await?
+    } else if conn.auth == "key" {
         let path = conn.key_path.trim();
         if path.is_empty() {
             return Err(E::msg("Falta el archivo de clave"));
@@ -366,27 +416,216 @@ pub fn load_conns() -> Vec<Conn> {
     store::read_json("connections.json").unwrap_or_default()
 }
 
-fn save_conns(v: &[Conn]) -> CmdResult<()> {
+pub(crate) fn save_conns(v: &[Conn]) -> CmdResult<()> {
     store::write_json("connections.json", &v)
 }
 
-fn new_id() -> String {
+pub(crate) fn new_id() -> String {
     use sha2::{Digest, Sha256};
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
     let h = Sha256::digest(format!("{:?}{}", now, std::process::id()).as_bytes());
     hex::encode(&h[..6])
 }
 
-#[tauri::command]
-pub async fn conn_list() -> CmdResult<Vec<Conn>> {
-    Ok(load_conns())
+/// Una conexión por id desde otros módulos (RDP, web): guardadas y temporales.
+pub fn conn_by_id(app: &tauri::AppHandle, id: &str) -> Option<Conn> {
+    use tauri::Manager;
+    find_conn(&app.state::<Sftp>(), id)
+}
+
+/// Una conexión por id: las guardadas y las rápidas sin guardar.
+fn find_conn(state: &Sftp, id: &str) -> Option<Conn> {
+    load_conns()
+        .into_iter()
+        .find(|c| c.id == id)
+        .or_else(|| lock(&state.temp).get(id).cloned())
+        .or_else(|| lock(&state.team).iter().find(|c| c.id == id).cloned())
 }
 
 #[tauri::command]
-pub async fn conn_save(mut conn: Conn) -> CmdResult<Conn> {
+pub async fn conn_list(state: tauri::State<'_, Sftp>) -> CmdResult<Vec<Conn>> {
+    let mut all = load_conns();
+    let mut temp: Vec<Conn> = lock(&state.temp).values().cloned().collect();
+    temp.sort_by(|a, b| a.name.cmp(&b.name));
+    all.extend(temp);
+    all.extend(lock(&state.team).iter().cloned());
+    Ok(all)
+}
+
+/// Prefijo de los ids del árbol común: nunca chocan con los personales.
+const TEAM_PREFIX: &str = "equipo-";
+
+fn is_team_id(id: &str) -> bool {
+    id.starts_with(TEAM_PREFIX)
+}
+
+/// Lee el archivo del árbol común: el que exporta Drakode («Exportar
+/// conexiones», `{ conexiones: [...] }`) o una lista de conexiones tal cual.
+/// Nunca trae contraseñas (las exportaciones no las tienen) y las conexiones
+/// rápidas se saltan.
+pub fn parse_team(text: &str) -> CmdResult<Vec<Conn>> {
+    let v: serde_json::Value =
+        serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| E::msg(format!("El archivo del árbol común no es válido: {e}")))?;
+    let list = match &v {
+        serde_json::Value::Array(a) => a.clone(),
+        serde_json::Value::Object(o) => match o.get("conexiones") {
+            Some(serde_json::Value::Array(a)) => a.clone(),
+            _ => return Err(E::msg("El archivo no tiene «conexiones»")),
+        },
+        _ => return Err(E::msg("El archivo del árbol común no es una lista de conexiones")),
+    };
+    let mut out: Vec<Conn> = Vec::new();
+    for mut raw in list {
+        // Archivos hechos a mano: los campos obligatorios que falten, vacíos.
+        if let Some(o) = raw.as_object_mut() {
+            for k in ["name", "host", "user"] {
+                o.entry(k).or_insert_with(|| serde_json::Value::String(String::new()));
+            }
+        }
+        let Ok(mut c) = serde_json::from_value::<Conn>(raw) else { continue };
+        if c.temporary || (c.host.trim().is_empty() && c.url.trim().is_empty()) {
+            continue;
+        }
+        let base = if c.id.trim().is_empty() {
+            use sha2::{Digest, Sha256};
+            hex::encode(&Sha256::digest(format!("{}|{}|{}|{}", c.group, c.name, c.host, c.port).as_bytes())[..6])
+        } else {
+            c.id.trim_start_matches(TEAM_PREFIX).to_string()
+        };
+        c.id = format!("{TEAM_PREFIX}{base}");
+        // Bastión y túnel RDP apuntan a otras conexiones del mismo archivo.
+        for r in [&mut c.jump, &mut c.via] {
+            if !r.trim().is_empty() && !is_team_id(r) {
+                *r = format!("{TEAM_PREFIX}{r}");
+            }
+        }
+        if c.name.trim().is_empty() {
+            c.name = c.host.clone();
+        }
+        c.shared = true;
+        // Seguridad: un archivo común no puede abrir puertos de tu PC al servidor
+        // (túneles remotos) ni prestar tus claves SSH (reenvío del agente).
+        c.tunnels.retain(|t| t.kind != "remote");
+        c.agent_forward = false;
+        if out.iter().any(|x| x.id == c.id) {
+            continue;
+        }
+        out.push(c);
+    }
+    Ok(out)
+}
+
+/// 1.6: carga (o quita, con ruta vacía) el árbol común del equipo.
+#[tauri::command]
+pub async fn team_load(state: tauri::State<'_, Sftp>, path: String) -> CmdResult<Vec<Conn>> {
+    let path = path.trim().to_string();
+    if path.is_empty() {
+        lock(&state.team).clear();
+        return Ok(Vec::new());
+    }
+    let p = std::path::PathBuf::from(&path);
+    let text = tokio::task::spawn_blocking(move || std::fs::read_to_string(&p)).await.map_err(|e| E::msg(e.to_string()))?.map_err(|e| E::io(&path, e))?;
+    let list = parse_team(&text)?;
+    *lock(&state.team) = list.clone();
+    Ok(list)
+}
+
+/// Interpreta «usuario@equipo:puerto». También vale lo que se pega de un
+/// comando: «ssh -p 2222 usuario@equipo» o «ssh usuario@equipo -p 2222».
+pub fn parse_quick(spec: &str) -> Option<(String, String, u16)> {
+    let words: Vec<&str> = spec.split_whitespace().filter(|w| *w != "ssh").collect();
+    let mut port: Option<u16> = None;
+    let mut target = None;
+    let mut i = 0;
+    while i < words.len() {
+        let w = words[i];
+        if w == "-p" {
+            port = words.get(i + 1).and_then(|p| p.parse().ok());
+            i += 2;
+            continue;
+        }
+        if let Some(p) = w.strip_prefix("-p").filter(|p| !p.is_empty()) {
+            port = p.parse().ok();
+        } else if !w.starts_with('-') && target.is_none() {
+            target = Some(w);
+        }
+        i += 1;
+    }
+    let t = target?.trim_start_matches("ssh://");
+    let (user, rest) = match t.rsplit_once('@') {
+        Some((u, r)) => (u.to_string(), r),
+        None => (String::new(), t),
+    };
+    // [IPv6]:puerto, equipo:puerto o solo el equipo.
+    let (host, p) = if let Some(r) = rest.strip_prefix('[') {
+        let (h, after) = r.split_once(']')?;
+        (h.to_string(), after.strip_prefix(':').and_then(|p| p.parse().ok()))
+    } else if rest.matches(':').count() == 1 {
+        let (h, p) = rest.split_once(':')?;
+        (h.to_string(), Some(p.parse().ok()?))
+    } else {
+        (rest.to_string(), None)
+    };
+    let host = host.trim().to_string();
+    if host.is_empty() || host.contains(['/', ' ']) {
+        return None;
+    }
+    Some((user, host, port.or(p).unwrap_or(22)))
+}
+
+/// Conexión rápida: crea una conexión SSH en memoria, sin guardarla.
+#[tauri::command]
+pub async fn conn_quick(state: tauri::State<'_, Sftp>, spec: String) -> CmdResult<Conn> {
+    let (user, host, port) = parse_quick(&spec).ok_or_else(|| E::msg("Escribe usuario@equipo (y si hace falta :puerto)"))?;
+    let mut temp = lock(&state.temp);
+    if let Some(c) = temp.values().find(|c| c.host == host && c.user == user && c.port == port) {
+        return Ok(c.clone());
+    }
+    let name = if user.is_empty() { host.clone() } else { format!("{user}@{host}") };
+    let name = if port == 22 { name } else { format!("{name}:{port}") };
+    let conn = Conn {
+        id: format!("rapida-{}", new_id()),
+        name,
+        host,
+        port,
+        user,
+        auth: default_auth(),
+        kind: default_kind(),
+        protocol: default_protocol(),
+        temporary: true,
+        ..Default::default()
+    };
+    temp.insert(conn.id.clone(), conn.clone());
+    Ok(conn)
+}
+
+/// Conexión temporal de cualquier tipo (la usa la prueba de conexión, 1.5.2):
+/// vive solo en memoria, no se escribe en connections.json.
+#[tauri::command]
+pub async fn conn_temp(state: tauri::State<'_, Sftp>, mut conn: Conn) -> CmdResult<Conn> {
+    if conn.id.trim().is_empty() {
+        conn.id = new_id();
+    }
+    if conn.name.trim().is_empty() {
+        conn.name = conn.host.clone();
+    }
+    conn.temporary = true;
+    lock(&state.temp).insert(conn.id.clone(), conn.clone());
+    Ok(conn)
+}
+
+#[tauri::command]
+pub async fn conn_save(state: tauri::State<'_, Sftp>, mut conn: Conn) -> CmdResult<Conn> {
+    if conn.shared || is_team_id(&conn.id) {
+        return Err(E::code("team_readonly", "El árbol común del equipo es de solo lectura. Usa «Copiar a mi árbol» para tener tu propia versión."));
+    }
     if conn.host.trim().is_empty() {
         return Err(E::msg("Falta el servidor"));
     }
+    // Guardar una conexión rápida la convierte en normal (con el mismo id, así
+    // la sesión abierta sigue sirviendo).
+    conn.temporary = false;
+    lock(&state.temp).remove(&conn.id);
     if conn.name.trim().is_empty() {
         conn.name = conn.host.clone();
     }
@@ -404,7 +643,13 @@ pub async fn conn_save(mut conn: Conn) -> CmdResult<Conn> {
 }
 
 #[tauri::command]
-pub async fn conn_delete(id: String) -> CmdResult<()> {
+pub async fn conn_delete(state: tauri::State<'_, Sftp>, id: String) -> CmdResult<()> {
+    if is_team_id(&id) {
+        return Err(E::code("team_readonly", "El árbol común del equipo es de solo lectura"));
+    }
+    if lock(&state.temp).remove(&id).is_some() {
+        return Ok(());
+    }
     let all: Vec<Conn> = load_conns().into_iter().filter(|c| c.id != id).collect();
     save_conns(&all)
 }
@@ -426,7 +671,8 @@ pub async fn sftp_test(state: tauri::State<'_, Sftp>, conn: Conn, secret: Option
     Ok(home)
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, ts_rs::TS)]
+#[ts(export)]
 pub struct Connected {
     pub id: String,
     pub home: String,
@@ -464,7 +710,7 @@ pub async fn sftp_connect(
         let tunnels = crate::tunnels::states(&app, &id);
         return Ok(Connected { id, home, tunnels });
     }
-    let conn = load_conns().into_iter().find(|c| c.id == id).ok_or_else(|| E::msg("Conexión no encontrada"))?;
+    let conn = find_conn(&state, &id).ok_or_else(|| E::msg("Conexión no encontrada"))?;
     let typed = secret.filter(|s| !s.is_empty());
     let remembered = lock(&state.secrets).get(&id).cloned();
     let secret = typed.clone().or(remembered).or_else(|| secrets::lookup(&conn));
@@ -521,6 +767,16 @@ fn sftp_err(path: &str, e: impl std::fmt::Display) -> E {
     E::msg(format!("«{path}»: {e}"))
 }
 
+/// Carpeta que contiene una ruta del servidor («/a/b/c» → «/a/b»).
+pub fn parent(p: &str) -> String {
+    let t = p.trim_end_matches('/');
+    match t.rfind('/') {
+        Some(0) => "/".into(),
+        Some(i) => t[..i].to_string(),
+        None => String::new(),
+    }
+}
+
 pub fn join(dir: &str, name: &str) -> String {
     if dir.ends_with('/') {
         format!("{dir}{name}")
@@ -573,6 +829,8 @@ pub struct RemoteDoc {
     pub binary: bool,
     pub size: u64,
     pub modified: i64,
+    /// 1.5.3: nadie tiene permiso de escritura (r--r--r--).
+    pub readonly: bool,
 }
 
 #[tauri::command]
@@ -588,7 +846,24 @@ pub async fn sftp_read_text(state: tauri::State<'_, Sftp>, id: String, path: Str
     }
     let bytes = read_all(&l, &path).await?;
     let d = encoding::decode(&bytes);
-    Ok(RemoteDoc { path, text: d.text, encoding: d.encoding, eol: d.eol, binary: d.binary, size, modified: meta.mtime.unwrap_or(0) as i64 })
+    let eol = remote_eol(&path, &d.text, d.eol);
+    let readonly = meta.permissions.is_some_and(|p| p & 0o222 == 0);
+    Ok(RemoteDoc { path, text: d.text, encoding: d.encoding, eol, binary: d.binary, size, modified: meta.mtime.unwrap_or(0) as i64, readonly })
+}
+
+/// Un archivo del servidor sin saltos de línea (p. ej. recién creado) se
+/// escribe con LF: con CRLF un .sh se rompe en Linux. Los scripts de Windows
+/// (.ps1, .bat, .cmd) siguen con CRLF.
+pub fn remote_eol(path: &str, text: &str, detected: Eol) -> Eol {
+    if text.contains('\n') {
+        return detected;
+    }
+    let p = path.to_lowercase();
+    if [".ps1", ".psm1", ".psd1", ".bat", ".cmd"].iter().any(|e| p.ends_with(e)) {
+        Eol::Crlf
+    } else {
+        Eol::Lf
+    }
 }
 
 pub async fn read_all(l: &Live, path: &str) -> CmdResult<Vec<u8>> {
@@ -616,9 +891,69 @@ pub async fn remote_size(l: &Live, path: &str) -> CmdResult<u64> {
 pub async fn sftp_write_text(state: tauri::State<'_, Sftp>, id: String, path: String, text: String, encoding: Encoding, eol: Eol) -> CmdResult<i64> {
     let l = state.get(&id).await?;
     let bytes = encoding::encode(&text, encoding, eol);
-    write_all(&l, &path, &bytes).await?;
+    write_safe(&l, &path, &bytes).await?;
     let m = l.sftp()?.metadata(path.clone()).await.map_err(|e| sftp_err(&path, e))?;
     Ok(m.mtime.unwrap_or(0) as i64)
+}
+
+/// 1.5.3: guarda un archivo del servidor sin dejarlo vacío o a medias si se
+/// corta la conexión: escribe un temporal en la misma carpeta, comprueba su
+/// tamaño, le copia los permisos y lo cambia por el original de golpe.
+/// Si no se puede (enlace simbólico, otro propietario, carpeta sin permiso de
+/// escritura o servidor sin renombrado atómico), escribe encima como antes y
+/// comprueba el tamaño al terminar.
+pub async fn write_safe(l: &Live, path: &str, bytes: &[u8]) -> CmdResult<()> {
+    let sftp = l.sftp()?;
+    // None: archivo nuevo.
+    let orig = sftp.symlink_metadata(path).await.ok();
+    let is_link = orig.as_ref().map(|m| m.is_symlink()).unwrap_or(false);
+    if let (Some(m), false) = (&orig, is_link) {
+        if let Ok(true) = atomic_replace(l, path, bytes, m).await {
+            return Ok(());
+        }
+    }
+    write_all(l, path, bytes).await?;
+    let got = sftp.metadata(path).await.map_err(|e| sftp_err(path, e))?.size.unwrap_or(0);
+    if got != bytes.len() as u64 {
+        return Err(E::msg(format!("«{path}» quedó con {got} bytes en vez de {}. Vuelve a guardar; tu versión está en el historial local.", bytes.len())));
+    }
+    Ok(())
+}
+
+/// Devuelve Ok(true) si se reemplazó, Ok(false) si hay que escribir encima.
+async fn atomic_replace(l: &Live, path: &str, bytes: &[u8], orig: &russh_sftp::client::fs::Metadata) -> CmdResult<bool> {
+    let sftp = l.sftp()?;
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let tmp = join(&parent(path), &format!(".{name}.drakode-tmp"));
+    if write_all(l, &tmp, bytes).await.is_err() {
+        let _ = sftp.remove_file(tmp.clone()).await;
+        return Ok(false); // p. ej. la carpeta no deja crear archivos
+    }
+    let tm = match sftp.metadata(tmp.clone()).await {
+        Ok(m) => m,
+        Err(_) => return discard_tmp(sftp, tmp).await,
+    };
+    // Mismo dueño: si no, el archivo cambiaría de propietario.
+    if tm.size.unwrap_or(0) != bytes.len() as u64 || tm.uid != orig.uid || tm.gid != orig.gid {
+        return discard_tmp(sftp, tmp).await;
+    }
+    if let Some(p) = orig.permissions {
+        let mut attrs = russh_sftp::client::fs::Metadata::empty();
+        attrs.permissions = Some(p & 0o7777);
+        if sftp.set_metadata(tmp.clone(), attrs).await.is_err() {
+            return discard_tmp(sftp, tmp).await;
+        }
+    }
+    match sftp.posix_rename(tmp.clone(), path.to_string()).await {
+        Ok(true) => Ok(true),
+        _ => discard_tmp(sftp, tmp).await,
+    }
+}
+
+/// Borra el temporal y pide escribir encima del original.
+async fn discard_tmp(sftp: &SftpSession, tmp: String) -> CmdResult<bool> {
+    let _ = sftp.remove_file(tmp).await;
+    Ok(false)
 }
 
 /// Sobrescribe el archivo conservando sus permisos (no cambia el propietario).
@@ -682,8 +1017,9 @@ async fn remove_tree(l: &Live, path: &str) -> CmdResult<()> {
     Ok(())
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(export)]
 pub struct ExecOut {
     pub code: Option<u32>,
     pub output: String,
@@ -697,6 +1033,11 @@ const EXEC_TIMEOUT: Duration = Duration::from_secs(30);
 #[tauri::command]
 pub async fn ssh_exec(state: tauri::State<'_, Sftp>, id: String, command: String) -> CmdResult<ExecOut> {
     let l = state.get(&id).await?;
+    exec(&l, &command, EXEC_TIMEOUT).await
+}
+
+/// Ejecuta un comando sin terminal y recoge la salida (con límite de tiempo).
+pub async fn exec(l: &Live, command: &str, limit: Duration) -> CmdResult<ExecOut> {
     let mut ch = l.handle.channel_open_session().await.map_err(|e| E::msg(format!("No se pudo abrir un canal: {e}")))?;
     ch.exec(true, command.as_bytes()).await.map_err(|e| E::msg(format!("El servidor no aceptó el comando: {e}")))?;
     let mut out = Vec::new();
@@ -711,7 +1052,7 @@ pub async fn ssh_exec(state: tauri::State<'_, Sftp>, id: String, command: String
             }
         }
     };
-    let timed_out = tokio::time::timeout(EXEC_TIMEOUT, fut).await.is_err();
+    let timed_out = tokio::time::timeout(limit, fut).await.is_err();
     if timed_out {
         // Que el comando no siga corriendo en el servidor.
         let _ = ch.close().await;
@@ -745,6 +1086,30 @@ pub async fn sftp_realpath(state: tauri::State<'_, Sftp>, id: String, path: Stri
 #[cfg(test)]
 mod legacy_tests {
     use super::*;
+
+    #[test]
+    fn empty_remote_files_use_lf() {
+        assert_eq!(remote_eol("/home/u/nuevo.sh", "", Eol::Crlf), Eol::Lf);
+        assert_eq!(remote_eol("/home/u/a.txt", "una línea", Eol::Crlf), Eol::Lf);
+        assert_eq!(remote_eol("/c/script.PS1", "", Eol::Lf), Eol::Crlf);
+        assert_eq!(remote_eol("/x", "a\r\nb", Eol::Crlf), Eol::Crlf);
+    }
+
+    #[test]
+    fn quick_connect_spec() {
+        let q = |s: &str| parse_quick(s);
+        assert_eq!(q("root@10.0.0.1"), Some(("root".into(), "10.0.0.1".into(), 22)));
+        assert_eq!(q(" admin@mx1.cliente.local:2222 "), Some(("admin".into(), "mx1.cliente.local".into(), 2222)));
+        assert_eq!(q("10.0.0.9"), Some(("".into(), "10.0.0.9".into(), 22)));
+        assert_eq!(q("ssh -p 2200 u@h"), Some(("u".into(), "h".into(), 2200)));
+        assert_eq!(q("ssh u@h -p2201"), Some(("u".into(), "h".into(), 2201)));
+        assert_eq!(q("u@[fe80::1]:23"), Some(("u".into(), "fe80::1".into(), 23)));
+        assert_eq!(q("u@fe80::1"), Some(("u".into(), "fe80::1".into(), 22)));
+        assert_eq!(q("dom\\user@h"), Some(("dom\\user".into(), "h".into(), 22)));
+        assert_eq!(q(""), None);
+        assert_eq!(q("u@"), None);
+        assert_eq!(q("u@h:abc"), None);
+    }
 
     #[test]
     fn legacy_only_when_asked() {
@@ -783,11 +1148,38 @@ mod legacy_tests {
 }
 
 /// Prueba contra un servidor SSH real. Se ejecuta con:
-/// NODO_TEST_HOST=127.0.0.1 NODO_TEST_PORT=2222 NODO_TEST_USER=u NODO_TEST_PASS=p
-/// NODO_TEST_KEY=/ruta/clave NODO_TEST_KEYPASS=frase cargo test -- --ignored sftp_real
+/// DRAKODE_TEST_HOST=127.0.0.1 DRAKODE_TEST_PORT=2222 DRAKODE_TEST_USER=u DRAKODE_TEST_PASS=p
+/// DRAKODE_TEST_KEY=/ruta/clave DRAKODE_TEST_KEYPASS=frase cargo test -- --ignored sftp_real
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn team_file_is_read_only_and_prefixed() {
+        let doc = r#"{"app":"Drakode","tipo":"conexiones","conexiones":[
+            {"id":"a1","name":"MX-ONE","host":"10.1.1.1","port":22,"user":"mxone_admin","group":"CLIENTE/SEDE","secretSource":"bitwarden","secretRef":"xyz"},
+            {"id":"a2","name":"Windows","host":"10.1.1.2","port":3389,"protocol":"rdp","via":"a1","agentForward":true,
+             "tunnels":[{"kind":"remote","bindPort":8080,"host":"127.0.0.1","port":445,"label":""},{"kind":"local","bindPort":8443,"host":"10.1.1.5","port":443,"label":"web"}]},
+            {"id":"t1","name":"rápida","host":"1.2.3.4","temporary":true},
+            {"name":"","host":"10.9.9.9"},
+            {"name":"sin equipo","host":""},
+            {"id":"a1","name":"repetida","host":"10.1.1.1"}
+        ]}"#;
+        let v = parse_team(doc).unwrap();
+        assert_eq!(v.len(), 3);
+        assert!(v.iter().all(|c| c.shared && c.id.starts_with(TEAM_PREFIX)));
+        assert_eq!(v[0].id, "equipo-a1");
+        assert_eq!(v[0].secret_ref, "xyz");
+        assert_eq!(v[1].via, "equipo-a1");
+        assert!(!v[1].agent_forward);
+        assert_eq!(v[1].tunnels.len(), 1);
+        assert_eq!(v[1].tunnels[0].kind, "local");
+        assert_eq!(v[2].name, "10.9.9.9");
+        // Una lista tal cual también vale; basura no.
+        assert_eq!(parse_team(r#"[{"id":"x","name":"a","host":"h"}]"#).unwrap()[0].id, "equipo-x");
+        assert!(parse_team("hola").is_err());
+        assert!(parse_team("{}").is_err());
+    }
 
     fn env(k: &str) -> String {
         std::env::var(k).unwrap_or_default()
@@ -804,15 +1196,156 @@ mod tests {
         }
     }
 
+    fn test_conn() -> Conn {
+        Conn {
+            id: "prueba".into(),
+            name: "prueba".into(),
+            host: env("DRAKODE_TEST_HOST"),
+            port: env("DRAKODE_TEST_PORT").parse().unwrap_or(22),
+            user: env("DRAKODE_TEST_USER"),
+            auth: "password".into(),
+            ..Default::default()
+        }
+    }
+
+    /// Transferencias con pausa y reanudar, sincronización y copia de
+    /// configuración contra el mismo servidor de prueba.
+    #[tokio::test]
+    #[ignore]
+    async fn transfers_real() {
+        use crate::transfers::{run_transfer, Ctl, Hooks, JobReq, Progress};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let l = connect_with(&test_conn(), &env("DRAKODE_TEST_PASS")).await;
+        let home = l.sftp().unwrap().canonicalize(".").await.unwrap();
+        let rdir = join(&home, "drakode-transfer");
+        let _ = remove_tree(&l, &rdir).await;
+        l.sftp().unwrap().create_dir(rdir.clone()).await.unwrap();
+
+        let src = tempfile::tempdir().unwrap();
+        let pack = src.path().join("paquete");
+        std::fs::create_dir_all(pack.join("sub")).unwrap();
+        std::fs::write(pack.join("a.txt"), "hola").unwrap();
+        let big: Vec<u8> = (0..1_500_000u32).map(|i| (i % 251) as u8).collect();
+        std::fs::write(pack.join("sub/big.bin"), &big).unwrap();
+
+        // Se pausa tras el primer trozo; al reanudar sigue donde se quedó.
+        let calls = AtomicUsize::new(0);
+        let pause_once = || if calls.fetch_add(1, Ordering::SeqCst) == 0 { Some(Ctl::Pause) } else { None };
+        let quiet = |_: &Progress| {};
+        let mut req =
+            JobReq { conn_id: "prueba".into(), direction: "up".into(), local: pack.to_string_lossy().to_string(), remote: rdir.clone(), ..Default::default() };
+        let mut p = Progress {
+            id: 1,
+            name: String::new(),
+            direction: "up".into(),
+            dest: String::new(),
+            state: String::new(),
+            done: 0,
+            total: 0,
+            files_done: 0,
+            files_total: 0,
+            speed: 0,
+            message: String::new(),
+        };
+        let e = run_transfer(&l, &req, &mut p, &Hooks { emit: &quiet, ctl: &pause_once }).await.unwrap_err();
+        assert_eq!(e.code, "paused");
+        req.resume = true;
+        run_transfer(&l, &req, &mut p, &Hooks { emit: &quiet, ctl: &|| None }).await.unwrap();
+        assert_eq!(p.files_done, 2);
+        assert_eq!(p.done, p.total);
+        let rbig = join(&rdir, "paquete/sub/big.bin");
+        assert_eq!(read_all(&l, &rbig).await.unwrap(), big);
+
+        // Bajada con pausa y reanudar (deja un .drakode-part entre medias).
+        let dst = tempfile::tempdir().unwrap();
+        let calls = AtomicUsize::new(0);
+        let pause_once = || if calls.fetch_add(1, Ordering::SeqCst) == 0 { Some(Ctl::Pause) } else { None };
+        let mut down = JobReq {
+            conn_id: "prueba".into(),
+            direction: "down".into(),
+            local: dst.path().to_string_lossy().to_string(),
+            remote: rbig.clone(),
+            ..Default::default()
+        };
+        assert_eq!(run_transfer(&l, &down, &mut p, &Hooks { emit: &quiet, ctl: &pause_once }).await.unwrap_err().code, "paused");
+        let part = crate::transfers::part_path(&dst.path().join("big.bin"));
+        assert!(part.exists());
+        down.resume = true;
+        run_transfer(&l, &down, &mut p, &Hooks { emit: &quiet, ctl: &|| None }).await.unwrap();
+        assert_eq!(std::fs::read(dst.path().join("big.bin")).unwrap(), big);
+        assert!(!part.exists());
+
+        // Sincronizar: solo lo nuevo o cambiado; luego no queda nada.
+        let rpack = join(&rdir, "paquete");
+        std::fs::write(pack.join("nuevo.cfg"), "x=1").unwrap();
+        std::fs::write(pack.join("a.txt"), "hola, otra vez").unwrap();
+        let (lt, _) = crate::sync::local_tree(&pack, &[]).unwrap();
+        let (rt, _) = crate::sync::remote_tree(&l, &rpack, &[]).await.unwrap();
+        let (acts, same) = crate::sync::plan(&lt, &rt, true, false);
+        let mut rels: Vec<&str> = acts.iter().map(|a| a.rel.as_str()).collect();
+        rels.sort();
+        assert_eq!(rels, vec!["a.txt", "nuevo.cfg"]);
+        assert_eq!(same, 1);
+        for a in &acts {
+            let r = JobReq {
+                conn_id: "prueba".into(),
+                direction: "up".into(),
+                local: pack.join(&a.rel).to_string_lossy().to_string(),
+                remote: join(&rpack, &a.rel),
+                exact: true,
+                resume: false,
+                ..Default::default()
+            };
+            run_transfer(&l, &r, &mut p, &Hooks { emit: &quiet, ctl: &|| None }).await.unwrap();
+        }
+        let (rt, _) = crate::sync::remote_tree(&l, &rpack, &[]).await.unwrap();
+        assert!(crate::sync::plan(&lt, &rt, true, false).0.is_empty());
+        // Subida exacta a una carpeta que no existe: se crea.
+        let deep = join(&rdir, "x/y/z.txt");
+        let r = JobReq {
+            conn_id: "prueba".into(),
+            direction: "up".into(),
+            local: pack.join("a.txt").to_string_lossy().to_string(),
+            remote: deep.clone(),
+            exact: true,
+            resume: false,
+            ..Default::default()
+        };
+        run_transfer(&l, &r, &mut p, &Hooks { emit: &quiet, ctl: &|| None }).await.unwrap();
+        assert_eq!(read_all(&l, &deep).await.unwrap(), b"hola, otra vez");
+
+        // Copia de configuración: archivos, carpetas, rutas que faltan y comandos.
+        let out = tempfile::tempdir().unwrap();
+        let breq = crate::backup::BackupReq {
+            conn_id: "prueba".into(),
+            base_dir: String::new(),
+            client: "CLIENTE EJEMPLO".into(),
+            host: "mx1".into(),
+            paths: vec![join(&rpack, "a.txt"), join(&rpack, "sub"), "/no/existe".into()],
+            commands: vec!["echo hola-copia".into()],
+        };
+        let rep = crate::backup::run(&l, &breq, out.path()).await.unwrap();
+        assert_eq!(rep.files, 2, "{rep:?}");
+        assert_eq!(rep.missing, vec!["/no/existe"]);
+        assert_eq!(rep.commands, 1);
+        let copied = crate::backup::local_for(out.path(), &join(&rpack, "sub/big.bin"));
+        assert_eq!(std::fs::read(copied).unwrap(), big);
+        let cmd = std::fs::read_to_string(out.path().join("comandos").join("01_echo_hola-copia.txt")).unwrap();
+        assert!(cmd.contains("hola-copia"));
+        assert!(std::fs::read_to_string(out.path().join("resumen.txt")).unwrap().contains("(no existe) /no/existe"));
+
+        remove_tree(&l, &rdir).await.unwrap();
+    }
+
     #[tokio::test]
     #[ignore]
     async fn sftp_real() {
         let mut conn = Conn {
             id: "prueba".into(),
             name: "prueba".into(),
-            host: env("NODO_TEST_HOST"),
-            port: env("NODO_TEST_PORT").parse().unwrap_or(22),
-            user: env("NODO_TEST_USER"),
+            host: env("DRAKODE_TEST_HOST"),
+            port: env("DRAKODE_TEST_PORT").parse().unwrap_or(22),
+            user: env("DRAKODE_TEST_USER"),
             auth: "password".into(),
             ..Default::default()
         };
@@ -824,9 +1357,9 @@ mod tests {
         };
         assert_eq!(bad.err().map(|e| e.code), Some("auth_failed".to_string()));
 
-        let l = connect_with(&conn, &env("NODO_TEST_PASS")).await;
+        let l = connect_with(&conn, &env("DRAKODE_TEST_PASS")).await;
         let home = l.sftp().unwrap().canonicalize(".").await.unwrap();
-        let dir = join(&home, "nodo-prueba");
+        let dir = join(&home, "drakode-prueba");
         let _ = remove_tree(&l, &dir).await;
         l.sftp().unwrap().create_dir(dir.clone()).await.unwrap();
         // UTF-16 LE + CRLF de ida y vuelta
@@ -841,6 +1374,16 @@ mod tests {
         // sobrescribir más corto trunca
         write_all(&l, &p, b"corto").await.unwrap();
         assert_eq!(read_all(&l, &p).await.unwrap(), b"corto");
+        // 1.5.3: guardado seguro (temporal + renombrado) conserva permisos y no deja temporales
+        let mut attrs = russh_sftp::client::fs::Metadata::empty();
+        attrs.permissions = Some(0o640);
+        l.sftp().unwrap().set_metadata(p.clone(), attrs).await.unwrap();
+        write_safe(&l, &p, b"version segura").await.unwrap();
+        assert_eq!(read_all(&l, &p).await.unwrap(), b"version segura");
+        let perms = l.sftp().unwrap().metadata(p.clone()).await.unwrap().permissions.unwrap_or(0) & 0o777;
+        assert_eq!(perms, 0o640);
+        assert!(!l.sftp().unwrap().try_exists(join(&dir, ".script.ps1.drakode-tmp")).await.unwrap());
+        write_all(&l, &p, b"corto").await.unwrap();
         // lectura desde un desplazamiento (seguir el final)
         let lp = join(&dir, "messages");
         write_all(&l, &lp, b"linea 1\nlinea 2\n").await.unwrap();
@@ -856,12 +1399,12 @@ mod tests {
         assert!(!l.sftp().unwrap().try_exists(dir.clone()).await.unwrap());
 
         // clave ed25519 con frase de paso
-        if !env("NODO_TEST_KEY").is_empty() {
+        if !env("DRAKODE_TEST_KEY").is_empty() {
             conn.auth = "key".into();
-            conn.key_path = env("NODO_TEST_KEY");
+            conn.key_path = env("DRAKODE_TEST_KEY");
             let need = open(&conn, None, None, true).await.err().unwrap();
             assert!(need.code == "need_secret" || need.code == "hostkey_unknown", "{}", need.code);
-            let lk = connect_with(&conn, &env("NODO_TEST_KEYPASS")).await;
+            let lk = connect_with(&conn, &env("DRAKODE_TEST_KEYPASS")).await;
             assert!(!lk.sftp().unwrap().canonicalize(".").await.unwrap().is_empty());
         }
     }

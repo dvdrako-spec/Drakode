@@ -4,6 +4,8 @@ import { contextMenu, toast } from "./ui";
 import { TextTab } from "./workspace";
 
 type Fn = (lines: string[], text: string) => string;
+/** 1.5.3: estas conversiones cambian solo lo seleccionado (no la línea entera). */
+const EXACT = new Set(["MAYÚSCULAS", "minúsculas", "Primera Letra En Mayúscula"]);
 
 const coll = new Intl.Collator("es", { numeric: true, sensitivity: "base" });
 
@@ -13,6 +15,7 @@ const ops: { label: string; fn: Fn }[] = [
   { label: "Quitar líneas duplicadas", fn: (l) => [...new Set(l)].join("\n") },
   { label: "Quitar líneas vacías", fn: (l) => l.filter((x) => x.trim()).join("\n") },
   { label: "Quitar espacios al final", fn: (l) => l.map((x) => x.replace(/[ \t]+$/, "")).join("\n") },
+  { label: "Unir líneas", fn: (l) => l.map((x, i) => (i ? x.trim() : x.replace(/\s+$/, ""))).filter((x, i) => i === 0 || x).join(" ") },
   { label: "MAYÚSCULAS", fn: (_l, t) => t.toLocaleUpperCase("es") },
   { label: "minúsculas", fn: (_l, t) => t.toLocaleLowerCase("es") },
   { label: "Primera Letra En Mayúscula", fn: (_l, t) => titleCase(t) },
@@ -77,7 +80,7 @@ export function csvToTable(text: string): string {
 }
 
 /** Aplica la conversión a la selección (líneas completas) o a todo el documento. */
-function apply(fn: Fn) {
+function apply(fn: Fn, exact = false) {
   const t = app.ws.active;
   const v = app.ws.view;
   if (!(t instanceof TextTab) || !v) return;
@@ -85,7 +88,10 @@ function apply(fn: Fn) {
   const st = v.state;
   const sel = st.selection.main;
   let from = 0, to = st.doc.length;
-  if (!sel.empty) {
+  if (!sel.empty && exact) {
+    from = sel.from;
+    to = sel.to;
+  } else if (!sel.empty) {
     from = st.doc.lineAt(sel.from).from;
     const end = st.doc.lineAt(sel.to);
     to = sel.to === end.from && sel.to > sel.from ? end.from - 1 : end.to;
@@ -102,6 +108,6 @@ export function transformMenu(x: number, y: number) {
   const hasSel = !!v && !v.state.selection.main.empty;
   contextMenu(x, y, [
     { title: true, label: hasSel ? "Convertir la selección" : "Convertir todo el documento" },
-    ...ops.map((o) => ({ label: o.label, action: () => apply(o.fn) })),
+    ...ops.map((o) => ({ label: o.label, action: () => apply(o.fn, EXACT.has(o.label)) })),
   ]);
 }

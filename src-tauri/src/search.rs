@@ -1,7 +1,7 @@
 //! Buscar y reemplazar en toda una carpeta (Ctrl+Mayús+F).
 //!
 //! Antes de reemplazar se guarda una copia de cada archivo en
-//! %APPDATA%\Nodo\respaldos\<fecha>\ (con un índice de rutas) para poder
+//! %APPDATA%\Drakode\respaldos\<fecha>\ (con un índice de rutas) para poder
 //! deshacerlo con un botón. Los .gz se buscan por dentro (solo lectura) y los
 //! archivos de más de 5 MB se saltan, pero se dicen cuáles.
 
@@ -262,7 +262,7 @@ pub async fn folder_replace(root: String, query: Query, paths: Vec<String>) -> C
         }
     }
     if !manifest.is_empty() {
-        let _ = std::fs::write(backup.join("nodo-indice.json"), serde_json::to_string_pretty(&manifest).unwrap_or_default());
+        let _ = std::fs::write(backup.join("drakode-indice.json"), serde_json::to_string_pretty(&manifest).unwrap_or_default());
     }
     Ok(ReplaceResult { changed, backup_dir: backup.to_string_lossy().to_string(), errors })
 }
@@ -277,7 +277,9 @@ pub struct UndoResult {
 /// «Deshacer reemplazo»: vuelve a poner cada archivo como estaba antes.
 #[tauri::command]
 pub async fn folder_replace_undo(backup_dir: String) -> CmdResult<UndoResult> {
-    let idx = PathBuf::from(&backup_dir).join("nodo-indice.json");
+    // Los respaldos hechos con Nodo (hasta la 1.3.0) usan «nodo-indice.json».
+    let new_idx = PathBuf::from(&backup_dir).join("drakode-indice.json");
+    let idx = if new_idx.is_file() { new_idx } else { PathBuf::from(&backup_dir).join("nodo-indice.json") };
     let s = std::fs::read_to_string(&idx).map_err(|_| E::msg("No encuentro el índice de esa copia de seguridad; no se puede deshacer automáticamente."))?;
     let manifest: Vec<(String, String)> = serde_json::from_str(&s)?;
     let mut restored = Vec::new();
@@ -289,7 +291,7 @@ pub async fn folder_replace_undo(backup_dir: String) -> CmdResult<UndoResult> {
         }
     }
     if errors.is_empty() {
-        let _ = std::fs::rename(&idx, PathBuf::from(&backup_dir).join("nodo-indice.deshecho.json"));
+        let _ = std::fs::rename(&idx, PathBuf::from(&backup_dir).join("drakode-indice.deshecho.json"));
     }
     Ok(UndoResult { restored, errors })
 }

@@ -1,8 +1,8 @@
 <div align="center">
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.webp">
-  <img alt="Drakode" src="docs/assets/banner-light.webp" width="840">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.png">
+  <img alt="Drakode" src="docs/assets/logo-light.png" width="420">
 </picture>
 
 <p>
@@ -42,7 +42,7 @@ Drakode reúne en una sola ventana lo que normalmente piden tres programas: **un
 - **Hecho para el trabajo real.** Perfiles de logs para Mitel MX-ONE, MiCollab y MiCC, conexiones en árbol por cliente, túneles y bastión.
 
 > [!NOTE]
-> El proyecto se llama **Drakode**; la aplicación instalada aparece como **Nodo** (nombre interno del código).
+> Hasta la 1.3.0 la app se llamaba **Nodo**. Desde la 1.3.1 se llama **Drakode** y, la primera vez que se abre, copia los datos de Nodo (conexiones, ajustes, fragmentos y registros). Pasos en la [guía de instalación](GUIA-INSTALACION.md#pasar-de-nodo-a-drakode-131).
 
 ## Funciones
 
@@ -58,7 +58,14 @@ Drakode reúne en una sola ventana lo que normalmente piden tres programas: **un
 - Reconectar con <kbd>Enter</kbd>, keepalive y duplicar sesión.
 - Ratón estilo PuTTY: seleccionar copia, clic derecho pega.
 - Registro de sesión automático por cliente, equipo y fecha.
-- Escritorio remoto (mstsc), también a través del túnel SSH del cliente.
+- Escritorio remoto en una pestaña (IronRDP, sin mstsc): se adapta al tamaño, portapapeles, Ctrl+Alt+Supr, varios monitores y miniaturas; también por el túnel SSH del cliente.
+- Conexión rápida: escribe `usuario@ip:puerto` y conecta sin guardar.
+- Webs de los equipos (p. ej. el SBC) en una pestaña, por el túnel del cliente, con cookies separadas por cliente y certificados recordados.
+- Doble panel SFTP estilo WinSCP (también servidor ↔ servidor), permisos con casillas, agente SSH y gestor de huellas.
+- Salida de la terminal coloreada (títulos, IPs, errores) y páginas `--More--` de MX-ONE pasadas solas.
+- Equipos en producción: confirma antes de `reboot`, `rm`, `kill`… y la pestaña se ve en rojo.
+- Copia de configuración de un clic: archivos clave y salida de comandos, con fecha y por cliente.
+- Importa conexiones de Remote Desktop Manager con su árbol de carpetas (sin contraseñas).
 
 </td>
 <td width="50%" valign="top">
@@ -69,7 +76,8 @@ Drakode reúne en una sola ventana lo que normalmente piden tres programas: **un
 - Buscar y reemplazar en toda una carpeta, con vista previa y copia de seguridad.
 - Comparador en vista dividida, local contra remoto o entre dos equipos.
 - Historial local de cada archivo remoto (50 versiones).
-- Validación en vivo y formateo de JSON, YAML y XML.
+- Validación en vivo y formateo de JSON, YAML y XML; ShellCheck y LSP (bash, Python, Rust) con errores en vivo y autocompletado.
+- Plegar bloques, ruta de migas, comparar carpetas y visor hexadecimal.
 - Fragmentos y plantillas en una carpeta portátil.
 - Borrador de emergencia si la app se cierra de golpe.
 
@@ -97,18 +105,19 @@ Filtros con expresiones regulares, errores por hora, marcadores con notas, compa
 
 ## Instalación
 
-1. Descarga **`Nodo_x.y.z_x64-setup.exe`** de la [última release](https://github.com/dvdrako-spec/Drakode/releases/latest).
-2. Ábrelo. Se instala encima de la versión anterior y conserva ajustes, conexiones e historial.
+1. Descarga **`Drakode_x.y.z_x64-setup.exe`** de la [última release](https://github.com/dvdrako-spec/Drakode/releases/latest).
+2. Ábrelo. Se instala encima de la versión anterior de Drakode y conserva ajustes, conexiones e historial. Si vienes de Nodo, mira la [guía](GUIA-INSTALACION.md#pasar-de-nodo-a-drakode-131).
+3. Desde la 1.4, Drakode avisa al arrancar cuando hay una versión nueva y se actualiza solo (comprueba la firma antes de instalar). Se puede desactivar en Ajustes › Acerca de.
 
 | Archivo | Para qué |
 |---|---|
-| `Nodo_x.y.z_x64-setup.exe` | Instalador recomendado (NSIS). Añade «Abrir con Nodo» al menú contextual. |
-| `Nodo_x.y.z_x64_*.msi` | El mismo programa como paquete MSI, para despliegues gestionados. |
-| `Nodo_x.y.z_x64_portable.exe` | Sin instalar. Crea un `portable.txt` a su lado y guarda todo en su carpeta. |
+| `Drakode_x.y.z_x64-setup.exe` | Instalador recomendado (NSIS). Añade «Abrir con Drakode» al menú contextual. |
+| `Drakode_x.y.z_x64_*.msi` | El mismo programa como paquete MSI, para despliegues gestionados. |
+| `Drakode_x.y.z_x64_portable.exe` | Sin instalar. Crea un `portable.txt` a su lado y guarda todo en su carpeta. |
 | `SHA256SUMS.txt` | Huellas para comprobar la descarga. |
 
 > [!IMPORTANT]
-> El instalador todavía no está firmado. Windows SmartScreen puede mostrar «Windows protegió su PC»: pulsa **Más información › Ejecutar de todas formas**. Puedes verificar el archivo con `Get-FileHash .\Nodo_x.y.z_x64-setup.exe` y compararlo con `SHA256SUMS.txt`.
+> El instalador todavía no está firmado. Windows SmartScreen puede mostrar «Windows protegió su PC»: pulsa **Más información › Ejecutar de todas formas**. Puedes verificar el archivo con `Get-FileHash .\Drakode_x.y.z_x64-setup.exe` y compararlo con `SHA256SUMS.txt`.
 
 ### Firma de código
 
@@ -139,7 +148,9 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-La prueba SFTP contra un servidor real está marcada `#[ignore]`. Para lanzarla define `NODO_TEST_HOST`, `NODO_TEST_PORT`, `NODO_TEST_USER` y `NODO_TEST_PASS` y ejecuta `cargo test -- --ignored`.
+Las pruebas contra un servidor SSH real (`sftp_real` y `transfers_real`) están marcadas `#[ignore]` y la CI las lanza en Linux contra un OpenSSH de prueba. En local: `bash .github/scripts/sshd-prueba.sh` levanta el servidor e imprime las variables `DRAKODE_TEST_*`; luego `cargo test -- --ignored _real`.
+
+Los tipos de TypeScript de `src/bindings/` salen de las estructuras de Rust con [ts-rs](https://github.com/Aleph-Alpha/ts-rs): `cargo test` los regenera y la CI falla si no están al día.
 
 La guía paso a paso, con problemas frecuentes y la lista completa de atajos, está en [GUIA-INSTALACION.md](GUIA-INSTALACION.md).
 
@@ -188,7 +199,7 @@ flowchart LR
 | `src-tauri/src/logs.rs` | Índice y filtrado de logs grandes y `.gz` |
 | `src-tauri/src/secrets.rs` | Secretos con `zeroize`; punto de enganche para un gestor de contraseñas |
 | `src-tauri/src/store.rs` | Carpetas de datos, modo portable, limpieza de caché |
-| `src-tauri/windows/hooks.nsh` | «Abrir con Nodo» en el Explorador |
+| `src-tauri/windows/hooks.nsh` | «Abrir con Drakode» en el Explorador |
 
 </details>
 
@@ -197,7 +208,9 @@ flowchart LR
 - Las contraseñas se piden al conectar y **no se guardan en disco**. Se borran de memoria al desconectar o al fallar la autenticación.
 - Las huellas de los servidores se guardan y **un cambio bloquea la conexión** hasta que lo aceptas.
 - Los algoritmos antiguos (SHA1, CBC) solo se usan en las conexiones marcadas como «Servidor antiguo».
-- Sin telemetría. La app no se conecta a nada que no le pidas.
+- El registro de sesión no guarda lo que se teclea tras una petición de contraseña (`Password:`, `[sudo] password for…`): queda `[oculto]`.
+- Las actualizaciones van firmadas: Drakode solo instala lo firmado con la clave del proyecto.
+- Sin telemetría. La app solo se conecta a lo que le pidas y, si está activado, a GitHub para mirar si hay versión nueva.
 
 Para informar de una vulnerabilidad, sigue [SECURITY.md](SECURITY.md).
 
@@ -206,10 +219,11 @@ Para informar de una vulnerabilidad, sigue [SECURITY.md](SECURITY.md).
 
 | Qué | Dónde |
 |---|---|
-| Ajustes, conexiones, perfiles, huellas | `%APPDATA%\Nodo\` |
-| Historial de archivos remotos | `%APPDATA%\Nodo\history\` |
-| Caché de logs remotos y `.gz` | `%LOCALAPPDATA%\es.dany.nodo\cache\` |
-| Registros de sesión | `Documentos\Nodo\registros\<cliente>\<equipo>\<fecha>.log` |
+| Ajustes, conexiones, perfiles, huellas | `%APPDATA%\Drakode\` |
+| Historial de archivos remotos | `%APPDATA%\Drakode\history\` |
+| Caché de logs remotos y `.gz` | `%LOCALAPPDATA%\es.dany.drakode\cache\` |
+| Registros de sesión | `Documentos\Drakode\registros\<cliente>\<equipo>\<fecha>.log` |
+| Copias de configuración | `Documentos\Drakode\copias\<cliente>\<equipo>\<fecha_hora>\` |
 | Modo portable | Carpeta `datos` junto al ejecutable |
 
 </details>
@@ -220,7 +234,8 @@ Para informar de una vulnerabilidad, sigue [SECURITY.md](SECURITY.md).
 | Atajo | Acción |
 |---|---|
 | <kbd>Ctrl</kbd>+<kbd>P</kbd> | Abrir rápido: recientes, archivos y conexiones |
-| <kbd>Ctrl</kbd>+<kbd>Mayús</kbd>+<kbd>K</kbd> | Panel de conexiones |
+| <kbd>Ctrl</kbd>+<kbd>Mayús</kbd>+<kbd>K</kbd> | Panel de conexiones y conexión rápida |
+| <kbd>Ctrl</kbd>+<kbd>Mayús</kbd>+<kbd>S</kbd> | En Archivos: sincronizar carpetas |
 | <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>T</kbd> | Terminal PowerShell local |
 | <kbd>Ctrl</kbd>+<kbd>E</kbd> | Archivos remotos (SFTP) |
 | <kbd>Ctrl</kbd>+<kbd>\\</kbd> | Dividir la vista |
@@ -237,9 +252,12 @@ La lista completa está en [GUIA-INSTALACION.md](GUIA-INSTALACION.md#7-atajos-pr
 ## Hoja de ruta
 
 - [ ] Firmar el instalador para que SmartScreen no avise.
-- [ ] Generar los tipos de TypeScript desde Rust (`ts-rs` o `specta`) para que la interfaz y el núcleo no se desincronicen.
-- [ ] Dividir `workspace.ts` y `logview.ts` en módulos más pequeños.
-- [ ] Gestor de contraseñas propio, conectado a través de `secrets.rs`.
+- [ ] Proveedores de credenciales (Bitwarden, KeePass, Administrador de credenciales de Windows) a través de `secrets.rs`.
+- [x] IDE (ShellCheck, LSP, formatear al guardar), RDP y web en pestaña (1.5).
+- [x] Actualización automática desde GitHub Releases (1.4).
+- [x] Tipos de TypeScript generados desde Rust con `ts-rs` (1.4).
+- [x] `workspace.ts` y `logview.ts` divididos en módulos (1.4).
+- [x] Prueba SFTP real en la CI (1.4).
 - [x] Releases automáticas con instalador, MSI, portable y SHA-256.
 - [x] CI en Windows: formato, clippy, pruebas y build de la interfaz.
 

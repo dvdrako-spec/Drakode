@@ -1,9 +1,151 @@
 # Cambios
 
-Todos los cambios relevantes de Drakode (la app **Nodo**) se anotan aquí.
+Todos los cambios relevantes de Drakode (hasta la 1.3.0, **Nodo**) se anotan aquí.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y las versiones, [Versionado Semántico](https://semver.org/lang/es/).
 
-## [Sin publicar]
+## [1.6.1] - 2026-12-05
+
+### Añadido
+- **Borrar conexiones y carpetas desde el árbol**: clic derecho › «Borrar…» o tecla Supr en una conexión; clic derecho en una carpeta › «Borrar carpeta…» (con sus subcarpetas). Siempre pide confirmación. Las del árbol común no se pueden borrar (son de solo lectura).
+
+## [1.6.0] - 2026-12-05
+
+### Cambiado
+- **Interfaz de una sola cabecera**: pestañas en la barra de título con «● usuario@ip:puerto», llave de Bitwarden y menú ⋯. Fuera la segunda fila de la terminal, la barra de comandos guardados, la barra de estado (queda fina solo en el editor), las migas y el texto de ayuda del árbol.
+- Botones flotantes en la sesión (comandos guardados, buscar, dividir, pantalla completa); el escritorio remoto ya no tiene barra arriba.
+- Árbol de conexiones: se esconde con Ctrl+B (también en la terminal) o con su icono y se recuerda; filtro único «Filtrar o usuario@ip»; IP a la derecha; raíl con Conexiones primero y Ajustes abajo.
+- Nuevo logo en la app, el icono, el instalador y el README.
+- Visor hexadecimal, F12, LSP, comparar carpetas, miniaturas y captura de página, escondidos por defecto (Ajustes › Avanzado).
+
+### Añadido
+- Árbol común del equipo (solo lectura, desde un archivo compartido) junto al personal.
+- «Abrir varias…» en las carpetas del árbol, recordando lo marcado.
+- Búsqueda global Ctrl+K en pestañas y conexiones.
+- Exportar/importar toda la configuración (sin contraseñas, con copia previa).
+- Informe de errores de un clic.
+
+### Seguridad
+- Bitwarden: ids de entrada validados, límite de tiempo en la CLI, comprobación del equipo en el árbol común.
+- El árbol común no abre túneles remotos ni reenvía el agente SSH; importar configuración no cambia la ruta de la CLI «bw».
+
+## [1.5.6] - 2026-12-04
+
+### Corregido
+- **Bitwarden: el desbloqueo se quedaba en bucle** (contraseña, código, contraseña, código…). La primera vez, Bitwarden ve Drakode como un dispositivo nuevo y manda un código al correo; cada intento volvía a iniciar sesión, llegaba otro código y el anterior dejaba de valer. Ahora el inicio de sesión se queda esperando, Drakode pide solo el código (sin volver a pedir la contraseña) y se lo pasa a Bitwarden. Vale igual para el código de dos pasos. Si el código es incorrecto o caduca, lo dice claro y basta con volver a pulsar «Desbloquear…». Después de esa primera vez solo se pide la contraseña maestra.
+
+## [1.5.5] - 2026-12-04
+
+### Añadido
+- **Bitwarden: desbloquear y cargar Conexiones**. En Ajustes › Bitwarden se desbloquea la bóveda (correo + contraseña maestra, y código de dos pasos si la cuenta lo pide) durante 30 minutos. «Cargar conexiones…» crea el árbol **cliente › sede › equipo** a partir de las entradas «CLIENTE\SEDE > EQUIPO - USUARIO - PROTOCOLO», con la IP y el puerto de la propia entrada o de la guía «CLIENTE\CONEXIONES». Enseña lo que va a hacer antes de guardar y deja elegir entre sustituir todas las conexiones o añadir y actualizar. En cada conexión solo se guarda qué entrada usar, nunca la contraseña.
+- **Contraseñas desde Bitwarden al conectar**: con la bóveda desbloqueada, SSH, escritorio remoto y web entran sin pedir la contraseña. Bloqueada o caducada, se pide a mano como siempre.
+
+### Corregido
+- El lector de la nota «CLIENTE\CONEXIONES» no veía las secciones con adornos (`━━━ 【VOZ】 ━━━`) y juntaba el último equipo de una sección con el primero de la siguiente.
+- Al pegar la nota copiada desde PowerShell llegaba con caracteres raros («Ôöü», «├│», «ÒÇÉ»): ahora se repara sola (también «Ã³» de Windows-1252).
+- «CLIENTE\CONEXIONES» en la casilla de nombre ya se reconoce como la guía del cliente.
+
+## [1.5.4] - 2026-12-04
+
+### Añadido
+- **PDF en una pestaña**: se ven dentro de Drakode, con zoom (Ctrl + rueda, Ctrl++ / Ctrl+-, «Ancho») y el texto se puede seleccionar y copiar. Botón «Abrir con su programa» para lo demás.
+- **Word, Excel, PowerPoint, imágenes, vídeos, zip…** se abren con su programa de Windows con **doble clic** en el explorador (un clic solo los selecciona). También en el clic derecho: «Abrir con su programa de Windows». Si un archivo ejecuta algo (.exe, .bat, .ps1…), pregunta antes.
+- **PowerShell como administrador**: clic derecho en el icono de PowerShell, en la pestaña de PowerShell, en el menú «Nueva terminal» o en una carpeta del explorador. Se abre en una ventana aparte con el aviso de Windows (no puede ir dentro de Drakode, que no corre como administrador).
+- Explorador: botón **«Cerrar carpeta»** a la vista, «Plegar esta carpeta y las de dentro» y «Plegar todas las carpetas» en el clic derecho, y «Abrir PowerShell aquí» / «Mostrar en el Explorador de Windows» en las carpetas.
+- **Drakode en «Abrir con» de Windows** para .txt, .log, .cfg, .conf, .sh, .ini, .json, .xml, .yaml, .md, .csv, .ps1 y .py (Ajustes › General), con un botón para elegirlo como predeterminado.
+- **Ajustes › Bitwarden (preparación)**: servidor (bitwarden.com, bitwarden.eu o uno propio como Vaultwarden), CLI «bw» (automática o a mano), botón «Comprobar» (versión, sesión, servidor y cuenta, sin pedir la contraseña maestra) y una prueba del lector de los nombres «CLIENTE\SEDE > EQUIPO - USUARIO - PROTOCOLO» y de la nota «CLIENTE\CONEXIONES». Drakode usa su propia sesión de «bw» y todavía no lee contraseñas.
+
+### Cambiado
+- **Tema oscuro negro puro**: fondo negro y paneles casi negros, con los colores Ayu Dark; con Mica también se ve oscuro.
+- Los botones del explorador (actualizar, plegar, cerrar) se ven siempre; nuevo archivo, nueva carpeta y filtrar siguen apareciendo al pasar el ratón.
+
+### Corregido
+- Los botones «Abrir carpeta» (Ajustes, fragmentos, respaldos, informe de pruebas, descargas web) no hacían nada: Windows no dejaba abrir rutas desde la interfaz.
+- Un archivo binario ya ofrece «Abrir con su programa» además de texto y hexadecimal.
+
+## [1.5.3] - 2026-12-03
+
+### Cambiado
+- **Nuevo aspecto «islas»** (como la interfaz nueva de JetBrains): el panel lateral y la zona de trabajo son paneles redondeados que flotan sobre el fondo, con una barra de iconos fina a la izquierda y la barra de estado abajo. El tema oscuro usa los colores de **Ayu Dark** (Zed), también en la terminal y en el resaltado de su salida.
+- **Una fila menos arriba**: los iconos van en la barra del título. Solo quedan los más usados (guardar, buscar, reemplazar, dividir, conexiones, ajustes y los propios de la pestaña); el resto está en el menú ☰. A la izquierda se ve el **cliente y la sede** de la conexión activa.
+
+### Añadido
+- **Menú de clic derecho propio en el editor**: deshacer, cortar/copiar/pegar, comentar, duplicar/borrar/mover/unir líneas, MAYÚSCULAS/minúsculas, insertar fecha y hora, convertir texto, buscar en las pestañas abiertas, ir a la línea, mostrar espacios, recargar e imprimir.
+- Atajos tipo Notepad++: **Ctrl+L** borra la línea, **F3 / Mayús+F3** buscar siguiente/anterior, **Ctrl+U / Ctrl+Mayús+U** minúsculas/MAYÚSCULAS sobre la selección, **Ctrl+Alt+D** fecha y hora, **Ctrl+Alt+S** guardar todo, **Alt+J** seleccionar la siguiente igual (varios cursores), **Ctrl + rueda** tamaño de letra.
+- Unir líneas, mostrar espacios y tabulaciones (con los espacios al final marcados), recargar a mano desde el disco o el servidor, buscar en todas las pestañas abiertas, imprimir solo el texto.
+- «Guardar como» de un archivo del servidor deja elegir: en el servidor (otra ruta) o en este equipo.
+- Aviso si un archivo abierto se borra o se mueve fuera de Drakode; botón «Quitar solo lectura» en archivos locales; los archivos del servidor sin permiso de escritura se abren como solo lectura.
+
+### Corregido
+- **Guardar en el servidor ya no puede dejar el archivo vacío o a medias** si se corta la conexión: se escribe un temporal, se comprueba y se cambia por el original de golpe (con sus permisos). Si no se puede, se escribe encima y se comprueba el tamaño.
+- **Windows-1252**: antes de guardar avisa si hay caracteres que se perderían (→, ✓, emojis…) y ofrece guardar en UTF-8.
+- MAYÚSCULAS/minúsculas cambiaban la línea entera en vez de la selección.
+- Cambiar CRLF/LF o la codificación dejaba la pestaña «sin guardar» aunque se volviera a la opción original.
+- Ctrl+S sin cambios ya no reescribe ni vuelve a subir el archivo; guardar un archivo de solo lectura ya no deja un temporal huérfano.
+- Ctrl+/ comenta con «#» en SSH config y en texto plano.
+- Esc ya no cierra el buscador cuando el editor lo necesita (autocompletar o varios cursores); el contador de resultados no recorre todo el archivo en cada tecla.
+- Ctrl+Alt+D no abría la fecha (lo cogía «Comparar»).
+- Pruebas automáticas: la prueba de la web no intentaba entrar con el usuario si la página dibujaba el formulario con JavaScript, y esa fila no salía en el CSV. Ahora siempre se prueba y se apunta como ok o fallo.
+- Web en pestaña: «Entrar» y la entrada automática esperan hasta 15 s a que aparezca el formulario.
+
+## [1.5.2] - 2026-12-02
+
+### Añadido
+- **Prueba de conexión** (Ajustes › Pruebas): IP, puerto, usuario y contraseña de los tres equipos de pruebas (Linux por SSH/SFTP, Windows por escritorio remoto y una web). «Conectar» comprueba que se llega a cada puerto y que el usuario entra, cada uno en verde o rojo. Se recuerdan IP, puerto y usuario; la contraseña no se guarda nunca.
+- **Pruebas automáticas**, lanzadas a mano cuando los tres están en verde: abren las pestañas de verdad para ver cada paso. SSH (terminal, comandos, reconexión tras un corte, salto por bastión), SFTP (subir, bajar y sincronizar comprobando que llegan idénticos con SHA-256), escritorio remoto (se ve el escritorio, reconectar; captura si falla) y web (carga y entrada con el usuario; captura si falla). Informe CSV para Excel (separador «;», UTF-8 con BOM) en `Documentos\Drakode\pruebas`, sin contraseñas.
+
+## [1.5.1] - 2026-12-01
+
+### Corregido
+- Escritorio remoto en pestaña: se quedaba en «Conectando…» aunque la sesión ya estaba abierta (el aviso de conexión llegaba antes de que la pestaña supiera su número). Lo mismo podía pasar con la web en pestaña.
+
+## [1.5.0] - 2026-12-01
+
+### Añadido
+- **Terminal coloreada** como MobaXterm (títulos, etiquetas, IPs, errores y el comando tecleado), sin tocar programas que ya usan colores. Páginas `--More--` de MX-ONE pasadas solas (ajustable). Reconexión automática que recupera la pestaña (2 s, 5 s, 10 s…).
+- **IDE**: ShellCheck en scripts, plegar bloques, formatear al guardar (JSON, YAML, XML, shfmt, ruff), ruta de migas con menús de carpetas y funciones, LSP con errores en vivo y autocompletado (bash, Python, Rust). Las herramientas se descargan a `%APPDATA%\Drakode\herramientas` cuando se piden.
+- **Comparar dos carpetas** (de este equipo o de cualquier servidor) y **visor hexadecimal** por trozos.
+- **SSH**: el panel izquierdo de Archivos puede ser otro servidor (copiar servidor ↔ servidor), permisos con casillas (chmod, también recursivo), agente SSH de Windows o Pageant con reenvío (`ssh -A`), gestor de huellas en Ajustes con aviso claro si cambia, cadena de bastiones visible en la conexión.
+- **Escritorio remoto en una pestaña** con IronRDP (sin mstsc): resolución dinámica al redimensionar, escala HiDPI, portapapeles de texto en los dos sentidos, botón Ctrl+Alt+Supr, miniaturas de todas las sesiones, pantalla completa en uno o en todos los monitores, reconexión automática y certificado recordado por equipo. mstsc sigue disponible en Ajustes y en el menú contextual.
+- **Webs en una pestaña** por el SSH del cliente: cookies separadas por cliente, certificado autofirmado recordado por equipo, descargas y capturas en la carpeta del cliente, aviso si la web deja de responder, F12 y «Entrar» con el usuario guardado (la contraseña solo en memoria). Enlaces web en la carpeta de cada cliente del árbol.
+
+### Corregido
+- En el editor no se veía la selección de texto (ni en claro ni en oscuro).
+
+## [1.4.0] - 2026-11-30
+
+### Añadido
+- **Actualización automática**: al arrancar se mira si hay versión nueva en GitHub Releases; si la hay, se pregunta, se descarga, se comprueba su firma y se instala. Se puede desactivar o buscar a mano en Ajustes › Acerca de. En modo portable solo avisa y abre la página de descargas.
+- **Cola de transferencias con pausa, reanudar y reintentar**: sigue donde se quedó (salta lo que ya está entero y continúa el archivo a medias). Muestra archivos hechos/total y velocidad.
+- **Sincronizar carpetas** este equipo ↔ servidor (estilo WinSCP) con vista previa: nuevo, más reciente o con otro tamaño; opción de borrar lo que sobra en el destino; patrones para dejar fuera. Botón en Archivos y <kbd>Ctrl</kbd>+<kbd>Mayús</kbd>+<kbd>S</kbd>.
+- **Importar de Remote Desktop Manager** (`.rdm` / `.xml` exportado): SSH, RDP, web y credenciales con su árbol de carpetas, vista previa antes de importar y sin contraseñas.
+- **Conexión rápida**: `usuario@ip:puerto` (o un `ssh -p … usuario@ip` pegado) en el panel de conexiones conecta y abre la terminal sin guardar; luego se puede guardar con clic derecho. <kbd>Ctrl</kbd>+<kbd>Mayús</kbd>+<kbd>K</kbd> lleva el cursor ahí.
+- **Web de un equipo por el túnel del cliente**: «Abrir una web por esta conexión…» y «Web del equipo» en las conexiones SSH; Drakode abre el túnel y la dirección en el navegador.
+- **Protección en producción**: casilla «Equipo en producción». La terminal pide confirmación antes de mandar comandos peligrosos (`reboot`, `rm`, `kill`, `systemctl stop`…), también al pegar o con los comandos guardados; la pestaña y la conexión se marcan PROD. Lista editable en Ajustes › Conexiones.
+- **Copia de configuración** de un clic (y de toda una carpeta del árbol): baja los archivos clave y guarda la salida de comandos en `Documentos\Drakode\copias\<cliente>\<equipo>\<fecha_hora>\` con un `resumen.txt`. Listas por tipo de equipo en Ajustes › Conexiones.
+
+### Cambiado
+- Los tipos de TypeScript de la interfaz se generan desde Rust (`ts-rs`, en `src/bindings`); la CI falla si no están al día.
+- `workspace.ts` y `logview.ts` divididos en módulos (`tabs.ts`, `group.ts`, `editorext.ts`, `logshared.ts`, `logfollow.ts`); `app.ts` solo guarda las piezas principales y lo demás pasa a `chrome.ts`.
+- La CI ejecuta las pruebas SFTP reales (conexión, contraseña, clave con frase de paso, transferencias con pausa, sincronización y copia de configuración) contra un servidor OpenSSH de prueba.
+
+### Corregido
+- El panel «Este equipo» de Archivos salía vacío hasta navegar.
+- Un archivo del servidor sin saltos de línea (p. ej. recién creado) se guardaba con CRLF; ahora con LF (salvo `.ps1`, `.bat`, `.cmd`).
+- El panel «Este equipo» ya no enseña las carpetas de compatibilidad de Windows («Datos de programa», «Mis documentos»…) salvo con «Mostrar archivos ocultos».
+
+### Seguridad
+- El registro de sesión no guarda lo que se teclea tras una petición de contraseña (`Password:`, `[sudo] password for…:`, `Enter passphrase…:`, `Contraseña:`); queda `[oculto]`.
+
+## [1.3.1] - 2026-11-29
+
+### Cambiado
+- La app pasa a llamarse **Drakode** en todas partes: ventana, instalador (`Drakode_1.3.1_x64-setup.exe`), ejecutable (`drakode.exe`), identificador (`es.dany.drakode`), menú «Abrir con Drakode» y variables de prueba `DRAKODE_TEST_*`.
+- Carpetas nuevas: `%APPDATA%\Drakode`, `%LOCALAPPDATA%\es.dany.drakode\cache`, `Documentos\Drakode` y `Documentos\drakode-fragmentos`.
+
+### Añadido
+- Al primer arranque se copian los datos de Nodo (`%APPDATA%\Nodo`, `Documentos\Nodo`, `Documentos\nodo-fragmentos`) a las carpetas nuevas, sin borrar las antiguas ni pisar datos que ya tenga Drakode. Un aviso lo confirma.
+- Se quita la entrada antigua «Abrir con Nodo» del menú del Explorador.
+- «Deshacer reemplazo» sigue funcionando con las copias de seguridad hechas con Nodo.
 
 ### Documentación
 - README nuevo con capturas en tema claro y oscuro, arquitectura y hoja de ruta.
@@ -63,5 +205,9 @@ Primera versión publicada en GitHub Releases con instalador, MSI, portable y `S
 
 - Primera versión: editor, archivos remotos por SFTP, historial local y visor de logs con perfiles Mitel.
 
-[Sin publicar]: https://github.com/dvdrako-spec/Drakode/compare/v1.3.0...HEAD
+[Sin publicar]: https://github.com/dvdrako-spec/Drakode/compare/v1.5.1...HEAD
+[1.5.1]: https://github.com/dvdrako-spec/Drakode/releases/tag/v1.5.1
+[1.5.0]: https://github.com/dvdrako-spec/Drakode/releases/tag/v1.5.0
+[1.4.0]: https://github.com/dvdrako-spec/Drakode/releases/tag/v1.4.0
+[1.3.1]: https://github.com/dvdrako-spec/Drakode/releases/tag/v1.3.1
 [1.3.0]: https://github.com/dvdrako-spec/Drakode/releases/tag/v1.3.0
