@@ -44,11 +44,13 @@ Contributions from others are accepted only through reviewed pull requests. All 
 
 ## Privacidad · Privacy
 
-Este programa no transfiere ninguna información a otros sistemas de red salvo que lo pida expresamente el usuario o la persona que lo instala o lo usa.
+Drakode solo se conecta a los equipos que el usuario configura (SSH, SFTP, RDP o web) y, al arrancar, a GitHub para comprobar si hay una versión nueva. No tiene telemetría ni analítica.
 
-This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.
+- **Comprobación de actualizaciones:** descarga `latest.json` de las Releases de este repositorio en GitHub. No envía ningún dato propio del usuario; GitHub ve la petición como cualquier descarga (dirección IP y agente HTTP). Se puede desactivar en **Ajustes › Acerca de**. Las actualizaciones solo se instalan si llevan la firma del proyecto.
+- **Bitwarden (opcional):** si el usuario lo configura, Drakode llama al programa `bw` instalado en su equipo; no se conecta a ningún servicio por su cuenta.
+- Política de privacidad de GitHub: https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement
 
-Drakode solo se conecta a los equipos que el usuario configura (SSH, SFTP, RDP o web). No tiene telemetría, analítica ni comprobación automática de actualizaciones.
+Drakode only connects to the hosts the user configures and, at startup, to GitHub to check for a new version (download of `latest.json` from this repository's Releases; no user data is sent; it can be turned off in Settings › About). It has no telemetry or analytics.
 
 ## Incidentes · Incident response
 

@@ -123,7 +123,7 @@ Filtros con expresiones regulares, errores por hora, marcadores con notas, compa
 
 Drakode ha solicitado la firma gratuita para proyectos de código abierto. Cuando se apruebe: Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org). Detalles, roles y privacidad en la [Code signing policy](CODE_SIGNING_POLICY.md).
 
-**Privacidad:** este programa no transfiere ninguna información a otros sistemas de red salvo que lo pida expresamente el usuario. Solo se conecta a los equipos que configuras; no tiene telemetría.
+**Privacidad:** Drakode solo se conecta a los equipos que configuras y, al arrancar, a GitHub para ver si hay versión nueva (sin enviar datos tuyos; se desactiva en Ajustes › Acerca de). No tiene telemetría. Detalles en la [Code signing policy](CODE_SIGNING_POLICY.md#privacidad--privacy).
 
 **Requisitos:** Windows 10 u 11 de 64 bits con WebView2 (ya incluido en Windows 11; el instalador lo descarga si falta).
 
