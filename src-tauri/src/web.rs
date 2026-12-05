@@ -127,6 +127,7 @@ pub async fn web_open(
     y: f64,
     width: f64,
     height: f64,
+    devtools: Option<bool>,
 ) -> CmdResult<WebOpened> {
     let conn = crate::sftp::conn_by_id(&app, &conn_id).ok_or_else(|| E::msg("La conexión ya no existe"))?;
     let mut target = url.filter(|u| !u.trim().is_empty()).unwrap_or_else(|| if conn.url.trim().is_empty() { conn.host.clone() } else { conn.url.clone() });
@@ -157,7 +158,7 @@ pub async fn web_open(
     lock(&webs.conns).insert(label.clone(), conn_id.clone());
 
     let start = if cfg!(windows) { Url::parse("about:blank").expect("url fija") } else { target.clone() };
-    let mut b = WebviewBuilder::new(&label, WebviewUrl::External(start)).data_directory(data_dir).devtools(true);
+    let mut b = WebviewBuilder::new(&label, WebviewUrl::External(start)).data_directory(data_dir).devtools(devtools.unwrap_or(false));
     if !via.trim().is_empty() {
         let p = crate::tunnels::socks_local(&app, &via).await?;
         b = b.proxy_url(Url::parse(&format!("socks5://127.0.0.1:{p}")).expect("url fija"));

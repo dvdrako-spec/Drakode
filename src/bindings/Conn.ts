@@ -68,4 +68,8 @@ agentForward?: boolean,
 /**
  * Conexión rápida (usuario@ip) que no se ha guardado: vive solo en memoria.
  */
-temporary?: boolean, };
+temporary?: boolean, 
+/**
+ * 1.6: del árbol común del equipo (solo lectura; no se guarda en connections.json).
+ */
+shared?: boolean, };

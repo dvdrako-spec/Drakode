@@ -215,8 +215,8 @@ export const api = {
   rdpRedraw: (id: number) => invoke<void>("rdp_redraw", { id }),
   rdpClose: (id: number, connId: string, forget: boolean) => invoke<void>("rdp_close", { id, connId, forget }),
   rdpCad: (id: number) => invoke<void>("rdp_cad", { id }),
-  webOpen: (connId: string, via: string | null, url: string, downloads: string, r: { x: number; y: number; width: number; height: number }) =>
-    invoke<{ label: string; url: string; client: string; downloads: string }>("web_open", { connId, via, url, downloads, ...r }),
+  webOpen: (connId: string, via: string | null, url: string, downloads: string, r: { x: number; y: number; width: number; height: number }, devtools = false) =>
+    invoke<{ label: string; url: string; client: string; downloads: string }>("web_open", { connId, via, url, downloads, ...r, devtools }),
   webBounds: (label: string, r: { x: number; y: number; width: number; height: number }) => rawInvoke<void>("web_bounds", { label, ...r }),
   webVisible: (label: string, visible: boolean) => rawInvoke<void>("web_visible", { label, visible }),
   webNav: (label: string, action: "back" | "forward" | "reload" | "go", url?: string) => invoke<void>("web_nav", { label, action, url: url ?? null }),
@@ -248,6 +248,7 @@ export const api = {
   importSshConfig: () => invoke<SshHost[]>("import_ssh_config"),
   connList: () => invoke<Conn[]>("conn_list").then((l) => l.map(normConn)),
   connSave: (conn: Conn) => invoke<Conn>("conn_save", { conn }),
+  teamLoad: (path: string) => invoke<Conn[]>("team_load", { path }).then((l) => l.map(normConn)),
   connQuick: (spec: string) => invoke<Conn>("conn_quick", { spec }).then(normConn),
   importRdm: (path: string) => invoke<RdmImport>("import_rdm", { path }),
   syncPlan: (connId: string, local: string, remote: string, direction: "up" | "down", deleteExtra: boolean, exclude: string[]) =>

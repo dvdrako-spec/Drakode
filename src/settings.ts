@@ -71,6 +71,32 @@ export interface Settings {
   testEnv: TestEnv;
   /** 1.5.4: Bitwarden (preparación): servidor y ruta de la CLI `bw` (vacía = buscarla). */
   bitwarden: { server: string; cli: string; email?: string };
+  /** 1.6: funciones avanzadas escondidas por defecto (Ajustes › Avanzado). */
+  extras: Record<ExtraKey, boolean>;
+  /** 1.6: último panel lateral (conexiones, archivos…); se recuerda al reiniciar. */
+  sideView: "files" | "search" | "snippets" | "conns";
+  /** 1.6: archivo del árbol común del equipo (solo lectura); vacío = sin árbol común. */
+  teamFile: string;
+  /** 1.6: comandos guardados propios para equipos del árbol común (id → comandos). */
+  sharedCmds: Record<string, string[]>;
+  /** 1.6: «Abrir varias»: lo que se marcó la última vez en cada carpeta (ruta → ids). */
+  openSets: Record<string, string[]>;
+}
+
+/** 1.6: funciones que no se ven salvo que se activen en Ajustes. */
+export type ExtraKey = "hex" | "f12" | "lsp" | "dirCompare" | "thumbs" | "capture";
+export const EXTRAS: [ExtraKey, string, string][] = [
+  ["hex", "Visor hexadecimal", "Abrir archivos binarios en vista hexadecimal (menú del explorador)."],
+  ["f12", "Herramientas de desarrollador (F12) en las webs", "Botón F12 y tecla F12 en las pestañas web."],
+  ["lsp", "Servidores de lenguaje (Rust, Python…)", "Errores en vivo y autocompletado con rust-analyzer, pyright… (consume memoria)."],
+  ["dirCompare", "Comparar carpetas", "Comparar dos carpetas (locales o del servidor) desde el menú del explorador."],
+  ["thumbs", "Miniaturas de las sesiones de escritorio remoto", "Vista con miniaturas de todos los escritorios remotos abiertos."],
+  ["capture", "Captura de página web", "Botón para guardar una imagen de la web en la carpeta del cliente."],
+];
+
+/** 1.6: ¿está activada esta función avanzada? */
+export function extra(k: ExtraKey): boolean {
+  return !!settings.extras?.[k];
 }
 
 export interface TestHost {
@@ -125,6 +151,11 @@ export const defaults: Settings = {
   rdpHiDpi: true,
   testEnv: { linux: { host: "", port: 22, user: "" }, rdp: { host: "", port: 3389, user: "" }, web: { host: "", port: 443, user: "" } },
   bitwarden: { server: "https://vault.bitwarden.com", cli: "" },
+  extras: { hex: false, f12: false, lsp: false, dirCompare: false, thumbs: false, capture: false },
+  sideView: "conns",
+  teamFile: "",
+  sharedCmds: {},
+  openSets: {},
 };
 
 export interface Recent {

@@ -6,10 +6,11 @@ import { listen } from "@tauri-apps/api/event";
 import { availableMonitors, getCurrentWindow, PhysicalPosition, PhysicalSize } from "@tauri-apps/api/window";
 import { api, Conn, RdpInput } from "./api";
 import { app } from "./app";
-import { settings } from "./settings";
-import { ask, modal, prompt, toast } from "./ui";
+import { extra, settings } from "./settings";
+import { I } from "./icons";
+import { ask, MenuItem, modal, prompt, toast } from "./ui";
 import { clear, errCode, errMsg, h } from "./util";
-import { CustomTab, StatusItem } from "./workspace";
+import { CustomTab, QuickAction, StatusItem } from "./workspace";
 
 interface RdpEvent {
   id: number;
@@ -69,8 +70,6 @@ export class RdpTab extends CustomTab {
   private ctx: CanvasRenderingContext2D;
   private host: HTMLElement;
   private overlay: HTMLElement;
-  private where: HTMLElement;
-  private dot: HTMLElement;
   rdpId = 0;
   phase: Phase = "connecting";
   private ro: ResizeObserver;
@@ -91,17 +90,9 @@ export class RdpTab extends CustomTab {
     this.ctx = this.canvas.getContext("2d", { alpha: false })!;
     this.overlay = h("div.rdp-overlay");
     this.host = h("div.rdp-host", null, this.canvas, this.overlay);
-    this.dot = h("span.dot");
-    this.where = h("span.term-where", null, `${conn.user ? conn.user + "@" : ""}${conn.host}${conn.via ? " · por túnel SSH" : ""}`);
-    const btn = (label: string, tip: string, fn: () => void) => h("button.btn.small", { onclick: fn, "data-tip": tip }, label);
-    this.el = h("div.rdp-tab", null,
-      h("div.term-bar", null, this.dot, this.where, h("span.grow"),
-        btn("Ctrl+Alt+Supr", "Manda Ctrl+Alt+Supr al equipo remoto (bloquear, cambiar contraseña, administrador de tareas)", () => this.cad()),
-        btn("Sesiones", "Miniaturas de todos los escritorios remotos abiertos", () => showThumbnails()),
-        btn("Pantalla completa", "Este monitor (F11 o el botón de arriba para salir)", () => this.fullscreen(false)),
-        btn("Todos los monitores", "Extiende el escritorio remoto por todos los monitores", () => this.fullscreen(true)),
-        btn("Reconectar", "Cierra y vuelve a abrir la sesión", () => this.reconnectNow())),
-      this.host);
+    // 1.6: sin barra de arriba: el escritorio ocupa todo. Los botones van flotando
+    // abajo a la derecha (se ven al acercar el ratón) y en el menú ⋯.
+    this.el = h("div.rdp-tab", null, this.host);
     this.bindInput();
     this.ro = new ResizeObserver(() => this.onResize());
     this.ro.observe(this.host);
@@ -110,7 +101,34 @@ export class RdpTab extends CustomTab {
   }
 
   title() {
-    return `Escritorio · ${this.conn.name}`;
+    return this.conn.name;
+  }
+  icon() {
+    return I.rdp;
+  }
+  live() {
+    return this.phase === "open";
+  }
+  where() {
+    return `${this.conn.user ? this.conn.user + "@" : ""}${this.conn.host}${this.conn.port && this.conn.port !== 3389 ? ":" + this.conn.port : ""}${this.conn.via ? " · túnel SSH" : ""}`;
+  }
+  quick(): QuickAction[] {
+    return [
+      { icon: I.keyboard, label: "Ctrl+Alt+Supr al equipo remoto", run: () => this.cad() },
+      { icon: I.refresh, label: "Reconectar", run: () => this.reconnectNow() },
+      { icon: I.focus, label: "Pantalla completa", key: "F11", run: () => this.fullscreen(false) },
+    ];
+  }
+  sessionMenu(): MenuItem[] {
+    const items: MenuItem[] = [
+      { label: "Ctrl+Alt+Supr", action: () => this.cad() },
+      { label: "Pantalla completa", key: "F11", action: () => this.fullscreen(false) },
+      { label: "Todos los monitores", action: () => this.fullscreen(true) },
+      { label: "Reconectar", action: () => this.reconnectNow() },
+    ];
+    if (extra("thumbs")) items.push({ label: "Miniaturas de las sesiones", action: () => showThumbnails() });
+    items.push({ label: `Detalles: ${this.dw ? `${this.dw} × ${this.dh} · ` : ""}${this.phase === "open" ? "Conectado" : this.phase === "connecting" ? "Conectando…" : "Desconectado"}`, disabled: true, action: () => {} });
+    return items;
   }
   color() {
     return this.phase === "open" ? "#7b4bc4" : "#9a9aa0";
@@ -259,9 +277,9 @@ export class RdpTab extends CustomTab {
   }
 
   private paint() {
-    this.dot.style.background = this.phase === "open" ? "var(--ok)" : this.phase === "connecting" ? "var(--warn, #c98a00)" : "var(--muted)";
     this.group?.renderTabs();
     app.ws.renderStatus();
+    app.ws.changed();
   }
 
   private showOverlay(text: string, withCancel = false) {

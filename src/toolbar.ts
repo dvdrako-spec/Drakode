@@ -12,24 +12,32 @@ import { formatDocument, STRUCTURED } from "./lint";
 import { isRunning, outputVisible, RUNNABLE, runActive, stopRun, toggleOutput } from "./runner";
 import { transformMenu } from "./transform";
 
-export function titlebar(): { el: HTMLElement; setTitle: (t: string) => void; center: HTMLElement; ctx: HTMLElement; slot: HTMLElement } {
+/**
+ * 1.6: una sola cabecera (opción A): logo, pestañas, «● usuario@ip:puerto» de
+ * la sesión activa, llave de Bitwarden, menú ⋯ y botones de ventana.
+ */
+export function titlebar(): { el: HTMLElement; tabs: HTMLElement; renderWhere: () => void; setTitle: (t: string) => void } {
   const win = getCurrentWindow();
-  const title = h("div.title", { "data-tauri-drag-region": "" });
-  const center = h("div", { style: { display: "flex", justifyContent: "center" }, "data-tauri-drag-region": "" });
-  // 1.5.3: menú (☰) + cliente y sede de la conexión activa, como la barra de JetBrains.
-  const ctx = h("div.ctx", { "data-tauri-drag-region": "" });
-  const menuBtn = iconButton(I.menu, "Menú", null, () => {
-    const r = menuBtn.getBoundingClientRect();
-    app.toolbar.openMenu(r.left, r.bottom + 4);
-  }, "icon-btn");
-  const brand = h("div.brand", { "data-tauri-drag-region": "" }, menuBtn, ctx);
-  const slot = h("div", { style: { display: "flex", alignItems: "center" } });
+  const tabs = h("div.tb-tabs");
+  const plus: HTMLElement = iconButton(I.plus, "Nueva pestaña: terminal, PowerShell, archivo…", null, () => {
+    const r = plus.getBoundingClientRect();
+    newTabMenu(r.left, r.bottom + 4);
+  }, "tb-plus");
+  tabs.appendChild(plus);
+  const where = h("div.tb-where", { "data-tauri-drag-region": "" });
+  const key: HTMLElement = iconButton(I.key, "Bitwarden: desbloquear y ver el estado", null, () => commands.openSettings("bitwarden"), "tb-btn");
+  const more: HTMLElement = iconButton(I.more, "Menú", null, () => {
+    const r = more.getBoundingClientRect();
+    app.toolbar.openMenu(r.right - 300, r.bottom + 4);
+  }, "tb-btn");
   const maxBtn = h("button", { "aria-label": "Maximizar", onclick: () => win.toggleMaximize() }, svg(I.max));
   const el = h("header.titlebar", { "data-tauri-drag-region": "" },
-    brand,
-    title,
-    center,
-    slot,
+    h("div.tb-logo", { "data-tauri-drag-region": "", title: "Drakode" }, svg(I.logo(22))),
+    tabs,
+    h("div.tb-drag", { "data-tauri-drag-region": "" }),
+    where,
+    key,
+    more,
     h("div.winbtns", null,
       h("button", { "aria-label": "Minimizar", onclick: () => win.minimize() }, svg(I.min)),
       maxBtn,
@@ -37,21 +45,40 @@ export function titlebar(): { el: HTMLElement; setTitle: (t: string) => void; ce
     ),
   );
   el.addEventListener("dblclick", (e) => {
-    if ((e.target as HTMLElement).hasAttribute("data-tauri-drag-region")) win.toggleMaximize();
+    if ((e.target as HTMLElement).hasAttribute("data-tauri-drag-region") || (e.target as HTMLElement).classList.contains("tabbar")) win.toggleMaximize();
   });
+  const renderWhere = () => {
+    clear(where);
+    const t = app.ws.active;
+    const w = t?.where() || "";
+    if (!w) return;
+    const live = t!.live();
+    where.append(h(`span.dot${live ? ".on" : ""}`, { "aria-label": live ? "Conectada" : "Sin conectar" }), h("span.tb-where-text", { "data-tauri-drag-region": "", title: w }, w));
+  };
   return {
     el,
-    center,
-    ctx,
-    slot,
+    tabs,
+    renderWhere,
     setTitle: (t: string) => {
-      title.textContent = t;
-      title.style.visibility = center.childElementCount ? "hidden" : "";
-      center.style.flexGrow = center.childElementCount ? "1" : "0";
-      title.style.flexGrow = center.childElementCount ? "0" : "1";
       document.title = t ? `${t} · Drakode` : "Drakode";
     },
   };
+}
+
+/** Menú del «+» de las pestañas. */
+export function newTabMenu(x: number, y: number) {
+  const conns = app.remote.sshConns();
+  contextMenu(x, y, [
+    { title: true, label: "Nueva pestaña" },
+    { label: "Buscar conexión o pestaña…", key: "Ctrl+K", action: () => import("./palette").then((m) => m.openPalette()) },
+    { label: "Terminal PowerShell", key: "Ctrl+Alt+T", action: () => import("./terminal").then((m) => m.openLocalTerminal(app.sidebar.localRoot() || "")) },
+    { label: "PowerShell como administrador (ventana aparte)", action: () => import("./sidebar").then((m) => m.powershellAdmin(app.sidebar.localRoot() || "")) },
+    ...(conns.length ? [{ separator: true, label: "" }, ...conns.slice(0, 12).map((c) => ({ label: `Terminal · ${c.name}`, key: c.host, action: () => import("./terminal").then((m) => m.openTerminal(c.id)) }))] : []),
+    { separator: true, label: "" },
+    { label: "Nuevo archivo", key: "Ctrl+N", action: () => app.ws.newFile() },
+    { label: "Abrir archivo…", key: "Ctrl+O", action: () => commands.openFile() },
+    { label: "Abrir carpeta…", key: "Ctrl+Mayús+O", action: () => app.sidebar.pickFolder() },
+  ]);
 }
 
 /** Conexión de la pestaña activa (terminal, escritorio remoto, web o archivo del servidor). */
@@ -65,25 +92,6 @@ export function activeConn(): Conn | null {
   }
   if (t instanceof CustomTab && t.type === "files") return app.remote?.current || null;
   return null;
-}
-
-/** Pinta «cliente · sede» de la conexión activa (o solo el logo si no hay). */
-export function renderCtx(ctx: HTMLElement): boolean {
-  clear(ctx);
-  const c = activeConn();
-  const parts = (c?.group || "").split("/").map((x) => x.trim()).filter(Boolean);
-  const open = () => app.sidebar.setView("conns");
-  if (!c) {
-    ctx.appendChild(h("span.chip-ctx", { "data-tauri-drag-region": "" }, svg(I.logo(16, 3)), "Drakode"));
-    return false;
-  }
-  const client = parts[0] || c.name;
-  const initials = client.split(/[\s_-]+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
-  ctx.appendChild(h("button.chip-ctx.first", { title: "Ver las conexiones", onclick: open }, h("span.badge-ctx", null, initials), client));
-  const rest = parts.slice(1).join(" › ");
-  if (rest) ctx.appendChild(h("button.chip-ctx.sub", { title: c.group, onclick: open }, svg(I.pinMap), rest));
-  ctx.appendChild(h("span.chip-ctx.sub", { "data-tauri-drag-region": "" }, c.name));
-  return true;
 }
 
 export class Toolbar {
@@ -114,39 +122,31 @@ export class Toolbar {
       menu.push({ label: `${pressed ? "✓ " : ""}${label}`, key: key || undefined, disabled, action: () => fn(el) });
     };
     const msep = () => { if (menu.length && !menu[menu.length - 1].separator) menu.push({ separator: true, label: "" }); };
-    const B = (icon: string, label: string, key: string | null, fn: (b: HTMLElement) => void, pressed?: boolean, disabled?: boolean) => {
-      const b: HTMLButtonElement = iconButton(icon, label, key, () => fn(b));
-      if (pressed !== undefined) b.setAttribute("aria-pressed", String(pressed));
-      if (disabled) b.disabled = true;
-      el.appendChild(b);
-      return b;
-    };
-    const below = (b: HTMLElement): [number, number] => {
-      const r = b.getBoundingClientRect();
-      return [r.left, r.bottom + 4];
-    };
-    const sep = () => { if (el.lastElementChild && !el.lastElementChild.classList.contains("sep")) el.appendChild(h("span.sep")); };
+    // 1.6: ya no hay fila de iconos: todo va al menú ⋯ (B = M).
+    const B = M;
+    const below = (_b: HTMLElement): [number, number] => [window.innerWidth - 320, 48];
+    const sep = msep;
+    // Lo de la pestaña activa (sesión) primero, como en la maqueta.
+    const own = t?.sessionMenu() || [];
+    if (own.length) {
+      menu.push(...own);
+      msep();
+    }
 
-    M(I.newFile, "Nuevo archivo", "Ctrl+N", () => app.ws.newFile());
-    M(I.openFile, "Abrir archivo…", "Ctrl+O", () => commands.openFile());
-    M(I.folder, "Abrir carpeta…", "Ctrl+Mayús+O", () => app.sidebar.pickFolder());
+    // En una sesión (terminal, escritorio, web) el menú es corto: lo de archivos está en «+».
+    const session = own.length > 0;
+    if (!session) M(I.newFile, "Nuevo archivo", "Ctrl+N", () => app.ws.newFile());
+    if (!session) M(I.openFile, "Abrir archivo…", "Ctrl+O", () => commands.openFile());
+    if (!session) M(I.folder, "Abrir carpeta…", "Ctrl+Mayús+O", () => app.sidebar.pickFolder());
     M(I.history, "Abrir rápido (recientes)", "Ctrl+P", () => commands.quickOpen());
-    if (remote) B(I.save, "Guardar y subir al servidor", "Ctrl+S", () => app.ws.save(), undefined, !text);
+    if (session) { /* nada que guardar */ } else if (remote) B(I.save, "Guardar y subir al servidor", "Ctrl+S", () => app.ws.save(), undefined, !text);
     else B(I.save, "Guardar", "Ctrl+S", () => app.ws.save(), undefined, !text);
     M(I.history, "Cerrados recientemente…", "Ctrl+Mayús+T", () => app.ws.closedMenu(60, 44));
     if (text) M(I.save, "Guardar como…", "Ctrl+Mayús+S", () => app.ws.save(text, true));
-    M(I.save, "Guardar todo", "Ctrl+Alt+S", () => app.ws.saveAll());
+    if (!session) M(I.save, "Guardar todo", "Ctrl+Alt+S", () => app.ws.saveAll());
     msep();
-    if (term) {
-      const tt = t as any;
-      B(I.terminal, "Nueva terminal", null, (b) => contextMenu(...below(b), [
-        { label: "Terminal SSH…", action: () => import("./terminal").then((m) => m.openTerminal()) },
-        { label: "PowerShell de este equipo", key: "Ctrl+Alt+T", action: () => import("./terminal").then((m) => m.openLocalTerminal(app.sidebar.localRoot() || "")) },
-      ]));
-      B(I.dup, "Duplicar la sesión", "Ctrl+Mayús+D", () => tt.duplicate?.(), undefined, tt.mode === "tail");
-      B(I.search, "Buscar en la terminal", "Ctrl+F", () => tt.openFind?.());
-      B(I.save, "Guardar la salida en un archivo", null, () => tt.saveOutput?.());
-      B(I.split, "Dividir: terminal y archivos", "Ctrl+\\", () => app.ws.toggleSplit(), app.ws.groups.length > 1);
+    if (term || own.length) {
+      /* 1.6: la sesión ya puso lo suyo arriba */
     } else {
       if (!log) {
         M(I.undo, "Deshacer", "Ctrl+Z", () => app.ws.undo(), undefined, !text || text.readonly);
@@ -198,15 +198,16 @@ export class Toolbar {
     msep();
     M(I.fontSize, "Letra más grande", "Ctrl+más", () => commands.setFontSize(settings.fontSize + 1));
     M(I.fontSize, "Letra más pequeña", "Ctrl+menos", () => commands.setFontSize(settings.fontSize - 1));
-    M(I.focus, term ? "Pantalla completa" : "Modo concentración", "F11", () => toggleF11());
+    if (!session) M(I.focus, term ? "Pantalla completa" : "Modo concentración", "F11", () => toggleF11());
     M(I.theme, isDark() ? "Tema claro" : "Tema oscuro", null, () => update({ theme: isDark() ? "light" : "dark" }));
     M(I.sidebar, settings.sidebar ? "Esconder el panel lateral" : "Mostrar el panel lateral", "Ctrl+B", () => commands.toggleSidebar());
+    M(I.search, "Buscar conexión o pestaña…", "Ctrl+K", () => import("./palette").then((m) => m.openPalette()));
+    msep();
+    M(I.save, "Exportar toda la configuración…", null, () => import("./configio").then((m) => m.exportConfig()));
+    M(I.openFile, "Importar configuración…", null, () => import("./configio").then((m) => m.importConfig()));
+    M(I.faults, "Informe de errores…", null, () => import("./report").then((m) => m.bugReport()));
     msep();
     M(I.settings, "Ajustes", "Ctrl+,", () => commands.openSettings());
-    sep();
-    const conn = app.remote?.activeConnLabel();
-    if (conn) el.appendChild(h("span.conn-pill", null, h("span.dot.on", { "aria-label": "Conectado" }), conn));
-    B(I.servers, "Conexiones: terminal y archivos", "Ctrl+Mayús+K", () => app.sidebar.setView("conns"));
-    B(I.settings, "Ajustes", "Ctrl+,", () => commands.openSettings());
+    while (menu.length && menu[menu.length - 1].separator) menu.pop();
   }
 }

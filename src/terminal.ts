@@ -12,10 +12,10 @@ import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialo
 import { api, Conn, LogSpec } from "./api";
 import { app } from "./app";
 import { I } from "./icons";
-import { isDark, onSettingsChange, settings } from "./settings";
+import { isDark, onSettingsChange, settings, update } from "./settings";
 import { ask, confirm, contextMenu, iconButton, MenuItem, prompt, toast } from "./ui";
 import { basename, clear, errMsg, h, joinLocal, svg } from "./util";
-import { CustomTab, StatusItem } from "./workspace";
+import { CustomTab, QuickAction, StatusItem } from "./workspace";
 import { dangerous, stripPrompt } from "./danger";
 import { MORE_RE, OutputHighlighter, palette, splitPrompt } from "./termcolor";
 
@@ -55,7 +55,6 @@ export class TerminalTab extends CustomTab {
   type = "terminal" as const;
   el: HTMLElement;
   private host: HTMLElement;
-  private cmdBar: HTMLElement;
   private banner: HTMLElement;
   private findBar: HTMLElement;
   private findInput: HTMLInputElement;
@@ -94,10 +93,11 @@ export class TerminalTab extends CustomTab {
     this.term.loadAddon(this.search);
     this.host = h("div.term-host");
     this.banner = h("div.term-banner");
-    this.cmdBar = h("div.term-cmds");
     this.findInput = h("input.input.small", { placeholder: "Buscar en la terminal", "aria-label": "Buscar en la terminal", spellcheck: false }) as HTMLInputElement;
     this.findBar = this.makeFindBar();
-    this.el = h("div.term-tab", null, this.viewBar(), this.banner, this.findBar, this.host, mode === "ssh" ? this.cmdBar : null);
+    // 1.6: sin barra de arriba ni de comandos: la sesión ocupa todo. Lo que había
+    // está en los botones flotantes (Group.addQuick) y en el menú ⋯ de la barra de título.
+    this.el = h("div.term-tab", null, this.banner, this.findBar, this.host);
     this.term.open(this.host);
     this.term.onData((d) => this.onInput(d));
     this.term.onBinary((d) => this.send(d));
@@ -126,13 +126,61 @@ export class TerminalTab extends CustomTab {
       this.term.options.theme = theme();
       this.hl.palette = palette(isDark());
     });
-    this.renderCmds();
   }
 
   title() {
     if (this.mode === "local") return `PowerShell${this.n > 1 ? ` (${this.n})` : ""}`;
     if (this.mode === "tail") return `En directo · ${basename(this.tailPath)}`;
-    return `Terminal · ${this.conn.name}${this.n > 1 ? ` (${this.n})` : ""}`;
+    const same = app.ws.allTabs().filter((t) => t instanceof TerminalTab && t.mode === "ssh" && t.conn.id === this.conn.id);
+    const i = same.indexOf(this);
+    return `${this.conn.name}${i > 0 ? ` (${i + 1})` : ""}`;
+  }
+  icon() {
+    return this.mode === "local" ? I.powershell : I.terminal;
+  }
+  live() {
+    return this.state === "open";
+  }
+  quick(): QuickAction[] {
+    const out: QuickAction[] = [];
+    if (this.mode === "ssh") out.push({ icon: I.bolt, label: "Comandos guardados", run: (b) => this.cmdsPopover(b) });
+    out.push({ icon: I.search, label: "Buscar en la terminal", key: "Ctrl+F", run: () => this.openFind() });
+    out.push({ icon: I.split, label: "Dividir la sesión", key: "Ctrl+\\", pressed: app.ws.groups.length > 1, run: () => this.splitView() });
+    out.push({ icon: I.focus, label: "Pantalla completa", key: "F11", pressed: isFull(), run: () => setFull(!isFull()) });
+    return out;
+  }
+  sessionMenu(): MenuItem[] {
+    const items: MenuItem[] = [
+      { label: app.ws.groups.length > 1 ? "Quitar la división" : "Dividir sesión", key: "Ctrl+\\", action: () => this.splitView() },
+      { label: isFull() ? "Salir de pantalla completa" : "Pantalla completa", key: "F11", action: () => setFull(!isFull()) },
+      { label: "Buscar en terminal", key: "Ctrl+F", action: () => this.openFind() },
+    ];
+    if (this.mode === "ssh") {
+      items.push({ separator: true, label: "" });
+      items.push({ label: "Comandos guardados…", action: () => this.cmdsPopover(null) });
+      items.push({ label: "Abrir SFTP de esta conexión", key: "Ctrl+E", action: () => import("./filestab").then((m) => m.openFiles(this.conn.id)) });
+    }
+    if (this.mode !== "tail") items.push({ label: "Duplicar la sesión", key: "Ctrl+Mayús+D", action: () => this.duplicate() });
+    items.push({ label: "Guardar la salida en un archivo…", action: () => this.saveOutput() });
+    if (this.logFile) items.push({ label: "Abrir el registro de esta sesión", action: () => app.ws.openLocal(this.logFile, { asText: true }) });
+    const st = this.state === "open" ? (this.mode === "tail" ? "En directo" : "Conectada") : this.state === "connecting" ? "Conectando…" : "Desconectada";
+    items.push({ label: `Detalles: ${this.term.cols} × ${this.term.rows} · ${st}${this.guarded() ? " · PRODUCCIÓN" : ""}`, disabled: true, action: () => {} });
+    return items;
+  }
+
+  /** Dividida: sola en su grupo pone los archivos de la misma conexión al lado. */
+  private async splitView() {
+    setFull(false);
+    if (app.ws.groups.length > 1) {
+      app.ws.toggleSplit();
+      return;
+    }
+    if (this.mode === "ssh" && this.group && this.group.tabs.length === 1) {
+      const m = await import("./filestab");
+      await m.openFiles(this.conn.id);
+    }
+    app.ws.splitWith(this);
+    app.ws.activate(this);
   }
   subtitle() {
     return this.mode === "tail" ? this.conn.name : "";
@@ -154,49 +202,10 @@ export class TerminalTab extends CustomTab {
     return `term:${this.id}`;
   }
 
-  private where(): string {
+  where(): string {
     if (this.mode === "local") return "PowerShell · este equipo";
     const at = `${this.conn.user ? this.conn.user + "@" : ""}${this.conn.host}:${this.conn.port}`;
     return this.mode === "tail" ? `tail -F ${this.tailPath} · ${at}` : at;
-  }
-
-  private viewBar(): HTMLElement {
-    const seg = (label: string, fn: () => void, on: () => boolean) => {
-      const b = h("button", { onclick: () => { fn(); sync(); } }, label);
-      (b as any)._on = on;
-      return b;
-    };
-    const btns = [
-      seg("Pestaña", () => { if (app.ws.groups.length > 1) app.ws.toggleSplit(); setFull(false); }, () => app.ws.groups.length === 1 && !isFull()),
-      seg("Dividida", async () => {
-        setFull(false);
-        // Sola en su grupo: pone los archivos de la misma conexión a la izquierda.
-        if (this.mode === "ssh" && app.ws.groups.length === 1 && this.group && this.group.tabs.length === 1) {
-          const m = await import("./filestab");
-          await m.openFiles(this.conn.id);
-        }
-        app.ws.splitWith(this);
-        app.ws.activate(this);
-        sync();
-      }, () => app.ws.groups.length > 1 && !isFull()),
-      seg("Pantalla completa", () => setFull(true), () => isFull()),
-    ];
-    const sync = () => btns.forEach((b) => b.setAttribute("aria-pressed", String((b as any)._on())));
-    const bar = h("div.term-bar", null,
-      h("span.dot", { class: "dot" }),
-      h("span.term-where", null, this.where()),
-      h("span.grow"),
-      h("div.segmented", { role: "group", "aria-label": "Vista de la terminal" }, ...btns),
-      iconButton(I.search, "Buscar en la terminal", "Ctrl+F", () => this.openFind(), "icon-btn"),
-      this.mode === "ssh" ? iconButton(I.servers, "Abrir los archivos de esta conexión", "Ctrl+E", () => import("./filestab").then((m) => m.openFiles(this.conn.id)), "icon-btn") : null,
-      iconButton(I.more, "Más opciones (también Ctrl+clic derecho)", null, (e) => {
-        const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-        this.menu(r.left - 180, r.bottom + 4);
-      }, "icon-btn"),
-    );
-    setTimeout(sync, 0);
-    document.addEventListener("drakode-view-change", sync);
-    return bar;
   }
 
   private makeFindBar(): HTMLElement {
@@ -641,35 +650,51 @@ export class TerminalTab extends CustomTab {
 
   // ----- comandos guardados -----
 
-  private renderCmds() {
-    clear(this.cmdBar);
-    this.cmdBar.append(h("span.term-cmds-title", null, "Comandos guardados"));
-    for (const c of this.conn.commands || []) {
-      this.cmdBar.append(h("button.chip.mono", {
-        "data-tip": `Enviar «${c}»`,
-        onclick: () => {
-          if (this.guarded()) this.guardedSend(c + "\r");
-          else this.send(c + "\r");
-          this.term.focus();
-        },
-        oncontextmenu: (e: MouseEvent) => {
-          e.preventDefault();
-          contextMenu(e.clientX, e.clientY, [
-            { label: "Escribir sin enviar", action: () => { this.send(c); this.term.focus(); } },
-            { label: "Quitar de la lista", action: () => this.saveCmds((this.conn.commands || []).filter((x) => x !== c)) },
-          ]);
-        },
-      }, c));
+  /** 1.6: ventanita «COMANDOS GUARDADOS · EQUIPO» sobre el botón ⚡ (antes era una barra fija). */
+  cmdsPopover(anchor: HTMLElement | null) {
+    const list = this.cmdList();
+    const r = (anchor || this.host).getBoundingClientRect();
+    const items: MenuItem[] = [{ title: true, label: `Comandos guardados · ${this.conn.name}` }];
+    for (const c of list) {
+      items.push({ label: c, action: () => {
+        if (this.guarded()) this.guardedSend(c + "\r");
+        else this.send(c + "\r");
+        this.term.focus();
+      } });
     }
-    this.cmdBar.append(iconButton(I.plus, "Guardar un comando", null, async () => {
+    if (!list.length) items.push({ label: "Aún no hay comandos para este equipo", disabled: true, action: () => {} });
+    items.push({ separator: true, label: "" });
+    items.push({ label: "Nuevo comando…", action: async () => {
       const sel = this.term.getSelection().trim();
       const c = await prompt("Guardar comando", "Comando", sel.includes("\n") ? "" : sel, { okLabel: "Guardar" });
-      if (c) this.saveCmds([...(this.conn.commands || []), c]);
-    }, "icon-btn"));
-    this.cmdBar.append(h("span.grow"), h("span.term-hint", null, settings.puttyMouse ? "Seleccionar copia · clic derecho pega · Ctrl+clic derecho: menú" : "Clic derecho en una ruta: abrir en Drakode o descargar"));
+      if (c) this.saveCmds([...this.cmdList(), c]);
+    } });
+    if (list.length) {
+      items.push({ label: "Escribir sin enviar…", action: () => this.pickCmd((c) => { this.send(c); this.term.focus(); }) });
+      items.push({ label: "Quitar un comando…", action: () => this.pickCmd((c) => this.saveCmds(this.cmdList().filter((x) => x !== c))) });
+    }
+    const x = anchor ? Math.max(8, r.right - 250) : r.right - 340;
+    const y = anchor ? r.top - 8 - (items.length * 30 + 16) : r.bottom - 60 - items.length * 30;
+    contextMenu(x, Math.max(48, y), items);
+  }
+
+  private pickCmd(fn: (c: string) => void) {
+    const r = this.host.getBoundingClientRect();
+    const list = this.cmdList();
+    contextMenu(r.right - 340, Math.max(48, r.bottom - 60 - list.length * 30), [{ title: true, label: "Elige el comando" }, ...list.map((c) => ({ label: c, action: () => fn(c) }))]);
+  }
+
+  /** Comandos del equipo: los de la conexión o, si es del árbol común (solo lectura), los míos guardados aparte. */
+  private cmdList(): string[] {
+    if (this.conn.shared) return settings.sharedCmds?.[this.conn.id] || this.conn.commands || [];
+    return this.conn.commands || [];
   }
 
   private async saveCmds(list: string[]) {
+    if (this.conn.shared) {
+      update({ sharedCmds: { ...(settings.sharedCmds || {}), [this.conn.id]: list } });
+      return;
+    }
     this.conn.commands = list;
     try {
       const saved = await api.connSave(this.conn);
@@ -678,7 +703,6 @@ export class TerminalTab extends CustomTab {
     } catch (e) {
       toast(errMsg(e), "error");
     }
-    this.renderCmds();
   }
 
   // ----- pestaña -----

@@ -6,7 +6,7 @@ import { listen } from "@tauri-apps/api/event";
 import { api, Conn } from "./api";
 import { app } from "./app";
 import { I } from "./icons";
-import { settings } from "./settings";
+import { extra, settings } from "./settings";
 import { ask, isDialogOpen, prompt, toast } from "./ui";
 import { errCode, errMsg, h, svg } from "./util";
 import { CustomTab, StatusItem } from "./workspace";
@@ -77,9 +77,9 @@ export class WebTab extends CustomTab {
         this.dot,
         this.addr,
         conn.user ? btn("Entrar", `Rellena el usuario «${conn.user}» y la contraseña en la página y entra`, () => this.login()) : null,
-        btn("Captura", "Guarda una imagen de la página en la carpeta del cliente", () => this.capture()),
+        extra("capture") ? btn("Captura", "Guarda una imagen de la página en la carpeta del cliente", () => this.capture()) : null,
         btn("Descargas", "Abre la carpeta de descargas de este cliente", () => this.openDownloads()),
-        btn("F12", "Herramientas de desarrollador (también con F12 dentro de la página)", () => this.label && api.webDevtools(this.label).catch((e) => toast(errMsg(e), "error")))),
+        !extra("f12") ? null : btn("F12", "Herramientas de desarrollador (también con F12 dentro de la página)", () => this.label && api.webDevtools(this.label).catch((e) => toast(errMsg(e), "error")))),
       this.banner,
       this.slot);
     this.ro = new ResizeObserver(() => this.place());
@@ -99,6 +99,29 @@ export class WebTab extends CustomTab {
   }
   key() {
     return `web:${this.conn.id}:${this.via || ""}`;
+  }
+  icon() {
+    return I.web;
+  }
+  live() {
+    return !!this.label && !this.downSince;
+  }
+  where() {
+    try {
+      return new URL(this.addr.value || this.url).host;
+    } catch {
+      return this.url;
+    }
+  }
+  sessionMenu() {
+    const items = [
+      { label: "Volver a cargar", action: () => this.nav("reload") },
+      { label: "Descargas de este cliente", action: () => this.openDownloads() },
+    ];
+    if (this.conn.user) items.push({ label: `Entrar como ${this.conn.user}`, action: () => this.login() });
+    if (extra("capture")) items.push({ label: "Captura de la página", action: () => this.capture() });
+    if (extra("f12")) items.push({ label: "Herramientas de desarrollador (F12)", action: () => { if (this.label) api.webDevtools(this.label).catch((e) => toast(errMsg(e), "error")); } });
+    return items;
   }
   status(): StatusItem[] {
     const s: StatusItem[] = [{ text: this.client ? `Cliente: ${this.client}` : "Web" }];
@@ -143,7 +166,7 @@ export class WebTab extends CustomTab {
     for (let i = 0; i < 10 && this.slot.clientWidth < 50; i++) await new Promise((r) => setTimeout(r, 30));
     try {
       const r = this.rect();
-      const o = await api.webOpen(this.conn.id, this.via ?? null, this.url, settings.webDownloads || "", r);
+      const o = await api.webOpen(this.conn.id, this.via ?? null, this.url, settings.webDownloads || "", r, extra("f12"));
       if (this.closed) {
         api.webClose(o.label).catch(() => {});
         return;

@@ -98,7 +98,7 @@ export async function toggleF11() {
   if (t instanceof CustomTab && t.type === "rdp") {
     const rdp = await import("./rdp");
     if (rdp.isRdpFull()) rdp.exitFull();
-    else (t as import("./rdp").RdpTab).fullscreen(false);
+    else (t as unknown as import("./rdp").RdpTab).fullscreen(false);
     return;
   }
   const term = await import("./terminal");
@@ -148,6 +148,9 @@ export function installShortcuts() {
       else if (ctrl && e.shiftKey && k === "t") app.ws.reopenLast();
       else if (ctrl && e.shiftKey && k === "d") duplicateTerminal();
       else if (ctrl && e.altKey && k === "t") localTerminal();
+      // 1.6: Ctrl+B esconde/enseña el árbol también desde la terminal; Ctrl+Mayús+K busca.
+      else if (ctrl && !e.shiftKey && !e.altKey && k === "b") commands.toggleSidebar();
+      else if (ctrl && e.shiftKey && k === "k") import("./palette").then((m) => m.openPalette());
       else handled = false;
     } else if (ctrl && e.shiftKey && k === "o") app.sidebar.pickFolder();
     else if (ctrl && e.shiftKey && k === "s") app.ws.save(app.ws.active, true);
@@ -160,11 +163,8 @@ export function installShortcuts() {
     else if (ctrl && e.shiftKey && k === "f") app.sidebar.setView("search");
     else if (ctrl && e.shiftKey && k === "e") app.sidebar.setView("files");
     else if (ctrl && e.shiftKey && k === "i") app.sidebar.setView("snippets");
-    else if (ctrl && e.shiftKey && k === "k") {
-      app.sidebar.setView("conns");
-      // Ctrl+Mayús+K deja el cursor en «Conexión rápida» (usuario@ip y Intro).
-      setTimeout(() => (document.querySelector('[aria-label="Conexión rápida"]') as HTMLInputElement | null)?.focus(), 0);
-    }
+    // 1.6: Ctrl+K (y Ctrl+Mayús+K) = búsqueda global en pestañas y conexiones (también usuario@ip).
+    else if (ctrl && !e.altKey && k === "k") import("./palette").then((m) => m.openPalette());
     else if (e.shiftKey && e.altKey && !ctrl && k === "f" && text) import("./lint").then((m) => m.formatDocument(text));
     else if (ctrl && !e.shiftKey && !e.altKey && k === "n") app.ws.newFile();
     else if (ctrl && !e.shiftKey && k === "o") commands.openFile();

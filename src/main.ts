@@ -13,7 +13,7 @@ import { RemoteView } from "./remote";
 import { FilesTab, filesActive, openFiles } from "./filestab";
 import { loadSettings, onSettingsChange, settings } from "./settings";
 import { Sidebar } from "./sidebar";
-import { renderCtx, titlebar, Toolbar } from "./toolbar";
+import { titlebar, Toolbar } from "./toolbar";
 import { initTooltips, toast } from "./ui";
 import { clear, errMsg, h, svg } from "./util";
 import { TextTab, Workspace } from "./workspace";
@@ -25,13 +25,13 @@ function welcome(): HTMLElement {
     svg(I.logo(72, 3)),
     h("div", { style: { display: "flex", flexDirection: "column", alignItems: "center", gap: "6px" } },
       h("h1", null, "Drakode"),
-      h("p", null, "Abre una carpeta o un archivo para empezar.")),
+      h("p", null, "Abre una conexión del árbol o búscala.")),
     h("div.actions", null,
-      action(I.folder, "Abrir carpeta…", "Ctrl Mayús O", () => app.sidebar.pickFolder(), true),
-      action(I.openFile, "Abrir archivo…", "Ctrl O", () => commands.openFile()),
-      action(I.plus, "Nuevo archivo", "Ctrl N", () => app.ws.newFile()),
-      action(I.servers, "Conexiones…", "Ctrl Mayús K", () => app.sidebar.setView("conns")),
+      action(I.search, "Buscar conexión o pestaña…", "Ctrl K", () => import("./palette").then((m) => m.openPalette()), true),
+      action(I.servers, "Árbol de conexiones", "Ctrl B", () => app.sidebar.setView("conns")),
       action(I.powershell, "Terminal PowerShell", "Ctrl Alt T", async () => (await import("./terminal")).openLocalTerminal(app.sidebar.localRoot() || "")),
+      action(I.folder, "Abrir carpeta…", "Ctrl Mayús O", () => app.sidebar.pickFolder()),
+      action(I.openFile, "Abrir archivo…", "Ctrl O", () => commands.openFile()),
     ),
     closedBlock,
     h("p.hint", null, "También puedes arrastrar archivos o carpetas a esta ventana. Ctrl+P abre rápido lo reciente."),
@@ -72,18 +72,6 @@ async function main() {
   const dropOverlay = h("div.drop-overlay", null, "Suelta para abrir");
   root.append(tb.el, bodySlot, statusSlot, dropOverlay);
 
-  // Segmentado Editor / Dividido / Vista previa en la barra de título (Markdown)
-  const refreshTitleCenter = () => {
-    clear(tb.center);
-    const t = ws.active;
-    if (t instanceof TextTab && t.lang.id === "markdown") {
-      const seg = h("div.segmented", { role: "group", "aria-label": "Modo de vista" },
-        ...([["editor", "Editor"], ["split", "Dividido"], ["preview", "Vista previa"]] as const).map(([m, l]) =>
-          h("button", { "aria-pressed": String(t.mdMode === m), onclick: () => ws.setMdMode(m) }, l)));
-      tb.center.appendChild(seg);
-    }
-  };
-
   const computeTitle = () => {
     const t = ws.active;
     if (!t) return "";
@@ -94,15 +82,11 @@ async function main() {
     return `${t.isDirty() ? "● " : ""}${t.title()}${where ? " — " + where : ""}`;
   };
   const syncChrome = () => {
-    toolbar.render();
-    refreshTitleCenter();
     tb.setTitle(computeTitle());
-    // La pestaña de archivos lleva su propia barra de herramientas y de estado.
-    const files = filesActive();
-    toolbar.el.style.display = files ? "none" : "";
-    // Con una conexión activa la barra ya dice cliente, sede y equipo: el título sobra.
-    tb.el.classList.toggle("has-conn", renderCtx(tb.ctx));
-    statusSlot.style.display = files ? "none" : "";
+    tb.renderWhere();
+    // 1.6: sin barra de estado abajo en las sesiones (terminal, escritorio, web…):
+    // solo se queda, fina, mientras se edita un archivo de texto.
+    statusSlot.style.display = ws.active instanceof TextTab && !filesActive() ? "" : "none";
     if (ws.isEmpty()) renderClosed();
   };
   onRefreshChrome(() => {
@@ -111,8 +95,8 @@ async function main() {
   });
   ws.onChange = syncChrome;
 
-  // 1.5.3: los iconos van en la misma barra que el título (una fila menos).
-  tb.slot.appendChild(toolbar.el);
+  // 1.6: las pestañas suben a la barra de título.
+  ws.setTabHost(tb.tabs);
   bodySlot.appendChild(editorBody);
   statusSlot.appendChild(ws.statusbar);
   // «remote» abre la pestaña de archivos; «editor» vuelve a la última pestaña que no sea esa.
@@ -134,6 +118,8 @@ async function main() {
     refreshChrome();
   });
   sidebar.setVisible(settings.sidebar);
+  // 1.6: abre el último panel (por defecto, Conexiones) sin cambiar si estaba escondido.
+  sidebar.setView(settings.sideView || "conns", false).catch(() => {});
   ws.showWelcome();
   refreshChrome();
   installShortcuts();

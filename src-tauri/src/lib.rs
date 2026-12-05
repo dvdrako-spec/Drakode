@@ -367,6 +367,7 @@ pub fn run() {
             rdp::rdp_cad,
             rdp::rdp_check,
             sftp::conn_temp,
+            sftp::team_load,
             pruebas::test_probe,
             pruebas::test_web_check,
             pruebas::test_files_prepare,

@@ -95,6 +95,10 @@ pub struct Conn {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(optional, as = "Option<bool>")]
     pub temporary: bool,
+    /// 1.6: del árbol común del equipo (solo lectura; no se guarda en connections.json).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub shared: bool,
 }
 
 impl Conn {
@@ -146,6 +150,8 @@ pub struct Sftp {
     secrets: Mutex<HashMap<String, Secret>>,
     /// Conexiones rápidas sin guardar (se pierden al cerrar Drakode).
     temp: Mutex<HashMap<String, Conn>>,
+    /// 1.6: árbol común del equipo, leído del archivo compartido (solo lectura).
+    team: Mutex<Vec<Conn>>,
 }
 
 pub type Forwards = Arc<Mutex<HashMap<u32, (String, u16)>>>;
@@ -429,7 +435,11 @@ pub fn conn_by_id(app: &tauri::AppHandle, id: &str) -> Option<Conn> {
 
 /// Una conexión por id: las guardadas y las rápidas sin guardar.
 fn find_conn(state: &Sftp, id: &str) -> Option<Conn> {
-    load_conns().into_iter().find(|c| c.id == id).or_else(|| lock(&state.temp).get(id).cloned())
+    load_conns()
+        .into_iter()
+        .find(|c| c.id == id)
+        .or_else(|| lock(&state.temp).get(id).cloned())
+        .or_else(|| lock(&state.team).iter().find(|c| c.id == id).cloned())
 }
 
 #[tauri::command]
@@ -438,7 +448,81 @@ pub async fn conn_list(state: tauri::State<'_, Sftp>) -> CmdResult<Vec<Conn>> {
     let mut temp: Vec<Conn> = lock(&state.temp).values().cloned().collect();
     temp.sort_by(|a, b| a.name.cmp(&b.name));
     all.extend(temp);
+    all.extend(lock(&state.team).iter().cloned());
     Ok(all)
+}
+
+/// Prefijo de los ids del árbol común: nunca chocan con los personales.
+const TEAM_PREFIX: &str = "equipo-";
+
+fn is_team_id(id: &str) -> bool {
+    id.starts_with(TEAM_PREFIX)
+}
+
+/// Lee el archivo del árbol común: el que exporta Drakode («Exportar
+/// conexiones», `{ conexiones: [...] }`) o una lista de conexiones tal cual.
+/// Nunca trae contraseñas (las exportaciones no las tienen) y las conexiones
+/// rápidas se saltan.
+pub fn parse_team(text: &str) -> CmdResult<Vec<Conn>> {
+    let v: serde_json::Value = serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| E::msg(format!("El archivo del árbol común no es válido: {e}")))?;
+    let list = match &v {
+        serde_json::Value::Array(a) => a.clone(),
+        serde_json::Value::Object(o) => match o.get("conexiones") {
+            Some(serde_json::Value::Array(a)) => a.clone(),
+            _ => return Err(E::msg("El archivo no tiene «conexiones»")),
+        },
+        _ => return Err(E::msg("El archivo del árbol común no es una lista de conexiones")),
+    };
+    let mut out: Vec<Conn> = Vec::new();
+    for mut raw in list {
+        // Archivos hechos a mano: los campos obligatorios que falten, vacíos.
+        if let Some(o) = raw.as_object_mut() {
+            for k in ["name", "host", "user"] {
+                o.entry(k).or_insert_with(|| serde_json::Value::String(String::new()));
+            }
+        }
+        let Ok(mut c) = serde_json::from_value::<Conn>(raw) else { continue };
+        if c.temporary || (c.host.trim().is_empty() && c.url.trim().is_empty()) {
+            continue;
+        }
+        let base = if c.id.trim().is_empty() {
+            use sha2::{Digest, Sha256};
+            hex::encode(&Sha256::digest(format!("{}|{}|{}|{}", c.group, c.name, c.host, c.port).as_bytes())[..6])
+        } else {
+            c.id.trim_start_matches(TEAM_PREFIX).to_string()
+        };
+        c.id = format!("{TEAM_PREFIX}{base}");
+        // Bastión y túnel RDP apuntan a otras conexiones del mismo archivo.
+        for r in [&mut c.jump, &mut c.via] {
+            if !r.trim().is_empty() && !is_team_id(r) {
+                *r = format!("{TEAM_PREFIX}{r}");
+            }
+        }
+        if c.name.trim().is_empty() {
+            c.name = c.host.clone();
+        }
+        c.shared = true;
+        if out.iter().any(|x| x.id == c.id) {
+            continue;
+        }
+        out.push(c);
+    }
+    Ok(out)
+}
+
+/// 1.6: carga (o quita, con ruta vacía) el árbol común del equipo.
+#[tauri::command]
+pub async fn team_load(state: tauri::State<'_, Sftp>, path: String) -> CmdResult<Vec<Conn>> {
+    let path = path.trim().to_string();
+    if path.is_empty() {
+        lock(&state.team).clear();
+        return Ok(Vec::new());
+    }
+    let p = std::path::PathBuf::from(&path);
+    let text = tokio::task::spawn_blocking(move || std::fs::read_to_string(&p)).await.map_err(|e| E::msg(e.to_string()))?.map_err(|e| E::io(&path, e))?;
+    let list = parse_team(&text)?;
+    *lock(&state.team) = list.clone();
+    Ok(list)
 }
 
 /// Interpreta «usuario@equipo:puerto». También vale lo que se pega de un
@@ -527,6 +611,9 @@ pub async fn conn_temp(state: tauri::State<'_, Sftp>, mut conn: Conn) -> CmdResu
 
 #[tauri::command]
 pub async fn conn_save(state: tauri::State<'_, Sftp>, mut conn: Conn) -> CmdResult<Conn> {
+    if conn.shared || is_team_id(&conn.id) {
+        return Err(E::code("team_readonly", "El árbol común del equipo es de solo lectura. Usa «Copiar a mi árbol» para tener tu propia versión."));
+    }
     if conn.host.trim().is_empty() {
         return Err(E::msg("Falta el servidor"));
     }
@@ -552,6 +639,9 @@ pub async fn conn_save(state: tauri::State<'_, Sftp>, mut conn: Conn) -> CmdResu
 
 #[tauri::command]
 pub async fn conn_delete(state: tauri::State<'_, Sftp>, id: String) -> CmdResult<()> {
+    if is_team_id(&id) {
+        return Err(E::code("team_readonly", "El árbol común del equipo es de solo lectura"));
+    }
     if lock(&state.temp).remove(&id).is_some() {
         return Ok(());
     }
@@ -1058,6 +1148,29 @@ mod legacy_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn team_file_is_read_only_and_prefixed() {
+        let doc = r#"{"app":"Drakode","tipo":"conexiones","conexiones":[
+            {"id":"a1","name":"MX-ONE","host":"10.1.1.1","port":22,"user":"mxone_admin","group":"CLIENTE/SEDE","secretSource":"bitwarden","secretRef":"xyz"},
+            {"id":"a2","name":"Windows","host":"10.1.1.2","port":3389,"protocol":"rdp","via":"a1"},
+            {"id":"t1","name":"rápida","host":"1.2.3.4","temporary":true},
+            {"name":"","host":"10.9.9.9"},
+            {"name":"sin equipo","host":""},
+            {"id":"a1","name":"repetida","host":"10.1.1.1"}
+        ]}"#;
+        let v = parse_team(doc).unwrap();
+        assert_eq!(v.len(), 3);
+        assert!(v.iter().all(|c| c.shared && c.id.starts_with(TEAM_PREFIX)));
+        assert_eq!(v[0].id, "equipo-a1");
+        assert_eq!(v[0].secret_ref, "xyz");
+        assert_eq!(v[1].via, "equipo-a1");
+        assert_eq!(v[2].name, "10.9.9.9");
+        // Una lista tal cual también vale; basura no.
+        assert_eq!(parse_team(r#"[{"id":"x","name":"a","host":"h"}]"#).unwrap()[0].id, "equipo-x");
+        assert!(parse_team("hola").is_err());
+        assert!(parse_team("{}").is_err());
+    }
 
     fn env(k: &str) -> String {
         std::env::var(k).unwrap_or_default()

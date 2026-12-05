@@ -10,10 +10,13 @@ import { parseDocument } from "yaml";
 import { api } from "./api";
 import { app } from "./app";
 import { formatJson, formatXml } from "./lint";
-import { settings } from "./settings";
+import { extra, settings } from "./settings";
 import { ask, toast } from "./ui";
 import { dirname, errCode, errMsg, isWin } from "./util";
 import type { TextTab } from "./tabs";
+
+/** 1.6: LSP solo si está activado en Ajustes › Avanzado. */
+const lspOn = () => settings.lsp && extra("lsp");
 
 export const ideC = new Compartment();
 
@@ -253,7 +256,7 @@ let shadowDir = "";
 
 async function docInfo(t: TextTab): Promise<{ client: LspClient; info: DocInfo } | null> {
   const lang = LSP_LANG[t.lang.id];
-  if (!lang || !settings.lsp || missing.has(lang)) return null;
+  if (!lang || !lspOn() || missing.has(lang)) return null;
   let path: string;
   let root: string;
   if (t.source.kind === "local") {
@@ -343,7 +346,7 @@ function completionSource(t: TextTab) {
 /** Cierra el documento en el servidor al cerrar la pestaña. */
 export async function ideClose(t: TextTab) {
   const lang = LSP_LANG[t.lang.id];
-  if (!lang || !settings.lsp || missing.has(lang)) return;
+  if (!lang || !lspOn() || missing.has(lang)) return;
   const d = await docInfo(t).catch(() => null);
   if (d) d.client.close(d.info);
 }
@@ -351,7 +354,7 @@ export async function ideClose(t: TextTab) {
 /** Extensiones del IDE para una pestaña (según su lenguaje). */
 export function ideExt(t: TextTab): Extension {
   const ext: Extension[] = [];
-  const lsp = !!LSP_LANG[t.lang.id] && settings.lsp;
+  const lsp = !!LSP_LANG[t.lang.id] && lspOn();
   const sc = t.lang.id === "shell" && settings.shellcheck;
   if (lsp || sc) ext.push(linter(lintSource(t), { delay: 700 }), lintGutter());
   if (lsp) ext.push(autocompletion({ override: [completionSource(t)], activateOnTyping: true }));
