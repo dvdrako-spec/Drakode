@@ -503,6 +503,10 @@ pub fn parse_team(text: &str) -> CmdResult<Vec<Conn>> {
             c.name = c.host.clone();
         }
         c.shared = true;
+        // Seguridad: un archivo común no puede abrir puertos de tu PC al servidor
+        // (túneles remotos) ni prestar tus claves SSH (reenvío del agente).
+        c.tunnels.retain(|t| t.kind != "remote");
+        c.agent_forward = false;
         if out.iter().any(|x| x.id == c.id) {
             continue;
         }
@@ -1154,7 +1158,8 @@ mod tests {
     fn team_file_is_read_only_and_prefixed() {
         let doc = r#"{"app":"Drakode","tipo":"conexiones","conexiones":[
             {"id":"a1","name":"MX-ONE","host":"10.1.1.1","port":22,"user":"mxone_admin","group":"CLIENTE/SEDE","secretSource":"bitwarden","secretRef":"xyz"},
-            {"id":"a2","name":"Windows","host":"10.1.1.2","port":3389,"protocol":"rdp","via":"a1"},
+            {"id":"a2","name":"Windows","host":"10.1.1.2","port":3389,"protocol":"rdp","via":"a1","agentForward":true,
+             "tunnels":[{"kind":"remote","bindPort":8080,"host":"127.0.0.1","port":445,"label":""},{"kind":"local","bindPort":8443,"host":"10.1.1.5","port":443,"label":"web"}]},
             {"id":"t1","name":"rápida","host":"1.2.3.4","temporary":true},
             {"name":"","host":"10.9.9.9"},
             {"name":"sin equipo","host":""},
@@ -1166,6 +1171,9 @@ mod tests {
         assert_eq!(v[0].id, "equipo-a1");
         assert_eq!(v[0].secret_ref, "xyz");
         assert_eq!(v[1].via, "equipo-a1");
+        assert!(!v[1].agent_forward);
+        assert_eq!(v[1].tunnels.len(), 1);
+        assert_eq!(v[1].tunnels[0].kind, "local");
         assert_eq!(v[2].name, "10.9.9.9");
         // Una lista tal cual también vale; basura no.
         assert_eq!(parse_team(r#"[{"id":"x","name":"a","host":"h"}]"#).unwrap()[0].id, "equipo-x");

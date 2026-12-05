@@ -3,6 +3,26 @@
 Todos los cambios relevantes de Drakode (hasta la 1.3.0, **Nodo**) se anotan aquí.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y las versiones, [Versionado Semántico](https://semver.org/lang/es/).
 
+## [1.6.0] - 2026-12-05
+
+### Cambiado
+- **Interfaz de una sola cabecera**: pestañas en la barra de título con «● usuario@ip:puerto», llave de Bitwarden y menú ⋯. Fuera la segunda fila de la terminal, la barra de comandos guardados, la barra de estado (queda fina solo en el editor), las migas y el texto de ayuda del árbol.
+- Botones flotantes en la sesión (comandos guardados, buscar, dividir, pantalla completa); el escritorio remoto ya no tiene barra arriba.
+- Árbol de conexiones: se esconde con Ctrl+B (también en la terminal) o con su icono y se recuerda; filtro único «Filtrar o usuario@ip»; IP a la derecha; raíl con Conexiones primero y Ajustes abajo.
+- Nuevo logo en la app, el icono, el instalador y el README.
+- Visor hexadecimal, F12, LSP, comparar carpetas, miniaturas y captura de página, escondidos por defecto (Ajustes › Avanzado).
+
+### Añadido
+- Árbol común del equipo (solo lectura, desde un archivo compartido) junto al personal.
+- «Abrir varias…» en las carpetas del árbol, recordando lo marcado.
+- Búsqueda global Ctrl+K en pestañas y conexiones.
+- Exportar/importar toda la configuración (sin contraseñas, con copia previa).
+- Informe de errores de un clic.
+
+### Seguridad
+- Bitwarden: ids de entrada validados, límite de tiempo en la CLI, comprobación del equipo en el árbol común.
+- El árbol común no abre túneles remotos ni reenvía el agente SSH; importar configuración no cambia la ruta de la CLI «bw».
+
 ## [1.5.6] - 2026-12-04
 
 ### Corregido

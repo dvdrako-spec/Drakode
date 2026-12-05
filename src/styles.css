@@ -1067,3 +1067,8 @@ body.term-full .body { padding: 0; }
 .pick-row.opt { padding-left: 2px; color: var(--text-3); }
 .muted { color: var(--muted); }
 .side-main { width: var(--sidebar-w, 290px); }
+/* El fondo de la terminal es el mismo que el de xterm (sin marco de otro color). */
+:root:not(.dark) .term-tab { background: #ffffff; }
+:root.dark .term-tab { background: #08090c; }
+:root:not(.dark) .conn-row.selected { color: var(--text); }
+:root:not(.dark) .conn-row.selected .meta, :root:not(.dark) .conn-row.selected .cmeta { color: var(--muted); }
