@@ -20,7 +20,8 @@
   <a href="#compilar-desde-el-código">Compilar</a> ·
   <a href="#arquitectura">Arquitectura</a> ·
   <a href="#hoja-de-ruta">Hoja de ruta</a> ·
-  <a href="CHANGELOG.md">Cambios</a>
+  <a href="CHANGELOG.md">Cambios</a> ·
+  <a href="CODE_SIGNING_POLICY.md">Code signing policy</a>
 </p>
 
 </div>
@@ -117,6 +118,12 @@ Filtros con expresiones regulares, errores por hora, marcadores con notas, compa
 
 > [!IMPORTANT]
 > El instalador todavía no está firmado. Windows SmartScreen puede mostrar «Windows protegió su PC»: pulsa **Más información › Ejecutar de todas formas**. Puedes verificar el archivo con `Get-FileHash .\Drakode_x.y.z_x64-setup.exe` y compararlo con `SHA256SUMS.txt`.
+
+### Firma de código
+
+Drakode ha solicitado la firma gratuita para proyectos de código abierto. Cuando se apruebe: Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org). Detalles, roles y privacidad en la [Code signing policy](CODE_SIGNING_POLICY.md).
+
+**Privacidad:** Drakode solo se conecta a los equipos que configuras y, al arrancar, a GitHub para ver si hay versión nueva (sin enviar datos tuyos; se desactiva en Ajustes › Acerca de). No tiene telemetría. Detalles en la [Code signing policy](CODE_SIGNING_POLICY.md#privacidad--privacy).
 
 **Requisitos:** Windows 10 u 11 de 64 bits con WebView2 (ya incluido en Windows 11; el instalador lo descarga si falta).
 
