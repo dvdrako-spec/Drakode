@@ -236,6 +236,26 @@ class SettingsTab extends CustomTab {
     this.body.append(h("h2", null, "Copia y errores"), h("p.desc", null, "Toda la configuración de Drakode en un archivo (ajustes, conexiones, comandos guardados, perfiles de logs, filtros y fragmentos), para otro PC o para no perderla. Nunca lleva contraseñas."));
     this.row("Exportar la configuración", "Un solo archivo .json.", h("button.btn.small", { onclick: () => import("./configio").then((m) => m.exportConfig()) }, "Exportar…"));
     this.row("Importar la configuración", "Antes de importar se hace una copia de la actual.", h("button.btn.small", { onclick: () => import("./configio").then((m) => m.importConfig()) }, "Importar…"));
+    // 1.7: sincronizar con una carpeta compartida entre el PC y la máquina virtual.
+    this.body.append(h("h3.sh3", null, "Sincronizar con una carpeta"));
+    {
+      const where = h("span.meta.mono", { style: { fontSize: "11.5px", overflowWrap: "anywhere" } }, settings.syncDir || "Sin sincronizar");
+      const set = async (dir: string) => {
+        update({ syncDir: dir });
+        where.textContent = dir || "Sin sincronizar";
+        this.render();
+        if (dir) (await import("./foldersync")).check("manual");
+      };
+      this.row("Carpeta compartida", "Pon la misma carpeta en el PC y en la máquina virtual (carpeta compartida de la MV, OneDrive…). Drakode guarda ahí la configuración al cambiar algo y carga la más nueva al arrancar o al volver a la ventana. Si cambió en los dos, pregunta en vez de pisar. Nunca lleva contraseñas.",
+        h("div", { style: { display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap", justifyContent: "flex-end", maxWidth: "420px" } },
+          where,
+          h("button.btn.small", { onclick: async () => {
+            const p = await openDialog({ title: "Carpeta compartida para sincronizar", directory: true });
+            if (typeof p === "string") await set(p);
+          } }, "Elegir…"),
+          settings.syncDir ? h("button.btn.small", { onclick: () => import("./foldersync").then((m) => m.check("manual")) }, "Sincronizar ahora") : null,
+          settings.syncDir ? h("button.btn.small", { onclick: () => set("") }, "Quitar") : null));
+    }
     this.body.append(h("h3.sh3", null, "Informe de errores"));
     this.row("Informe de errores", "Junta versión, Windows, el registro de diagnóstico y los últimos errores, sin contraseñas ni datos de Bitwarden. Se guarda en un .txt y se copia al portapapeles para mandarlo.", h("button.btn.small", { onclick: () => import("./report").then((m) => m.bugReport()) }, "Crear informe"));
   }
@@ -260,9 +280,10 @@ class SettingsTab extends CustomTab {
         settings.teamFile ? h("button.btn.small", { onclick: () => app.remote.loadTeam(false).then(() => app.sidebar.connsChanged()) }, "Volver a leer") : null,
         settings.teamFile ? h("button.btn.small", { onclick: () => set("") }, "Quitar") : null));
     }
-    this.row("Mantener viva la sesión", "Manda un aviso al servidor cada cierto tiempo para que no corte la conexión por inactividad.", this.select(settings.keepAlive, [[0, "No"], [15, "Cada 15 s"], [30, "Cada 30 s"], [60, "Cada minuto"], [120, "Cada 2 minutos"]], (v) => update({ keepAlive: v })));
+    this.row("Mantener viva la sesión", "Manda un aviso al servidor cada cierto tiempo para que no corte la conexión por inactividad. Cada conexión puede llevar el suyo (al editarla).", this.select(settings.keepAlive, [[0, "No"], [15, "Cada 15 s"], [30, "Cada 30 s"], [60, "Cada minuto"], [120, "Cada 2 minutos"]], (v) => update({ keepAlive: v })));
     this.row("Ratón como PuTTY", "En la terminal, seleccionar copia y el clic derecho pega. El menú queda en Ctrl+clic derecho y en el botón ⋯.", this.toggle(settings.puttyMouse, (v) => update({ puttyMouse: v })));
     this.row("Avisar antes de pegar varias líneas", "Para no lanzar varios comandos sin querer.", this.toggle(settings.confirmPaste, (v) => update({ confirmPaste: v })));
+    this.row("Al abrir Drakode, volver a abrir las sesiones", "Las terminales, escritorios y webs que tenías abiertos al cerrar (reconectando; Bitwarden da las contraseñas).", this.select(settings.restoreTabs || "ask", [["ask", "Preguntar"], ["always", "Siempre"], ["never", "Nunca"]], (v) => update({ restoreTabs: v })));
     this.row("Reconectar sola si se corta", "La terminal vuelve a conectar en la misma pestaña (2 s, 5 s, 10 s…) sin perder lo que había en pantalla.", this.toggle(settings.autoReconnect, (v) => update({ autoReconnect: v })));
     this.row("Escritorio remoto", "En una pestaña de Drakode (se adapta al tamaño, portapapeles, Ctrl+Alt+Supr…) o con el Escritorio remoto de Windows (mstsc).", this.select(settings.rdpMode, [["tab", "En una pestaña"], ["mstsc", "Con mstsc"]], (v) => update({ rdpMode: v })));
     this.row("Escritorio remoto nítido en pantallas HiDPI", "Pide la resolución real de la pantalla y la escala de Windows (125 %, 150 %…). Desactívalo si la conexión es lenta.", this.toggle(settings.rdpHiDpi, (v) => update({ rdpHiDpi: v })));
@@ -397,6 +418,14 @@ class SettingsTab extends CustomTab {
             api.openWithSystem(base).catch((e) => toast(errMsg(e), "error"));
           } }, "Abrir carpeta"),
           h("button.btn.small", { onclick: () => import("./pruebas").then((m) => m.closeTestTabs()) }, "Cerrar pestañas de prueba"))));
+    // 1.7: prueba de Bitwarden (sin enseñar contraseñas).
+    const bwOut = h("div.bw-check");
+    this.body.append(h("div.box", null,
+      h("div", { style: { display: "flex", alignItems: "center", gap: "10px" } },
+        h("div", { style: { flexGrow: "1", display: "flex", flexDirection: "column" } }, h("b", null, "Prueba de Bitwarden"),
+          h("span", { style: { fontSize: "12px", color: "var(--muted)" } }, "Comprueba la CLI, el desbloqueo, la sincronización y, para cada conexión enlazada, que su entrada existe, es de ese equipo y tiene contraseña. No enseña ninguna contraseña.")),
+        h("button.btn.small", { onclick: () => import("./pruebas").then((m) => m.bitwardenTest(bwOut)) }, "Probar")),
+      bwOut));
   }
 
   private async about() {

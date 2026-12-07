@@ -658,18 +658,43 @@ fn output_with_timeout(mut cmd: std::process::Command, limit: Duration) -> Optio
     Some(std::process::Output { status, stdout, stderr: Vec::new() })
 }
 
-/// La contraseña de la entrada enlazada a la conexión, si la bóveda está
-/// desbloqueada (al conectar). Bloqueante: se llama desde el proveedor de contraseñas.
-pub fn password_for(conn: &Conn) -> Option<Secret> {
-    let item_id = conn.secret_ref.trim();
-    if !valid_item_id(item_id) {
-        return None;
+/// 1.7: por qué no se ha podido dar la contraseña de una conexión (para
+/// decírselo al técnico en vez de pedirla a mano sin explicación).
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Miss {
+    /// `not_linked`, `locked`, `not_found`, `mismatch`, `bw_error`, `timeout`, `no_cli`.
+    pub code: String,
+    pub message: String,
+}
+
+impl Miss {
+    fn new(code: &str, message: impl Into<String>) -> Self {
+        Miss { code: code.into(), message: message.into() }
     }
-    let (key, bw) = session()?;
-    let mut cmd = std::process::Command::new(&bw);
-    // Árbol común: se lee la entrada entera para comprobar que es de este equipo.
-    let args: [&str; 4] = if conn.shared { ["get", "item", item_id, "--nointeraction"] } else { ["get", "password", item_id, "--nointeraction"] };
+}
+
+/// Último motivo por conexión (id → motivo). Solo en memoria.
+static MISSES: Mutex<Option<std::collections::HashMap<String, Miss>>> = Mutex::new(None);
+
+fn note_miss(conn_id: &str, m: Option<Miss>) {
+    let mut g = lock(&MISSES);
+    let map = g.get_or_insert_with(Default::default);
+    match m {
+        Some(m) => {
+            map.insert(conn_id.to_string(), m);
+        }
+        None => {
+            map.remove(conn_id);
+        }
+    }
+}
+
+/// Ejecuta `bw <args> --nointeraction` (bloqueante) con la sesión de Drakode.
+fn bw_blocking(key: &Secret, bw: &Path, args: &[&str], limit: Duration) -> Result<std::process::Output, Miss> {
+    let mut cmd = std::process::Command::new(bw);
     cmd.args(args)
+        .arg("--nointeraction")
         .env("BITWARDENCLI_APPDATA_DIR", data_dir())
         .env("BW_NOINTERACTION", "true")
         .env("BW_SESSION", key.as_str())
@@ -680,25 +705,247 @@ pub fn password_for(conn: &Conn) -> Option<Secret> {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
-    let out = output_with_timeout(cmd, Duration::from_secs(30))?;
-    let raw = zeroize::Zeroizing::new(out.stdout);
+    output_with_timeout(cmd, limit).ok_or_else(|| Miss::new("timeout", "Bitwarden no ha respondido a tiempo (30 s)"))
+}
+
+/// La entrada entera de la bóveda enlazada a la conexión (con la contraseña:
+/// quien la use debe borrarla). Comprueba el enlace y, en el árbol común, que
+/// la entrada sea de ese equipo (por IP o por nombre).
+fn fetch_item(conn: &Conn) -> Result<zeroize::Zeroizing<String>, Miss> {
+    if conn.secret_source != "bitwarden" {
+        return Err(Miss::new("not_linked", "Esta conexión no está enlazada a ninguna entrada de Bitwarden"));
+    }
+    let item_id = conn.secret_ref.trim();
+    if !valid_item_id(item_id) {
+        return Err(Miss::new("not_linked", "La conexión no tiene bien guardada su entrada de Bitwarden: vuelve a enlazarla"));
+    }
+    let Some((key, bw)) = session() else {
+        return Err(Miss::new("locked", "Bitwarden está bloqueado (o caducó el desbloqueo de 30 min)"));
+    };
+    let out = bw_blocking(&key, &bw, &["get", "item", item_id], Duration::from_secs(30))?;
+    let raw = zeroize::Zeroizing::new(String::from_utf8_lossy(&out.stdout).into_owned());
     if !out.status.success() {
-        return None;
-    }
-    let s = std::str::from_utf8(&raw).ok()?.trim_end_matches(['\r', '\n']);
-    if conn.shared {
-        let start = s.find('{')?;
-        let mut item: serde_json::Value = serde_json::from_str(&s[start..]).ok()?;
-        let ok = item_matches(&item, &conn.host) || (!conn.url.is_empty() && url_host(&conn.url).is_some_and(|h| item_matches(&item, &h)));
-        let pw = item.get("login").and_then(|l| l.get("password")).and_then(|p| p.as_str()).map(|p| Secret::new(p.to_string()));
-        if let Some(l) = item.get_mut("login").and_then(|l| l.as_object_mut()) {
-            if let Some(serde_json::Value::String(p)) = l.get_mut("password") {
-                zeroize::Zeroize::zeroize(p);
-            }
+        let low = raw.to_lowercase();
+        if low.contains("not found") || low.trim().is_empty() {
+            return Err(Miss::new("not_found", "La entrada enlazada ya no está en la bóveda (¿borrada o movida?). Sincroniza o vuelve a enlazarla"));
         }
-        return if ok { pw.filter(|p| !p.is_empty()) } else { None };
+        if low.contains("session") || low.contains("locked") {
+            *lock(&SESSION) = None;
+            return Err(Miss::new("locked", "La sesión de Bitwarden ha caducado: desbloquea otra vez"));
+        }
+        return Err(Miss::new("bw_error", format!("Error de bw: {}", strip_ansi(raw.lines().last().unwrap_or("")).trim())));
     }
-    (!s.is_empty()).then(|| Secret::new(s.to_string()))
+    let start = raw.find('{').ok_or_else(|| Miss::new("bw_error", "bw no devolvió la entrada"))?;
+    let json = zeroize::Zeroizing::new(raw[start..].to_string());
+    if conn.shared {
+        let item: serde_json::Value = serde_json::from_str(&json).map_err(|_| Miss::new("bw_error", "bw devolvió algo que no se entiende"))?;
+        let ok = item_matches(&item, &conn.host)
+            || (!conn.url.is_empty() && url_host(&conn.url).is_some_and(|h| item_matches(&item, &h)))
+            || name_matches(&item, &conn.name);
+        wipe(item);
+        if !ok {
+            return Err(Miss::new("mismatch", "La entrada enlazada no es de este equipo (ni la IP ni el nombre salen en ella): por seguridad no se usa"));
+        }
+    }
+    Ok(json)
+}
+
+/// Borra de memoria la contraseña de una entrada ya leída.
+fn wipe(mut item: serde_json::Value) {
+    if let Some(l) = item.get_mut("login").and_then(|l| l.as_object_mut()) {
+        if let Some(serde_json::Value::String(p)) = l.get_mut("password") {
+            zeroize::Zeroize::zeroize(p);
+        }
+    }
+}
+
+/// Un campo del login de la entrada (`password` o `username`).
+fn item_field(json: &str, field: &str) -> Option<Secret> {
+    let item: serde_json::Value = serde_json::from_str(json).ok()?;
+    let v = item.get("login").and_then(|l| l.get(field)).and_then(|p| p.as_str()).map(|p| Secret::new(p.to_string()));
+    wipe(item);
+    v.filter(|p| !p.is_empty())
+}
+
+/// 1.7: ¿el nombre de la entrada («CLIENTE\SEDE > EQUIPO - USUARIO - PROTOCOLO»)
+/// es de este equipo? Se compara el EQUIPO con el nombre de la conexión, para
+/// las conexiones del árbol común que no llevan la IP en la entrada.
+pub fn name_matches(item: &serde_json::Value, conn_name: &str) -> bool {
+    let norm = |s: &str| s.trim().to_lowercase().split_whitespace().collect::<Vec<_>>().join(" ");
+    let want = norm(conn_name);
+    if want.len() < 3 {
+        return false;
+    }
+    let name = bwparse::fix_mojibake(item.get("name").and_then(|n| n.as_str()).unwrap_or_default());
+    let Some(info) = bwparse::parse_item_name(&name) else { return false };
+    let dev = norm(&info.device);
+    !dev.is_empty() && (dev == want || want.ends_with(&format!(" {dev}")) || want.starts_with(&format!("{dev} ")) || want.contains(&format!(" {dev} ")))
+}
+
+/// La contraseña de la entrada enlazada a la conexión, si la bóveda está
+/// desbloqueada (al conectar). Bloqueante: se llama desde el proveedor de
+/// contraseñas. Si no se puede, se apunta el motivo (ver `bw_why`).
+pub fn password_for(conn: &Conn) -> Option<Secret> {
+    let r = fetch_item(conn).and_then(|j| item_field(&j, "password").ok_or_else(|| Miss::new("not_found", "La entrada de Bitwarden no tiene contraseña")));
+    match r {
+        Ok(p) => {
+            note_miss(&conn.id, None);
+            Some(p)
+        }
+        Err(m) => {
+            note_miss(&conn.id, Some(m));
+            None
+        }
+    }
+}
+
+/// 1.7: por qué la última vez no se pudo sacar la contraseña de esta conexión.
+#[tauri::command]
+pub async fn bw_why(conn_id: String) -> CmdResult<Option<Miss>> {
+    Ok(lock(&MISSES).as_ref().and_then(|m| m.get(&conn_id).cloned()))
+}
+
+// ---------- Sincronizar (1.7) ----------
+
+#[derive(Clone, Default)]
+struct SyncState {
+    /// Hora local de la última sincronización buena («hh:mm»).
+    last_ok: String,
+    /// Falló la última (sin internet, VPN que lo corta…): se usa la copia local.
+    failed: bool,
+    error: String,
+}
+
+static SYNC: Mutex<Option<SyncState>> = Mutex::new(None);
+
+#[derive(Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct BwSync {
+    pub unlocked: bool,
+    pub minutes_left: u64,
+    pub last_ok: String,
+    /// true: la última sincronización falló y se trabaja con la copia local.
+    pub offline: bool,
+    pub error: String,
+}
+
+fn sync_view() -> BwSync {
+    let s = lock(&SYNC).clone().unwrap_or_default();
+    BwSync { unlocked: session().is_some(), minutes_left: minutes_left(), last_ok: s.last_ok, offline: s.failed, error: s.error }
+}
+
+/// `bw sync`: trae los cambios de la bóveda. Sin internet no es un error: se
+/// sigue con la copia local cifrada de bw (unlock y get funcionan sin red).
+#[tauri::command]
+pub async fn bw_sync() -> CmdResult<BwSync> {
+    let Some((key, bw)) = session() else {
+        return Ok(sync_view());
+    };
+    let r = tokio::task::spawn_blocking(move || bw_blocking(&key, &bw, &["sync"], Duration::from_secs(25))).await;
+    let (ok, err) = match r {
+        Ok(Ok(out)) if out.status.success() => (true, String::new()),
+        Ok(Ok(out)) => (false, strip_ansi(String::from_utf8_lossy(&out.stdout).lines().last().unwrap_or("sin respuesta del servidor")).trim().to_string()),
+        Ok(Err(m)) => (false, m.message),
+        Err(e) => (false, e.to_string()),
+    };
+    {
+        let mut g = lock(&SYNC);
+        let s = g.get_or_insert_with(Default::default);
+        s.failed = !ok;
+        s.error = err;
+        if ok {
+            s.last_ok = chrono::Local::now().format("%H:%M").to_string();
+        }
+    }
+    Ok(sync_view())
+}
+
+/// Estado rápido para la llave de la barra de título (sin llamar a bw).
+#[tauri::command]
+pub async fn bw_state() -> CmdResult<BwSync> {
+    Ok(sync_view())
+}
+
+// ---------- Copiar al portapapeles (1.7) ----------
+
+/// Copia el usuario o la contraseña de la entrada de la conexión al
+/// portapapeles. La contraseña nunca pasa por la interfaz y se borra del
+/// portapapeles a los 30 s (si sigue siendo la misma).
+#[tauri::command]
+pub async fn bw_copy(state: tauri::State<'_, crate::sftp::Sftp>, conn_id: String, field: String) -> CmdResult<()> {
+    let conn = crate::sftp::find_conn_pub(&state, &conn_id).ok_or_else(|| E::msg("Conexión no encontrada"))?;
+    let field = if field == "username" { "username" } else { "password" };
+    let value = tokio::task::spawn_blocking(move || {
+        let r = fetch_item(&conn).and_then(|j| {
+            item_field(&j, field)
+                .ok_or_else(|| Miss::new("not_found", format!("La entrada no tiene {}", if field == "password" { "contraseña" } else { "usuario" })))
+        });
+        if let Err(m) = &r {
+            note_miss(&conn.id, Some(m.clone()));
+        }
+        r
+    })
+    .await
+    .map_err(|e| E::msg(e.to_string()))?
+    .map_err(|m| E::code(&m.code, m.message))?;
+    let mut cb = arboard::Clipboard::new().map_err(|e| E::msg(format!("No se pudo usar el portapapeles: {e}")))?;
+    cb.set_text(value.as_str()).map_err(|e| E::msg(format!("No se pudo copiar: {e}")))?;
+    if field == "password" {
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(30));
+            if let Ok(mut cb) = arboard::Clipboard::new() {
+                if cb.get_text().map(|t| zeroize::Zeroizing::new(t).as_str() == value.as_str()).unwrap_or(false) {
+                    let _ = cb.set_text(String::new());
+                    let _ = cb.clear();
+                }
+            }
+        });
+    }
+    Ok(())
+}
+
+/// La contraseña de una conexión para escribirla en su terminal (1.7):
+/// la de Bitwarden o la escrita a mano en esta sesión. Nunca va a la interfaz.
+pub fn secret_for_typing(conn: &Conn) -> Result<Secret, Miss> {
+    fetch_item(conn).and_then(|j| item_field(&j, "password").ok_or_else(|| Miss::new("not_found", "La entrada de Bitwarden no tiene contraseña")))
+}
+
+// ---------- Prueba de Bitwarden (Ajustes › Pruebas, 1.7) ----------
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BwCheck {
+    pub id: String,
+    pub name: String,
+    pub ok: bool,
+    pub code: String,
+    pub message: String,
+}
+
+/// Comprueba, para cada conexión enlazada a Bitwarden, que su entrada existe,
+/// es de ese equipo y tiene contraseña. No devuelve ninguna contraseña.
+#[tauri::command]
+pub async fn bw_check(state: tauri::State<'_, crate::sftp::Sftp>, ids: Vec<String>) -> CmdResult<Vec<BwCheck>> {
+    if session().is_none() {
+        return Err(E::code("bw_locked", "Desbloquea Bitwarden primero"));
+    }
+    let conns: Vec<Conn> = ids.iter().filter_map(|id| crate::sftp::find_conn_pub(&state, id)).collect();
+    tokio::task::spawn_blocking(move || {
+        conns
+            .iter()
+            .map(|c| {
+                let r =
+                    fetch_item(c).and_then(|j| item_field(&j, "password").map(|_| ()).ok_or_else(|| Miss::new("not_found", "La entrada no tiene contraseña")));
+                let (ok, code, message) = match r {
+                    Ok(()) => (true, String::new(), "Entrada encontrada y con contraseña".to_string()),
+                    Err(m) => (false, m.code, m.message),
+                };
+                BwCheck { id: c.id.clone(), name: c.name.clone(), ok, code, message }
+            })
+            .collect()
+    })
+    .await
+    .map_err(|e| E::msg(e.to_string()))
 }
 
 fn url_host(u: &str) -> Option<String> {
@@ -719,6 +966,17 @@ mod tests {
         assert!(!valid_item_id("0f8fad5b-d9cb-469f-a165-70867728950"));
         assert!(!valid_item_id("0f8fad5b d9cb-469f-a165-70867728950e"));
         assert!(!valid_item_id(""));
+    }
+
+    #[test]
+    fn encaja_por_nombre_de_equipo() {
+        let item = serde_json::json!({"name": "DEMO LANMEDIA\\TORRE > MX-ONE - MXONE_ADMIN - SSH"});
+        assert!(name_matches(&item, "MX-ONE"));
+        assert!(name_matches(&item, "mx-one"));
+        assert!(name_matches(&item, "TORRE MX-ONE"));
+        assert!(!name_matches(&item, "MX-ONE2"));
+        assert!(!name_matches(&item, "MiCC"));
+        assert!(!name_matches(&serde_json::json!({"name": "sin formato"}), "MX-ONE"));
     }
 
     #[test]

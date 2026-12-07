@@ -14,7 +14,7 @@ import { addRecent, extra, settings } from "./settings";
 import { ask, contextMenu, MenuItem, toast } from "./ui";
 import { basename, clear, debounce, errCode, errMsg, fmtNum, h, isWin } from "./util";
 import { Group } from "./group";
-import { CustomTab, StatusItem, Tab, TAB_COLORS, TabRef, TextTab } from "./tabs";
+import { CustomTab, SessionRef, StatusItem, Tab, TAB_COLORS, TabRef, TextTab } from "./tabs";
 import { baseExtensions, langC, langExt, roC, tabC, tabExt, wrapC, wsC } from "./editorext";
 import { whitespaceExt } from "./editmenu";
 import { formatForSave, ideC, ideClose, ideExt } from "./ide";
@@ -156,19 +156,33 @@ export class Workspace {
     this.saveSession();
   }
 
-  /** Solo se recuerdan las pestañas fijadas (local); el resto no se acumula. */
-  saveSession = debounce(() => {
+  /**
+   * Se recuerdan las pestañas fijadas (archivos locales) y, desde la 1.7, las
+   * sesiones abiertas (terminales, escritorios, webs) para reabrirlas.
+   * Las ventanas sacadas aparte no guardan (lo hace la principal).
+   */
+  private sessionData() {
     const pinned = this.allTabs().filter((t) => t.pinned).map((t) => {
       const r = t.ref();
       return r ? { ...r, color: t.tagColor } : null;
     }).filter(Boolean);
-    api.saveStore("session", { pinned }).catch(() => {});
-  }, 400);
+    const open = this.allTabs().map((t) => {
+      const r = t.sessionRef();
+      return r ? { ...r, color: t.tagColor || undefined } : null;
+    }).filter(Boolean);
+    return { pinned, open };
+  }
+  saveSession = debounce(() => this.saveSessionNow(), 1500);
+  async saveSessionNow() {
+    if (document.body.classList.contains("detached")) return;
+    await api.saveStore("session", this.sessionData()).catch(() => {});
+  }
 
   async restoreSession() {
-    const s = await api.loadStore<{ pinned: TabRef[] }>("session").catch(() => null);
+    const s = await api.loadStore<{ pinned: TabRef[]; open?: SessionRef[] }>("session").catch(() => null);
     const closed = await api.loadStore<TabRef[]>("closed").catch(() => null);
     if (Array.isArray(closed)) this.closed = closed;
+    if (s && Array.isArray(s.open) && s.open.length) this.offerRestore(s.open);
     if (!s || !Array.isArray(s.pinned)) return;
     for (const r of s.pinned) {
       if (r.kind === "remote" || r.kind === "log-remote") continue; // pediría la contraseña al arrancar
@@ -182,6 +196,27 @@ export class Workspace {
     }
     this.groups.forEach((g) => g.renderTabs());
     this.changed();
+  }
+
+  /** 1.7: volver a abrir las sesiones de la última vez (preguntando, siempre o nunca). */
+  private offerRestore(list: SessionRef[]) {
+    const mode = settings.restoreTabs || "ask";
+    if (mode === "never") return;
+    const go = async () => {
+      const { openRef } = await import("./detach");
+      for (const r of list) {
+        try {
+          const t = await openRef(r);
+          if (t && r.color) this.setTagColor(t, r.color);
+        } catch {}
+      }
+    };
+    if (mode === "always") {
+      setTimeout(go, 300);
+      return;
+    }
+    const names = list.map((r) => r.title).slice(0, 4).join(", ");
+    toast(`La última vez tenías ${list.length} ${list.length === 1 ? "sesión abierta" : "sesiones abiertas"} (${names}${list.length > 4 ? "…" : ""}).`, "info", 15000, ["Restaurar", go]);
   }
 
   async reopen(r: TabRef, quiet = false): Promise<Tab | null> {
@@ -252,6 +287,7 @@ export class Workspace {
     this.renderStatus();
     this.onChange();
     this.saveDrafts();
+    this.saveSession();
   }
 
   // ----- borrador de emergencia -----
@@ -493,6 +529,8 @@ export class Workspace {
     // 1.5.4: PDF en una pestaña; Word, Excel, imágenes… con su programa de Windows.
     if (!opts.asText) {
       const fk = await import("./filekinds");
+      // 1.7: grabaciones de terminal: se reproducen.
+      if (/\.cast$/i.test(path)) return (await import("./recorder")).openRecording(path);
       if (fk.isPdf(path)) return (await import("./pdfview")).openPdf(path, opts.group);
       if (fk.opensWithSystem(path)) {
         (await import("./sidebar")).openWithSystem(path);
@@ -1130,9 +1168,37 @@ export class Workspace {
       if (t.source.kind === "local") items.push({ label: "Mostrar en el explorador", action: () => app.sidebar.reveal(t.source.kind === "local" ? t.source.path : "") });
     }
     // 1.5.4: opciones propias de la pestaña (p. ej. PowerShell como administrador).
+    // 1.7: sacar a otra ventana y reconectar todo un cliente.
+    if (t.sessionRef()) {
+      items.push({ separator: true, label: "" });
+      items.push({ label: "Sacar a otra ventana", action: () => import("./detach").then((m) => m.detachTab(t)) });
+    }
+    const conn = t.tabConn();
+    const client = (conn?.group || "").split("/")[0].trim();
+    if (client) items.push({ label: `Reconectar las pestañas de ${client}`, action: () => this.reconnectClient(client) });
     const extra = (t as { tabMenuExtra?: () => MenuItem[] }).tabMenuExtra?.() || [];
     if (extra.length) items.push({ separator: true, label: "" }, ...extra);
     contextMenu(x, y, items);
+  }
+
+  /** 1.7: reconecta de golpe todas las pestañas caídas de un cliente (p. ej. tras volver la VPN). */
+  async reconnectClient(client: string) {
+    const tabs = this.allTabs().filter((t) => (t.tabConn()?.group || "").split("/")[0].trim() === client);
+    if (!tabs.length) return toast(`No hay pestañas de ${client}`);
+    // Primero las sesiones SSH (las demás pueden ir por ellas).
+    const ssh = new Set(tabs.map((t) => t.tabConn()).filter((c) => c && (c.protocol || "ssh") === "ssh").map((c) => c!.id));
+    for (const id of ssh) {
+      if (app.remote.connected.has(id)) {
+        const ok = await api.sftpConnect(id).then(() => true).catch(() => false);
+        if (!ok) await app.remote.disconnect(id);
+      }
+    }
+    let n = 0;
+    for (const t of tabs) {
+      if (t.live() === false) n++;
+      t.reconnect();
+    }
+    toast(n ? `Reconectando ${n} ${n === 1 ? "pestaña" : "pestañas"} de ${client}…` : `Las pestañas de ${client} ya estaban conectadas`);
   }
 
   // ----- comandos de edición -----

@@ -146,51 +146,64 @@ export async function importConfig() {
     [{ label: "Cancelar", value: "" }, { label: "Añadir a lo mío", value: "add" }, { label: "Sustituir lo mío", value: "replace", primary: true }], "");
   if (!mode) return;
   try {
-    // Copia de seguridad de lo actual.
-    const dir = joinLocal(joinLocal(await api.documentsDir(), "Drakode"), "copias-config");
-    await api.createDir(dir).catch(() => {});
-    const backup = joinLocal(dir, `antes-de-importar-${today()}.json`);
-    await writeConfig(backup, await collectConfig());
-
-    // Ajustes: los de este PC se quedan.
-    const keep: Partial<Settings> = {};
-    for (const k of LOCAL_ONLY) (keep as any)[k] = settings[k];
-    const known = Object.keys(defaults);
-    const patch: Partial<Settings> = {};
-    for (const [k, v] of Object.entries(sanitize(cfg.ajustes))) if (known.includes(k)) (patch as any)[k] = v;
-    // Seguridad: nunca se toma de un archivo qué programa ejecutar para Bitwarden.
-    if (patch.bitwarden) patch.bitwarden = { ...settings.bitwarden, ...patch.bitwarden, cli: settings.bitwarden.cli };
-    update({ ...patch, ...keep });
-
-    // Conexiones personales.
-    const mine = app.remote.conns.filter((c) => !c.temporary && !c.shared);
-    if (mode === "replace") for (const c of mine) await api.connDelete(c.id).catch(() => {});
-    const sig = (c: Conn) => `${c.protocol}|${c.host}|${c.port}|${c.user}|${c.name}`.toLowerCase();
-    const have = new Set(mode === "replace" ? [] : mine.map(sig));
-    let added = 0;
-    for (const raw of cfg.conexiones) {
-      const c = normConn(sanitize(raw));
-      if (c.shared || c.temporary || (!c.host && !c.url) || have.has(sig(c))) continue;
-      await api.connSave(mode === "replace" ? c : { ...c, id: "" }).then(() => added++).catch(() => {});
-    }
-    if (cfg.perfiles && cfg.perfiles.length) await api.profilesSave(cfg.perfiles).catch(() => {});
-    if (cfg.filtros) await api.saveStore("filters", cfg.filtros).catch(() => {});
-    if (cfg.fragmentos.length) {
-      const sd = await snippetsDir();
-      for (const f of cfg.fragmentos) {
-        // Solo nombres simples: nada de rutas que salgan de la carpeta.
-        const safe = (x: string) => (x || "").replace(/[\\/:*?"<>|]/g, "_").replace(/^\.+/, "").slice(0, 120);
-        if (!safe(f.name)) continue;
-        const d = f.group ? joinLocal(sd, safe(f.group)) : sd;
-        await api.createDir(d).catch(() => {});
-        await api.writeText(joinLocal(d, safe(f.name)), f.text, "utf-8", "LF").catch(() => {});
-      }
-    }
-    await app.remote.loadTeam();
-    app.sidebar.connsChanged();
-    refreshChrome();
-    toast(`Configuración importada: ${added} conexiones. Copia de la anterior en ${basename(backup)}`, "info", 7000);
+    const r = await applyConfig(cfg, mode as "add" | "replace");
+    toast(`Configuración importada: ${r.added} conexiones. Copia de la anterior en ${basename(r.backup)}`, "info", 7000);
   } catch (e) {
     toast(errMsg(e), "error", 7000);
   }
 }
+
+/** Ajustes que no se llevan de un equipo a otro al sincronizar con la carpeta (1.7). */
+export const SYNC_LOCAL: (keyof Settings)[] = [...LOCAL_ONLY, "syncDir", "lastVersion", "welcomeDone", "teamFile", "sideView", "sidebar", "connFolded"];
+
+/**
+ * Aplica una configuración: guarda antes una copia de la actual y luego añade
+ * o sustituye. `keepLocal`: ajustes de este equipo que no se tocan.
+ */
+export async function applyConfig(cfg: ConfigFile, mode: "add" | "replace", keepLocal: (keyof Settings)[] = LOCAL_ONLY): Promise<{ added: number; backup: string }> {
+  // Copia de seguridad de lo actual.
+  const dir = joinLocal(joinLocal(await api.documentsDir(), "Drakode"), "copias-config");
+  await api.createDir(dir).catch(() => {});
+  const backup = joinLocal(dir, `antes-de-importar-${today()}.json`);
+  await writeConfig(backup, await collectConfig());
+
+  // Ajustes: los de este PC se quedan.
+  const keep: Partial<Settings> = {};
+  for (const k of keepLocal) (keep as any)[k] = settings[k];
+  const known = Object.keys(defaults);
+  const patch: Partial<Settings> = {};
+  for (const [k, v] of Object.entries(sanitize(cfg.ajustes))) if (known.includes(k)) (patch as any)[k] = v;
+  // Seguridad: nunca se toma de un archivo qué programa ejecutar para Bitwarden.
+  if (patch.bitwarden) patch.bitwarden = { ...settings.bitwarden, ...patch.bitwarden, cli: settings.bitwarden.cli };
+  update({ ...patch, ...keep });
+
+  // Conexiones personales.
+  const mine = app.remote.conns.filter((c) => !c.temporary && !c.shared);
+  if (mode === "replace") for (const c of mine) await api.connDelete(c.id).catch(() => {});
+  const sig = (c: Conn) => `${c.protocol}|${c.host}|${c.port}|${c.user}|${c.name}`.toLowerCase();
+  const have = new Set(mode === "replace" ? [] : mine.map(sig));
+  let added = 0;
+  for (const raw of cfg.conexiones) {
+    const c = normConn(sanitize(raw));
+    if (c.shared || c.temporary || (!c.host && !c.url) || have.has(sig(c))) continue;
+    await api.connSave(mode === "replace" ? c : { ...c, id: "" }).then(() => added++).catch(() => {});
+  }
+  if (cfg.perfiles && cfg.perfiles.length) await api.profilesSave(cfg.perfiles).catch(() => {});
+  if (cfg.filtros) await api.saveStore("filters", cfg.filtros).catch(() => {});
+  if (cfg.fragmentos.length) {
+    const sd = await snippetsDir();
+    for (const f of cfg.fragmentos) {
+      // Solo nombres simples: nada de rutas que salgan de la carpeta.
+      const safe = (x: string) => (x || "").replace(/[\\/:*?"<>|]/g, "_").replace(/^\.+/, "").slice(0, 120);
+      if (!safe(f.name)) continue;
+      const d = f.group ? joinLocal(sd, safe(f.group)) : sd;
+      await api.createDir(d).catch(() => {});
+      await api.writeText(joinLocal(d, safe(f.name)), f.text, "utf-8", "LF").catch(() => {});
+    }
+  }
+  await app.remote.loadTeam();
+  app.sidebar.connsChanged();
+  refreshChrome();
+  return { added, backup };
+}
+

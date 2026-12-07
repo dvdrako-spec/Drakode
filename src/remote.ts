@@ -21,6 +21,13 @@ interface PaneState {
   pathInput: HTMLInputElement;
 }
 
+/** 1.7: el equipo no responde o rechaza la conexión (no es la contraseña): VPN o IP. */
+export function unreachable(code: string, msg: string): boolean {
+  if (code === "timeout") return true;
+  if (code !== "connect" && code !== "error") return false;
+  return /timed out|refused|unreachable|no route|10060|10061|10065|10051|tiempo de espera|rechaz|inaccesible|sin respuesta|no se pudo conectar con/i.test(msg);
+}
+
 export class RemoteView {
   el: HTMLElement;
   toolbarEl: HTMLElement;
@@ -151,7 +158,7 @@ export class RemoteView {
     }
     this.setStatus(`Conectando con ${c.name}…`);
     try {
-      const r = await api.sftpConnect(id, secret, accept, settings.keepAlive || 30);
+      const r = await api.sftpConnect(id, secret, accept, settings.keepAlive ?? 30);
       this.connected.add(id);
       this.onConnChange();
       const bad = r.tunnels.filter((t) => !t.ok);
@@ -186,10 +193,22 @@ export class RemoteView {
         return false;
       }
       if (code === "need_secret" || code === "auth_failed") {
+        // 1.7: con Bitwarden, decir por qué se pide a mano y ofrecer arreglarlo;
+        // si el equipo rechaza la de Bitwarden, sincronizar y reintentar una vez.
+        if (c.auth !== "key" && c.secretSource === "bitwarden" && !secret && depth < 6) {
+          const bw = await import("./bwkey");
+          const r = code === "auth_failed" ? await bw.onAuthFailed(c) : await bw.explainAndFix(c);
+          if (r === "cancel") return false;
+          if (r === "retry") return this.connect(id, undefined, accept, depth + 1);
+        }
         const label = c.auth === "key" ? `Frase de paso de la clave (${basename(c.keyPath)})` : `Contraseña de ${c.user ? c.user + "@" : ""}${c.host}`;
         const s = await prompt(`Conectar con ${c.name}`, code === "auth_failed" ? `${msg}. ${label}` : `${label}. No se guarda.`, "", { password: true, okLabel: "Conectar" });
         if (s === null) return false;
         return this.connect(id, s, accept);
+      }
+      if (unreachable(code, msg)) {
+        toast(`No llega a ${c.name} (${c.host}:${c.port}). ¿Está conectada la VPN del cliente? ¿Es correcta la IP?\n${msg}`, "error", 9000);
+        return false;
       }
       toast(msg, "error");
       return false;

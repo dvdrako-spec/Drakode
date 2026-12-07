@@ -1,0 +1,90 @@
+// 1.7: tras arrancar la ventana principal:
+// - «Novedades» (3 líneas) la primera vez que se abre una versión nueva.
+// - Asistente de primera ejecución (sin conexiones): árbol común, Bitwarden y
+//   primera conexión, con una ayuda corta de atajos.
+// - Sincronizar con la carpeta compartida (si está configurada).
+import { api } from "./api";
+import { app } from "./app";
+import { settings, update } from "./settings";
+import { modal } from "./ui";
+import { h } from "./util";
+
+/** Tres líneas por versión: lo que más se nota. */
+const NOTES: Record<string, string[]> = {
+  "1.7.0": [
+    "Bitwarden más claro: la llave cambia de color, dice por qué pide una contraseña y funciona sin internet con la copia local.",
+    "Ctrl+Mayús+P escribe la contraseña en el terminal; clic derecho en una conexión › Copiar contraseña (se borra a los 30 s).",
+    "Pestañas: se restauran al abrir, se pueden sacar a otra ventana y llevan el color del cliente. Papelera y grabación de sesiones.",
+  ],
+};
+
+export async function afterStart() {
+  const version = await api.version().catch(() => "");
+  const first = !app.remote.conns.some((c) => !c.shared) && !settings.welcomeDone;
+  if (first) {
+    if (version) update({ lastVersion: version });
+    showWelcome();
+  } else if (version && settings.lastVersion !== version) {
+    const notes = NOTES[version];
+    update({ lastVersion: version });
+    if (notes) showNews(version, notes);
+  }
+  import("./foldersync").then((m) => m.startFolderSync()).catch(() => {});
+}
+
+function showNews(version: string, notes: string[]) {
+  const d = h("div.dialog.small.news", { role: "dialog", "aria-label": "Novedades" },
+    h("h2", null, `Novedades de Drakode ${version}`),
+    h("ul.news-list", null, ...notes.map((n) => h("li", null, n))),
+    h("div.buttons", null,
+      h("button.btn", { onclick: () => { close(); showHelp(); } }, "Ayuda rápida"),
+      h("span.grow"),
+      h("button.btn.primary", { onclick: () => close() }, "Entendido")));
+  const close = modal(d, () => close());
+}
+
+/** Asistente de la primera vez. */
+export function showWelcome() {
+  const step = (n: string, title: string, text: string, btn: string, fn: () => void) =>
+    h("div.wiz-step", null,
+      h("div.wiz-n", null, n),
+      h("div.grow", null, h("b", null, title), h("div.muted", null, text)),
+      h("button.btn.small", { onclick: () => { close(); fn(); } }, btn));
+  const d = h("div.dialog.wizard", { role: "dialog", "aria-label": "Primeros pasos" },
+    h("h2", null, "Primeros pasos con Drakode"),
+    h("p.muted", null, "Tres pasos y listo. Puedes saltarlos y volver aquí desde el menú ⋯ › Primeros pasos."),
+    step("1", "Árbol común del equipo", "Si tu equipo tiene un archivo de conexiones compartido, elígelo: lo verás arriba, en solo lectura.", "Elegir…",
+      () => import("./settingsview").then((m) => m.openSettings("conexiones"))),
+    step("2", "Conectar Bitwarden", "Drakode pedirá las contraseñas a Bitwarden al conectar. Nunca las guarda.", "Desbloquear…",
+      () => import("./bwkey").then((m) => m.unlock())),
+    step("3", "Primera conexión", "SSH, escritorio remoto o web. También puedes escribir usuario@ip en el buscador de Conexiones.", "Nueva conexión…",
+      () => app.remote.editConnection()),
+    h("div.buttons", null,
+      h("button.btn", { onclick: () => { close(); showHelp(); } }, "Ayuda rápida"),
+      h("span.grow"),
+      h("button.btn", { onclick: () => { update({ welcomeDone: true }); close(); } }, "No volver a enseñar"),
+      h("button.btn.primary", { onclick: () => close() }, "Ahora no")));
+  const close = modal(d, () => close());
+}
+
+const KEYS: [string, string][] = [
+  ["Ctrl+K", "Buscar una conexión o una pestaña abierta (o escribir usuario@ip)"],
+  ["Ctrl+B", "Esconder o enseñar el árbol de Conexiones"],
+  ["Doble clic", "Abrir la conexión (terminal, escritorio remoto o web)"],
+  ["Clic derecho", "Más opciones: copiar usuario o contraseña, duplicar, papelera…"],
+  ["Ctrl+Mayús+P", "En el terminal: escribir la contraseña de la conexión (su, sudo, MX-ONE)"],
+  ["Ctrl+E", "Archivos (SFTP) de la conexión"],
+  ["Ctrl+Mayús+D", "Otra terminal con la misma conexión"],
+  ["Ctrl+Mayús+T", "Volver a abrir la última pestaña cerrada"],
+  ["F11", "Pantalla completa · Ctrl+Mayús+F11 recupera el tamaño de la ventana"],
+  ["Llave", "Verde: Bitwarden listo · Ámbar: sin internet, usa la copia local · Rojo: bloqueado"],
+];
+
+/** Ayuda corta: los atajos que más se usan. */
+export function showHelp() {
+  const d = h("div.dialog.help", { role: "dialog", "aria-label": "Ayuda rápida" },
+    h("h2", null, "Ayuda rápida"),
+    h("div.help-keys", null, ...KEYS.map(([k, t]) => h("div.help-row", null, h("kbd", null, k), h("span", null, t)))),
+    h("div.buttons", null, h("span.grow"), h("button.btn.primary", { onclick: () => close() }, "Cerrar")));
+  const close = modal(d, () => close());
+}

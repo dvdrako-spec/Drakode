@@ -1075,3 +1075,48 @@ body.term-full .body { padding: 0; }
 
 /* 1.6.1: las filas de conexión reciben el foco (Supr) sin marco del navegador */
 .conn-row:focus { outline: none; }
+
+/* ---------- 1.7 ---------- */
+/* Llave de Bitwarden: color según el estado. */
+.tb-key { position: relative; }
+.tb-key[data-bw="green"] { color: #3fb950; }
+.tb-key[data-bw="amber"] { color: #e6b450; }
+.tb-key[data-bw="red"] { color: #f0524f; }
+.tb-key[data-bw="green"]::after, .tb-key[data-bw="amber"]::after, .tb-key[data-bw="red"]::after {
+  content: ""; position: absolute; right: 7px; bottom: 7px; width: 6px; height: 6px; border-radius: 50%; background: currentColor;
+}
+/* Indicador de túnel en la pestaña. */
+.tab .ttun { display: inline-grid; place-items: center; width: 14px; height: 14px; color: var(--muted); flex: none; }
+.tab .ttun svg { width: 12px; height: 12px; }
+.tab .ttun.down { color: #f0524f; }
+.toast.with-action { display: flex; align-items: center; gap: 10px; pointer-events: auto; }
+.toast.with-action .btn { flex: none; }
+/* Reproductor de grabaciones. */
+.player-ctl { display: flex; align-items: center; gap: 8px; padding: 6px 10px; }
+.player-ctl .icon-btn.on { color: var(--accent); }
+.player-bar { flex: 1; min-width: 120px; accent-color: var(--accent); }
+.player-time { font-size: 12px; color: var(--muted); }
+.player-name { font-size: 12px; max-width: 30%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Novedades, primeros pasos y ayuda rápida. */
+.news-list { margin: 6px 0 4px; padding-left: 18px; display: flex; flex-direction: column; gap: 8px; line-height: 1.45; }
+.dialog.wizard { width: 560px; }
+.wiz-step { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-top: 1px solid var(--border); }
+.wiz-step .muted { font-size: 12.5px; margin-top: 2px; }
+.wiz-n { width: 26px; height: 26px; flex: none; border-radius: 50%; display: grid; place-items: center; background: var(--bg-hover); font-weight: 600; }
+.dialog.help { width: 560px; }
+.help-keys { display: flex; flex-direction: column; gap: 6px; }
+.help-row { display: grid; grid-template-columns: 130px 1fr; gap: 10px; align-items: baseline; font-size: 13px; }
+.help-row kbd { font-family: var(--mono, monospace); font-size: 12px; padding: 1px 6px; border-radius: 5px; background: var(--bg-hover); justify-self: start; }
+/* Importar conexiones (1.7). */
+.dialog.import-screen { width: 640px; }
+.import-sum { display: flex; gap: 10px; margin: 4px 0 8px; }
+.import-sum > div { flex: 1; padding: 10px 12px; border-radius: 10px; background: var(--bg-hover); display: flex; flex-direction: column; }
+.import-sum b { font-size: 20px; }
+.import-sum span { font-size: 12px; color: var(--muted); }
+.import-sum .ok b { color: #3fb950; }
+.import-sum .warn b { color: #e6b450; }
+.pick-list.short { max-height: 180px; }
+.bw-check { display: flex; flex-direction: column; gap: 3px; margin-top: 8px; max-height: 320px; overflow: auto; font-size: 12.5px; }
+.bw-check-row .mark { display: inline-block; width: 18px; }
+.bw-check-row.ok .mark { color: #3fb950; }
+.bw-check-row.bad .mark, .bw-check-row.bad b { color: #f0524f; }

@@ -10,6 +10,7 @@ import { extra, settings } from "./settings";
 import { ask, isDialogOpen, prompt, toast } from "./ui";
 import { errCode, errMsg, h, svg } from "./util";
 import { CustomTab, StatusItem } from "./workspace";
+import type { SessionRef } from "./tabs";
 import { keepWindowMode } from "./winrescue";
 
 interface WebEvent {
@@ -110,6 +111,22 @@ export class WebTab extends CustomTab {
   }
   icon() {
     return I.web;
+  }
+  sessionRef(): SessionRef | null {
+    return this.conn.temporary ? null : { type: "web", connId: this.conn.id, url: this.addr.value || this.url, via: this.via, title: this.title() };
+  }
+  tabConn(): Conn | null {
+    return this.conn;
+  }
+  tunnelInfo() {
+    const via = this.via || this.conn.via;
+    if (!via) return null;
+    const v = app.remote.conns.find((c) => c.id === via);
+    const ok = !this.downSince && app.remote.connected.has(via);
+    return { ok, tip: `Por ${v?.name || "el SSH del cliente"} · ${ok ? "conectado" : "sin conexión"}` };
+  }
+  reconnect() {
+    this.nav("reload");
   }
   live() {
     return !!this.label && !this.downSince;

@@ -80,7 +80,11 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
     const sshConns = rv.conns.filter((x) => x.protocol === "ssh" && x.id !== c.id);
     const connSelect = (value: string, none: string) =>
       h("select.input", null, h("option", { value: "" }, none), ...sshConns.map((x) => h("option", { value: x.id, selected: x.id === value }, `${x.name} · ${x.host}`))) as HTMLSelectElement;
-    const jump = connSelect(c.jump, "Directo (sin bastión)");
+    const jump = connSelect(c.jump, "Directo");
+    // 1.7: keepalive propio de esta conexión (vacío = el de Ajustes).
+    const ka = h("select.input", null,
+      ...([["", `Como en Ajustes (${settings.keepAlive ? `cada ${settings.keepAlive} s` : "no"})`], ["0", "No mandar"], ["10", "Cada 10 s"], ["15", "Cada 15 s"], ["30", "Cada 30 s"], ["60", "Cada minuto"], ["120", "Cada 2 minutos"], ["300", "Cada 5 minutos"]] as [string, string][])
+        .map(([v, l]) => h("option", { value: v, selected: v === (c.keepAlive === undefined || c.keepAlive === null ? "" : String(c.keepAlive)) }, l))) as HTMLSelectElement;
     const via = connSelect(c.via, "Directo (sin túnel)");
 
     // ----- autenticación -----
@@ -140,7 +144,7 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
         names.unshift(x.name);
         j = x.jump;
       }
-      chainInfo.textContent = names.length ? `Ruta: ${names.join(" → ")} → ${name.value.trim() || "este equipo"}. Al conectar se abren todos solos, en orden.` : "";
+      chainInfo.textContent = names.length ? `Ruta: ${names.join(" → ")} → ${name.value.trim() || "este equipo"}. Al conectar se abren todos solos, en orden, y este va DENTRO de esa sesión SSH (sin abrir otra conexión): es la vía más rápida y, si se cae, se reconecta todo junto.` : "";
     };
     jump.addEventListener("change", syncChain);
 
@@ -185,11 +189,12 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
       row(field("Carpeta remota inicial", remoteDir), field("Tipo de equipo", kind, "190px")),
       legacyRow,
       prodRow,
-      field("Saltar por un bastión", jump),
+      field("Pasar por el SSH de (bastión o el SSH del cliente)", jump),
       chainInfo,
       fwdRow,
       h("div.field-label", null, h("span", null, "Túneles"), tunList, h("div", null, addTunnel)),
       field("Comandos guardados para la terminal", cmds),
+      field("Mantener viva la sesión (keepalive)", ka, "260px"),
     );
     syncAuth();
     syncChain();
@@ -239,6 +244,7 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
       legacyAlgorithms: legacy.checked,
       production: proto === "ssh" && prod.checked,
       agentForward: proto === "ssh" && fwd.checked,
+      keepAlive: ka.value === "" ? undefined : Number(ka.value),
     });
 
     const msg = h("div");

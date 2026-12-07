@@ -452,6 +452,27 @@ pub async fn term_write(terms: State<'_, Terms>, id: u64, data: String) -> CmdRe
     send(&terms, id, Cmd::Data(data.into_bytes())).await
 }
 
+/// 1.7: escribe en la terminal la contraseña de la conexión (la de Bitwarden
+/// o la que se escribió a mano al conectar), para «su», «sudo» o el login de
+/// la MX-ONE, sin que pase por la interfaz ni se vea. Con `enter`, pulsa Intro.
+#[tauri::command]
+pub async fn term_type_secret(terms: State<'_, Terms>, sftp: State<'_, Sftp>, id: u64, conn_id: String, enter: bool) -> CmdResult<()> {
+    let conn = crate::sftp::find_conn_pub(&sftp, &conn_id).ok_or_else(|| E::msg("Conexión no encontrada"))?;
+    let remembered = lock(&sftp.secrets).get(&conn_id).cloned();
+    let secret = match remembered {
+        Some(s) => s,
+        None => tokio::task::spawn_blocking(move || crate::bitwarden::secret_for_typing(&conn))
+            .await
+            .map_err(|e| E::msg(e.to_string()))?
+            .map_err(|m| E::code(&m.code, m.message))?,
+    };
+    let mut bytes = zeroize::Zeroizing::new(secret.as_bytes().to_vec());
+    if enter {
+        bytes.push(b'\r');
+    }
+    send(&terms, id, Cmd::Data(bytes.to_vec())).await
+}
+
 #[tauri::command]
 pub async fn term_resize(terms: State<'_, Terms>, id: u64, cols: u32, rows: u32) -> CmdResult<()> {
     send(&terms, id, Cmd::Resize(cols.max(20), rows.max(5))).await

@@ -99,6 +99,11 @@ pub struct Conn {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(optional, as = "Option<bool>")]
     pub shared: bool,
+    /// 1.7: keepalive propio de esta conexión en segundos (0 = no mandar).
+    /// None = el de Ajustes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub keep_alive: Option<u32>,
 }
 
 impl Conn {
@@ -147,7 +152,7 @@ pub struct Sftp {
     /// conectar una sesión que se cayó. Nunca se escriben en disco y se
     /// olvidan al desconectar a mano o al cerrar Drakode. Al olvidarlas se
     /// borran con ceros (Zeroizing).
-    secrets: Mutex<HashMap<String, Secret>>,
+    pub(crate) secrets: Mutex<HashMap<String, Secret>>,
     /// Conexiones rápidas sin guardar (se pierden al cerrar Drakode).
     temp: Mutex<HashMap<String, Conn>>,
     /// 1.6: árbol común del equipo, leído del archivo compartido (solo lectura).
@@ -294,7 +299,8 @@ fn ssh_config(keepalive: u64, legacy: bool) -> client::Config {
     client::Config {
         // Keepalive: un mensaje cada N s para que cortafuegos y equipos no corten
         // la sesión por inactividad; tras 4 sin respuesta se da por caída.
-        keepalive_interval: Some(Duration::from_secs(keepalive.clamp(5, 600))),
+        // 1.7: 0 = sin keepalive (antes «No» en Ajustes mandaba igualmente cada 30 s).
+        keepalive_interval: (keepalive > 0).then(|| Duration::from_secs(keepalive.clamp(5, 600))),
         keepalive_max: 4,
         inactivity_timeout: None,
         preferred: russh::Preferred { kex: Cow::Owned(kexs), cipher: Cow::Owned(ciphers), mac: Cow::Owned(macs), ..russh::Preferred::DEFAULT },
@@ -321,7 +327,8 @@ pub async fn open_with(conn: &Conn, secret: Option<Secret>, accept: Option<Strin
     let check = Arc::new(Mutex::new(HostCheck::default()));
     let forwards: Forwards = Arc::default();
     let handler = Client { host_key, accept, check: check.clone(), forwards: forwards.clone(), agent_forward: conn.agent_forward };
-    let config = Arc::new(ssh_config(if opts.keepalive == 0 { 30 } else { opts.keepalive }, conn.legacy()));
+    let keepalive = conn.keep_alive.map(u64::from).unwrap_or(opts.keepalive);
+    let config = Arc::new(ssh_config(keepalive, conn.legacy()));
     let res = if let Some(j) = &opts.jump {
         // Salto por bastión: un canal direct-tcpip del bastión hasta el equipo final.
         let ch = j
@@ -434,6 +441,11 @@ pub fn conn_by_id(app: &tauri::AppHandle, id: &str) -> Option<Conn> {
 }
 
 /// Una conexión por id: las guardadas y las rápidas sin guardar.
+/// La conexión por id (personal, rápida o del árbol común).
+pub fn find_conn_pub(state: &Sftp, id: &str) -> Option<Conn> {
+    find_conn(state, id)
+}
+
 fn find_conn(state: &Sftp, id: &str) -> Option<Conn> {
     load_conns()
         .into_iter()

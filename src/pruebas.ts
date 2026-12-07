@@ -199,7 +199,7 @@ async function sshConnect(c: Conn, pass: string, autoAccept?: string) {
   let accept: string | undefined;
   for (let i = 0; i < 3; i++) {
     try {
-      await api.sftpConnect(c.id, pass, accept, settings.keepAlive || 30);
+      await api.sftpConnect(c.id, pass, accept, settings.keepAlive ?? 30);
       app.remote.connected.add(c.id);
       app.remote.onConnChange();
       return;
@@ -674,4 +674,47 @@ export async function closeTestTabs() {
     await api.connDelete(id).catch(() => {});
   }
   await app.remote.reloadConns();
+}
+
+// ---------- 1.7: prueba de Bitwarden ----------
+
+/** CLI ✔/✘, desbloqueo, sincronización y una línea ✔/✘ por conexión enlazada. */
+export async function bitwardenTest(out: HTMLElement) {
+  const { clear } = await import("./util");
+  clear(out);
+  const line = (ok: boolean | null, label: string, detail = "") =>
+    out.append(h(`div.bw-check-row${ok === false ? ".bad" : ok ? ".ok" : ""}`, null, h("span.mark", null, ok === null ? "·" : ok ? "✔" : "✘"), h("b", null, label), detail ? h("span.muted", null, ` · ${detail}`) : null));
+  const cfg = settings.bitwarden || { server: "", cli: "" };
+  const st = await api.bwStatus(cfg.server, cfg.cli).catch((e) => {
+    line(false, "CLI de Bitwarden (bw)", errMsg(e));
+    return null;
+  });
+  if (!st) return;
+  line(st.installed, "CLI de Bitwarden (bw)", st.installed ? `${st.version} · ${st.path}` : "no encontrada: winget install Bitwarden.CLI");
+  if (!st.installed) return;
+  line(st.status !== "unauthenticated" && !!st.status, "Sesión iniciada", st.userEmail || st.serverUrl || st.status);
+  const bw = await import("./bwkey");
+  if (!st.unlocked) {
+    line(false, "Desbloqueada", "pulsa la llave › Desbloquear y vuelve a probar");
+    return;
+  }
+  line(true, "Desbloqueada", `quedan ${st.minutesLeft} min`);
+  const ok = await bw.sync(true);
+  const s = bw.bwState();
+  line(ok, "Sincronización", ok ? `a las ${s.lastOk}` : `sin conexión con el servidor: se usa la copia local${s.lastOk ? ` (última ${s.lastOk})` : ""}`);
+  const linked = app.remote.conns.filter((c) => c.secretSource === "bitwarden");
+  const unlinked = app.remote.conns.filter((c) => c.secretSource !== "bitwarden" && (c.protocol || "ssh") !== "cred" && c.auth !== "key" && c.auth !== "agent");
+  if (!linked.length) {
+    line(null, "Conexiones enlazadas", "ninguna. Ajustes › Bitwarden › Cargar conexiones");
+    return;
+  }
+  line(null, `Conexiones enlazadas: ${linked.length}`, unlinked.length ? `${unlinked.length} sin enlazar (piden la contraseña a mano)` : "");
+  const res = await api.bwCheck(linked.map((c) => c.id)).catch((e) => {
+    line(false, "Comprobar entradas", errMsg(e));
+    return null;
+  });
+  if (!res) return;
+  const bad = res.filter((r) => !r.ok);
+  for (const r of [...bad, ...res.filter((x) => x.ok)]) line(r.ok, r.name, r.ok ? "" : r.message);
+  toast(bad.length ? `Bitwarden: ${bad.length} de ${res.length} conexiones con problema` : `Bitwarden: las ${res.length} conexiones enlazadas están bien`, bad.length ? "error" : "info");
 }

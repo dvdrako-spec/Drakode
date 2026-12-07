@@ -127,14 +127,23 @@ async function main() {
   ws.showWelcome();
   refreshChrome();
   installShortcuts();
-  remote.init().catch(() => {});
+  const isMain = getCurrentWindow().label === "main";
+  const remoteReady = remote.init().catch(() => {});
   remote.onConnChange = () => sidebar.connsChanged();
-  ws.restoreSession().then(async () => {
-    await ws.offerRecovery().catch(() => {});
-    if (ws.isEmpty()) renderClosed();
-  }).catch(() => {});
+  // 1.7: una ventana sacada aparte solo abre la pestaña que se le pasó.
+  if (!isMain) {
+    document.body.classList.add("detached");
+    remoteReady.then(() => import("./detach").then((m) => m.receiveHandoff())).catch(() => {});
+  } else {
+    remoteReady.then(() => ws.restoreSession()).then(async () => {
+      await ws.offerRecovery().catch(() => {});
+      if (ws.isEmpty()) renderClosed();
+      // 1.7: novedades tras actualizar, asistente de la primera vez y carpeta compartida.
+      import("./whatsnew").then((m) => m.afterStart()).catch(() => {});
+    }).catch(() => {});
+  }
   // Otra ventana de Drakode (p. ej. «Abrir con Drakode») nos pasa sus rutas.
-  listen<string[]>("open-paths", async (e) => {
+  if (isMain) listen<string[]>("open-paths", async (e) => {
     for (const p of e.payload) await openPath(p);
   }).catch(() => {});
 
@@ -185,8 +194,9 @@ async function main() {
   const win = getCurrentWindow();
   win.onCloseRequested(async (ev) => {
     ev.preventDefault();
+    // 1.7: se guarda ANTES de preguntar (al cerrar, las pestañas aún están abiertas).
+    await ws.saveSessionNow();
     const ok = (await remote.confirmQuit()) && (await ws.confirmQuit());
-    if (ok) ws.saveSession();
     if (ok) await ws.clearDrafts();
     if (ok) await win.destroy();
   });
@@ -213,7 +223,11 @@ async function main() {
   window.addEventListener("drop", (e) => e.preventDefault());
 
   // La ventana nace escondida y se enseña ya pintada (sin parpadeo blanco).
-  requestAnimationFrame(() => requestAnimationFrame(() => {
+  requestAnimationFrame(() => requestAnimationFrame(async () => {
+    if (getCurrentWindow().label === "main") {
+      // 1.7: donde estaba la última vez (con un límite: si tarda, se enseña igual).
+      await Promise.race([import("./winstate").then((m) => m.restoreBounds()), new Promise((r) => setTimeout(r, 400))]).catch(() => {});
+    }
     win.show().catch(() => {});
     const ui = Math.round(performance.now() - t0);
     api.startupMs().then((total) => {
@@ -226,6 +240,10 @@ async function main() {
   api.appPaths().then((p) => {
     if (p.migrated) toast("Drakode es el nuevo nombre de Nodo. Se han copiado tus conexiones, ajustes, fragmentos y registros; las carpetas de Nodo siguen intactas.", "info", 9000);
   }).catch(() => {});
+
+  if (!isMain) return;
+  // 1.7: tamaño, posición y monitor de la última vez.
+  import("./winstate").then((m) => m.trackWindow()).catch(() => {});
 
   // ¿Hay una versión nueva en GitHub? (si está activado; no retrasa el arranque)
   import("./updates").then((m) => m.scheduleUpdateCheck()).catch(() => {});

@@ -29,7 +29,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-dark.webp">
-  <img alt="Drakode: editor con explorador de carpetas y un script de PowerShell abierto" src="docs/assets/hero-light.webp">
+  <img alt="Drakode: terminal SSH de una MX-ONE de CLIENTE EJEMPLO con el árbol de conexiones, la raya de color del cliente y el indicador de túnel en la pestaña" src="docs/assets/hero-light.webp">
 </picture>
 
 ## Qué es
@@ -65,12 +65,16 @@ Drakode reúne en una sola ventana lo que normalmente piden tres programas: **un
 - Equipos en producción: confirma antes de `reboot`, `rm`, `kill`… y la pestaña se ve en rojo.
 - Copia de configuración de un clic: archivos clave y salida de comandos, con fecha y por cliente.
 - Importa conexiones de Remote Desktop Manager con su árbol de carpetas (sin contraseñas).
+- Contraseñas desde **Bitwarden** (también Vaultwarden): nunca se guardan; funciona sin internet con la copia local y la llave de la barra dice el estado.
+- Escribe la contraseña en el terminal (<kbd>Ctrl</kbd>+<kbd>Mayús</kbd>+<kbd>P</kbd>) o la copia (se borra del portapapeles a los 30 s).
+- Restaura las sesiones al abrir, saca pestañas a otra ventana, color por cliente y papelera de conexiones.
+- Graba una sesión de terminal y la reproduce, con el nº de incidencia en el nombre.
 
 </td>
 <td width="50%" valign="top">
 
 ### Editor y archivos
-- CodeMirror 6 con resaltado para PowerShell, Python, JSON, YAML, XML, Markdown y más.
+- CodeMirror 6 con resaltado para PowerShell, Python, PHP, JSON, YAML, XML, Markdown y más.
 - Archivos remotos por SFTP: abrir, editar y guardar en el servidor; arrastrar desde el Explorador de Windows.
 - Buscar y reemplazar en toda una carpeta, con vista previa y copia de seguridad.
 - Comparador en vista dividida, local contra remoto o entre dos equipos.
@@ -99,7 +103,7 @@ Filtros con expresiones regulares, errores por hora, marcadores con notas, compa
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/terminal-dark.webp">
-  <img alt="Terminal SSH conectada a un equipo de CLIENTE EJEMPLO con el árbol de conexiones a la izquierda" src="docs/assets/terminal-light.webp">
+  <img alt="Clic derecho en una conexión: copiar usuario o contraseña de Bitwarden, abrir su entrada, duplicar…" src="docs/assets/terminal-light.webp">
 </picture>
 
 ## Instalación

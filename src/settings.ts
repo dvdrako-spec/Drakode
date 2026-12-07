@@ -81,6 +81,18 @@ export interface Settings {
   sharedCmds: Record<string, string[]>;
   /** 1.6: «Abrir varias»: lo que se marcó la última vez en cada carpeta (ruta → ids). */
   openSets: Record<string, string[]>;
+  /** 1.7: sincronizar Bitwarden cada 10 min mientras esté desbloqueado (si no, solo a mano). */
+  bwAutoSync: boolean;
+  /** 1.7: colores por cliente (primera carpeta del árbol → color) para la raya de las pestañas. */
+  clientColors: Record<string, string>;
+  /** 1.7: al abrir Drakode, volver a abrir las sesiones de la última vez: preguntar, siempre o nunca. */
+  restoreTabs: "ask" | "always" | "never";
+  /** 1.7: carpeta compartida entre el PC y la máquina virtual para sincronizar la configuración (vacía = no). */
+  syncDir: string;
+  /** 1.7: última versión que se abrió (para enseñar las novedades tras actualizar). */
+  lastVersion: string;
+  /** 1.7: asistente de primera ejecución ya visto. */
+  welcomeDone: boolean;
 }
 
 /** 1.6: funciones que no se ven salvo que se activen en Ajustes. */
@@ -156,6 +168,12 @@ export const defaults: Settings = {
   teamFile: "",
   sharedCmds: {},
   openSets: {},
+  bwAutoSync: true,
+  clientColors: {},
+  restoreTabs: "ask",
+  syncDir: "",
+  lastVersion: "",
+  welcomeDone: false,
 };
 
 export interface Recent {
