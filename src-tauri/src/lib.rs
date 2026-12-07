@@ -242,6 +242,8 @@ pub fn run() {
             let _ = store::app_dir();
             store::migrate_documents();
             std::thread::spawn(remove_old_context_menu);
+            // Drakode en «Abrir con» de Windows (.txt, .log, .pdf…) sin tener que activarlo.
+            std::thread::spawn(localfiles::ensure_file_assoc);
             transfers::spawn_worker(app.handle().clone());
             // Limpieza de caché y restos de la 1.1, sin retrasar el arranque.
             std::thread::spawn(store::cleanup);

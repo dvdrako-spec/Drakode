@@ -141,18 +141,18 @@ class SettingsTab extends CustomTab {
     });
     api.contextMenuStatus().then((on) => (menuToggle.checked = on)).catch(() => {});
     this.row("«Abrir con Drakode» en el Explorador", "Clic derecho en archivos y carpetas. El instalador ya lo añade; aquí puedes quitarlo o volver a ponerlo.", menuToggle);
-    // 1.5.4: Drakode en el «Abrir con» de Windows para los archivos de texto.
+    // Drakode en el «Abrir con» de Windows para texto y PDF (se pone solo al instalar y al arrancar).
     const assoc = this.toggle(false, async (v) => {
       try {
         await api.fileAssocSet(v);
-        toast(v ? "Drakode ya sale en «Abrir con» para .txt, .log, .cfg, .sh, .conf, .ini… Para que sea el de siempre, pulsa «Elegir…»." : "Quitado de «Abrir con»", "info", 7000);
+        toast(v ? "Drakode ya sale en «Abrir con» para .txt, .log, .cfg, .pdf… Para que sea el de siempre, pulsa «Elegir…»." : "Quitado de «Abrir con». No se volverá a poner solo.", "info", 7000);
       } catch (e) {
         toast(errMsg(e), "error");
         assoc.checked = !v;
       }
     });
     api.fileAssocStatus().then((on) => (assoc.checked = on)).catch(() => {});
-    this.row("Drakode en «Abrir con» de Windows", "Para .txt, .log, .cfg, .conf, .sh, .ini, .json, .xml, .yaml, .md, .csv, .ps1 y .py. Windows no deja que un programa se ponga solo como predeterminado: con «Elegir…» abres Aplicaciones predeterminadas, o haz clic derecho en un archivo › Abrir con › Elegir otra aplicación › Drakode › Siempre.",
+    this.row("Drakode en «Abrir con» de Windows", "Para .txt, .log, .cfg, .conf, .sh, .ini, .json, .xml, .yaml, .md, .csv, .ps1, .py y .pdf. El instalador ya lo añade; aquí puedes quitarlo. Windows no deja que un programa se ponga solo como predeterminado: con «Elegir…» abres Aplicaciones predeterminadas, o haz clic derecho en un archivo › Abrir con › Elegir otra aplicación › Drakode › Siempre.",
       h("div", { style: { display: "flex", gap: "8px", alignItems: "center" } }, assoc, h("button.btn.small", { onclick: () => api.openDefaultApps().catch((e) => toast(errMsg(e), "error")) }, "Elegir…")));
     const name = h("input.input", { value: settings.userName, placeholder: "Tu usuario de Windows", style: { width: "220px" } }) as HTMLInputElement;
     name.onchange = () => update({ userName: name.value.trim() });
