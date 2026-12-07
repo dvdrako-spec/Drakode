@@ -31,8 +31,10 @@ use ironrdp_tokio::FramedWrite;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll};
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
@@ -213,7 +215,8 @@ fn config(user: &str, password: &str, size: DesktopSize, scale: u32) -> ironrdp_
     ironrdp_connector::Config {
         credentials: Credentials::UsernamePassword { username, password: password.to_string() },
         domain,
-        enable_tls: false,
+        // TLS sin NLA también (como mstsc): el servidor elige; con NLA, CredSSP.
+        enable_tls: true,
         enable_credssp: true,
         enable_standard_rdp_security: false,
         keyboard_type: KeyboardType::IBM_ENHANCED,
@@ -272,22 +275,74 @@ fn fit(w: u16, h: u16) -> (u16, u16) {
     (w, h.clamp(200, 8192))
 }
 
-type Tls = ironrdp_tls::TlsStream<tokio::net::TcpStream>;
+/// Canal cifrado con el equipo: rustls (lo normal) o, en Windows, el TLS del
+/// sistema (SChannel, el mismo que usa mstsc) para servidores antiguos que
+/// solo hablan TLS 1.0/1.1 o cifrados que rustls no admite (cortan el saludo
+/// TLS: «tls handshake eof»).
+pub enum Tls {
+    Rustls(Box<ironrdp_tls::TlsStream<tokio::net::TcpStream>>),
+    #[cfg(windows)]
+    Native(Box<tokio_native_tls::TlsStream<tokio::net::TcpStream>>),
+}
 
-/// Abre la conexión RDP hasta dejarla lista (TCP, TLS con el certificado
-/// comprobado, NLA). `tx`: canales de portapapeles y resolución dinámica (la
-/// prueba de conexión no los necesita).
-async fn establish(
+impl tokio::io::AsyncRead for Tls {
+    fn poll_read(self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut tokio::io::ReadBuf<'_>) -> Poll<std::io::Result<()>> {
+        match self.get_mut() {
+            Tls::Rustls(s) => Pin::new(&mut **s).poll_read(cx, buf),
+            #[cfg(windows)]
+            Tls::Native(s) => Pin::new(&mut **s).poll_read(cx, buf),
+        }
+    }
+}
+
+impl tokio::io::AsyncWrite for Tls {
+    fn poll_write(self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &[u8]) -> Poll<std::io::Result<usize>> {
+        match self.get_mut() {
+            Tls::Rustls(s) => Pin::new(&mut **s).poll_write(cx, buf),
+            #[cfg(windows)]
+            Tls::Native(s) => Pin::new(&mut **s).poll_write(cx, buf),
+        }
+    }
+    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        match self.get_mut() {
+            Tls::Rustls(s) => Pin::new(&mut **s).poll_flush(cx),
+            #[cfg(windows)]
+            Tls::Native(s) => Pin::new(&mut **s).poll_flush(cx),
+        }
+    }
+    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        match self.get_mut() {
+            Tls::Rustls(s) => Pin::new(&mut **s).poll_shutdown(cx),
+            #[cfg(windows)]
+            Tls::Native(s) => Pin::new(&mut **s).poll_shutdown(cx),
+        }
+    }
+}
+
+/// Equipos (host:puerto) que en esta sesión solo entraron con el TLS de
+/// Windows: la próxima vez se va directo, sin el intento con rustls.
+static LEGACY_TLS: Mutex<Option<std::collections::HashSet<String>>> = Mutex::new(None);
+
+fn is_legacy(key: &str) -> bool {
+    lock(&LEGACY_TLS).as_ref().is_some_and(|s| s.contains(key))
+}
+
+#[cfg(windows)]
+fn mark_legacy(key: &str) {
+    lock(&LEGACY_TLS).get_or_insert_with(Default::default).insert(key.to_string());
+}
+
+/// TCP (directo o por el túnel SSH del cliente) y negociación X.224. Devuelve
+/// el conector listo para el TLS.
+async fn begin(
     app: &AppHandle,
     conn: &crate::sftp::Conn,
     secret: &Secret,
-    accept: Option<String>,
     size: DesktopSize,
     scale: u32,
     tx: Option<UnboundedSender<Cmd>>,
-) -> CmdResult<(ironrdp_tokio::TokioFramed<Tls>, ironrdp_connector::ConnectionResult)> {
+) -> CmdResult<(tokio::net::TcpStream, ClientConnector, ironrdp_tokio::ShouldUpgrade)> {
     let port = rdp_port(conn);
-    // Directo o por el túnel SSH del cliente.
     let (addr_host, addr_port) = if conn.via.trim().is_empty() {
         (conn.host.clone(), port)
     } else {
@@ -309,42 +364,133 @@ async fn establish(
 
     let mut framed = ironrdp_tokio::TokioFramed::new(tcp);
     let should_upgrade = ironrdp_tokio::connect_begin(&mut framed, &mut connector).await.map_err(|e| connector_err(&e))?;
-    let tcp = framed.into_inner_no_leftover();
+    Ok((framed.into_inner_no_leftover(), connector, should_upgrade))
+}
 
-    // Certificado: se acepta si es válido o si su huella es la recordada.
+/// El certificado con el TLS de Windows: se acepta solo si su huella es la
+/// recordada o la que el usuario acaba de aceptar (como con rustls cuando el
+/// certificado no es de confianza, lo normal en estos equipos).
+fn check_fp(fp: &str, saved: &Option<String>, accept: &Option<String>) -> CmdResult<()> {
+    if saved.as_deref() == Some(fp) || accept.as_deref() == Some(fp) {
+        return Ok(());
+    }
+    Err(match saved {
+        None => E::code("cert_unknown", fp.to_string()),
+        Some(old) => E::code("cert_changed", format!("{fp}|{old}")),
+    })
+}
+
+/// TLS con SChannel (Windows): admite TLS 1.0/1.1 y los cifrados de los
+/// Windows Server antiguos, igual que mstsc. Devuelve el canal y el DER del
+/// certificado.
+#[cfg(windows)]
+async fn native_tls(tcp: tokio::net::TcpStream, host: &str) -> Result<(Tls, Vec<u8>), String> {
+    use tokio::io::AsyncWriteExt as _;
+    use tokio_native_tls::native_tls::{Protocol, TlsConnector};
+    // La huella se comprueba a mano después (check_fp), como con rustls.
+    let connector = TlsConnector::builder()
+        .min_protocol_version(Some(Protocol::Tlsv10))
+        .danger_accept_invalid_certs(true)
+        .danger_accept_invalid_hostnames(true)
+        .use_sni(false)
+        .build()
+        .map_err(|e| e.to_string())?;
+    let mut s = tokio_native_tls::TlsConnector::from(connector).connect(host, tcp).await.map_err(|e| e.to_string())?;
+    s.flush().await.map_err(|e| e.to_string())?;
+    let der = s.get_ref().peer_certificate().map_err(|e| e.to_string())?.ok_or("el equipo no presenta certificado")?.to_der().map_err(|e| e.to_string())?;
+    Ok((Tls::Native(Box::new(s)), der))
+}
+
+/// Abre la conexión RDP hasta dejarla lista (TCP, TLS con el certificado
+/// comprobado, NLA). `tx`: canales de portapapeles y resolución dinámica (la
+/// prueba de conexión no los necesita).
+async fn establish(
+    app: &AppHandle,
+    conn: &crate::sftp::Conn,
+    secret: &Secret,
+    accept: Option<String>,
+    size: DesktopSize,
+    scale: u32,
+    tx: Option<UnboundedSender<Cmd>>,
+) -> CmdResult<(ironrdp_tokio::TokioFramed<Tls>, ironrdp_connector::ConnectionResult)> {
+    let port = rdp_port(conn);
     let host_key = format!("{}:{port}", conn.host);
     let saved = known().get(&host_key).cloned();
-    let seen: Arc<Mutex<Option<String>>> = Arc::default();
-    let cb_seen = seen.clone();
-    let cb_saved = saved.clone();
-    let cb_accept = accept.clone();
-    let callback: ironrdp_tls::CertificateValidationCallback = Arc::new(move |der: &[u8], _endpoint: &str, _err: &str| {
-        let fp = cert_fingerprint(der);
-        *lock(&cb_seen) = Some(fp.clone());
-        cb_saved.as_deref() == Some(fp.as_str()) || cb_accept.as_deref() == Some(fp.as_str())
-    });
-    let tls_res = ironrdp_tls::upgrade_with_certificate_validation_callback(tcp, &conn.host, callback).await;
-    let (tls, cert): (Tls, _) = match tls_res {
-        Ok(x) => x,
-        Err(e) => {
-            if let Some(fp) = lock(&seen).clone() {
-                if saved.as_deref() != Some(fp.as_str()) && accept.as_deref() != Some(fp.as_str()) {
-                    return Err(match saved {
-                        None => E::code("cert_unknown", fp),
-                        Some(old) => E::code("cert_changed", format!("{fp}|{old}")),
-                    });
+
+    // 1) rustls (salvo que este equipo ya necesitara el TLS de Windows).
+    let mut first_err: Option<String> = None;
+    let mut done: Option<(Tls, Vec<u8>, ClientConnector, ironrdp_tokio::ShouldUpgrade)> = None;
+    if !is_legacy(&host_key) {
+        let (tcp, connector, should_upgrade) = begin(app, conn, secret, size, scale, tx.clone()).await?;
+        // Certificado: se acepta si es válido o si su huella es la recordada.
+        let seen: Arc<Mutex<Option<String>>> = Arc::default();
+        let cb_seen = seen.clone();
+        let cb_saved = saved.clone();
+        let cb_accept = accept.clone();
+        let callback: ironrdp_tls::CertificateValidationCallback = Arc::new(move |der: &[u8], _endpoint: &str, _err: &str| {
+            let fp = cert_fingerprint(der);
+            *lock(&cb_seen) = Some(fp.clone());
+            cb_saved.as_deref() == Some(fp.as_str()) || cb_accept.as_deref() == Some(fp.as_str())
+        });
+        match ironrdp_tls::upgrade_with_certificate_validation_callback(tcp, &conn.host, callback).await {
+            Ok((tls, cert)) => {
+                use x509_cert::der::Encode as _;
+                let der = cert.to_der().map_err(|e| E::msg(e.to_string()))?;
+                if let Some(fp) = lock(&seen).clone() {
+                    if accept.as_deref() == Some(fp.as_str()) {
+                        remember(&host_key, &fp);
+                    }
                 }
+                done = Some((Tls::Rustls(Box::new(tls)), der, connector, should_upgrade));
             }
-            return Err(E::code("connect", format!("TLS con {}: {e}", conn.host)));
-        }
-    };
-    if let Some(fp) = lock(&seen).clone() {
-        if accept.as_deref() == Some(fp.as_str()) {
-            remember(&host_key, &fp);
+            Err(e) => {
+                if let Some(fp) = lock(&seen).clone() {
+                    // Certificado no aceptado: se pregunta al usuario.
+                    check_fp(&fp, &saved, &accept)?;
+                }
+                first_err = Some(e.to_string());
+            }
         }
     }
+
+    // 2) El equipo cortó el saludo TLS (servidor antiguo): TLS de Windows.
+    let (tls, der, connector, should_upgrade) = match done {
+        Some(x) => x,
+        None => {
+            #[cfg(windows)]
+            {
+                let (tcp, connector, should_upgrade) = begin(app, conn, secret, size, scale, tx.clone()).await?;
+                match native_tls(tcp, &conn.host).await {
+                    Ok((tls, der)) => {
+                        let fp = cert_fingerprint(&der);
+                        check_fp(&fp, &saved, &accept)?;
+                        if accept.as_deref() == Some(fp.as_str()) {
+                            remember(&host_key, &fp);
+                        }
+                        mark_legacy(&host_key);
+                        (tls, der, connector, should_upgrade)
+                    }
+                    Err(e2) => {
+                        let e1 = first_err.map(|e| format!("{e}; ")).unwrap_or_default();
+                        return Err(E::code("connect", format!("TLS con {}: {e1}con el TLS de Windows: {e2}", conn.host)));
+                    }
+                }
+            }
+            #[cfg(not(windows))]
+            {
+                let _ = (&tx, &saved);
+                return Err(E::code("connect", format!("TLS con {}: {}", conn.host, first_err.unwrap_or_default())));
+            }
+        }
+    };
+
+    let cert = {
+        use x509_cert::der::Decode as _;
+        x509_cert::Certificate::from_der(&der).map_err(|e| E::msg(format!("Certificado del servidor ilegible: {e}")))?
+    };
     let server_public_key =
         ironrdp_tls::extract_tls_server_public_key(&cert).ok_or_else(|| E::msg("El certificado del servidor no tiene clave pública"))?.to_vec();
+    let mut connector = connector;
     let upgraded = ironrdp_tokio::mark_as_upgraded(should_upgrade, &mut connector);
     let mut framed = ironrdp_tokio::TokioFramed::new(tls);
     let result = ironrdp_tokio::connect_finalize(upgraded, connector, &mut framed, &mut NoNetwork, conn.host.clone().into(), server_public_key, None)
