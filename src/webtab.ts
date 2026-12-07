@@ -10,10 +10,11 @@ import { extra, settings } from "./settings";
 import { ask, isDialogOpen, prompt, toast } from "./ui";
 import { errCode, errMsg, h, svg } from "./util";
 import { CustomTab, StatusItem } from "./workspace";
+import { keepWindowMode } from "./winrescue";
 
 interface WebEvent {
   label: string;
-  kind: "nav" | "title" | "loaded" | "cert" | "download";
+  kind: "nav" | "title" | "loaded" | "cert" | "download" | "fullscreen";
   text: string;
   extra: string;
   ok: boolean;
@@ -23,6 +24,13 @@ const live = new Map<string, WebTab>();
 /** Eventos que llegan antes de que web_open responda: se entregan al registrar la pestaña. */
 const early = new Map<string, WebEvent[]>();
 listen<WebEvent>("web", (e) => {
+  // 1.6.2: la página pidió (o dejó) pantalla completa. Tauri lo aplica a toda la
+  // ventana; aquí se devuelve la ventana a su modo y la página llena solo su pestaña.
+  if (e.payload.kind === "fullscreen") {
+    keepWindowMode();
+    if (e.payload.ok) toast("La página está en pantalla completa dentro de su pestaña. Esc para salir.", "info", 4000);
+    return;
+  }
   const t = live.get(e.payload.label);
   if (t) return t.onEvent(e.payload);
   const list = early.get(e.payload.label) || [];

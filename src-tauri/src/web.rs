@@ -441,7 +441,10 @@ mod win {
     //! Lo que solo da WebView2: certificados autofirmados y captura.
     use super::*;
     use webview2_com::Microsoft::Web::WebView2::Win32::*;
-    use webview2_com::{CallDevToolsProtocolMethodCompletedHandler, ExecuteScriptCompletedHandler, ServerCertificateErrorDetectedEventHandler};
+    use webview2_com::{
+        CallDevToolsProtocolMethodCompletedHandler, ContainsFullScreenElementChangedEventHandler, ExecuteScriptCompletedHandler,
+        ServerCertificateErrorDetectedEventHandler,
+    };
     use windows_core::{Interface, HSTRING, PWSTR};
 
     pub fn setup(app: &AppHandle, wv: &tauri::Webview, label: &str, target: Url) {
@@ -472,6 +475,21 @@ mod win {
                 let mut token = 0i64;
                 let _ = c14.add_ServerCertificateErrorDetected(&handler, &mut token);
             }
+            // 1.6.2: si la página pide pantalla completa (Fullscreen API, p. ej.
+            // Windows 365), Tauri pone en pantalla completa TODA la ventana de
+            // Drakode y se queda enorme. Se avisa a la interfaz, que devuelve la
+            // ventana a su modo; la página llena solo el hueco de su pestaña.
+            let (app3, label3) = (app.clone(), label.clone());
+            let fs = ContainsFullScreenElementChangedEventHandler::create(Box::new(move |sender, _| {
+                let mut on = windows_core::BOOL::default();
+                if let Some(s) = sender {
+                    let _ = s.ContainsFullScreenElement(&mut on);
+                }
+                emit(&app3, &label3, "fullscreen", String::new(), String::new(), on.as_bool());
+                Ok(())
+            }));
+            let mut token = 0i64;
+            let _ = core.add_ContainsFullScreenElementChanged(&fs, &mut token);
             let _ = core.Navigate(&HSTRING::from(target.as_str()));
         });
     }

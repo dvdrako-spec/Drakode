@@ -21,6 +21,7 @@
     "core:window:allow-unmaximize",
     "core:window:allow-set-size",
     "core:window:allow-set-position",
+    "core:window:allow-center",
     "core:event:default",
     "dialog:default",
     "dialog:allow-open",
