@@ -5,6 +5,7 @@ import { tags as t } from "@lezer/highlight";
 import { python } from "@codemirror/lang-python";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { javascript } from "@codemirror/lang-javascript";
+import { php } from "@codemirror/lang-php";
 import { html } from "@codemirror/lang-html";
 import { json } from "@codemirror/lang-json";
 import { xml } from "@codemirror/lang-xml";
@@ -61,6 +62,8 @@ const L: Lang[] = [
   { id: "text", label: "Texto", color: "#9a9aa0", load: () => plainComments },
   { id: "powershell", label: "PowerShell", color: "#2f6fc2", load: () => StreamLanguage.define(powerShell) },
   { id: "javascript", label: "JavaScript", color: "#d4a017", load: () => javascript() },
+  // 1.7: PHP con colores (antes salía como texto).
+  { id: "php", label: "PHP", color: "#777bb4", load: () => php() },
   { id: "typescript", label: "TypeScript", color: "#3178c6", load: () => javascript({ typescript: true }) },
   { id: "html", label: "HTML", color: "#e34c26", load: () => html() },
   { id: "json", label: "JSON", color: "#c2410c", load: () => json() },
@@ -85,6 +88,7 @@ const BY_EXT: Record<string, string> = {
   md: "markdown", markdown: "markdown",
   txt: "text",
   ps1: "powershell", psm1: "powershell", psd1: "powershell",
+  php: "php", phtml: "php", php3: "php", php4: "php", php5: "php", php7: "php", php8: "php", phps: "php", inc: "php",
   js: "javascript", mjs: "javascript", cjs: "javascript", jsx: "javascript",
   ts: "typescript", tsx: "typescript",
   html: "html", htm: "html",

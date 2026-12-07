@@ -9,6 +9,8 @@ import { iconButton, toast } from "./ui";
 import { clear, debounce, dirname, h, isWin, svg } from "./util";
 import type { Workspace } from "./workspace";
 import { CustomTab, Tab, TextTab } from "./tabs";
+import type { Conn } from "./api";
+import { settings } from "./settings";
 
 // ---------- grupo (columna de pestañas) ----------
 
@@ -61,7 +63,7 @@ export class Group {
           this.ws.closeTab(t);
         }, "tclose");
       const el = h(`button.tab${t === this.active ? ".active" : ""}${dirty ? ".is-dirty" : ""}${t.pinned ? ".pinned" : ""}`, {
-        style: t.tagColor ? { boxShadow: `inset 0 -3px 0 ${t.tagColor}` } : undefined,
+        style: tabStyle(t),
         role: "tab",
         "aria-selected": String(t === this.active),
         title: t instanceof TextTab ? t.displayPath() : badge ? `${t.title()} · ${badge.tip}` : t.title(),
@@ -94,6 +96,7 @@ export class Group {
         t.title(),
         t.subtitle() ? h("span.tsub", null, t.subtitle()) : null,
         badge ? h("span.trec", { title: badge.tip, "aria-label": badge.tip }, badge.text) : null,
+        tunnelMark(t),
         t.live() === null ? null : h(`span.tlive${t.live() ? ".on" : ""}`, { "aria-label": t.live() ? "Conectada" : "Sin conectar" }),
         dirty ? h("span.dirty", { "aria-label": "Sin guardar" }) : null,
         close,
@@ -238,4 +241,27 @@ export class Group {
       }
     }
   }
+}
+
+/** 1.7: raya fina de color del cliente (arriba) y color propio de la pestaña (abajo). */
+function tabStyle(t: Tab): Record<string, string> | undefined {
+  const shadows: string[] = [];
+  const cc = clientColor(t.tabConn());
+  if (cc) shadows.push(`inset 0 2px 0 ${cc}`);
+  if (t.tagColor) shadows.push(`inset 0 -3px 0 ${t.tagColor}`);
+  return shadows.length ? { boxShadow: shadows.join(", ") } : undefined;
+}
+
+/** Color del cliente de una conexión (primera carpeta del árbol), si se le dio uno. */
+export function clientColor(c: Conn | null): string {
+  if (!c) return "";
+  const top = (c.group || "").split("/")[0].trim();
+  return (top && settings.clientColors?.[top]) || "";
+}
+
+/** 1.7: icono pequeño de túnel; rojo si se cayó. */
+function tunnelMark(t: Tab): HTMLElement | null {
+  const info = t.tunnelInfo();
+  if (!info) return null;
+  return h(`span.ttun${info.ok ? "" : ".down"}`, { title: info.tip, "aria-label": info.tip }, svg(I.tunnel));
 }

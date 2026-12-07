@@ -30,7 +30,7 @@ export function bitwardenSection(body: HTMLElement, row: Row) {
   const bw = settings.bitwarden || { server: PRESETS[0][0], cli: "" };
   body.append(
     h("h2", null, "Bitwarden"),
-    h("p.desc", null, "En preparación. Drakode pedirá las contraseñas a Bitwarden al conectar, solo leyendo y sin guardarlas nunca. De momento aquí se elige el servidor, se comprueba la CLI «bw» y se prueba cómo entiende Drakode tus entradas. Drakode usa su propia sesión de «bw», separada de la que abras tú en la consola."),
+    h("p.desc", null, "Drakode pide las contraseñas a Bitwarden al conectar, solo leyendo y sin guardarlas nunca. La llave de arriba dice el estado: verde (lista), ámbar (sin internet: usa la copia local de bw, p. ej. con una VPN que corta la red), rojo (bloqueada). Sincroniza al desbloquear y cada 10 minutos mientras está desbloqueada. Drakode usa su propia sesión de «bw», separada de la que abras tú en la consola."),
   );
 
   // ----- servidor -----
@@ -136,6 +136,7 @@ function sessionSection(body: HTMLElement, row: Row) {
   const lockBtn = h("button.btn.small", { style: { display: "none" }, onclick: async () => {
     await api.bwLock().catch(() => {});
     paint(false, 0);
+    import("./bwkey").then((m) => m.refresh());
   } }, "Bloquear");
   const paint = (on: boolean, min: number) => {
     state.textContent = on ? `Desbloqueada · quedan ${min} min` : "Bloqueada";
@@ -158,7 +159,10 @@ function sessionSection(body: HTMLElement, row: Row) {
         try {
           const st = await call();
           paint(st.unlocked, st.minutesLeft);
-          if (st.unlocked) toast("Bitwarden desbloqueado durante 30 minutos");
+          if (st.unlocked) {
+            toast("Bitwarden desbloqueado durante 30 minutos");
+            import("./bwkey").then(async (m) => { await m.refresh(); m.sync(true); });
+          }
           else toast("Bitwarden no se ha desbloqueado", "error");
           return;
         } catch (e) {

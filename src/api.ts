@@ -244,6 +244,7 @@ export const api = {
   setMica: (enabled: boolean, dark: boolean) => invoke<boolean>("set_mica", { enabled, dark }),
   startupPaths: () => invoke<string[]>("startup_paths"),
   version: () => invoke<string>("app_version"),
+  machineName: () => invoke<string>("machine_name"),
 
   importSshConfig: () => invoke<SshHost[]>("import_ssh_config"),
   connList: () => invoke<Conn[]>("conn_list").then((l) => l.map(normConn)),
@@ -348,6 +349,18 @@ export const api = {
   bwLock: () => invoke<void>("bw_lock"),
   bwImportPlan: () => invoke<BwImportPlan>("bw_import_plan"),
   bwImportApply: (conns: BwPlannedConn[], replace: boolean) => invoke<number>("bw_import_apply", { conns, replace }),
+  /** 1.7: por qué no se pudo dar la contraseña de esta conexión la última vez. */
+  bwWhy: (connId: string) => invoke<BwMiss | null>("bw_why", { connId }),
+  bwSync: () => invoke<BwSync>("bw_sync"),
+  bwState: () => invoke<BwSync>("bw_state"),
+  /** Copia usuario o contraseña al portapapeles (la contraseña se borra a los 30 s). */
+  bwCopy: (connId: string, field: "username" | "password") => invoke<void>("bw_copy", { connId, field }),
+  /** 1.7: abre otra ventana de Drakode que abrirá `handoff`. */
+  windowDetach: (handoff: string, title: string) => invoke<string>("window_detach", { handoff, title }),
+  windowHandoff: () => invoke<string | null>("window_handoff"),
+  bwCheck: (ids: string[]) => invoke<BwCheck[]>("bw_check", { ids }),
+  /** Escribe la contraseña de la conexión en la terminal (no pasa por aquí). */
+  termTypeSecret: (id: number, connId: string, enter: boolean) => invoke<void>("term_type_secret", { id, connId, enter }),
 
   profilesLoad: () => invoke<Profile[]>("profiles_load"),
   profilesSave: (profiles: Profile[]) => invoke<void>("profiles_save", { profiles }),
@@ -361,3 +374,27 @@ export const ENCODING_LABEL: Record<Encoding, string> = {
   "utf-16be": "UTF-16 BE",
   "windows-1252": "Windows-1252",
 };
+
+/** 1.7: motivo por el que Bitwarden no dio la contraseña. */
+export interface BwMiss {
+  code: "not_linked" | "locked" | "not_found" | "mismatch" | "bw_error" | "timeout" | "no_cli" | string;
+  message: string;
+}
+
+export interface BwSync {
+  unlocked: boolean;
+  minutesLeft: number;
+  /** «hh:mm» de la última sincronización buena; vacío si aún no hubo. */
+  lastOk: string;
+  /** La última sincronización falló: se usa la copia local. */
+  offline: boolean;
+  error: string;
+}
+
+export interface BwCheck {
+  id: string;
+  name: string;
+  ok: boolean;
+  code: string;
+  message: string;
+}

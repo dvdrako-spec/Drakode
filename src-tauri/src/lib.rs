@@ -28,6 +28,7 @@ mod tools;
 mod transfers;
 mod tunnels;
 mod web;
+mod windows;
 
 use std::sync::Arc;
 use tauri::{Emitter, Manager};
@@ -82,6 +83,12 @@ async fn startup_paths() -> Result<Vec<String>, String> {
 #[tauri::command]
 async fn app_version() -> Result<String, String> {
     Ok(env!("CARGO_PKG_VERSION").to_string())
+}
+
+/// 1.7: nombre de este equipo (para saber de dónde viene la configuración sincronizada).
+#[tauri::command]
+async fn machine_name() -> Result<String, String> {
+    Ok(std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).unwrap_or_else(|_| "este equipo".into()))
 }
 
 /// Registro de diagnóstico: la interfaz anota aquí las operaciones lentas.
@@ -271,6 +278,7 @@ pub fn run() {
             set_mica,
             startup_paths,
             app_version,
+            machine_name,
             diag_log,
             diag_path,
             startup_ms,
@@ -418,6 +426,14 @@ pub fn run() {
             bitwarden::bw_lock,
             bitwarden::bw_import_plan,
             bitwarden::bw_import_apply,
+            bitwarden::bw_why,
+            bitwarden::bw_sync,
+            bitwarden::bw_state,
+            bitwarden::bw_copy,
+            bitwarden::bw_check,
+            term::term_type_secret,
+            windows::window_detach,
+            windows::window_handoff,
         ])
         .run(context)
         .expect("error al iniciar Drakode");

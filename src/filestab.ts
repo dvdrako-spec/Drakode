@@ -2,6 +2,7 @@
 import { app } from "./app";
 import { h } from "./util";
 import { CustomTab, StatusItem } from "./workspace";
+import type { SessionRef } from "./tabs";
 
 export class FilesTab extends CustomTab {
   type = "files" as const;
@@ -19,6 +20,13 @@ export class FilesTab extends CustomTab {
   }
   key() {
     return "files";
+  }
+  sessionRef(): SessionRef | null {
+    const c = app.remote.current;
+    return c && !c.temporary ? { type: "files", connId: c.id, title: this.title() } : null;
+  }
+  tabConn() {
+    return app.remote.current;
   }
   onShow() {
     app.remote.render();

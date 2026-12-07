@@ -26,7 +26,12 @@ export function titlebar(): { el: HTMLElement; tabs: HTMLElement; renderWhere: (
   }, "tb-plus");
   tabs.appendChild(plus);
   const where = h("div.tb-where", { "data-tauri-drag-region": "" });
-  const key: HTMLElement = iconButton(I.key, "Bitwarden: desbloquear y ver el estado", null, () => commands.openSettings("bitwarden"), "tb-btn");
+  // 1.7: la llave cambia de color (verde, ámbar sin conexión, rojo bloqueada) y abre un menú.
+  const key: HTMLElement = iconButton(I.key, "Bitwarden: desbloquear y ver el estado", null, () => {
+    const r = key.getBoundingClientRect();
+    import("./bwkey").then((m) => m.keyMenu(r.right - 300, r.bottom + 4));
+  }, "tb-btn.tb-key");
+  import("./bwkey").then((m) => m.attachKey(key));
   const more: HTMLElement = iconButton(I.more, "Menú", null, () => {
     const r = more.getBoundingClientRect();
     app.toolbar.openMenu(r.right - 300, r.bottom + 4);
@@ -208,6 +213,12 @@ export class Toolbar {
     M(I.save, "Exportar toda la configuración…", null, () => import("./configio").then((m) => m.exportConfig()));
     M(I.openFile, "Importar configuración…", null, () => import("./configio").then((m) => m.importConfig()));
     M(I.faults, "Informe de errores…", null, () => import("./report").then((m) => m.bugReport()));
+    // 1.7
+    if (t?.sessionRef()) M(I.split, "Sacar la pestaña a otra ventana", null, () => import("./detach").then((m) => m.detachTab(t)));
+    M(I.terminal, "Reproducir una grabación…", null, () => import("./recorder").then((m) => m.pickRecording()));
+    if (settings.syncDir) M(I.refresh, "Sincronizar con la carpeta compartida", null, () => import("./foldersync").then((m) => m.check("manual")));
+    M(I.history, "Papelera de conexiones…", null, () => import("./trash").then((m) => m.openTrash()));
+    M(I.eye, "Primeros pasos y ayuda rápida", null, () => import("./whatsnew").then((m) => m.showWelcome()));
     msep();
     M(I.settings, "Ajustes", "Ctrl+,", () => commands.openSettings());
     while (menu.length && menu[menu.length - 1].separator) menu.pop();

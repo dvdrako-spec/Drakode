@@ -8,6 +8,7 @@ import { I } from "./icons";
 import { settings, update } from "./settings";
 import { SidePanel } from "./sidebar";
 import { ask, confirm, contextMenu, iconButton, MenuItem, modal, prompt, toast } from "./ui";
+import { TAB_COLORS } from "./tabs";
 import { basename, clear, errMsg, h, joinLocal, svg } from "./util";
 
 const QUICK_FOLDER = "Conexiones rápidas (sin guardar)";
@@ -260,12 +261,14 @@ export class ConnPanel implements SidePanel {
       }
     });
     this.list.addEventListener("dragover", (e) => {
-      if (e.target === this.list && e.dataTransfer?.types.includes("text/drakode-conn")) e.preventDefault();
+      if (e.target === this.list && (e.dataTransfer?.types.includes("text/drakode-conn") || e.dataTransfer?.types.includes("text/drakode-folder"))) e.preventDefault();
     });
     this.list.addEventListener("drop", (e) => {
       if (e.target !== this.list) return;
       const id = e.dataTransfer?.getData("text/drakode-conn");
-      if (id) this.moveTo(id, "");
+      if (id) return this.moveTo(id, "");
+      const from = e.dataTransfer?.getData("text/drakode-folder");
+      if (from) this.moveFolder(from, "");
     });
     const add: HTMLElement = iconButton(I.plus, "Nueva conexión, carpeta, importar…", null, () => {
       const r = add.getBoundingClientRect();
@@ -379,13 +382,15 @@ export class ConnPanel implements SidePanel {
     const el = h("div.node.conn-folder", {
       style: { paddingLeft: `${4 + depth * 14}px` },
       title: f.path,
+      draggable: shared ? "false" : "true",
+      ondragstart: (e: DragEvent) => { if (!shared) e.dataTransfer?.setData("text/drakode-folder", f.path); },
       onclick: toggle,
       oncontextmenu: (e: MouseEvent) => {
         e.preventDefault();
         this.folderMenu(f, e.clientX, e.clientY, shared);
       },
       ondragover: (e: DragEvent) => {
-        if (!shared && e.dataTransfer?.types.includes("text/drakode-conn")) {
+        if (!shared && (e.dataTransfer?.types.includes("text/drakode-conn") || e.dataTransfer?.types.includes("text/drakode-folder"))) {
           e.preventDefault();
           el.classList.add("drop");
         }
@@ -393,8 +398,12 @@ export class ConnPanel implements SidePanel {
       ondragleave: () => el.classList.remove("drop"),
       ondrop: (e: DragEvent) => {
         el.classList.remove("drop");
+        if (shared) return;
+        e.stopPropagation();
         const id = e.dataTransfer?.getData("text/drakode-conn");
-        if (id && !shared) this.moveTo(id, f.path);
+        if (id) return this.moveTo(id, f.path);
+        const from = e.dataTransfer?.getData("text/drakode-folder");
+        if (from) this.moveFolder(from, f.path);
       },
     },
       h("span.chev", null, svg(open ? I.chevronDown : I.chevronRight)),
@@ -483,7 +492,12 @@ export class ConnPanel implements SidePanel {
     if (p !== "cred" && p !== "web") items.push({ label: "Copiar IP", action: () => copy(c.host, "IP") });
     if (p === "web") items.push({ label: "Copiar dirección", action: () => copy(c.url, "Dirección") });
     if (p === "ssh") items.push({ label: "Copiar comando ssh", action: () => copy(sshCommand(c), "Comando") });
-    if (c.user) items.push({ label: "Copiar usuario", action: () => copy(c.user, "Usuario") });
+    // 1.7: usuario y contraseña desde Bitwarden (la contraseña se borra del portapapeles a los 30 s).
+    if (c.secretSource === "bitwarden" && c.secretRef) {
+      items.push({ label: "Copiar usuario", action: () => import("./bwkey").then((m) => m.copyFromVault(c, "username")) });
+      items.push({ label: "Copiar contraseña (se borra a los 30 s)", action: () => import("./bwkey").then((m) => m.copyFromVault(c, "password")) });
+      items.push({ label: "Abrir la entrada de Bitwarden", action: () => import("./bwkey").then((m) => m.openItem(c)) });
+    } else if (c.user) items.push({ label: "Copiar usuario", action: () => copy(c.user, "Usuario") });
     if (p === "ssh") {
       items.push({ separator: true, label: "" });
       items.push({ label: "Instalar mi clave pública en el servidor…", action: () => import("./conndialog").then((m) => m.installPublicKey(c)) });
@@ -511,11 +525,20 @@ export class ConnPanel implements SidePanel {
       this.render();
     } });
     items.push({ label: "Editar…", action: () => app.remote.editConnection(c) });
-    items.push({ label: "Duplicar", action: async () => {
-      await api.connSave({ ...c, id: "", name: `${c.name} (copia)` });
-      await app.remote.reloadConns();
-      this.render();
+    // 1.7: duplicar abre la copia para cambiarle lo que haga falta (IP, nombre…).
+    items.push({ label: "Duplicar…", action: async () => {
+      try {
+        const saved = await api.connSave({ ...c, id: "", name: `${c.name} (copia)` });
+        await app.remote.reloadConns();
+        this.selected = saved.id;
+        this.render();
+        const fresh = app.remote.conns.find((x) => x.id === saved.id);
+        if (fresh) app.remote.editConnection(fresh);
+      } catch (e) {
+        toast(errMsg(e), "error");
+      }
     } });
+    if (settings.teamFile) items.push({ label: "Proponer al árbol común…", action: () => proposeToTeam([c]) });
     items.push({ separator: true, label: "" });
     items.push({ label: "Borrar…", key: "Supr", action: () => this.deleteConns([c]) });
     contextMenu(x, y, items);
@@ -547,6 +570,21 @@ export class ConnPanel implements SidePanel {
       toast("Crea la primera conexión de la carpeta para que aparezca");
       app.remote.editConnection(undefined, { group: f ? `${f.path}/${n.trim()}` : n.trim() });
     } });
+    if (f && !f.path.includes("/")) {
+      // 1.7: color del cliente (raya fina en sus pestañas) y reconectar todo el cliente.
+      const cur = settings.clientColors?.[f.name] || "";
+      items.push({ separator: true, label: "" });
+      items.push(...TAB_COLORS.map(([col, name]) => ({ label: `${cur === col ? "✓ " : "   "}${col ? "Color del cliente: " + name : "Sin color de cliente"}`, swatch: col || undefined, action: () => {
+        const map = { ...(settings.clientColors || {}) };
+        if (col) map[f.name] = col;
+        else delete map[f.name];
+        update({ clientColors: map });
+        app.ws.groups.forEach((g) => g.renderTabs());
+      } })));
+      items.push({ label: `Reconectar sus pestañas abiertas`, action: () => app.ws.reconnectClient(f.name) });
+      items.push({ separator: true, label: "" });
+    }
+    if (f && settings.teamFile) items.push({ label: "Proponer la carpeta al árbol común…", action: () => proposeToTeam(this.all(f)) });
     if (f) {
       items.push({ label: "Renombrar carpeta…", action: () => this.renameFolder(f) });
       const n = this.all(f).length;
@@ -572,7 +610,8 @@ export class ConnPanel implements SidePanel {
     const text = folder
       ? `Se borran sus ${mine.length} ${mine.length === 1 ? "conexión" : "conexiones"} (también las de sus subcarpetas). No afecta a los servidores ni a Bitwarden.`
       : "Se quita de tu árbol. No afecta al servidor ni a Bitwarden.";
-    if (!(await confirm(title, text, "Borrar", true))) return;
+    if (!(await confirm(title, text.replace("No afecta", "Va a la papelera 30 días (menú ⋯ › Papelera). No afecta"), "Borrar", true))) return;
+    await (await import("./trash")).toTrash(mine);
     let fail = 0;
     for (const c of mine) {
       await app.remote.disconnect(c.id).catch(() => {});
@@ -615,6 +654,25 @@ export class ConnPanel implements SidePanel {
     this.render();
   }
 
+  /** 1.7: arrastrar una carpeta dentro de otra (o a la raíz). */
+  private async moveFolder(from: string, into: string) {
+    const name = from.split("/").pop() || from;
+    const to = into ? `${into}/${name}` : name;
+    if (to === from || into === from || into.startsWith(from + "/")) return;
+    const list = app.remote.conns.filter((c) => !c.shared && !c.temporary).filter((c) => {
+      const g = c.group.split("/").map((x) => x.trim()).filter(Boolean).join("/");
+      return g === from || g.startsWith(from + "/");
+    });
+    if (!list.length) return;
+    for (const c of list) {
+      const g = c.group.split("/").map((x) => x.trim()).filter(Boolean).join("/");
+      await api.connSave({ ...c, group: to + g.slice(from.length) }).catch((e) => toast(errMsg(e), "error"));
+    }
+    await app.remote.reloadConns();
+    this.render();
+    toast(`«${name}» movida${into ? ` a ${into.split("/").join(" › ")}` : " a la raíz"} (${list.length} ${list.length === 1 ? "conexión" : "conexiones"})`);
+  }
+
   private async moveTo(id: string, folder: string) {
     const c = app.remote.conns.find((x) => x.id === id);
     if (!c || c.group === folder) return;
@@ -632,6 +690,7 @@ export class ConnPanel implements SidePanel {
       { label: "Importar conexiones…", action: () => importConns().then(() => this.render()) },
       { label: "Importar de Remote Desktop Manager…", action: () => importRdm().then(() => this.render()) },
       { label: "Exportar conexiones…", action: () => exportConns() },
+      { label: "Papelera…", action: () => import("./trash").then((m) => m.openTrash()) },
       { separator: true, label: "" },
       { label: "Árbol común del equipo…", action: () => import("./settingsview").then((m) => m.openSettings("conexiones")) },
       { label: "Generar una clave SSH…", action: () => import("./conndialog").then((m) => m.generateKey("drakode")) },
@@ -670,7 +729,18 @@ export async function exportConns() {
   }
 }
 
-/** Importa un .json exportado por Drakode (o el connections.json de otro PC). Las repetidas se saltan. */
+/** 1.7: firma para detectar duplicados: mismo tipo, equipo, puerto y usuario (el nombre da igual). */
+export function dupKey(c: Conn): string {
+  const p = proto(c);
+  const where = p === "web" ? (c.url || c.host).replace(/^https?:\/\//i, "").replace(/\/+$/, "") : `${c.host}:${c.port || ""}`;
+  return `${p}|${where}|${c.user || ""}`.toLowerCase();
+}
+
+/**
+ * Importa un .json exportado por Drakode (o el connections.json de otro PC).
+ * 1.7: antes enseña qué entra y qué está repetido, y deja elegir Añadir
+ * (solo las nuevas) o Sustituir (lo de ahora va a la papelera).
+ */
 export async function importConns() {
   const path = await openDialog({ title: "Importar conexiones", filters: [{ name: "Conexiones de Drakode", extensions: ["json"] }] });
   if (typeof path !== "string") return;
@@ -685,28 +755,105 @@ export async function importConns() {
     toast(`No es un archivo de conexiones válido: ${errMsg(e)}`, "error");
     return;
   }
-  if (!list.length) return toast("El archivo no tiene conexiones");
-  const have = app.remote.conns;
-  const sig = (c: Conn) => `${c.protocol}|${c.host}|${c.port}|${c.user}|${c.name}`.toLowerCase();
-  const sigs = new Set(have.map(sig));
-  const ids = new Set(have.map((c) => c.id));
-  let added = 0;
-  let skipped = 0;
-  for (const raw of list) {
-    const c = normConn(raw);
-    if (!c.host && !c.url) { skipped++; continue; }
-    if (sigs.has(sig(c))) { skipped++; continue; }
-    if (c.id && ids.has(c.id)) c.id = "";
-    try {
-      await api.connSave(c);
-      added++;
-    } catch {
-      skipped++;
+  const incoming = list.map(normConn).filter((c) => c.host || c.url);
+  if (!incoming.length) return toast("El archivo no tiene conexiones");
+  const mine = app.remote.conns.filter((c) => !c.shared && !c.temporary);
+  const have = new Map(mine.map((c) => [dupKey(c), c]));
+  const seen = new Set<string>();
+  const fresh: Conn[] = [];
+  const dups: [Conn, Conn | null][] = [];
+  for (const c of incoming) {
+    const k = dupKey(c);
+    if (have.has(k)) dups.push([c, have.get(k)!]);
+    else if (seen.has(k)) dups.push([c, null]);
+    else {
+      seen.add(k);
+      fresh.push(c);
     }
+  }
+  const choice = await importScreen(basename(path), incoming.length, fresh, dups, mine.length);
+  if (!choice) return;
+  let added = 0;
+  if (choice === "replace") {
+    await (await import("./trash")).toTrash(mine);
+    for (const c of mine) await api.connDelete(c.id).catch(() => {});
+  }
+  const ids = new Set(choice === "replace" ? [] : mine.map((c) => c.id));
+  for (const c of choice === "replace" ? [...fresh, ...dups.filter(([, m]) => m).map(([c]) => c)] : fresh) {
+    try {
+      await api.connSave(ids.has(c.id) ? { ...c, id: "" } : c);
+      added++;
+    } catch {}
   }
   if (users && Object.keys(users).length && !Object.keys(settings.userByKind || {}).length) update({ userByKind: users });
   await app.remote.reloadConns();
-  toast(`Importadas ${added} conexiones${skipped ? ` · ${skipped} ya estaban o no eran válidas` : ""}`);
+  toast(choice === "replace" ? `Sustituidas: ${added} conexiones. Las de antes están en la papelera 30 días.` : `Añadidas ${added} conexiones${dups.length ? ` · ${dups.length} repetidas no se tocan` : ""}`, "info", 6000);
+}
+
+/** Pantalla de importación: resumen, repetidas y Añadir / Sustituir. */
+function importScreen(file: string, total: number, fresh: Conn[], dups: [Conn, Conn | null][], mineCount: number): Promise<"add" | "replace" | ""> {
+  return new Promise((resolve) => {
+    let done = false;
+    const fin = (v: "add" | "replace" | "") => {
+      if (done) return;
+      done = true;
+      close();
+      resolve(v);
+    };
+    const row = (c: Conn, note: string) => h("div.pick-row", null,
+      h(`span.cicon.${proto(c)}`, null, svg(connIconFor(c))),
+      h("span.grow", null, c.name, c.group ? h("span.muted", null, `  ·  ${c.group.split("/").join(" › ")}`) : null),
+      h("span.meta", null, note));
+    const where = (c: Conn) => (proto(c) === "web" ? (c.url || c.host).replace(/^https?:\/\//, "") : c.host);
+    const d = h("div.dialog.import-screen", { role: "dialog", "aria-label": "Importar conexiones" },
+      h("h2", null, `Importar conexiones · ${file}`),
+      h("div.import-sum", null,
+        h("div", null, h("b", null, String(total)), h("span", null, "en el archivo")),
+        h("div.ok", null, h("b", null, String(fresh.length)), h("span", null, "nuevas")),
+        h("div.warn", null, h("b", null, String(dups.length)), h("span", null, "repetidas"))),
+      fresh.length ? h("div.field-label", null, "Nuevas") : null,
+      fresh.length ? h("div.pick-list.short", null, ...fresh.slice(0, 50).map((c) => row(c, where(c))), fresh.length > 50 ? h("div.side-note", null, `y ${fresh.length - 50} más…`) : null) : null,
+      dups.length ? h("div.field-label", null, "Repetidas (mismo equipo, puerto y usuario que una tuya)") : null,
+      dups.length ? h("div.pick-list.short", null, ...dups.slice(0, 50).map(([c, m]) => row(c, m ? `= «${m.name}»` : "repetida en el archivo")), dups.length > 50 ? h("div.side-note", null, `y ${dups.length - 50} más…`) : null) : null,
+      h("p.muted", null, `Añadir: entran solo las ${fresh.length} nuevas; lo tuyo no se toca. Sustituir: tus ${mineCount} conexiones van a la papelera (30 días) y se queda lo del archivo. Las contraseñas nunca viajan.`),
+      h("div.buttons", null, h("span.grow"),
+        h("button.btn", { onclick: () => fin("") }, "Cancelar"),
+        h("button.btn.danger", { onclick: () => fin("replace"), disabled: !total }, "Sustituir lo mío"),
+        h("button.btn.primary", { onclick: () => fin("add"), disabled: !fresh.length }, fresh.length ? `Añadir ${fresh.length}` : "Nada nuevo")));
+    const close = modal(d, () => fin(""));
+  });
+}
+
+/**
+ * 1.7: proponer conexiones personales al árbol común. Se deja un archivo en la
+ * carpeta «propuestas» junto al del árbol común (sin contraseñas) para que quien
+ * lo mantiene lo revise e importe.
+ */
+export async function proposeToTeam(list: Conn[]) {
+  const conns = list.filter((c) => !c.shared && !c.temporary);
+  if (!conns.length) return toast("No hay conexiones tuyas que proponer");
+  const note = await prompt("Proponer al árbol común", `${conns.length} ${conns.length === 1 ? "conexión" : "conexiones"}. Escribe una nota para quien mantiene el árbol (opcional).`, "", { okLabel: "Proponer" });
+  if (note === null) return;
+  const machine = await api.machineName().catch(() => "equipo");
+  const data = {
+    app: "Drakode", tipo: "conexiones", version: 2, propuesta: true,
+    de: settings.userName || machine, nota: note.trim(), exportado: new Date().toISOString(),
+    conexiones: conns.map((c) => ({ ...c, id: "", shared: undefined, secretRef: c.secretSource === "bitwarden" ? c.secretRef : "", commands: c.commands || [] })),
+  };
+  const sep = settings.teamFile.includes("\\") ? "\\" : "/";
+  const dir = settings.teamFile.split(/[\\/]/).slice(0, -1).join(sep);
+  const name = `propuesta-${(settings.userName || machine).replace(/[\\/:*?"<>|\s]+/g, "_")}-${today()}-${Date.now() % 100000}.json`;
+  const text = JSON.stringify(data, null, 2) + "\n";
+  try {
+    const pdir = joinLocal(dir, "propuestas");
+    await api.createDir(pdir);
+    await api.writeText(joinLocal(pdir, name), text, "utf-8", "LF");
+    toast(`Propuesta guardada en la carpeta «propuestas» del árbol común (${name}). Quien lo mantiene puede importarla.`, "info", 8000);
+  } catch {
+    const path = await saveDialog({ title: "Guardar la propuesta (no se pudo escribir en la carpeta del árbol común)", defaultPath: name, filters: [{ name: "Conexiones de Drakode", extensions: ["json"] }] });
+    if (!path) return;
+    await api.writeText(path, text, "utf-8", "LF").then(() => toast("Propuesta guardada: mándasela a quien mantiene el árbol común")).catch((e) => toast(errMsg(e), "error"));
+  }
 }
 
 /**
@@ -723,10 +870,14 @@ export async function importRdm() {
     toast(errMsg(e), "error", 8000);
     return;
   }
-  const have = app.remote.conns;
-  const sig = (c: Conn) => `${c.protocol}|${c.host}|${c.port}|${c.user}|${c.name}`.toLowerCase();
-  const sigs = new Set(have.map(sig));
-  const fresh = r.conns.map(normConn).filter((c) => !sigs.has(sig(c)));
+  // 1.7: repetidas = mismo equipo, puerto y usuario (aunque se llamen distinto).
+  const sigs = new Set(app.remote.conns.filter((c) => !c.shared).map(dupKey));
+  const fresh = r.conns.map(normConn).filter((c) => {
+    const k = dupKey(c);
+    if (sigs.has(k)) return false;
+    sigs.add(k);
+    return true;
+  });
   const repeated = r.conns.length - fresh.length;
   const byFolder = new Map<string, number>();
   for (const c of fresh) byFolder.set(c.group || "(sin carpeta)", (byFolder.get(c.group || "(sin carpeta)") || 0) + 1);

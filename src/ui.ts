@@ -62,13 +62,15 @@ export function noteError(msg: string) {
   if (recentErrors.length > 40) recentErrors.shift();
 }
 
-export function toast(msg: string, kind: "info" | "error" = "info", ms = 3500) {
+export function toast(msg: string, kind: "info" | "error" = "info", ms = 3500, action?: [string, () => void]) {
   if (kind === "error") noteError(msg);
   if (!toastHost) {
     toastHost = h("div.toast-host");
     document.body.appendChild(toastHost);
   }
-  const t = h(`div.toast${kind === "error" ? ".error" : ""}`, null, msg);
+  // 1.7: aviso con un botón (p. ej. «Restaurar» o «Reproducir»).
+  const t = h(`div.toast${kind === "error" ? ".error" : ""}${action ? ".with-action" : ""}`, null, h("span", null, msg),
+    action ? h("button.btn.small", { onclick: () => { t.remove(); action[1](); } }, action[0]) : null);
   toastHost.appendChild(t);
   setTimeout(() => t.remove(), kind === "error" ? Math.max(ms, 6000) : ms);
 }

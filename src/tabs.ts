@@ -45,6 +45,16 @@ export interface TabRef {
   at?: number;
 }
 
+/** 1.7: lo necesario para volver a abrir una sesión al reabrir Drakode o en otra ventana. */
+export interface SessionRef {
+  type: "term" | "pwsh" | "rdp" | "web" | "files";
+  connId?: string;
+  url?: string;
+  via?: string;
+  title: string;
+  color?: string;
+}
+
 export abstract class Tab {
   id = nextId++;
   group: Group | null = null;
@@ -80,6 +90,20 @@ export abstract class Tab {
   live(): boolean | null {
     return null;
   }
+  /** 1.7: sesión que se puede volver a abrir (terminal, escritorio, web…). */
+  sessionRef(): SessionRef | null {
+    return null;
+  }
+  /** 1.7: conexión de la pestaña (para el color del cliente y reconectar). */
+  tabConn(): import("./api").Conn | null {
+    return null;
+  }
+  /** 1.7: indicador de túnel en la pestaña (null = no va por túnel). */
+  tunnelInfo(): { ok: boolean; tip: string } | null {
+    return null;
+  }
+  /** 1.7: reconectar si está caída (Reconectar todas las de un cliente). */
+  reconnect(): void {}
   /** 1.6: «usuario@ip:puerto» para la barra de título (vacío = nada). */
   where(): string {
     return "";

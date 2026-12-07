@@ -11,6 +11,7 @@ import { I } from "./icons";
 import { ask, MenuItem, modal, prompt, toast } from "./ui";
 import { clear, errCode, errMsg, h } from "./util";
 import { CustomTab, QuickAction, StatusItem } from "./workspace";
+import type { SessionRef } from "./tabs";
 
 interface RdpEvent {
   id: number;
@@ -76,6 +77,8 @@ export class RdpTab extends CustomTab {
   private resizeTimer = 0;
   private reconnectTimer = 0;
   private attempt = 0;
+  /** 1.7: arreglos de Bitwarden ya intentados en esta conexión (para no dar vueltas). */
+  private bwTries = 0;
   private pending: RdpInput[] = [];
   private flushQueued = false;
   private lastSize = "";
@@ -105,6 +108,21 @@ export class RdpTab extends CustomTab {
   }
   icon() {
     return I.rdp;
+  }
+  sessionRef(): SessionRef | null {
+    return this.conn.temporary ? null : { type: "rdp", connId: this.conn.id, title: this.title() };
+  }
+  tabConn(): Conn | null {
+    return this.conn;
+  }
+  tunnelInfo() {
+    if (!this.conn.via) return null;
+    const v = app.remote.conns.find((c) => c.id === this.conn.via);
+    const ok = this.phase === "open" && app.remote.connected.has(this.conn.via);
+    return { ok, tip: `Por ${v?.name || "el SSH del cliente"} · ${ok ? "conectado" : "sin conexión"}` };
+  }
+  reconnect() {
+    if (this.phase !== "open" && this.phase !== "connecting") this.reconnectNow();
   }
   live() {
     return this.phase === "open";
@@ -201,6 +219,12 @@ export class RdpTab extends CustomTab {
       this.attempt = 0;
     } catch (e) {
       const code = errCode(e);
+      if ((code === "need_secret" || code === "auth_failed") && this.conn.secretSource === "bitwarden" && !password && this.bwTries++ < 3) {
+        const bw = await import("./bwkey");
+        const r = code === "auth_failed" ? await bw.onAuthFailed(this.conn) : await bw.explainAndFix(this.conn);
+        if (r === "retry") return this.connect(undefined, accept);
+        if (r === "cancel") return this.closedOverlay("Sin contraseña no se puede abrir el escritorio remoto.");
+      }
       if (code === "need_secret" || code === "auth_failed") {
         const p = await prompt(`Escritorio remoto · ${this.conn.name}`,
           code === "auth_failed" ? "El equipo no aceptó el usuario o la contraseña. Vuelve a escribirla:" : `Contraseña de ${this.conn.user || "Windows"}`, "",
@@ -215,6 +239,8 @@ export class RdpTab extends CustomTab {
         return this.closedOverlay("Conexión cancelada: no se aceptó el certificado del equipo.");
       }
       if (this.attempt) return this.scheduleReconnect(errMsg(e));
+      const { unreachable } = await import("./remote");
+      if (unreachable(code, errMsg(e))) return this.closedOverlay(`No llega al equipo ${this.conn.host}:${this.conn.port || 3389}. ¿Está conectada la VPN del cliente? ¿Es correcta la IP? (${errMsg(e)})`);
       this.closedOverlay(errMsg(e));
     }
   }

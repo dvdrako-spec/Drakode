@@ -72,4 +72,9 @@ temporary?: boolean,
 /**
  * 1.6: del árbol común del equipo (solo lectura; no se guarda en connections.json).
  */
-shared?: boolean, };
+shared?: boolean, 
+/**
+ * 1.7: keepalive propio de esta conexión en segundos (0 = no mandar).
+ * None = el de Ajustes.
+ */
+keepAlive?: number, };

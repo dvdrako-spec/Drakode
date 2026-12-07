@@ -3,13 +3,23 @@
 Todos los cambios relevantes de Drakode (hasta la 1.3.0, **Nodo**) se anotan aquí.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y las versiones, [Versionado Semántico](https://semver.org/lang/es/).
 
-## [Sin publicar]
-
-### Corregido
-- **Ventana gigante al abrir algunas webs (Windows 365)**: cuando una página pedía pantalla completa, Drakode ponía en pantalla completa la ventana entera y no se podía reducir. Ahora la página llena solo su pestaña (Esc para salir) y la ventana se queda como estaba.
+## [1.7.0] - 2026-12-07
 
 ### Añadido
-- **Restaurar el tamaño de la ventana** (salida de emergencia): Ctrl+Mayús+F11, menú ⋯ › «Restaurar el tamaño de la ventana», o el botón de maximizar si la ventana se quedó en pantalla completa sin querer.
+- Bitwarden: llave de colores (verde, ámbar sin internet, rojo bloqueada) con menú; motivo cuando se pide una contraseña a mano y botón para arreglarlo; `bw sync` al desbloquear y cada 10 min mientras está desbloqueada; reintento tras sincronizar si el equipo rechaza la contraseña; funciona sin internet con la copia local.
+- Ctrl+Mayús+P escribe la contraseña de la conexión en el terminal; Copiar usuario / contraseña (borrado a los 30 s) y Abrir la entrada de Bitwarden en el clic derecho.
+- Prueba de Bitwarden en Ajustes › Pruebas. Árbol común: la entrada encaja también por el nombre del equipo.
+- «No llega al equipo: ¿VPN o IP?» cuando el equipo no responde.
+- Restaurar las sesiones al abrir; sacar una pestaña a otra ventana; recordar tamaño, posición y monitor; color por cliente; indicador de túnel; reconectar las pestañas de un cliente.
+- Papelera de conexiones (30 días); arrastrar carpetas; importar con detección de repetidas y Añadir/Sustituir; proponer conexiones al árbol común.
+- Sincronizar la configuración con una carpeta compartida (PC y máquina virtual).
+- Grabar sesiones de terminal (asciicast) y reproducirlas.
+- Keepalive por conexión; primeros pasos, ayuda rápida y novedades tras actualizar; PHP con colores.
+
+### Corregido
+- **Ventana gigante al abrir algunas webs (Windows 365)**: ahora la página llena solo su pestaña y la ventana se queda como estaba. Ctrl+Mayús+F11 recupera el tamaño si hiciera falta.
+- «Abrir con Drakode» para .txt, .pdf y otros tipos se registra en el instalador y al arrancar.
+- Keepalive «No» en Ajustes mandaba igualmente un aviso cada 30 s.
 
 ## [1.6.1] - 2026-12-05
 

@@ -1,0 +1,296 @@
+// 1.7: la llave de Bitwarden de la barra de título.
+// - Color: verde (desbloqueada y sincronizada), ámbar (desbloqueada pero sin
+//   conexión con el servidor: se usa la copia local), rojo (bloqueada), gris
+//   (ninguna conexión usa Bitwarden).
+// - Clic: menú con desbloquear, sincronizar, bloquear y Ajustes.
+// - Sincroniza al desbloquear y cada 10 min SOLO mientras está desbloqueada.
+// - Explica por qué se pide una contraseña a mano, con un botón para arreglarlo.
+import { api, BwMiss, BwSync, Conn } from "./api";
+import { app } from "./app";
+import { settings, update } from "./settings";
+import { ask, contextMenu, MenuItem, prompt, toast } from "./ui";
+import { errCode, errMsg } from "./util";
+
+let st: BwSync = { unlocked: false, minutesLeft: 0, lastOk: "", offline: false, error: "" };
+let keyEl: HTMLElement | null = null;
+let syncTimer = 0;
+let lastAutoSync = 0;
+const listeners: (() => void)[] = [];
+
+const SYNC_EVERY = 10 * 60 * 1000;
+
+export function bwState(): BwSync {
+  return st;
+}
+
+export function onBwChange(fn: () => void) {
+  listeners.push(fn);
+}
+
+/** ¿Alguna conexión usa Bitwarden? (si no, la llave se queda gris). */
+function inUse(): boolean {
+  return !!app.remote?.conns.some((c) => c.secretSource === "bitwarden");
+}
+
+export function keyColor(): "green" | "amber" | "red" | "off" {
+  if (!st.unlocked) return inUse() ? "red" : "off";
+  return st.offline ? "amber" : "green";
+}
+
+export function keyTip(): string {
+  if (!st.unlocked) return inUse() ? "Bitwarden bloqueado: las contraseñas se piden a mano. Clic para desbloquear" : "Bitwarden: desbloquear y ver el estado";
+  if (st.offline) return `Bitwarden sin conexión · se usa la copia local${st.lastOk ? ` (última sincronización ${st.lastOk})` : ""} · quedan ${st.minutesLeft} min`;
+  return `Bitwarden desbloqueado · quedan ${st.minutesLeft} min${st.lastOk ? ` · sincronizado a las ${st.lastOk}` : ""}`;
+}
+
+function paint() {
+  if (keyEl) {
+    keyEl.dataset.bw = keyColor();
+    keyEl.setAttribute("data-tip", keyTip());
+    keyEl.setAttribute("aria-label", keyTip());
+  }
+  listeners.forEach((f) => f());
+}
+
+/** La barra de título registra su botón aquí. */
+export function attachKey(el: HTMLElement) {
+  keyEl = el;
+  paint();
+  refresh();
+  // Minutos que quedan y caducidad: se mira cada minuto (sin llamar a bw).
+  window.setInterval(refresh, 60 * 1000);
+}
+
+export async function refresh() {
+  const was = st.unlocked;
+  st = await api.bwState().catch(() => st);
+  if (was && !st.unlocked) stopAutoSync();
+  if (st.unlocked && !syncTimer) startAutoSync();
+  paint();
+}
+
+function startAutoSync() {
+  stopAutoSync();
+  if (settings.bwAutoSync === false) return;
+  syncTimer = window.setInterval(() => {
+    if (!st.unlocked) return stopAutoSync();
+    if (Date.now() - lastAutoSync < SYNC_EVERY - 5000) return;
+    sync(true);
+  }, SYNC_EVERY);
+}
+
+function stopAutoSync() {
+  clearInterval(syncTimer);
+  syncTimer = 0;
+}
+
+/**
+ * `bw sync`. Sin internet (VPN que lo corta) no es un error: la llave se pone
+ * en ámbar y se sigue con la copia local.
+ */
+export async function sync(quiet = false): Promise<boolean> {
+  if (!st.unlocked) {
+    if (!quiet) toast("Desbloquea Bitwarden para sincronizar");
+    return false;
+  }
+  lastAutoSync = Date.now();
+  st = await api.bwSync().catch(() => st);
+  paint();
+  if (!quiet) {
+    if (st.offline) toast(`Sin conexión con el servidor de Bitwarden: se usa la copia local${st.lastOk ? ` (última sincronización ${st.lastOk})` : ""}`, "info", 6000);
+    else toast(`Bitwarden sincronizado (${st.lastOk})`);
+  }
+  return !st.offline;
+}
+
+/** Pide la contraseña maestra (y el código si hace falta) y desbloquea 30 min. */
+export async function unlock(): Promise<boolean> {
+  const cfg = settings.bitwarden || { server: "https://vault.bitwarden.com", cli: "" };
+  let email = cfg.email || "";
+  if (!email) {
+    const st0 = await api.bwStatus(cfg.server, cfg.cli).catch(() => null);
+    if (st0 && !st0.installed) {
+      toast("No encuentro la CLI de Bitwarden (bw). Instálala con «winget install Bitwarden.CLI» o indica dónde está en Ajustes › Bitwarden.", "error", 9000);
+      return false;
+    }
+    if (st0?.status === "unauthenticated") {
+      const e = await prompt("Desbloquear Bitwarden", "Correo de la cuenta (solo la primera vez)", "", { okLabel: "Seguir" });
+      if (!e) return false;
+      email = e.trim();
+      update({ bitwarden: { ...cfg, email } });
+    }
+  }
+  const pw = await prompt("Desbloquear Bitwarden", `Contraseña maestra de ${email || "tu cuenta"} (no se guarda)`, "", { password: true, okLabel: "Desbloquear" });
+  if (!pw) return false;
+  try {
+    let call = () => api.bwUnlock(cfg.server, cfg.cli, email, pw);
+    for (;;) {
+      try {
+        const r = await call();
+        if (!r.unlocked) {
+          toast("Bitwarden no se ha desbloqueado", "error");
+          return false;
+        }
+        break;
+      } catch (e) {
+        if (errCode(e) !== "need_code") throw e;
+        const c = await prompt("Código de verificación", errMsg(e), "", { okLabel: "Seguir" });
+        if (!c || !c.trim()) {
+          await api.bwLoginCancel().catch(() => {});
+          return false;
+        }
+        call = () => api.bwLoginCode(c.trim());
+      }
+    }
+  } catch (e) {
+    toast(errMsg(e), "error", 8000);
+    await refresh();
+    return false;
+  }
+  await refresh();
+  toast("Bitwarden desbloqueado durante 30 minutos");
+  // Trae los cambios de la bóveda (sin bloquear: sin internet sigue con la copia local).
+  sync(true).then((ok) => {
+    if (!ok) toast(`Bitwarden sin conexión con el servidor: se usa la copia local${st.lastOk ? ` (última sincronización ${st.lastOk})` : ""}. Las contraseñas siguen funcionando.`, "info", 7000);
+  });
+  return true;
+}
+
+export async function lockNow() {
+  await api.bwLock().catch(() => {});
+  stopAutoSync();
+  await refresh();
+  toast("Bitwarden bloqueado");
+}
+
+/** Menú de la llave. */
+export function keyMenu(x: number, y: number) {
+  const items: MenuItem[] = [{ title: true, label: keyTip() }];
+  if (st.unlocked) {
+    items.push({ label: "Sincronizar ahora", action: () => sync(false) });
+    items.push({ label: settings.bwAutoSync === false ? "Sincronizar cada 10 min (ahora: solo a mano)" : "✓ Sincronizar cada 10 min", action: () => {
+      update({ bwAutoSync: settings.bwAutoSync === false });
+      if (settings.bwAutoSync === false) stopAutoSync();
+      else startAutoSync();
+    } });
+    items.push({ label: "Bloquear ya", action: () => lockNow() });
+  } else {
+    items.push({ label: "Desbloquear…", action: () => unlock() });
+  }
+  items.push({ separator: true, label: "" });
+  items.push({ label: "Ajustes de Bitwarden…", action: () => import("./settingsview").then((m) => m.openSettings("bitwarden")) });
+  contextMenu(x, y, items);
+}
+
+/** Dirección de la entrada en la web de la bóveda (bitwarden.com, .eu o Vaultwarden). */
+export function itemUrl(c: Conn): string {
+  const server = (settings.bitwarden?.server || "https://vault.bitwarden.com").replace(/\/+$/, "");
+  return `${server}/#/vault?itemId=${encodeURIComponent(c.secretRef || "")}`;
+}
+
+export async function openItem(c: Conn) {
+  if (c.secretSource !== "bitwarden" || !c.secretRef) {
+    toast("Esta conexión no está enlazada a una entrada de Bitwarden");
+    return;
+  }
+  const { openUrl } = await import("@tauri-apps/plugin-opener");
+  await openUrl(itemUrl(c)).catch((e) => toast(errMsg(e), "error"));
+}
+
+/** Texto corto del motivo para el diálogo de contraseña. */
+export async function whyManual(c: Conn): Promise<{ text: string; miss: BwMiss | null }> {
+  if (c.secretSource !== "bitwarden") return { text: "", miss: null };
+  const miss = await api.bwWhy(c.id).catch(() => null);
+  if (!miss) {
+    if (!st.unlocked) return { text: "Bitwarden está bloqueado.", miss: { code: "locked", message: "Bitwarden está bloqueado" } };
+    return { text: "", miss: null };
+  }
+  return { text: `${miss.message}.`.replace(/\.\.$/, "."), miss };
+}
+
+/**
+ * Antes de pedir la contraseña a mano de una conexión enlazada a Bitwarden:
+ * dice por qué y ofrece arreglarlo. Devuelve "retry" si se arregló (hay que
+ * volver a conectar sin contraseña), "manual" para escribirla a mano o
+ * "cancel".
+ */
+export async function explainAndFix(c: Conn): Promise<"retry" | "manual" | "cancel"> {
+  const { text, miss } = await whyManual(c);
+  if (!miss) return "manual";
+  const fix: Record<string, string> = {
+    locked: "Desbloquear Bitwarden",
+    not_found: "Sincronizar y reintentar",
+    bw_error: "Sincronizar y reintentar",
+    timeout: "Reintentar",
+    mismatch: "Abrir la entrada",
+    not_linked: "Ajustes de Bitwarden",
+  };
+  const label = fix[miss.code] || "Reintentar";
+  const r = await ask(`Contraseña de ${c.name}`, `Bitwarden no ha dado la contraseña: ${text}`, [
+    { label: "Cancelar", value: "cancel" },
+    { label: "Escribirla a mano", value: "manual" },
+    { label, value: "fix", primary: true },
+  ], "cancel");
+  if (r !== "fix") return r as "manual" | "cancel";
+  if (miss.code === "locked") return (await unlock()) ? "retry" : "cancel";
+  if (miss.code === "not_found" || miss.code === "bw_error") {
+    await sync(false);
+    return "retry";
+  }
+  if (miss.code === "mismatch") {
+    await openItem(c);
+    return "cancel";
+  }
+  if (miss.code === "not_linked") {
+    import("./settingsview").then((m) => m.openSettings("bitwarden"));
+    return "cancel";
+  }
+  return "retry";
+}
+
+/**
+ * El servidor dijo «contraseña incorrecta» con la de Bitwarden: primero se
+ * sincroniza (puede que la cambiaran en la bóveda) y se reintenta una vez; si
+ * sigue fallando, se ofrece abrir la entrada para corregirla.
+ */
+const retried = new Set<string>();
+export async function onAuthFailed(c: Conn): Promise<"retry" | "manual" | "cancel"> {
+  if (c.secretSource !== "bitwarden" || !st.unlocked) return "manual";
+  if (!retried.has(c.id)) {
+    retried.add(c.id);
+    setTimeout(() => retried.delete(c.id), 60 * 1000);
+    toast("El equipo no aceptó la contraseña de Bitwarden: sincronizo y lo intento otra vez…", "info", 5000);
+    await sync(true);
+    return "retry";
+  }
+  retried.delete(c.id);
+  const r = await ask(`Autenticación fallida en ${c.name}`, `El equipo no acepta el usuario o la contraseña de la entrada de Bitwarden (ya sincronizada). Puede que haya cambiado: ábrela para comprobarla.`, [
+    { label: "Cancelar", value: "cancel" },
+    { label: "Escribirla a mano", value: "manual" },
+    { label: "Abrir la entrada de Bitwarden", value: "open", primary: true },
+  ], "cancel");
+  if (r === "open") {
+    await openItem(c);
+    return "cancel";
+  }
+  return r as "manual" | "cancel";
+}
+
+/** Clic derecho › Copiar usuario / contraseña desde Bitwarden. */
+export async function copyFromVault(c: Conn, field: "username" | "password") {
+  if (c.secretSource !== "bitwarden") {
+    if (field === "username" && c.user) {
+      await navigator.clipboard.writeText(c.user).catch(() => {});
+      toast("Usuario copiado");
+    } else toast("Esta conexión no está enlazada a Bitwarden");
+    return;
+  }
+  if (!st.unlocked && !(await unlock())) return;
+  try {
+    await api.bwCopy(c.id, field);
+    toast(field === "password" ? "Contraseña copiada: se borra del portapapeles en 30 s" : "Usuario copiado");
+  } catch (e) {
+    if (errCode(e) === "locked" && (await unlock())) return copyFromVault(c, field);
+    toast(errMsg(e), "error");
+  }
+}

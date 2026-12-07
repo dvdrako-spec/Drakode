@@ -5,17 +5,19 @@
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
+import { SerializeAddon } from "@xterm/addon-serialize";
 import "@xterm/xterm/css/xterm.css";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
-import { api, Conn, LogSpec } from "./api";
+import { api, Conn, LogSpec, TunnelState } from "./api";
 import { app } from "./app";
 import { I } from "./icons";
 import { isDark, onSettingsChange, settings, update } from "./settings";
 import { ask, confirm, contextMenu, iconButton, MenuItem, prompt, toast } from "./ui";
 import { basename, clear, errMsg, h, joinLocal, svg } from "./util";
 import { CustomTab, QuickAction, StatusItem } from "./workspace";
+import type { SessionRef } from "./tabs";
 import { dangerous, stripPrompt } from "./danger";
 import { MORE_RE, OutputHighlighter, palette, splitPrompt } from "./termcolor";
 
@@ -49,7 +51,7 @@ export async function sessionLogDir(): Promise<string> {
   return joinLocal(joinLocal(await api.documentsDir(), "Drakode"), "registros");
 }
 
-const LOCAL_CONN: Conn = { id: "", name: "PowerShell", host: "este equipo", port: 0, user: "", auth: "password", keyPath: "", remoteDir: "", kind: "generic", group: "", commands: [], protocol: "ssh", tunnels: [], jump: "", via: "", url: "", notes: "", production: false };
+export const LOCAL_CONN: Conn = { id: "", name: "PowerShell", host: "este equipo", port: 0, user: "", auth: "password", keyPath: "", remoteDir: "", kind: "generic", group: "", commands: [], protocol: "ssh", tunnels: [], jump: "", via: "", url: "", notes: "", production: false };
 
 export class TerminalTab extends CustomTab {
   type = "terminal" as const;
@@ -61,6 +63,7 @@ export class TerminalTab extends CustomTab {
   term: Terminal;
   private fit = new FitAddon();
   private search = new SearchAddon();
+  private serializer = new SerializeAddon();
   termId = 0;
   state: "connecting" | "open" | "closed" = "connecting";
   private ro: ResizeObserver;
@@ -74,6 +77,11 @@ export class TerminalTab extends CustomTab {
   private flushTimer: number | undefined;
   /** Último trozo de salida (para detectar «--More--» partido en dos). */
   private tail = "";
+  /** 1.7: estado de los túneles de la conexión (indicador en la pestaña). */
+  private tunnels: TunnelState[] = [];
+  private tunTimer = 0;
+  /** 1.7: grabación para reproducir (asciicast). */
+  rec: import("./recorder").Recording | null = null;
 
   constructor(public conn: Conn, public mode: TermMode = "ssh", public tailPath = "", private cwd = "") {
     super();
@@ -91,6 +99,7 @@ export class TerminalTab extends CustomTab {
     });
     this.term.loadAddon(this.fit);
     this.term.loadAddon(this.search);
+    this.term.loadAddon(this.serializer);
     this.host = h("div.term-host");
     this.banner = h("div.term-banner");
     this.findInput = h("input.input.small", { placeholder: "Buscar en la terminal", "aria-label": "Buscar en la terminal", spellcheck: false }) as HTMLInputElement;
@@ -103,6 +112,7 @@ export class TerminalTab extends CustomTab {
     this.term.onBinary((d) => this.send(d));
     this.term.onResize(({ cols, rows }) => {
       if (this.state === "open") api.termResize(this.termId, cols, rows).catch(() => {});
+      this.rec?.resize(cols, rows);
       app.ws.renderStatus();
     });
     this.term.attachCustomKeyEventHandler((e) => this.keys(e));
@@ -158,11 +168,15 @@ export class TerminalTab extends CustomTab {
     if (this.mode === "ssh") {
       items.push({ separator: true, label: "" });
       items.push({ label: "Comandos guardados…", action: () => this.cmdsPopover(null) });
+      items.push({ label: "Escribir la contraseña (Bitwarden)", key: "Ctrl+Mayús+P", action: () => this.typeSecret() });
       items.push({ label: "Abrir SFTP de esta conexión", key: "Ctrl+E", action: () => import("./filestab").then((m) => m.openFiles(this.conn.id)) });
     }
     if (this.mode !== "tail") items.push({ label: "Duplicar la sesión", key: "Ctrl+Mayús+D", action: () => this.duplicate() });
     items.push({ label: "Guardar la salida en un archivo…", action: () => this.saveOutput() });
     if (this.logFile) items.push({ label: "Abrir el registro de esta sesión", action: () => app.ws.openLocal(this.logFile, { asText: true }) });
+    if (this.mode !== "tail") items.push(this.rec
+      ? { label: "Parar la grabación y guardarla…", action: () => this.stopRecording() }
+      : { label: "Grabar la sesión (para reproducirla)", action: () => this.startRecording() });
     const st = this.state === "open" ? (this.mode === "tail" ? "En directo" : "Conectada") : this.state === "connecting" ? "Conectando…" : "Desconectada";
     items.push({ label: `Detalles: ${this.term.cols} × ${this.term.rows} · ${st}${this.guarded() ? " · PRODUCCIÓN" : ""}`, disabled: true, action: () => {} });
     return items;
@@ -190,6 +204,7 @@ export class TerminalTab extends CustomTab {
     return this.state === "open" ? (this.mode === "local" ? "#2f6fc2" : "#1a7f4b") : "#9a9aa0";
   }
   badge() {
+    if (this.rec) return { text: "● GRAB", tip: "Grabando la sesión para reproducirla (menú ⋯ › Parar la grabación)" };
     const rec = this.state === "open" && !!this.logFile;
     if (this.guarded()) return { text: rec ? "PROD · REC" : "PROD", tip: `Equipo en producción: se pide confirmación antes de comandos peligrosos${rec ? `. Grabando la sesión en ${this.logFile}` : ""}` };
     return rec ? { text: "REC", tip: `Grabando la sesión en ${this.logFile}` } : null;
@@ -206,6 +221,104 @@ export class TerminalTab extends CustomTab {
     if (this.mode === "local") return "PowerShell · este equipo";
     const at = `${this.conn.user ? this.conn.user + "@" : ""}${this.conn.host}:${this.conn.port}`;
     return this.mode === "tail" ? `tail -F ${this.tailPath} · ${at}` : at;
+  }
+
+  // ----- 1.7: sesión, cliente, túneles y reconexión -----
+
+  sessionRef(): SessionRef | null {
+    if (this.mode === "local") return { type: "pwsh", title: this.title() };
+    if (this.mode === "ssh" && !this.conn.temporary) return { type: "term", connId: this.conn.id, title: this.title() };
+    return null;
+  }
+  tabConn(): Conn | null {
+    return this.mode === "local" ? null : this.conn;
+  }
+  tunnelInfo() {
+    if (this.mode !== "ssh") return null;
+    const jump = this.conn.jump ? app.remote.conns.find((c) => c.id === this.conn.jump) : null;
+    if (!this.conn.tunnels?.length && !jump) return null;
+    const parts: string[] = [];
+    let ok = this.state === "open";
+    if (jump) {
+      parts.push(`Por ${jump.name} · ${ok ? "conectado" : "sin conexión"}`);
+    }
+    for (const t of this.conn.tunnels || []) {
+      const st = this.tunnels.find((x) => x.label === t.label) || this.tunnels.find((x) => x.port === t.bindPort);
+      const up = this.state === "open" && (st ? st.ok : true);
+      if (!up) ok = false;
+      const name = t.label || (t.kind === "socks" ? `SOCKS ${t.bindPort}` : `${t.bindPort} → ${t.host}:${t.port}`);
+      parts.push(`Túnel ${name} · ${up ? "conectado" : st?.error ? `caído (${st.error})` : "caído"}`);
+    }
+    return { ok, tip: parts.join("\n") };
+  }
+  reconnect() {
+    if (this.mode === "tail" || this.state === "open" || this.state === "connecting") return;
+    this.restart();
+  }
+  private async pollTunnels() {
+    clearInterval(this.tunTimer);
+    if (this.mode !== "ssh" || !this.conn.tunnels?.length) return;
+    const read = async () => {
+      if (this.state !== "open") return;
+      const st = await api.tunnelStates(this.conn.id).catch(() => [] as TunnelState[]);
+      const changed = JSON.stringify(st) !== JSON.stringify(this.tunnels);
+      this.tunnels = st;
+      if (changed) this.group?.renderTabs();
+    };
+    await read();
+    this.tunTimer = window.setInterval(read, 20000);
+  }
+
+  /**
+   * 1.7: suelta la sesión para que otra ventana se la quede (sacar a otra
+   * ventana): devuelve lo que hace falta para seguir allí con la misma pantalla.
+   */
+  release(): { termId: number; logFile: string; screen: string } | null {
+    if (this.state !== "open" || !this.termId || this.mode === "tail") return null;
+    const out = { termId: this.termId, logFile: this.logFile, screen: this.serializer.serialize({ scrollback: 5000 }) };
+    live.delete(this.termId);
+    this.termId = 0;
+    this.state = "closed";
+    return out;
+  }
+
+  /** 1.7: se queda con una sesión que soltó otra ventana. */
+  adopt(h0: { termId: number; logFile: string; screen: string }) {
+    this.term.write(h0.screen);
+    this.termId = h0.termId;
+    this.logFile = h0.logFile;
+    live.set(this.termId, this);
+    this.state = "open";
+    this.setBanner("", "");
+    this.pollTunnels();
+    requestAnimationFrame(() => {
+      this.onResize();
+      api.termResize(this.termId, this.term.cols, this.term.rows).catch(() => {});
+    });
+    this.group?.renderTabs();
+  }
+
+  /** 1.7: escribe la contraseña de la conexión (Bitwarden o la escrita al conectar) sin enseñarla. */
+  async typeSecret(): Promise<void> {
+    if (this.mode !== "ssh" || this.state !== "open") return;
+    const line = this.screenText(2).split("\n").filter((l) => l.trim()).pop() || "";
+    if (!/(pass(word|phrase)?|contrase|clave|senha|kennwort)[^\n]*[:>]?\s*$/i.test(line)) {
+      const ok = await ask("¿Escribir la contraseña?", `No veo que el equipo esté pidiendo una contraseña ahora mismo:\n\n  ${line.trim().slice(-120) || "(línea vacía)"}\n\nSi la escribo y no la pide, se vería en pantalla.`, [
+        { label: "Cancelar", value: false, primary: true },
+        { label: "Escribirla igualmente", value: true },
+      ], false);
+      if (!ok) { this.term.focus(); return; }
+    }
+    try {
+      await api.termTypeSecret(this.termId, this.conn.id, true);
+    } catch (e) {
+      const { errCode } = await import("./util");
+      if (errCode(e) === "locked") {
+        const bw = await import("./bwkey");
+        if (await bw.unlock()) return this.typeSecret();
+      } else toast(errMsg(e), "error", 7000);
+    }
+    this.term.focus();
   }
 
   private makeFindBar(): HTMLElement {
@@ -295,6 +408,7 @@ export class TerminalTab extends CustomTab {
       this.logFile = r.log;
       live.set(this.termId, this);
       this.state = "open";
+      this.pollTunnels();
       const msg = this.mode === "local" ? "PowerShell de este equipo" : this.mode === "tail" ? `Siguiendo ${this.tailPath} en directo (no se descarga). Ctrl+C lo para.` : `Conectado a ${this.conn.host}:${this.conn.port}`;
       if (this.guarded()) {
         // En producción el aviso se queda visible.
@@ -320,6 +434,7 @@ export class TerminalTab extends CustomTab {
       const bytes = new Uint8Array(bin.length);
       for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
       const text = this.decoder.decode(bytes, { stream: true });
+      this.rec?.output(text);
       const alt = this.term.buffer.active.type === "alternate";
       if (settings.termHighlight && !alt) {
         this.term.write(this.hl.feed(text));
@@ -493,6 +608,12 @@ export class TerminalTab extends CustomTab {
       this.openFind();
       return false;
     }
+    // 1.7: Ctrl+Mayús+P escribe la contraseña de la conexión (su, sudo, MX-ONE).
+    if (e.ctrlKey && e.shiftKey && !e.altKey && k === "p" && this.mode === "ssh") {
+      e.preventDefault();
+      this.typeSecret();
+      return false;
+    }
     // Atajos de Drakode que la terminal no debe tragarse.
     if ((e.ctrlKey && e.key === "Tab") || e.key === "F11" || (e.ctrlKey && e.shiftKey && (k === "w" || k === "t" || k === "d"))) return false;
     return true;
@@ -629,6 +750,24 @@ export class TerminalTab extends CustomTab {
     openTerminal(this.conn.id);
   }
 
+  // ----- 1.7: grabar la sesión para reproducirla -----
+
+  async startRecording() {
+    const m = await import("./recorder");
+    this.rec = new m.Recording(this.term.cols, this.term.rows, this.mode === "local" ? "PowerShell" : this.conn.name);
+    this.group?.renderTabs();
+    toast("Grabando la sesión. Para pararla: menú ⋯ › Parar la grabación.");
+  }
+
+  async stopRecording(closing = false) {
+    const r = this.rec;
+    if (!r) return;
+    this.rec = null;
+    this.group?.renderTabs();
+    const m = await import("./recorder");
+    await m.saveRecording(r, this.mode === "local" ? null : this.conn, closing);
+  }
+
   /** Todo el texto de la terminal a un archivo con la fecha y el nombre del equipo. */
   async saveOutput() {
     const buf = this.term.buffer.active;
@@ -664,6 +803,7 @@ export class TerminalTab extends CustomTab {
     }
     if (!list.length) items.push({ label: "Aún no hay comandos para este equipo", disabled: true, action: () => {} });
     items.push({ separator: true, label: "" });
+    items.push({ label: "Escribir la contraseña", key: "Ctrl+Mayús+P", action: () => this.typeSecret() });
     items.push({ label: "Nuevo comando…", action: async () => {
       const sel = this.term.getSelection().trim();
       const c = await prompt("Guardar comando", "Comando", sel.includes("\n") ? "" : sel, { okLabel: "Guardar" });
@@ -740,6 +880,8 @@ export class TerminalTab extends CustomTab {
 
   dispose() {
     clearInterval(this.reconnectTimer);
+    clearInterval(this.tunTimer);
+    if (this.rec) this.stopRecording(true);
     this.ro.disconnect();
     if (this.termId) {
       live.delete(this.termId);
