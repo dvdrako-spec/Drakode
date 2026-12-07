@@ -479,6 +479,11 @@ export function isRdpFull() {
   return !!fullTab;
 }
 
+/** En «Todos los monitores» la ventana se estira a mano, no va en pantalla completa. */
+export function isRdpSpanning() {
+  return !!fullTab && !!saved;
+}
+
 async function enterFull(t: RdpTab, all: boolean) {
   if (fullTab) await exitFull();
   const w = getCurrentWindow();

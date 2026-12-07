@@ -11,6 +11,7 @@ import { commands, toggleF11 } from "./commands";
 import { formatDocument, STRUCTURED } from "./lint";
 import { isRunning, outputVisible, RUNNABLE, runActive, stopRun, toggleOutput } from "./runner";
 import { transformMenu } from "./transform";
+import { restoreWindow, toggleMaximizeSafe } from "./winrescue";
 
 /**
  * 1.6: una sola cabecera (opción A): logo, pestañas, «● usuario@ip:puerto» de
@@ -30,7 +31,7 @@ export function titlebar(): { el: HTMLElement; tabs: HTMLElement; renderWhere: (
     const r = more.getBoundingClientRect();
     app.toolbar.openMenu(r.right - 300, r.bottom + 4);
   }, "tb-btn");
-  const maxBtn = h("button", { "aria-label": "Maximizar", onclick: () => win.toggleMaximize() }, svg(I.max));
+  const maxBtn = h("button", { "aria-label": "Maximizar", onclick: () => toggleMaximizeSafe() }, svg(I.max));
   const el = h("header.titlebar", { "data-tauri-drag-region": "" },
     h("div.tb-logo", { "data-tauri-drag-region": "", title: "Drakode" }, svg(I.logo(22))),
     tabs,
@@ -45,7 +46,7 @@ export function titlebar(): { el: HTMLElement; tabs: HTMLElement; renderWhere: (
     ),
   );
   el.addEventListener("dblclick", (e) => {
-    if ((e.target as HTMLElement).hasAttribute("data-tauri-drag-region") || (e.target as HTMLElement).classList.contains("tabbar")) win.toggleMaximize();
+    if ((e.target as HTMLElement).hasAttribute("data-tauri-drag-region") || (e.target as HTMLElement).classList.contains("tabbar")) toggleMaximizeSafe();
   });
   const renderWhere = () => {
     clear(where);
@@ -199,6 +200,7 @@ export class Toolbar {
     M(I.fontSize, "Letra más grande", "Ctrl+más", () => commands.setFontSize(settings.fontSize + 1));
     M(I.fontSize, "Letra más pequeña", "Ctrl+menos", () => commands.setFontSize(settings.fontSize - 1));
     if (!session) M(I.focus, term ? "Pantalla completa" : "Modo concentración", "F11", () => toggleF11());
+    M(I.max, "Restaurar el tamaño de la ventana", "Ctrl+Mayús+F11", () => restoreWindow());
     M(I.theme, isDark() ? "Tema claro" : "Tema oscuro", null, () => update({ theme: isDark() ? "light" : "dark" }));
     M(I.sidebar, settings.sidebar ? "Esconder el panel lateral" : "Mostrar el panel lateral", "Ctrl+B", () => commands.toggleSidebar());
     M(I.search, "Buscar conexión o pestaña…", "Ctrl+K", () => import("./palette").then((m) => m.openPalette()));

@@ -3,6 +3,14 @@
 Todos los cambios relevantes de Drakode (hasta la 1.3.0, **Nodo**) se anotan aquí.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y las versiones, [Versionado Semántico](https://semver.org/lang/es/).
 
+## [Sin publicar]
+
+### Corregido
+- **Ventana gigante al abrir algunas webs (Windows 365)**: cuando una página pedía pantalla completa, Drakode ponía en pantalla completa la ventana entera y no se podía reducir. Ahora la página llena solo su pestaña (Esc para salir) y la ventana se queda como estaba.
+
+### Añadido
+- **Restaurar el tamaño de la ventana** (salida de emergencia): Ctrl+Mayús+F11, menú ⋯ › «Restaurar el tamaño de la ventana», o el botón de maximizar si la ventana se quedó en pantalla completa sin querer.
+
 ## [1.6.1] - 2026-12-05
 
 ### Añadido

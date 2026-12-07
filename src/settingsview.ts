@@ -427,7 +427,7 @@ class SettingsTab extends CustomTab {
             ["F5 / Mayús+F5 / Ctrl+J", "Ejecutar script / detener / panel de salida"],
             ["Ctrl+Mayús+F", "Buscar y reemplazar en la carpeta"], ["Ctrl+Mayús+I", "Fragmentos y plantillas"],
             ["Ctrl+Mayús+K", "Conexiones y conexión rápida (usuario@ip)"], ["Ctrl+Mayús+S (archivos)", "Sincronizar carpetas"], ["Ctrl+Mayús+T", "Reabrir la pestaña cerrada"],
-            ["Mayús+Alt+F", "Formatear JSON, YAML o XML"], ["F11", "Pantalla completa (terminal) / modo concentración"],
+            ["Mayús+Alt+F", "Formatear JSON, YAML o XML"], ["F11", "Pantalla completa (terminal) / modo concentración"], ["Ctrl+Mayús+F11", "Restaurar el tamaño de la ventana"],
             ["Ctrl+F2 / F2", "Marcador en el log / siguiente marcador"],
             ["Ctrl+B", "Plegar o abrir el panel lateral"], ["Ctrl+Alt+T", "Terminal PowerShell"],
             ["Ctrl+Mayús+D", "Duplicar la terminal"], ["Ctrl+F (terminal)", "Buscar en la terminal"],

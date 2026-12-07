@@ -133,6 +133,7 @@ export function installShortcuts() {
     // En el escritorio remoto todas las teclas son del equipo remoto, salvo estas.
     if ((e.target as HTMLElement)?.classList?.contains("rdp-canvas")) {
       if (ctrl && k === "Tab") app.ws.cycleTab(e.shiftKey ? -1 : 1);
+      else if (ctrl && e.shiftKey && k === "F11") import("./winrescue").then((m) => m.restoreWindow());
       else if (k === "F11") toggleF11();
       else if (ctrl && e.shiftKey && k === "w") { if (app.ws.active) app.ws.closeTab(app.ws.active); }
       else return;
@@ -143,6 +144,7 @@ export function installShortcuts() {
     // Dentro de la terminal casi todas las teclas son del servidor (Ctrl+W, Ctrl+E, Ctrl+R…).
     if (inTerm) {
       if (ctrl && k === "Tab") app.ws.cycleTab(e.shiftKey ? -1 : 1);
+      else if (ctrl && e.shiftKey && k === "F11") import("./winrescue").then((m) => m.restoreWindow());
       else if (k === "F11") toggleF11();
       else if (ctrl && e.shiftKey && k === "w") { if (app.ws.active) app.ws.closeTab(app.ws.active); }
       else if (ctrl && e.shiftKey && k === "t") app.ws.reopenLast();
@@ -189,6 +191,7 @@ export function installShortcuts() {
     else if (ctrl && k === "-") commands.setFontSize(settings.fontSize - 1);
     else if (ctrl && k === "0") commands.setFontSize(13);
     else if (e.altKey && !ctrl && k === "z") commands.toggleWrap();
+    else if (ctrl && e.shiftKey && k === "F11") import("./winrescue").then((m) => m.restoreWindow());
     else if (k === "F11") toggleF11();
     else if (k === "F8" && logTab()) logTab().toggleFaults();
     else if (ctrl && k === "F2" && logTab()) logTab().toggleBookmark();
