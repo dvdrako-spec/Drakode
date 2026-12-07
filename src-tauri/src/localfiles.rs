@@ -79,13 +79,141 @@ pub async fn powershell_admin(cwd: String) -> CmdResult<()> {
 }
 
 // ---------- Drakode en «Abrir con» de Windows ----------
+//
+// Hasta la 1.6.1 Drakode solo salía en «Abrir con» si se activaba a mano en
+// Ajustes (el instalador no lo hacía), no incluía .pdf y no avisaba al
+// Explorador del cambio. Ahora lo registran el instalador y el propio Drakode
+// al arrancar (si la persona no lo ha quitado), y se avisa al Explorador.
 
 /// Extensiones de texto que se ofrecen a Windows.
 pub const TEXT_EXTS: [&str; 14] = ["txt", "log", "cfg", "conf", "sh", "ini", "json", "xml", "yaml", "yml", "md", "csv", "ps1", "py"];
-#[cfg(windows)]
-const PROGID: &str = r"Software\Classes\Drakode.Texto";
+/// Tipos de documento (Drakode los abre en una pestaña propia).
+pub const DOC_EXTS: [&str; 1] = ["pdf"];
+#[cfg_attr(not(windows), allow(dead_code))]
+const PROGID_TEXT: &str = "Drakode.Texto";
+#[cfg_attr(not(windows), allow(dead_code))]
+const PROGID_PDF: &str = "Drakode.PDF";
+
+/// ProgID que se usa para cada extensión.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn progid_for(ext: &str) -> &'static str {
+    if DOC_EXTS.contains(&ext) {
+        PROGID_PDF
+    } else {
+        PROGID_TEXT
+    }
+}
+
+/// Todas las extensiones que se registran.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn assoc_exts() -> impl Iterator<Item = &'static str> {
+    TEXT_EXTS.iter().chain(DOC_EXTS.iter()).copied()
+}
+
 #[cfg(windows)]
 const APP_KEY: &str = r"Software\Classes\Applications\drakode.exe";
+/// Si existe, la persona quitó Drakode de «Abrir con» y no se vuelve a poner solo.
+#[cfg(windows)]
+const PREFS_KEY: &str = r"Software\Drakode";
+#[cfg(windows)]
+const OFF_VALUE: &str = "AbrirConQuitado";
+
+/// Avisa al Explorador de que han cambiado las asociaciones de archivos
+/// (si no, el menú «Abrir con» puede no enterarse hasta reiniciar sesión).
+#[cfg(windows)]
+fn notify_shell() {
+    #[link(name = "shell32")]
+    extern "system" {
+        fn SHChangeNotify(event: i32, flags: u32, item1: *const std::ffi::c_void, item2: *const std::ffi::c_void);
+    }
+    const SHCNE_ASSOCCHANGED: i32 = 0x0800_0000;
+    const SHCNF_IDLIST: u32 = 0;
+    // SAFETY: llamada documentada de Win32 sin punteros (los dos ítems van nulos).
+    unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, std::ptr::null(), std::ptr::null()) };
+}
+
+/// Orden que lanza Windows al abrir un archivo con Drakode.
+#[cfg(windows)]
+fn open_command(exe: &str) -> String {
+    format!("\"{exe}\" \"%1\"")
+}
+
+#[cfg(windows)]
+fn write_assoc(exe: &str) -> std::io::Result<()> {
+    use winreg::enums::HKEY_CURRENT_USER;
+    let hk = winreg::RegKey::predef(HKEY_CURRENT_USER);
+    let cmd = open_command(exe);
+    for (progid, name) in [(PROGID_TEXT, "Archivo de texto (Drakode)"), (PROGID_PDF, "Documento PDF (Drakode)")] {
+        let (k, _) = hk.create_subkey(format!(r"Software\Classes\{progid}"))?;
+        k.set_value("", &name)?;
+        let (i, _) = k.create_subkey("DefaultIcon")?;
+        i.set_value("", &format!("\"{exe}\",0"))?;
+        let (o, _) = k.create_subkey(r"shell\open")?;
+        o.set_value("FriendlyAppName", &"Drakode")?;
+        let (c, _) = o.create_subkey("command")?;
+        c.set_value("", &cmd)?;
+    }
+    let (a, _) = hk.create_subkey(APP_KEY)?;
+    a.set_value("FriendlyAppName", &"Drakode")?;
+    let (ac, _) = a.create_subkey(r"shell\open\command")?;
+    ac.set_value("", &cmd)?;
+    let (st, _) = a.create_subkey("SupportedTypes")?;
+    for ext in assoc_exts() {
+        st.set_value(format!(".{ext}"), &"")?;
+        let (o, _) = hk.create_subkey(format!(r"Software\Classes\.{ext}\OpenWithProgids"))?;
+        o.set_value(progid_for(ext), &"")?;
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn remove_assoc() {
+    use winreg::enums::{HKEY_CURRENT_USER, KEY_ALL_ACCESS};
+    let hk = winreg::RegKey::predef(HKEY_CURRENT_USER);
+    let _ = hk.delete_subkey_all(format!(r"Software\Classes\{PROGID_TEXT}"));
+    let _ = hk.delete_subkey_all(format!(r"Software\Classes\{PROGID_PDF}"));
+    let _ = hk.delete_subkey_all(APP_KEY);
+    for ext in assoc_exts() {
+        if let Ok(o) = hk.open_subkey_with_flags(format!(r"Software\Classes\.{ext}\OpenWithProgids"), KEY_ALL_ACCESS) {
+            let _ = o.delete_value(progid_for(ext));
+        }
+    }
+}
+
+/// ¿Está todo registrado y apuntando a este drakode.exe?
+#[cfg(windows)]
+fn assoc_ok(exe: &str) -> bool {
+    use winreg::enums::HKEY_CURRENT_USER;
+    let hk = winreg::RegKey::predef(HKEY_CURRENT_USER);
+    let want = open_command(exe).to_lowercase();
+    let cmd_ok = |k: String| hk.open_subkey(k).and_then(|k| k.get_value::<String, _>("")).is_ok_and(|v| v.to_lowercase() == want);
+    cmd_ok(format!(r"Software\Classes\{PROGID_TEXT}\shell\open\command"))
+        && cmd_ok(format!(r"Software\Classes\{PROGID_PDF}\shell\open\command"))
+        && assoc_exts().all(|ext| hk.open_subkey(format!(r"Software\Classes\.{ext}\OpenWithProgids")).and_then(|k| k.get_raw_value(progid_for(ext))).is_ok())
+}
+
+/// Al arrancar: pone Drakode en «Abrir con» (o corrige la ruta si el exe ha
+/// cambiado de sitio), salvo que la persona lo quitara en Ajustes. En modo
+/// portable no se toca el registro por su cuenta.
+pub fn ensure_file_assoc() {
+    #[cfg(windows)]
+    {
+        use winreg::enums::HKEY_CURRENT_USER;
+        if crate::store::is_portable() {
+            return;
+        }
+        let hk = winreg::RegKey::predef(HKEY_CURRENT_USER);
+        let off = hk.open_subkey(PREFS_KEY).and_then(|k| k.get_value::<u32, _>(OFF_VALUE)).is_ok_and(|v| v == 1);
+        if off {
+            return;
+        }
+        let Ok(exe) = std::env::current_exe() else { return };
+        let exe = exe.to_string_lossy().to_string();
+        if !assoc_ok(&exe) && write_assoc(&exe).is_ok() {
+            notify_shell();
+        }
+    }
+}
 
 /// ¿Está Drakode en el «Abrir con» de Windows?
 #[tauri::command]
@@ -94,49 +222,34 @@ pub async fn file_assoc_status() -> CmdResult<bool> {
     {
         use winreg::enums::HKEY_CURRENT_USER;
         let hk = winreg::RegKey::predef(HKEY_CURRENT_USER);
-        Ok(hk.open_subkey(format!(r"{PROGID}\shell\open\command")).is_ok())
+        Ok(hk.open_subkey(format!(r"Software\Classes\{PROGID_TEXT}\shell\open\command")).is_ok())
     }
     #[cfg(not(windows))]
     Ok(false)
 }
 
-/// Pone o quita Drakode en el «Abrir con» de los archivos de texto (solo este
-/// usuario). Windows no deja que un programa se haga predeterminado solo: eso
-/// lo elige la persona en «Abrir con › Elegir otra aplicación › Siempre».
+/// Pone o quita Drakode en el «Abrir con» de los archivos de texto y PDF (solo
+/// este usuario). Windows no deja que un programa se haga predeterminado solo:
+/// eso lo elige la persona en «Abrir con › Elegir otra aplicación › Siempre».
 #[tauri::command]
 pub async fn file_assoc_set(enable: bool) -> CmdResult<()> {
     #[cfg(windows)]
     {
         use winreg::enums::HKEY_CURRENT_USER;
         let hk = winreg::RegKey::predef(HKEY_CURRENT_USER);
-        let exe = std::env::current_exe().map_err(|e| e.to_string()).map_err(E::msg)?.to_string_lossy().to_string();
         let w = |e: std::io::Error| E::msg(format!("Registro de Windows: {e}"));
         if enable {
-            let (k, _) = hk.create_subkey(PROGID).map_err(w)?;
-            k.set_value("", &"Archivo de texto (Drakode)").map_err(w)?;
-            let (i, _) = k.create_subkey("DefaultIcon").map_err(w)?;
-            i.set_value("", &format!("\"{exe}\",0")).map_err(w)?;
-            let (c, _) = k.create_subkey(r"shell\open\command").map_err(w)?;
-            c.set_value("", &format!("\"{exe}\" \"%1\"")).map_err(w)?;
-            let (a, _) = hk.create_subkey(APP_KEY).map_err(w)?;
-            a.set_value("FriendlyAppName", &"Drakode").map_err(w)?;
-            let (ac, _) = a.create_subkey(r"shell\open\command").map_err(w)?;
-            ac.set_value("", &format!("\"{exe}\" \"%1\"")).map_err(w)?;
-            let (st, _) = a.create_subkey("SupportedTypes").map_err(w)?;
-            for ext in TEXT_EXTS {
-                st.set_value(format!(".{ext}"), &"").map_err(w)?;
-                let (o, _) = hk.create_subkey(format!(r"Software\Classes\.{ext}\OpenWithProgids")).map_err(w)?;
-                o.set_value("Drakode.Texto", &"").map_err(w)?;
+            let exe = std::env::current_exe().map_err(|e| e.to_string()).map_err(E::msg)?.to_string_lossy().to_string();
+            write_assoc(&exe).map_err(w)?;
+            if let Ok(p) = hk.open_subkey_with_flags(PREFS_KEY, winreg::enums::KEY_ALL_ACCESS) {
+                let _ = p.delete_value(OFF_VALUE);
             }
         } else {
-            let _ = hk.delete_subkey_all(PROGID);
-            let _ = hk.delete_subkey_all(APP_KEY);
-            for ext in TEXT_EXTS {
-                if let Ok(o) = hk.open_subkey_with_flags(format!(r"Software\Classes\.{ext}\OpenWithProgids"), winreg::enums::KEY_ALL_ACCESS) {
-                    let _ = o.delete_value("Drakode.Texto");
-                }
-            }
+            remove_assoc();
+            let (p, _) = hk.create_subkey(PREFS_KEY).map_err(w)?;
+            p.set_value(OFF_VALUE, &1u32).map_err(w)?;
         }
+        notify_shell();
         Ok(())
     }
     #[cfg(not(windows))]
@@ -160,6 +273,14 @@ mod tests {
     fn admin_inner_escapa_comillas() {
         assert_eq!(admin_inner(r"C:\Users\O'Neil\a b"), r"Set-Location -LiteralPath 'C:\Users\O''Neil\a b'");
         assert_eq!(admin_inner(""), "Set-Location -LiteralPath $HOME");
+    }
+
+    #[test]
+    fn pdf_va_con_su_progid() {
+        assert_eq!(progid_for("pdf"), "Drakode.PDF");
+        assert_eq!(progid_for("txt"), "Drakode.Texto");
+        assert!(assoc_exts().any(|e| e == "pdf"));
+        assert_eq!(assoc_exts().count(), TEXT_EXTS.len() + DOC_EXTS.len());
     }
 
     #[test]
