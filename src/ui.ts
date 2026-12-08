@@ -79,9 +79,22 @@ export function toast(msg: string, kind: "info" | "error" = "info", ms = 3500, a
 
 const openDialogs: HTMLElement[] = [];
 
+/**
+ * ¿Hay algo encima de las sesiones? Diálogos, menús (clic derecho), Ctrl+K…
+ * 1.8: las pestañas web (un navegador nativo que se pinta encima de todo) se
+ * apartan mientras tanto, así no tapan ni cortan los menús.
+ */
 export function isDialogOpen() {
-  return openDialogs.length > 0;
+  return openDialogs.length > 0 || !!document.querySelector(OVERLAYS);
 }
+
+const OVERLAYS = "body > .menu, body > .qo-scrim, body > .scrim, body > .find-float, body > .popover";
+
+// Cualquier menú o ventana que se añada o quite del body avisa a las webs.
+new MutationObserver((muts) => {
+  const hit = (n: Node) => n instanceof HTMLElement && n.matches(OVERLAYS.replace(/body > /g, ""));
+  if (muts.some((m) => [...m.addedNodes, ...m.removedNodes].some(hit))) document.dispatchEvent(new Event("drakode-overlay"));
+}).observe(document.body, { childList: true });
 
 /** Abre un diálogo modal y devuelve una función para cerrarlo. */
 export function modal(content: HTMLElement, onEscape?: () => void): () => void {

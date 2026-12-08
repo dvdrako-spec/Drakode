@@ -11,6 +11,11 @@ import { h } from "./util";
 
 /** Tres líneas por versión: lo que más se nota. */
 const NOTES: Record<string, string[]> = {
+  "1.8.0": [
+    "Si falla el escritorio integrado, dice por qué y abre mstsc en grande en tu monitor. Bitwarden viene incluido y se desbloquea sin bloquear la app.",
+    "Botón Captura (cámara) en terminal, escritorio y web; soltar un archivo en la terminal lo sube a la carpeta actual; Ctrl+Tab salta entre pestañas del mismo cliente.",
+    "Ctrl+Mayús+H en la terminal: historial de comandos del cliente. El comando se colorea mientras escribes y las webs ya no tapan los menús.",
+  ],
   "1.7.0": [
     "Bitwarden más claro: la llave cambia de color, dice por qué pide una contraseña y funciona sin internet con la copia local.",
     "Ctrl+Mayús+P escribe la contraseña en el terminal; clic derecho en una conexión › Copiar contraseña (se borra a los 30 s).",

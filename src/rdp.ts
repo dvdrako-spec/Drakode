@@ -134,6 +134,7 @@ export class RdpTab extends CustomTab {
     return [
       { icon: I.keyboard, label: "Ctrl+Alt+Supr al equipo remoto", run: () => this.cad() },
       { icon: I.refresh, label: "Reconectar", run: () => this.reconnectNow() },
+      { icon: I.camera, label: "Captura (solo el escritorio remoto): copia y guarda en Documentos\\Drakode\\capturas", run: () => import("./capture").then((m) => m.captureSession(this.conn, { kind: "canvas", canvas: this.canvas })) },
       { icon: I.focus, label: "Pantalla completa", key: "F11", run: () => this.fullscreen(false) },
     ];
   }
@@ -241,7 +242,7 @@ export class RdpTab extends CustomTab {
       if (this.attempt) return this.scheduleReconnect(errMsg(e));
       const { unreachable } = await import("./remote");
       if (unreachable(code, errMsg(e))) return this.closedOverlay(`No llega al equipo ${this.conn.host}:${this.conn.port || 3389}. ¿Está conectada la VPN del cliente? ¿Es correcta la IP? (${errMsg(e)})`);
-      this.closedOverlay(errMsg(e));
+      this.fallbackMstsc(errMsg(e));
     }
   }
 
@@ -315,13 +316,36 @@ export class RdpTab extends CustomTab {
     this.overlay.hidden = false;
   }
 
-  private closedOverlay(text: string) {
+  private closedOverlay(text: string, extraBtn?: HTMLElement) {
     this.phase = "closed";
     this.paint();
     clear(this.overlay);
     this.overlay.append(h("div.rdp-msg", null, h("div", null, text),
-      h("button.btn.primary.small", { onclick: () => this.reconnectNow() }, "Volver a conectar")));
+      h("div", { style: { display: "flex", gap: "8px", justifyContent: "center" } },
+        h("button.btn.primary.small", { onclick: () => this.reconnectNow() }, "Volver a conectar"), extraBtn || null)));
     this.overlay.hidden = false;
+  }
+
+  /**
+   * 1.8: el escritorio integrado no pudo (TLS, protocolo, servidor raro…):
+   * se dice por qué y se abre mstsc EN GRANDE por el mismo camino (túnel).
+   */
+  private async fallbackMstsc(why: string) {
+    const btn = h("button.btn.small", { onclick: () => this.launchMstsc() }, "Abrir con mstsc");
+    const auto = settings.rdpFallback !== false && !(window as unknown as { __drakodeTest?: boolean }).__drakodeTest;
+    this.closedOverlay(auto ? `El escritorio integrado falló: ${why}. Se abre con el Escritorio remoto de Windows (mstsc)…` : `El escritorio integrado falló: ${why}`, btn);
+    if (auto) {
+      toast(`Escritorio integrado: ${why}. Abriendo mstsc…`, "info", 5000);
+      await this.launchMstsc();
+    }
+  }
+
+  private async launchMstsc() {
+    try {
+      await (await import("./connections")).openMstsc(this.conn);
+    } catch (err) {
+      toast(errMsg(err), "error");
+    }
   }
 
   /** Prueba automática (1.5.2): el aviso que se ve encima (error o «Conectando…»). */

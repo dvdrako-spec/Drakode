@@ -86,7 +86,7 @@ export class WebTab extends CustomTab {
         this.dot,
         this.addr,
         conn.user ? btn("Entrar", `Rellena el usuario «${conn.user}» y la contraseña en la página y entra`, () => this.login()) : null,
-        extra("capture") ? btn("Captura", "Guarda una imagen de la página en la carpeta del cliente", () => this.capture()) : null,
+        ib(I.camera, "Captura (solo la web): copia y guarda en Documentos\\Drakode\\capturas\\cliente", () => this.capture()),
         btn("Descargas", "Abre la carpeta de descargas de este cliente", () => this.openDownloads()),
         !extra("f12") ? null : btn("F12", "Herramientas de desarrollador (también con F12 dentro de la página)", () => this.label && api.webDevtools(this.label).catch((e) => toast(errMsg(e), "error")))),
       this.banner,
@@ -144,7 +144,7 @@ export class WebTab extends CustomTab {
       { label: "Descargas de este cliente", action: () => this.openDownloads() },
     ];
     if (this.conn.user) items.push({ label: `Entrar como ${this.conn.user}`, action: () => this.login() });
-    if (extra("capture")) items.push({ label: "Captura de la página", action: () => this.capture() });
+    items.push({ label: "Captura de la página", action: () => this.capture() });
     if (extra("f12")) items.push({ label: "Herramientas de desarrollador (F12)", action: () => { if (this.label) api.webDevtools(this.label).catch((e) => toast(errMsg(e), "error")); } });
     return items;
   }
@@ -281,14 +281,11 @@ export class WebTab extends CustomTab {
     }
   }
 
+  /** 1.8: la misma captura que terminal y escritorio (portapapeles + Documentos\Drakode\capturas\CLIENTE). */
   private async capture() {
     if (!this.label) return;
-    try {
-      const path = await api.webCapture(this.label);
-      toast(`Captura guardada en ${path}`, "info", 6000);
-    } catch (e) {
-      toast(errMsg(e), "error");
-    }
+    const label = this.label;
+    (await import("./capture")).captureSession(this.conn, { kind: "web", label });
   }
 
   private async openDownloads() {
@@ -299,7 +296,8 @@ export class WebTab extends CustomTab {
 
   /** Aviso si la web deja de responder (dos fallos seguidos) y cuando vuelve. */
   private async ping() {
-    if (!this.label || !/^https?:/.test(this.url)) return;
+    // 1.8: con Drakode minimizado no se comprueba (menos consumo).
+    if (!this.label || !/^https?:/.test(this.url) || document.hidden) return;
     const ok = await api.webPing(this.conn.id, this.via ?? null, this.url).catch(() => false);
     if (ok) {
       if (this.downSince) toast(`La web de ${this.conn.name} vuelve a responder`);

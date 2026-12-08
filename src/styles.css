@@ -1085,6 +1085,13 @@ body.term-full .body { padding: 0; }
 .tb-key[data-bw="green"]::after, .tb-key[data-bw="amber"]::after, .tb-key[data-bw="red"]::after {
   content: ""; position: absolute; right: 7px; bottom: 7px; width: 6px; height: 6px; border-radius: 50%; background: currentColor;
 }
+/* 1.8: desbloqueando o sincronizando en segundo plano: la llave late y lleva un anillo que gira. */
+.tb-key[data-bw="busy"] { color: #e6b450; }
+.tb-key[data-bw="busy"]::after {
+  content: ""; position: absolute; inset: 5px; border-radius: 50%; border: 1.5px solid transparent; border-top-color: currentColor;
+  animation: bwspin 0.9s linear infinite;
+}
+@keyframes bwspin { to { transform: rotate(360deg); } }
 /* Indicador de túnel en la pestaña. */
 .tab .ttun { display: inline-grid; place-items: center; width: 14px; height: 14px; color: var(--muted); flex: none; }
 .tab .ttun svg { width: 12px; height: 12px; }
@@ -1120,3 +1127,7 @@ body.term-full .body { padding: 0; }
 .bw-check-row .mark { display: inline-block; width: 18px; }
 .bw-check-row.ok .mark { color: #3fb950; }
 .bw-check-row.bad .mark, .bw-check-row.bad b { color: #f0524f; }
+
+/* ---------- 1.8 ---------- */
+/* Mientras se hace la captura de una sesión, sin botones flotantes ni avisos encima. */
+body.capturing .fab, body.capturing .toast-host, body.capturing .term-banner { visibility: hidden !important; }

@@ -436,6 +436,59 @@ pub async fn web_ping(app: AppHandle, conn_id: String, via: Option<String>, url:
     })
 }
 
+// ---------- 1.8: botón «Captura» de las sesiones ----------
+
+/// Recorte en píxeles CSS de la ventana (el hueco de la terminal o del escritorio).
+#[derive(serde::Deserialize, Debug, Clone, Copy)]
+#[cfg_attr(not(windows), allow(dead_code))]
+pub struct Clip {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+/// Captura SOLO la sesión: una pestaña web entera (`label`) o un recorte de la
+/// ventana de Drakode (`clip`, para terminal y escritorio remoto). Devuelve el
+/// PNG en base64 (la interfaz lo copia al portapapeles y lo guarda).
+#[tauri::command]
+pub async fn session_capture(app: AppHandle, me: tauri::Webview, label: Option<String>, clip: Option<Clip>) -> CmdResult<String> {
+    let target = match label.as_deref().filter(|l| !l.is_empty()) {
+        Some(l) => webview(&app, l)?,
+        None => me,
+    };
+    #[cfg(windows)]
+    {
+        let params = match clip {
+            Some(c) => serde_json::json!({"format": "png", "captureBeyondViewport": false, "clip": {"x": c.x, "y": c.y, "width": c.width, "height": c.height, "scale": 1}}).to_string(),
+            None => r#"{"format":"png"}"#.to_string(),
+        };
+        let png = win::capture_with(&target, params).await?;
+        use base64::Engine;
+        Ok(base64::engine::general_purpose::STANDARD.encode(png))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (target, clip);
+        Err(E::msg("La captura solo está disponible en Windows"))
+    }
+}
+
+/// Guarda una captura en Documentos\Drakode\capturas\CLIENTE\equipo fecha.png.
+#[tauri::command]
+pub async fn capture_save(client: String, name: String, png: String) -> CmdResult<String> {
+    use base64::Engine;
+    let bytes = base64::engine::general_purpose::STANDARD.decode(png.trim()).map_err(|e| E::msg(e.to_string()))?;
+    let base = dirs::document_dir().unwrap_or_else(|| PathBuf::from(".")).join("Drakode").join("capturas");
+    let client = safe_name(client.trim());
+    let dir = base.join(if client.is_empty() { "sin cliente".to_string() } else { client });
+    std::fs::create_dir_all(&dir).map_err(|e| E::io(&dir.to_string_lossy(), e))?;
+    let file = format!("{} {}.png", safe_name(name.trim()), chrono::Local::now().format("%Y-%m-%d %H.%M.%S"));
+    let path = unique(&dir, &file);
+    std::fs::write(&path, bytes).map_err(|e| E::msg(format!("No se pudo guardar la captura: {e}")))?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
 #[cfg(windows)]
 mod win {
     //! Lo que solo da WebView2: certificados autofirmados y captura.
@@ -537,6 +590,11 @@ mod win {
     }
 
     pub async fn capture(wv: &tauri::Webview) -> CmdResult<Vec<u8>> {
+        capture_with(wv, r#"{"format":"png"}"#.to_string()).await
+    }
+
+    /// Captura con parámetros de Page.captureScreenshot (p. ej. un recorte).
+    pub async fn capture_with(wv: &tauri::Webview, params: String) -> CmdResult<Vec<u8>> {
         let (tx, rx) = tokio::sync::oneshot::channel::<Result<String, String>>();
         let tx = std::sync::Arc::new(Mutex::new(Some(tx)));
         wv.with_webview(move |pw| unsafe {
@@ -557,7 +615,7 @@ mod win {
                 }
                 Ok(())
             }));
-            if let Err(e) = core.CallDevToolsProtocolMethod(&HSTRING::from("Page.captureScreenshot"), &HSTRING::from(r#"{"format":"png"}"#), &handler) {
+            if let Err(e) = core.CallDevToolsProtocolMethod(&HSTRING::from("Page.captureScreenshot"), &HSTRING::from(params.as_str()), &handler) {
                 send(Err(e.to_string()));
             }
         })

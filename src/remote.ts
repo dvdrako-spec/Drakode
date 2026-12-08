@@ -60,6 +60,7 @@ export class RemoteView {
 
   /** 1.6: error al leer el árbol común (se enseña en el árbol, sin molestar). */
   teamError = "";
+  teamCached = false;
 
   /** 1.6: vuelve a leer el archivo del árbol común del equipo (Ajustes › Conexiones). */
   async loadTeam(quiet = true) {
@@ -69,7 +70,9 @@ export class RemoteView {
       if (!quiet && settings.teamFile) toast(`Árbol común: ${l.length} conexiones`);
     } catch (e) {
       this.teamError = errMsg(e);
-      if (!quiet) toast(this.teamError, "error");
+      // 1.8: sin acceso a la carpeta compartida se sigue con la última copia (aviso, no error).
+      this.teamCached = errCode(e) === "team_cached";
+      if (!quiet) toast(this.teamError, this.teamCached ? "info" : "error", 7000);
     }
     await this.reloadConns();
   }

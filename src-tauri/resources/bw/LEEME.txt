@@ -1,0 +1,7 @@
+Aquí va la CLI de Bitwarden (bw.exe) que se incluye en el instalador de
+Drakode. No se guarda en el repositorio: la descarga el flujo de Release
+(.github/workflows/release.yml) desde Bitwarden antes de compilar.
+
+Bitwarden CLI: https://github.com/bitwarden/clients (licencia GPL-3.0).
+Drakode solo la ejecuta como programa aparte; su código no se mezcla con el
+de Drakode.

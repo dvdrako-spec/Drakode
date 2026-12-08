@@ -155,6 +155,7 @@ export class TerminalTab extends CustomTab {
     const out: QuickAction[] = [];
     if (this.mode === "ssh") out.push({ icon: I.bolt, label: "Comandos guardados", run: (b) => this.cmdsPopover(b) });
     out.push({ icon: I.search, label: "Buscar en la terminal", key: "Ctrl+F", run: () => this.openFind() });
+    out.push({ icon: I.camera, label: "Captura (solo la sesión): copia y guarda en Documentos\\Drakode\\capturas", run: () => import("./capture").then((m) => m.captureSession(this.conn, { kind: "element", el: this.host })) });
     out.push({ icon: I.split, label: "Dividir la sesión", key: "Ctrl+\\", pressed: app.ws.groups.length > 1, run: () => this.splitView() });
     out.push({ icon: I.focus, label: "Pantalla completa", key: "F11", pressed: isFull(), run: () => setFull(!isFull()) });
     return out;
@@ -259,7 +260,7 @@ export class TerminalTab extends CustomTab {
     clearInterval(this.tunTimer);
     if (this.mode !== "ssh" || !this.conn.tunnels?.length) return;
     const read = async () => {
-      if (this.state !== "open") return;
+      if (this.state !== "open" || document.hidden) return;
       const st = await api.tunnelStates(this.conn.id).catch(() => [] as TunnelState[]);
       const changed = JSON.stringify(st) !== JSON.stringify(this.tunnels);
       this.tunnels = st;
@@ -441,6 +442,7 @@ export class TerminalTab extends CustomTab {
         clearTimeout(this.flushTimer);
         if (this.hl.pending) this.flushTimer = window.setTimeout(() => this.term.write(this.hl.flush()), 40);
       } else this.term.write(this.hl.flush() + text);
+      if (!alt) this.liveColor();
       this.autoMore(text);
     } else {
       clearTimeout(this.flushTimer);
@@ -514,6 +516,31 @@ export class TerminalTab extends CustomTab {
     }
   }
 
+  private typingAt = 0;
+  private liveTimer = 0;
+
+  /**
+   * 1.8: el comando se colorea MIENTRAS se escribe (no solo al pulsar Intro).
+   * Tras el eco del servidor se repinta lo escrito tras el prompt; solo si se
+   * acaba de teclear (así no se toca la salida de los programas).
+   */
+  private liveColor() {
+    if (!settings.termHighlight || this.mode === "tail" || Date.now() - this.typingAt > 1200) return;
+    clearTimeout(this.liveTimer);
+    this.liveTimer = window.setTimeout(() => this.term.write("", () => this.paintCommand()), 25);
+  }
+
+  /** Historial de comandos del cliente (Ctrl+Mayús+H). */
+  openCmdHistory() {
+    if (this.mode !== "ssh") return;
+    import("./cmdhistory").then((m) => m.openHistory(this.conn, (cmd, run) => {
+      if (this.currentLine().length) this.send("\x15"); // Ctrl+U: vacía la línea
+      this.typingAt = Date.now();
+      this.send(run ? `${cmd}\r` : cmd);
+      this.term.focus();
+    }));
+  }
+
   /** Al pulsar Intro, el comando de la línea del prompt se pinta en amarillo. */
   private paintCommand() {
     if (!settings.termHighlight || this.mode === "tail") return;
@@ -523,7 +550,7 @@ export class TerminalTab extends CustomTab {
     const line = b.getLine(y);
     if (!line || line.isWrapped || b.getLine(y + 1)?.isWrapped) return;
     const sp = splitPrompt(line.translateToString(true));
-    if (!sp || /[^\x20-\x7e\u00a0-\u024f]/.test(sp.prompt + sp.command)) return;
+    if (!sp || !sp.command || /[^\x20-\x7e\u00a0-\u024f]/.test(sp.prompt + sp.command)) return;
     const p = palette(isDark());
     this.term.write(`\x1b7\x1b[${sp.prompt.length + 1}G\x1b[1;38;2;${p.command}m${sp.command}\x1b[0m\x1b8`);
   }
@@ -534,6 +561,12 @@ export class TerminalTab extends CustomTab {
       return;
     }
     if (d === "\r") this.paintCommand();
+    // 1.8: historial por cliente (lo escrito en la línea, al pulsar Intro).
+    if (this.mode === "ssh" && d.includes("\r")) {
+      const line = (this.currentLine() + d.split("\r")[0]).replace(/[\x00-\x1f]/g, "");
+      if (line.trim()) import("./cmdhistory").then((m) => m.record(this.conn, line)).catch(() => {});
+    }
+    this.typingAt = Date.now();
     if (this.guarded() && !this.guardOff && d.includes("\r")) {
       this.guardedSend(d);
       return;
@@ -609,13 +642,18 @@ export class TerminalTab extends CustomTab {
       return false;
     }
     // 1.7: Ctrl+Mayús+P escribe la contraseña de la conexión (su, sudo, MX-ONE).
+    if (e.ctrlKey && e.shiftKey && !e.altKey && k === "h" && this.mode === "ssh") {
+      e.preventDefault();
+      this.openCmdHistory();
+      return false;
+    }
     if (e.ctrlKey && e.shiftKey && !e.altKey && k === "p" && this.mode === "ssh") {
       e.preventDefault();
       this.typeSecret();
       return false;
     }
     // Atajos de Drakode que la terminal no debe tragarse.
-    if ((e.ctrlKey && e.key === "Tab") || e.key === "F11" || (e.ctrlKey && e.shiftKey && (k === "w" || k === "t" || k === "d"))) return false;
+    if ((e.ctrlKey && e.key === "Tab") || (e.ctrlKey && !e.shiftKey && (e.key === "PageDown" || e.key === "PageUp")) || e.key === "F11" || (e.ctrlKey && e.shiftKey && (k === "w" || k === "t" || k === "d"))) return false;
     return true;
   }
 
@@ -661,6 +699,24 @@ export class TerminalTab extends CustomTab {
 
   // ----- clic derecho sobre una ruta: abrir en Drakode, buscar fallos, descargar -----
 
+  /** 1.8: carpeta a la que sube un archivo soltado encima (la del prompt). */
+  dropDir(): string | null {
+    return this.mode === "ssh" && this.state === "open" ? this.guessCwd() : null;
+  }
+
+  /** 1.8: soltar archivos del Explorador en la terminal: se suben por SFTP a la carpeta actual. */
+  async dropUpload(paths: string[]) {
+    let dir = this.guessCwd();
+    try {
+      const home = (await api.sftpConnect(this.conn.id)).home.replace(/\/$/, "");
+      if (dir === "~" || dir.startsWith("~/")) dir = home + dir.slice(1);
+    } catch (e) {
+      return toast(errMsg(e), "error");
+    }
+    await app.remote.uploadPaths(this.conn.id, paths, dir || "/");
+    this.term.focus();
+  }
+
   private guessCwd(): string {
     const buf = this.term.buffer.active;
     for (let y = buf.cursorY + buf.viewportY; y >= Math.max(0, buf.length - 2000); y--) {
@@ -693,6 +749,7 @@ export class TerminalTab extends CustomTab {
     if (sel) items.push({ label: "Copiar", key: "Ctrl+C", action: () => navigator.clipboard.writeText(sel) });
     items.push({ label: "Pegar", key: settings.puttyMouse ? "Clic derecho" : "Ctrl+V", action: () => this.paste() });
     items.push({ label: "Buscar…", key: "Ctrl+F", action: () => this.openFind() });
+    if (this.mode === "ssh") items.push({ label: "Historial de comandos del cliente…", key: "Ctrl+Mayús+H", action: () => this.openCmdHistory() });
     if (this.mode === "ssh" && sel && !sel.includes("\n") && sel.length < 400) {
       items.push({ separator: true, label: "" });
       items.push({ title: true, label: basename(sel) });

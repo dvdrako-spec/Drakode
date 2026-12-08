@@ -53,6 +53,30 @@ jobs:
         working-directory: src-tauri
         run: cargo test --release
 
+      # 1.8: la CLI de Bitwarden va dentro del instalador (bw.exe en
+      # resources/bw), para que Bitwarden funcione sin instalar nada más.
+      # Si la descarga falla, la release sale igual (Drakode busca una bw
+      # instalada en el equipo).
+      - name: Incluir la CLI de Bitwarden
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Continue"
+          $zip = "bw.zip"
+          try {
+            Invoke-WebRequest "https://vault.bitwarden.com/download/?app=cli&platform=windows" -OutFile $zip -MaximumRedirection 10
+          } catch {
+            $tag = gh release list -R bitwarden/clients --limit 60 --json tagName --jq '[.[] | select(.tagName | startswith("cli-v"))][0].tagName'
+            if ($tag) { gh release download $tag -R bitwarden/clients -p "bw-windows-*.zip" -O $zip --clobber }
+          }
+          if (Test-Path $zip) {
+            Expand-Archive $zip -DestinationPath src-tauri/resources/bw -Force
+            $exe = Get-ChildItem src-tauri/resources/bw -Recurse -Filter bw.exe | Select-Object -First 1
+            if ($exe -and $exe.DirectoryName -ne (Resolve-Path src-tauri/resources/bw).Path) { Move-Item $exe.FullName src-tauri/resources/bw/bw.exe -Force }
+            & src-tauri/resources/bw/bw.exe --version
+          }
+          if (-not (Test-Path src-tauri/resources/bw/bw.exe)) { Write-Host "::warning::No se pudo descargar la CLI de Bitwarden: el instalador sale sin ella." }
+          exit 0
+
       # Firma de las actualizaciones automáticas (minisign, no es la firma de
       # Windows). La clave privada va en los secretos del repositorio; si
       # faltan, la release sale igual pero sin latest.json (sin autoactualizar).

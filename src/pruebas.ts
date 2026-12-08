@@ -371,6 +371,7 @@ function webWatcher() {
 
 async function runTests(secrets: Record<Kind, string>, web: { login: string; url: string }) {
   running = true;
+  (window as unknown as { __drakodeTest?: boolean }).__drakodeTest = true;
   const dir = await api.testReportDir();
   const r = new Runner(dir, 17);
   const transfers = transferWatcher();
@@ -385,6 +386,7 @@ async function runTests(secrets: Record<Kind, string>, web: { login: string; url
     webs.dispose();
     r.close();
     running = false;
+    (window as unknown as { __drakodeTest?: boolean }).__drakodeTest = false;
   }
   const csv = joinLocal(dir, "resultado.csv");
   const rows = [["prueba", "resultado", "duración (s)", "error"],

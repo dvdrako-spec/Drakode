@@ -206,7 +206,11 @@ export const api = {
     invoke<{ privatePath: string; publicPath: string; public: string }>("ssh_keygen", { path, passphrase, comment }),
   sshPubkey: (path: string) => invoke<string>("ssh_pubkey", { path }),
   sshExec: (id: string, command: string) => invoke<ExecOut>("ssh_exec", { id, command }),
-  rdpOpen: (host: string, port: number, user: string, name: string) => invoke<void>("rdp_open", { host, port, user, name }),
+  sessionCapture: (label: string | null, clip: { x: number; y: number; width: number; height: number } | null) => invoke<string>("session_capture", { label, clip }),
+  captureSave: (client: string, name: string, png: string) => invoke<string>("capture_save", { client, name, png }),
+  startupMarks: () => invoke<string>("startup_marks"),
+  rdpOpen: (host: string, port: number, user: string, name: string, monitor: { x: number; y: number; width: number; height: number } | null = null, full = true) =>
+    invoke<void>("rdp_open", { host, port, user, name, monitor, full }),
   rdpConnect: (connId: string, password: string | null, accept: string | null, opts: { width: number; height: number; scale: number }, frames: import("@tauri-apps/api/core").Channel<ArrayBuffer>) =>
     invoke<number>("rdp_connect", { connId, password, accept, opts, frames }),
   rdpInput: (id: number, events: RdpInput[]) => rawInvoke<void>("rdp_input", { id, events }),

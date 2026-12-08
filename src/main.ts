@@ -54,7 +54,10 @@ const t0 = performance.now();
 window.addEventListener("error", (e) => import("./ui").then((m) => m.noteError(`JS: ${e.message} (${e.filename?.split("/").pop()}:${e.lineno})`)));
 window.addEventListener("unhandledrejection", (e) => import("./ui").then((m) => m.noteError(`Promesa: ${errMsg(e.reason)}`)));
 
+let jsStart = 0;
+
 async function main() {
+  api.startupMs().then((ms) => (jsStart = Math.max(0, ms - Math.round(performance.now() - t0)))).catch(() => {});
   await loadSettings();
   initTooltips();
 
@@ -153,6 +156,15 @@ async function main() {
     const el = document.elementFromPoint(pos.x / dpr, pos.y / dpr);
     return remote.dropTarget(el) || sidebar.dropTarget(el);
   };
+  // 1.8: soltar encima de una terminal SSH sube a la carpeta en la que está.
+  const termTarget = (pos: { x: number; y: number }) => {
+    const dpr = window.devicePixelRatio || 1;
+    const el = document.elementFromPoint(pos.x / dpr, pos.y / dpr);
+    if (!el?.closest(".xterm")) return null;
+    const t = ws.allTabs().find((x) => (x as { type?: string }).type === "terminal" && (x as { el?: HTMLElement }).el?.contains(el)) as import("./terminal").TerminalTab | undefined;
+    const dir = t?.dropDir();
+    return t && dir ? { t, dir } : null;
+  };
   let dropHi: Element | null = null;
   const highlight = (pos: { x: number; y: number } | null) => {
     dropHi?.classList.remove("drop-up");
@@ -170,8 +182,9 @@ async function main() {
     const p = e.payload;
     if (p.type === "enter" || p.type === "over") {
       const up = uploadTarget(p.position);
-      dropOverlay.textContent = up ? `Suelta para subir a ${up.dir}` : "Suelta para abrir";
-      dropOverlay.classList.toggle("upload", !!up);
+      const tt = up ? null : termTarget(p.position);
+      dropOverlay.textContent = up ? `Suelta para subir a ${up.dir}` : tt ? `Suelta para subir a ${tt.t.conn.name}:${tt.dir}` : "Suelta para abrir";
+      dropOverlay.classList.toggle("upload", !!up || !!tt);
       dropOverlay.classList.add("show");
       highlight(up ? p.position : null);
     } else if (p.type === "leave") {
@@ -186,6 +199,8 @@ async function main() {
         sidebar.afterUpload(up.connId);
         return;
       }
+      const tt = termTarget(p.position);
+      if (tt) return tt.t.dropUpload(p.paths);
       for (const path of p.paths) await openPath(path);
     }
   }).catch(() => {});
@@ -226,13 +241,14 @@ async function main() {
   requestAnimationFrame(() => requestAnimationFrame(async () => {
     if (getCurrentWindow().label === "main") {
       // 1.7: donde estaba la última vez (con un límite: si tarda, se enseña igual).
-      await Promise.race([import("./winstate").then((m) => m.restoreBounds()), new Promise((r) => setTimeout(r, 400))]).catch(() => {});
+      await Promise.race([import("./winstate").then((m) => m.restoreBounds()), new Promise((r) => setTimeout(r, 150))]).catch(() => {});
     }
     win.show().catch(() => {});
     const ui = Math.round(performance.now() - t0);
-    api.startupMs().then((total) => {
+    Promise.all([api.startupMs(), api.startupMarks().catch(() => "")]).then(([total, marks]) => {
       setStartupTimes({ total, ui });
-      api.diagLog(`arranque: ventana lista en ${total} ms (interfaz ${ui} ms)`).catch(() => {});
+      // 1.8: con el detalle (Rust, ventana, primer JS) para saber qué parte tarda.
+      api.diagLog(`arranque: ventana lista en ${total} ms (interfaz ${ui} ms; ${marks}${marks ? ", " : ""}js ${jsStart} ms)`).catch(() => {});
     }).catch(() => {});
   }));
 
