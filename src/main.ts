@@ -54,7 +54,10 @@ const t0 = performance.now();
 window.addEventListener("error", (e) => import("./ui").then((m) => m.noteError(`JS: ${e.message} (${e.filename?.split("/").pop()}:${e.lineno})`)));
 window.addEventListener("unhandledrejection", (e) => import("./ui").then((m) => m.noteError(`Promesa: ${errMsg(e.reason)}`)));
 
+let jsStart = 0;
+
 async function main() {
+  api.startupMs().then((ms) => (jsStart = Math.max(0, ms - Math.round(performance.now() - t0)))).catch(() => {});
   await loadSettings();
   initTooltips();
 
@@ -226,13 +229,14 @@ async function main() {
   requestAnimationFrame(() => requestAnimationFrame(async () => {
     if (getCurrentWindow().label === "main") {
       // 1.7: donde estaba la última vez (con un límite: si tarda, se enseña igual).
-      await Promise.race([import("./winstate").then((m) => m.restoreBounds()), new Promise((r) => setTimeout(r, 400))]).catch(() => {});
+      await Promise.race([import("./winstate").then((m) => m.restoreBounds()), new Promise((r) => setTimeout(r, 150))]).catch(() => {});
     }
     win.show().catch(() => {});
     const ui = Math.round(performance.now() - t0);
-    api.startupMs().then((total) => {
+    Promise.all([api.startupMs(), api.startupMarks().catch(() => "")]).then(([total, marks]) => {
       setStartupTimes({ total, ui });
-      api.diagLog(`arranque: ventana lista en ${total} ms (interfaz ${ui} ms)`).catch(() => {});
+      // 1.8: con el detalle (Rust, ventana, primer JS) para saber qué parte tarda.
+      api.diagLog(`arranque: ventana lista en ${total} ms (interfaz ${ui} ms; ${marks}${marks ? ", " : ""}js ${jsStart} ms)`).catch(() => {});
     }).catch(() => {});
   }));
 

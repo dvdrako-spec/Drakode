@@ -206,6 +206,7 @@ export const api = {
     invoke<{ privatePath: string; publicPath: string; public: string }>("ssh_keygen", { path, passphrase, comment }),
   sshPubkey: (path: string) => invoke<string>("ssh_pubkey", { path }),
   sshExec: (id: string, command: string) => invoke<ExecOut>("ssh_exec", { id, command }),
+  startupMarks: () => invoke<string>("startup_marks"),
   rdpOpen: (host: string, port: number, user: string, name: string, monitor: { x: number; y: number; width: number; height: number } | null = null, full = true) =>
     invoke<void>("rdp_open", { host, port, user, name, monitor, full }),
   rdpConnect: (connId: string, password: string | null, accept: string | null, opts: { width: number; height: number; scale: number }, frames: import("@tauri-apps/api/core").Channel<ArrayBuffer>) =>

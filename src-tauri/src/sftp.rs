@@ -536,10 +536,34 @@ pub async fn team_load(state: tauri::State<'_, Sftp>, path: String) -> CmdResult
         return Ok(Vec::new());
     }
     let p = std::path::PathBuf::from(&path);
-    let text = tokio::task::spawn_blocking(move || std::fs::read_to_string(&p)).await.map_err(|e| E::msg(e.to_string()))?.map_err(|e| E::io(&path, e))?;
-    let list = parse_team(&text)?;
-    *lock(&state.team) = list.clone();
-    Ok(list)
+    // 1.8: una carpeta de red que no responde (VPN, fuera de la oficina) puede
+    // tardar decenas de segundos: a los 4 s se usa la última copia local.
+    let read = tokio::time::timeout(std::time::Duration::from_secs(4), tokio::task::spawn_blocking(move || std::fs::read_to_string(&p))).await;
+    let fresh = match read {
+        Ok(Ok(Ok(text))) => parse_team(&text).map(|l| (l, text)),
+        Ok(Ok(Err(e))) => Err(E::io(&path, e)),
+        Ok(Err(e)) => Err(E::msg(e.to_string())),
+        Err(_) => Err(E::msg("la carpeta compartida no responde (4 s)")),
+    };
+    let cache = crate::store::app_dir().join("arbol-comun-copia.json");
+    match fresh {
+        Ok((list, text)) => {
+            let _ = std::fs::write(&cache, text.as_bytes());
+            *lock(&state.team) = list.clone();
+            Ok(list)
+        }
+        Err(e) => {
+            let old = std::fs::read_to_string(&cache).ok().and_then(|t| parse_team(&t).ok());
+            let Some(list) = old else { return Err(e) };
+            let when = std::fs::metadata(&cache)
+                .and_then(|m| m.modified())
+                .map(|t| chrono::DateTime::<chrono::Local>::from(t).format("%d/%m %H:%M").to_string())
+                .unwrap_or_default();
+            let n = list.len();
+            *lock(&state.team) = list;
+            Err(E::code("team_cached", format!("Sin acceso a la carpeta compartida ({}): se usa la última copia{} ({n} conexiones).", e.message, if when.is_empty() { String::new() } else { format!(" del {when}") })))
+        }
+    }
 }
 
 /// Interpreta «usuario@equipo:puerto». También vale lo que se pega de un

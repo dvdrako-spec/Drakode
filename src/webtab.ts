@@ -299,7 +299,8 @@ export class WebTab extends CustomTab {
 
   /** Aviso si la web deja de responder (dos fallos seguidos) y cuando vuelve. */
   private async ping() {
-    if (!this.label || !/^https?:/.test(this.url)) return;
+    // 1.8: con Drakode minimizado no se comprueba (menos consumo).
+    if (!this.label || !/^https?:/.test(this.url) || document.hidden) return;
     const ok = await api.webPing(this.conn.id, this.via ?? null, this.url).catch(() => false);
     if (ok) {
       if (this.downSince) toast(`La web de ${this.conn.name} vuelve a responder`);

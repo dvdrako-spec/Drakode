@@ -363,7 +363,7 @@ export class ConnPanel implements SidePanel {
         return open;
       };
       if (section("§equipo", "Equipo", "Árbol común del equipo: solo lectura. Clic derecho: recargar o copiar a tu árbol.", team.length)) {
-        if (app.remote.teamError) this.list.appendChild(h("div.side-note.err", null, `No se pudo leer el árbol común: ${app.remote.teamError}`));
+        if (app.remote.teamError) this.list.appendChild(app.remote.teamCached ? h("div.side-note", null, app.remote.teamError) : h("div.side-note.err", null, `No se pudo leer el árbol común: ${app.remote.teamError}`));
         walk(this.tree(team), 0, "t:");
       }
       if (section("§personal", "Personal", "Tus conexiones: solo las ves tú.", mine.length)) walk(this.tree(mine), 0, "");

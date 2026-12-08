@@ -259,7 +259,7 @@ export class TerminalTab extends CustomTab {
     clearInterval(this.tunTimer);
     if (this.mode !== "ssh" || !this.conn.tunnels?.length) return;
     const read = async () => {
-      if (this.state !== "open") return;
+      if (this.state !== "open" || document.hidden) return;
       const st = await api.tunnelStates(this.conn.id).catch(() => [] as TunnelState[]);
       const changed = JSON.stringify(st) !== JSON.stringify(this.tunnels);
       this.tunnels = st;

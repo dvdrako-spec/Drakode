@@ -116,6 +116,20 @@ fn startup_ms() -> u64 {
     START.get().map(|t| t.elapsed().as_millis() as u64).unwrap_or(0)
 }
 
+/// 1.8: momentos del arranque (ms desde el inicio del proceso), para ver en el
+/// informe dónde se va el tiempo: preparación de Rust y creación de la ventana.
+static MARKS: std::sync::Mutex<Vec<(&'static str, u64)>> = std::sync::Mutex::new(Vec::new());
+
+fn mark(what: &'static str) {
+    let ms = START.get().map(|t| t.elapsed().as_millis() as u64).unwrap_or(0);
+    error::lock(&MARKS).push((what, ms));
+}
+
+#[tauri::command]
+fn startup_marks() -> String {
+    error::lock(&MARKS).iter().map(|(w, ms)| format!("{w} {ms} ms")).collect::<Vec<_>>().join(", ")
+}
+
 #[tauri::command]
 async fn diag_path() -> Result<String, String> {
     Ok(store::cache_dir().join("diagnostico.log").to_string_lossy().to_string())
@@ -245,6 +259,7 @@ pub fn run() {
         .manage(rdp::Rdps::default())
         .manage(web::Webs::default())
         .setup(|app| {
+            mark("rust");
             // Antes de nada: traer los datos de Nodo (nombre hasta la 1.3.0) si es la primera vez.
             let _ = store::app_dir();
             if let Ok(dir) = app.path().resource_dir() {
@@ -268,6 +283,7 @@ pub fn run() {
                     b = b.data_directory(dir);
                 }
                 let w = b.build()?;
+                mark("ventana creada");
                 std::thread::spawn(move || {
                     std::thread::sleep(std::time::Duration::from_secs(2));
                     if !w.is_visible().unwrap_or(true) {
@@ -301,6 +317,7 @@ pub fn run() {
             tools::ssh_keygen,
             tools::ssh_pubkey,
             tools::rdp_open,
+            startup_marks,
             sftp::ssh_exec,
             term::term_open_local,
             term::term_open,
