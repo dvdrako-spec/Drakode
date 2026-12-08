@@ -3,6 +3,11 @@
 Todos los cambios relevantes de Drakode (hasta la 1.3.0, **Nodo**) se anotan aquí.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y las versiones, [Versionado Semántico](https://semver.org/lang/es/).
 
+## [Sin publicar]
+
+### Corregido
+- Escritorio remoto con servidores Windows antiguos (también por el SSH del cliente): si el equipo corta el saludo TLS («tls handshake eof»), Drakode reintenta con el TLS de Windows (el mismo que usa mstsc), que admite TLS 1.0/1.1 y cifrados antiguos. También entra en equipos sin NLA.
+
 ## [1.7.0] - 2026-12-07
 
 ### Añadido
