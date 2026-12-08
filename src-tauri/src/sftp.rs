@@ -561,7 +561,14 @@ pub async fn team_load(state: tauri::State<'_, Sftp>, path: String) -> CmdResult
                 .unwrap_or_default();
             let n = list.len();
             *lock(&state.team) = list;
-            Err(E::code("team_cached", format!("Sin acceso a la carpeta compartida ({}): se usa la última copia{} ({n} conexiones).", e.message, if when.is_empty() { String::new() } else { format!(" del {when}") })))
+            Err(E::code(
+                "team_cached",
+                format!(
+                    "Sin acceso a la carpeta compartida ({}): se usa la última copia{} ({n} conexiones).",
+                    e.message,
+                    if when.is_empty() { String::new() } else { format!(" del {when}") }
+                ),
+            ))
         }
     }
 }

@@ -71,6 +71,7 @@ export const I = {
   timeline: S(`<path d="M4 20V10M9 20V4M14 20v-8M19 20v-5"></path>`),
   merge: S(`<path d="M6 3v6a6 6 0 0 0 6 6h6M18 15l-3-3M18 15l-3 3M6 21v-6"></path>`),
   target: S(`<circle cx="12" cy="12" r="8"></circle><circle cx="12" cy="12" r="3"></circle><path d="M12 2v3M12 19v3M2 12h3M19 12h3"></path>`),
+  camera: S(`<path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"></path><circle cx="12" cy="13" r="3.5"></circle>`),
   focus: S(`<path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4"></path>`),
   diffNew: S(`<path d="M7 4v16M17 4v16M3 9h8"></path><path d="M14 15h6M17 12v6"></path>`),
   user: S(`<circle cx="12" cy="8" r="4"></circle><path d="M4 21a8 8 0 0 1 16 0"></path>`),

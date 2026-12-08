@@ -109,7 +109,6 @@ export const EXTRAS: [ExtraKey, string, string][] = [
   ["lsp", "Servidores de lenguaje (Rust, Python…)", "Errores en vivo y autocompletado con rust-analyzer, pyright… (consume memoria)."],
   ["dirCompare", "Comparar carpetas", "Comparar dos carpetas (locales o del servidor) desde el menú del explorador."],
   ["thumbs", "Miniaturas de las sesiones de escritorio remoto", "Vista con miniaturas de todos los escritorios remotos abiertos."],
-  ["capture", "Captura de página web", "Botón para guardar una imagen de la web en la carpeta del cliente."],
 ];
 
 /** 1.6: ¿está activada esta función avanzada? */

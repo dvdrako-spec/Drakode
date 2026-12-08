@@ -92,10 +92,7 @@ fn candidate_dirs() -> Vec<PathBuf> {
 fn registry_path() -> Vec<PathBuf> {
     use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
     use winreg::RegKey;
-    let keys = [
-        (HKEY_CURRENT_USER, "Environment"),
-        (HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"),
-    ];
+    let keys = [(HKEY_CURRENT_USER, "Environment"), (HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment")];
     let mut out = Vec::new();
     for (root, sub) in keys {
         let Ok(k) = RegKey::predef(root).open_subkey(sub) else { continue };

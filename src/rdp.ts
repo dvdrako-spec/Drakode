@@ -134,6 +134,7 @@ export class RdpTab extends CustomTab {
     return [
       { icon: I.keyboard, label: "Ctrl+Alt+Supr al equipo remoto", run: () => this.cad() },
       { icon: I.refresh, label: "Reconectar", run: () => this.reconnectNow() },
+      { icon: I.camera, label: "Captura (solo el escritorio remoto): copia y guarda en Documentos\\Drakode\\capturas", run: () => import("./capture").then((m) => m.captureSession(this.conn, { kind: "canvas", canvas: this.canvas })) },
       { icon: I.focus, label: "Pantalla completa", key: "F11", run: () => this.fullscreen(false) },
     ];
   }

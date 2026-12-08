@@ -318,6 +318,8 @@ pub fn run() {
             tools::ssh_pubkey,
             tools::rdp_open,
             startup_marks,
+            web::session_capture,
+            web::capture_save,
             sftp::ssh_exec,
             term::term_open_local,
             term::term_open,

@@ -1127,3 +1127,7 @@ body.term-full .body { padding: 0; }
 .bw-check-row .mark { display: inline-block; width: 18px; }
 .bw-check-row.ok .mark { color: #3fb950; }
 .bw-check-row.bad .mark, .bw-check-row.bad b { color: #f0524f; }
+
+/* ---------- 1.8 ---------- */
+/* Mientras se hace la captura de una sesión, sin botones flotantes ni avisos encima. */
+body.capturing .fab, body.capturing .toast-host, body.capturing .term-banner { visibility: hidden !important; }
