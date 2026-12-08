@@ -65,6 +65,12 @@ export interface Settings {
   autoReconnect: boolean;
   /** Escritorio remoto: en una pestaña de Drakode o con mstsc. */
   rdpMode: "tab" | "mstsc";
+  /** mstsc (1.8): a pantalla completa o maximizado, en el monitor de Drakode. */
+  rdpExternal?: "full" | "max";
+  /** Ctrl+Tab solo entre pestañas del mismo cliente (1.8). */
+  tabCycleClient?: boolean;
+  /** Si falla el escritorio remoto integrado, abrir mstsc solo (1.8). */
+  rdpFallback?: boolean;
   /** Escritorio remoto a la resolución real de la pantalla (HiDPI). */
   rdpHiDpi: boolean;
   /** 1.5.2: equipos de la prueba de conexión (IP, puerto y usuario; nunca la contraseña). */

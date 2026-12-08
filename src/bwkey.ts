@@ -18,6 +18,22 @@ let lastAutoSync = 0;
 const listeners: (() => void)[] = [];
 
 const SYNC_EVERY = 10 * 60 * 1000;
+/** 1.8: desbloqueo en segundo plano (bw tarda ~10-15 s): la llave gira y cuenta. */
+let busy: { what: string; since: number } | null = null;
+let busyTimer = 0;
+let unlocking: Promise<boolean> | null = null;
+
+function setBusy(what: string | null) {
+  clearInterval(busyTimer);
+  busy = what ? { what, since: Date.now() } : null;
+  if (busy) busyTimer = window.setInterval(paint, 1000);
+  paint();
+}
+
+/** ¿Se está desbloqueando ahora? (las conexiones esperan a que termine). */
+export function bwBusy(): boolean {
+  return !!busy;
+}
 
 export function bwState(): BwSync {
   return st;
@@ -38,6 +54,7 @@ export function keyColor(): "green" | "amber" | "red" | "off" {
 }
 
 export function keyTip(): string {
+  if (busy) return `${busy.what}… ${Math.round((Date.now() - busy.since) / 1000)} s (puedes seguir trabajando)`;
   if (!st.unlocked) return inUse() ? "Bitwarden bloqueado: las contraseñas se piden a mano. Clic para desbloquear" : "Bitwarden: desbloquear y ver el estado";
   if (st.offline) return `Bitwarden sin conexión · se usa la copia local${st.lastOk ? ` (última sincronización ${st.lastOk})` : ""} · quedan ${st.minutesLeft} min`;
   return `Bitwarden desbloqueado · quedan ${st.minutesLeft} min${st.lastOk ? ` · sincronizado a las ${st.lastOk}` : ""}`;
@@ -45,7 +62,7 @@ export function keyTip(): string {
 
 function paint() {
   if (keyEl) {
-    keyEl.dataset.bw = keyColor();
+    keyEl.dataset.bw = busy ? "busy" : keyColor();
     keyEl.setAttribute("data-tip", keyTip());
     keyEl.setAttribute("aria-label", keyTip());
   }
@@ -94,7 +111,9 @@ export async function sync(quiet = false): Promise<boolean> {
     return false;
   }
   lastAutoSync = Date.now();
+  if (!quiet) setBusy("Sincronizando Bitwarden");
   st = await api.bwSync().catch(() => st);
+  if (!quiet) setBusy(null);
   paint();
   if (!quiet) {
     if (st.offline) toast(`Sin conexión con el servidor de Bitwarden: se usa la copia local${st.lastOk ? ` (última sincronización ${st.lastOk})` : ""}`, "info", 6000);
@@ -103,8 +122,21 @@ export async function sync(quiet = false): Promise<boolean> {
   return !st.offline;
 }
 
-/** Pide la contraseña maestra (y el código si hace falta) y desbloquea 30 min. */
-export async function unlock(): Promise<boolean> {
+/**
+ * Pide la contraseña maestra (y el código si hace falta) y desbloquea 30 min.
+ * 1.8: si ya se está desbloqueando (varias pestañas a la vez), se espera a ese
+ * mismo desbloqueo en vez de volver a pedir la contraseña.
+ */
+export function unlock(): Promise<boolean> {
+  if (unlocking) return unlocking;
+  unlocking = doUnlock().finally(() => {
+    unlocking = null;
+    setBusy(null);
+  });
+  return unlocking;
+}
+
+async function doUnlock(): Promise<boolean> {
   const cfg = settings.bitwarden || { server: "https://vault.bitwarden.com", cli: "" };
   let email = cfg.email || "";
   if (!email) {
@@ -122,6 +154,8 @@ export async function unlock(): Promise<boolean> {
   }
   const pw = await prompt("Desbloquear Bitwarden", `Contraseña maestra de ${email || "tu cuenta"} (no se guarda)`, "", { password: true, okLabel: "Desbloquear" });
   if (!pw) return false;
+  setBusy("Desbloqueando Bitwarden");
+  toast("Desbloqueando Bitwarden en segundo plano: puedes seguir trabajando (la llave gira)", "info", 3500);
   try {
     let call = () => api.bwUnlock(cfg.server, cfg.cli, email, pw);
     for (;;) {
@@ -134,7 +168,9 @@ export async function unlock(): Promise<boolean> {
         break;
       } catch (e) {
         if (errCode(e) !== "need_code") throw e;
+        setBusy(null);
         const c = await prompt("Código de verificación", errMsg(e), "", { okLabel: "Seguir" });
+        setBusy("Comprobando el código");
         if (!c || !c.trim()) {
           await api.bwLoginCancel().catch(() => {});
           return false;
@@ -147,6 +183,7 @@ export async function unlock(): Promise<boolean> {
     await refresh();
     return false;
   }
+  setBusy(null);
   await refresh();
   toast("Bitwarden desbloqueado durante 30 minutos");
   // Trae los cambios de la bóveda (sin bloquear: sin internet sigue con la copia local).
@@ -166,7 +203,9 @@ export async function lockNow() {
 /** Menú de la llave. */
 export function keyMenu(x: number, y: number) {
   const items: MenuItem[] = [{ title: true, label: keyTip() }];
-  if (st.unlocked) {
+  if (busy) {
+    // Mientras gira, solo se informa (se puede seguir trabajando).
+  } else if (st.unlocked) {
     items.push({ label: "Sincronizar ahora", action: () => sync(false) });
     items.push({ label: settings.bwAutoSync === false ? "Sincronizar cada 10 min (ahora: solo a mano)" : "✓ Sincronizar cada 10 min", action: () => {
       update({ bwAutoSync: settings.bwAutoSync === false });

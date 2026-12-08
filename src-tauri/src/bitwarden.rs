@@ -18,25 +18,122 @@ fn data_dir() -> PathBuf {
     crate::store::app_dir().join("bitwarden-cli")
 }
 
-/// Busca la CLI: la ruta de Ajustes, el PATH y los sitios donde la dejan npm, winget y scoop.
+/// Carpeta de recursos de la instalación (ahí va la `bw` incluida, 1.8).
+static RESOURCES: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+pub fn set_resource_dir(dir: PathBuf) {
+    let _ = RESOURCES.set(dir);
+}
+
+/// Busca la CLI (1.8, sin pasos para el usuario): la ruta de Ajustes si
+/// existe; si no, el PATH (también el guardado en el registro, por si se
+/// instaló con Drakode abierto), npm, winget, scoop, Chocolatey y Program
+/// Files; y al final la `bw` que trae el instalador de Drakode.
 fn find_bw(custom: &str) -> Option<PathBuf> {
     let custom = custom.trim().trim_matches('"');
     if !custom.is_empty() {
         let p = PathBuf::from(custom);
-        return p.is_file().then_some(p);
+        if p.is_file() {
+            return Some(p);
+        }
+        // Una ruta vieja en Ajustes (otro PC, CLI movida) ya no deja sin Bitwarden.
     }
     let names: &[&str] = if cfg!(windows) { &["bw.exe", "bw.cmd"] } else { &["bw"] };
-    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
-    if let Some(a) = std::env::var_os("APPDATA") {
-        dirs.push(PathBuf::from(a).join("npm"));
+    let found = candidate_dirs().into_iter().flat_map(|d| names.iter().map(move |n| d.join(n))).find(|p| p.is_file());
+    found.or_else(bundled_bw)
+}
+
+/// La `bw` incluida en el instalador (o junto al .exe, en la portable).
+fn bundled_bw() -> Option<PathBuf> {
+    let name = if cfg!(windows) { "bw.exe" } else { "bw" };
+    let mut dirs: Vec<PathBuf> = RESOURCES.get().map(|r| vec![r.join("bw"), r.join("resources").join("bw")]).unwrap_or_default();
+    if let Some(exe) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) {
+        dirs.push(exe.join("bw"));
+        dirs.push(exe);
     }
-    if let Some(l) = std::env::var_os("LOCALAPPDATA") {
-        dirs.push(PathBuf::from(l).join(r"Microsoft\WinGet\Links"));
+    dirs.into_iter().map(|d| d.join(name)).find(|p| p.is_file())
+}
+
+fn candidate_dirs() -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    #[cfg(windows)]
+    dirs.extend(registry_path());
+    let env = |k: &str| std::env::var_os(k).map(PathBuf::from);
+    if let Some(a) = env("APPDATA") {
+        dirs.push(a.join("npm"));
+    }
+    if let Some(l) = env("LOCALAPPDATA") {
+        dirs.push(l.join(r"Microsoft\WinGet\Links"));
+        // winget sin enlace: …\WinGet\Packages\Bitwarden.CLI_xxx\bw.exe
+        if let Ok(rd) = std::fs::read_dir(l.join(r"Microsoft\WinGet\Packages")) {
+            dirs.extend(rd.flatten().filter(|e| e.file_name().to_string_lossy().to_lowercase().starts_with("bitwarden.cli")).map(|e| e.path()));
+        }
+        dirs.push(l.join(r"Programs\Bitwarden CLI"));
     }
     if let Some(h) = dirs::home_dir() {
         dirs.push(h.join(r"scoop\shims"));
+        dirs.push(h.join(r"scoop\apps\bitwarden-cli\current"));
     }
-    dirs.iter().flat_map(|d| names.iter().map(move |n| d.join(n))).find(|p| p.is_file())
+    if let Some(p) = env("ProgramData") {
+        dirs.push(p.join(r"chocolatey\bin"));
+    }
+    for k in ["ProgramFiles", "ProgramFiles(x86)"] {
+        if let Some(p) = env(k) {
+            dirs.push(p.join("Bitwarden CLI"));
+            dirs.push(p.join("nodejs"));
+        }
+    }
+    dirs
+}
+
+/// El PATH guardado en el registro (usuario y equipo), con %VARIABLES% resueltas:
+/// el del proceso no cambia si la CLI se instaló después de abrir Drakode.
+#[cfg(windows)]
+fn registry_path() -> Vec<PathBuf> {
+    use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+    use winreg::RegKey;
+    let keys = [
+        (HKEY_CURRENT_USER, "Environment"),
+        (HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"),
+    ];
+    let mut out = Vec::new();
+    for (root, sub) in keys {
+        let Ok(k) = RegKey::predef(root).open_subkey(sub) else { continue };
+        let Ok(v) = k.get_value::<String, _>("Path") else { continue };
+        out.extend(v.split(';').filter(|s| !s.trim().is_empty()).map(|s| PathBuf::from(expand_env(s.trim()))));
+    }
+    out
+}
+
+/// Resuelve %VARIABLE% (sin llamar a la API de Windows).
+#[cfg_attr(not(windows), allow(dead_code))]
+fn expand_env(s: &str) -> String {
+    let mut out = String::new();
+    let mut rest = s;
+    while let Some(i) = rest.find('%') {
+        out.push_str(&rest[..i]);
+        let after = &rest[i + 1..];
+        match after.find('%') {
+            Some(j) => {
+                let name = &after[..j];
+                match std::env::var(name) {
+                    Ok(v) if !name.is_empty() => out.push_str(&v),
+                    _ => {
+                        out.push('%');
+                        out.push_str(name);
+                        out.push('%');
+                    }
+                }
+                rest = &after[j + 1..];
+            }
+            None => {
+                out.push('%');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Ejecuta `bw` con su carpeta propia y sin preguntar nada por consola.
@@ -142,13 +239,29 @@ pub struct BwStatus {
 /// sin sesión. Nunca pide ni lee contraseñas.
 #[tauri::command]
 pub async fn bw_status(server: String, cli: String) -> CmdResult<BwStatus> {
+    status_inner(server, cli, true).await
+}
+
+/// Versión de cada `bw` (se pregunta una vez: cada llamada a bw tarda segundos).
+static VERSIONS: Mutex<Vec<(PathBuf, String)>> = Mutex::new(Vec::new());
+
+async fn status_inner(server: String, cli: String, with_version: bool) -> CmdResult<BwStatus> {
     let mut st = BwStatus::default();
     let Some(bw) = find_bw(&cli) else {
         return Ok(st);
     };
     st.installed = true;
     st.path = bw.to_string_lossy().to_string();
-    st.version = run_bw(&bw, &["--version"]).await.map(|v| v.trim().to_string()).unwrap_or_default();
+    let known = lock(&VERSIONS).iter().find(|(p, _)| *p == bw).map(|(_, v)| v.clone());
+    st.version = match known {
+        Some(v) => v,
+        None if with_version => {
+            let v = run_bw(&bw, &["--version"]).await.map(|v| v.trim().to_string()).unwrap_or_default();
+            lock(&VERSIONS).push((bw.clone(), v.clone()));
+            v
+        }
+        None => String::new(),
+    };
     let read = |s: &str| -> (String, String, String) {
         let j = last_json(s).unwrap_or_default();
         let g = |k: &str| j.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_string();
@@ -439,7 +552,18 @@ async fn unlock_with(bw: &Path, password: &Secret, server: String, cli: String) 
         return Err(E::code("auth_failed", "Bitwarden no se ha desbloqueado (¿contraseña maestra incorrecta?)"));
     }
     *lock(&SESSION) = Some(Session { key: Secret::new(k.to_string()), until: Instant::now() + UNLOCK_FOR, bw: bw.to_path_buf() });
-    bw_status(server, cli).await
+    // 1.8: sin volver a preguntar a bw (cada llamada son segundos): ya se sabe.
+    let _ = cli;
+    Ok(BwStatus {
+        installed: true,
+        path: bw.to_string_lossy().to_string(),
+        version: lock(&VERSIONS).iter().find(|(p, _)| p == bw).map(|(_, v)| v.clone()).unwrap_or_default(),
+        status: "unlocked".into(),
+        server_url: server,
+        unlocked: true,
+        minutes_left: minutes_left(),
+        ..Default::default()
+    })
 }
 
 /// Inicia sesión (si hace falta) y desbloquea la bóveda durante 30 minutos.
@@ -449,7 +573,8 @@ async fn unlock_with(bw: &Path, password: &Secret, server: String, cli: String) 
 #[tauri::command]
 pub async fn bw_unlock(server: String, cli: String, email: String, password: Secret) -> CmdResult<BwStatus> {
     *PENDING.lock().await = None;
-    let st = bw_status(server.clone(), cli.clone()).await?;
+    // Sin `bw --version`: desbloquear es lo que más se espera (1.8).
+    let st = status_inner(server.clone(), cli.clone(), false).await?;
     if !st.installed {
         return Err(E::msg("No encuentro la CLI de Bitwarden (bw). Instálala con «winget install Bitwarden.CLI»."));
     }
@@ -1017,6 +1142,9 @@ mod tests {
 
     #[test]
     fn ruta_propia_que_no_existe() {
-        assert!(find_bw(r"C:\no\existe\bw.exe").is_none());
+        // Ya no deja sin CLI: busca en los sitios de siempre (aquí no hay ninguna).
+        let _ = find_bw(r"C:\no\existe\bw.exe");
+        std::env::set_var("DRAKODE_PRUEBA_X", "C:\\X");
+        assert_eq!(expand_env(r"%DRAKODE_PRUEBA_X%\npm;%NO_EXISTE_Y%"), r"C:\X\npm;%NO_EXISTE_Y%");
     }
 }

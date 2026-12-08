@@ -247,6 +247,9 @@ pub fn run() {
         .setup(|app| {
             // Antes de nada: traer los datos de Nodo (nombre hasta la 1.3.0) si es la primera vez.
             let _ = store::app_dir();
+            if let Ok(dir) = app.path().resource_dir() {
+                bitwarden::set_resource_dir(dir);
+            }
             store::migrate_documents();
             std::thread::spawn(remove_old_context_menu);
             // Drakode en «Abrir con» de Windows (.txt, .log, .pdf…) sin tener que activarlo.

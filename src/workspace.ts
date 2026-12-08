@@ -1132,7 +1132,27 @@ export class Workspace {
     to.renderTabs();
   }
 
-  cycleTab(dir: 1 | -1) {
+  /** Cliente de una pestaña (carpeta raíz de su conexión), o "" si no tiene. */
+  clientOf(t: Tab): string {
+    return (t.tabConn()?.group || "").split("/")[0].trim();
+  }
+
+  /**
+   * 1.8: Ctrl+Tab salta entre las pestañas del MISMO cliente (en cualquier
+   * lado). Si la pestaña no es de un cliente, o es la única, como siempre.
+   * Ctrl+AvPág / Ctrl+RePág recorren todas.
+   */
+  cycleTab(dir: 1 | -1, all = false) {
+    const cur = this.active;
+    const client = cur && !all && settings.tabCycleClient !== false ? this.clientOf(cur) : "";
+    if (cur && client) {
+      const mine = this.allTabs().filter((t) => this.clientOf(t) === client);
+      if (mine.length > 1) {
+        const i = mine.indexOf(cur);
+        this.activate(mine[(i + dir + mine.length) % mine.length]);
+        return;
+      }
+    }
     const g = this.focused;
     if (!g.active || g.tabs.length < 2) return;
     const i = g.tabs.indexOf(g.active);

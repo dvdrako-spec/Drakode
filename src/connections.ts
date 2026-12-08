@@ -53,6 +53,25 @@ export function sshCommand(c: Conn): string {
   return parts.join(" ");
 }
 
+/**
+ * Escritorio remoto de Windows (mstsc) EN GRANDE (1.8): a pantalla completa (o
+ * maximizado, Ajustes) en el monitor donde está Drakode, por el túnel si lo hay.
+ */
+export async function openMstsc(c: Conn): Promise<void> {
+  let host = c.host;
+  let port = c.port || 3389;
+  if (c.via) {
+    if (!(await app.remote.ensureConnected(c.via))) return;
+    port = await api.tunnelLocal(c.via, c.host, port);
+    host = "127.0.0.1";
+    toast(`Escritorio remoto por el túnel SSH (127.0.0.1:${port} → ${c.host})`);
+  }
+  const { currentMonitor } = await import("@tauri-apps/api/window");
+  const m = await currentMonitor().catch(() => null);
+  const monitor = m ? { x: m.position.x, y: m.position.y, width: m.size.width, height: m.size.height } : null;
+  await api.rdpOpen(host, port, c.user, c.name, monitor, settings.rdpExternal !== "max");
+}
+
 /** Doble clic: SSH → terminal; RDP y web → pestaña (o mstsc / navegador, `external`); web → navegador; credencial → copia el usuario. */
 export async function openConn(c: Conn, external = false) {
   const p = proto(c);
@@ -62,15 +81,7 @@ export async function openConn(c: Conn, external = false) {
     } else if (p === "rdp" && settings.rdpMode !== "mstsc" && !external) {
       (await import("./rdp")).openRdp(c);
     } else if (p === "rdp") {
-      let host = c.host;
-      let port = c.port || 3389;
-      if (c.via) {
-        if (!(await app.remote.ensureConnected(c.via))) return;
-        port = await api.tunnelLocal(c.via, c.host, port);
-        host = "127.0.0.1";
-        toast(`Escritorio remoto por el túnel SSH (127.0.0.1:${port} → ${c.host})`);
-      }
-      await api.rdpOpen(host, port, c.user, c.name);
+      await openMstsc(c);
     } else if (p === "web" && settings.webMode !== "browser" && !external) {
       (await import("./webtab")).openWebTab(c);
     } else if (p === "web") {
