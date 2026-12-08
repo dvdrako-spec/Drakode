@@ -5,7 +5,23 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ## [Sin publicar]
 
+## [1.8.0] - 2026-12-08
+
+### Añadido
+- Escritorio remoto: si falla el integrado, aviso con el motivo y mstsc se abre solo, a pantalla completa (o maximizado) en el monitor de Drakode y por el mismo túnel. «Abrir con mstsc» ya no sale pequeño en una esquina.
+- Bitwarden: la CLI `bw` va incluida en el instalador; Drakode también encuentra la instalada (PATH del registro, npm, winget, scoop, Chocolatey, Program Files), aunque la ruta de Ajustes sea vieja. El desbloqueo va en segundo plano (la llave gira y cuenta los segundos) y hace menos llamadas a `bw`.
+- Botón «Captura» (cámara) en terminal, escritorio remoto y web: solo la sesión, al portapapeles y a Documentos\Drakode\capturas\CLIENTE. Sustituye a la captura de página de Ajustes › Avanzado.
+- Soltar archivos del Explorador encima de una terminal SSH: se suben por SFTP a la carpeta en la que está el prompt.
+- Historial de comandos por cliente, buscable: Ctrl+Mayús+H en la terminal (Intro escribe, Mayús+Intro ejecuta).
+- Ctrl+Tab salta entre las pestañas del mismo cliente; Ctrl+AvPág / Ctrl+RePág recorren todas.
+- El comando se colorea mientras se escribe, no solo al pulsar Intro.
+- Árbol común sin conexión: si la carpeta compartida no responde en 4 s, se usa la última copia local.
+
+### Cambiado
+- Arranque: la ventana se enseña antes y el informe de errores detalla dónde se va el tiempo; las webs y los túneles no se comprueban con Drakode minimizado.
+
 ### Corregido
+- Las pestañas web ya no tapan los menús (clic derecho en la pestaña), Ctrl+K ni los diálogos.
 - Escritorio remoto con servidores Windows antiguos (también por el SSH del cliente): si el equipo corta el saludo TLS («tls handshake eof»), Drakode reintenta con el TLS de Windows (el mismo que usa mstsc), que admite TLS 1.0/1.1 y cifrados antiguos. También entra en equipos sin NLA.
 
 ## [1.7.0] - 2026-12-07
