@@ -156,6 +156,15 @@ async function main() {
     const el = document.elementFromPoint(pos.x / dpr, pos.y / dpr);
     return remote.dropTarget(el) || sidebar.dropTarget(el);
   };
+  // 1.8: soltar encima de una terminal SSH sube a la carpeta en la que está.
+  const termTarget = (pos: { x: number; y: number }) => {
+    const dpr = window.devicePixelRatio || 1;
+    const el = document.elementFromPoint(pos.x / dpr, pos.y / dpr);
+    if (!el?.closest(".xterm")) return null;
+    const t = ws.allTabs().find((x) => (x as { type?: string }).type === "terminal" && (x as { el?: HTMLElement }).el?.contains(el)) as import("./terminal").TerminalTab | undefined;
+    const dir = t?.dropDir();
+    return t && dir ? { t, dir } : null;
+  };
   let dropHi: Element | null = null;
   const highlight = (pos: { x: number; y: number } | null) => {
     dropHi?.classList.remove("drop-up");
@@ -173,8 +182,9 @@ async function main() {
     const p = e.payload;
     if (p.type === "enter" || p.type === "over") {
       const up = uploadTarget(p.position);
-      dropOverlay.textContent = up ? `Suelta para subir a ${up.dir}` : "Suelta para abrir";
-      dropOverlay.classList.toggle("upload", !!up);
+      const tt = up ? null : termTarget(p.position);
+      dropOverlay.textContent = up ? `Suelta para subir a ${up.dir}` : tt ? `Suelta para subir a ${tt.t.conn.name}:${tt.dir}` : "Suelta para abrir";
+      dropOverlay.classList.toggle("upload", !!up || !!tt);
       dropOverlay.classList.add("show");
       highlight(up ? p.position : null);
     } else if (p.type === "leave") {
@@ -189,6 +199,8 @@ async function main() {
         sidebar.afterUpload(up.connId);
         return;
       }
+      const tt = termTarget(p.position);
+      if (tt) return tt.t.dropUpload(p.paths);
       for (const path of p.paths) await openPath(path);
     }
   }).catch(() => {});

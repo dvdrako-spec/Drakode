@@ -661,6 +661,24 @@ export class TerminalTab extends CustomTab {
 
   // ----- clic derecho sobre una ruta: abrir en Drakode, buscar fallos, descargar -----
 
+  /** 1.8: carpeta a la que sube un archivo soltado encima (la del prompt). */
+  dropDir(): string | null {
+    return this.mode === "ssh" && this.state === "open" ? this.guessCwd() : null;
+  }
+
+  /** 1.8: soltar archivos del Explorador en la terminal: se suben por SFTP a la carpeta actual. */
+  async dropUpload(paths: string[]) {
+    let dir = this.guessCwd();
+    try {
+      const home = (await api.sftpConnect(this.conn.id)).home.replace(/\/$/, "");
+      if (dir === "~" || dir.startsWith("~/")) dir = home + dir.slice(1);
+    } catch (e) {
+      return toast(errMsg(e), "error");
+    }
+    await app.remote.uploadPaths(this.conn.id, paths, dir || "/");
+    this.term.focus();
+  }
+
   private guessCwd(): string {
     const buf = this.term.buffer.active;
     for (let y = buf.cursorY + buf.viewportY; y >= Math.max(0, buf.length - 2000); y--) {
