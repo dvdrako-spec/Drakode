@@ -204,6 +204,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 ### Documentación
 - README nuevo con capturas en tema claro y oscuro, arquitectura y hoja de ruta.
 - `CONTRIBUTING.md`, `SECURITY.md`, plantillas de issues y de pull request, `.editorconfig`.
+- `CODE_SIGNING_POLICY.md` con roles, privacidad y la frase de SignPath Foundation, enlazada desde el README, para pedir la firma gratuita del instalador.
 
 ## [1.3.0] - 2026-11-29
 
