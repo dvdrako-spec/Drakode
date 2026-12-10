@@ -1,4 +1,5 @@
 // Ejecutar el script abierto (F5) con el Python o PowerShell del equipo (maqueta 15).
+import { writeClip } from "./clip";
 import { listen } from "@tauri-apps/api/event";
 import { api } from "./api";
 import { app } from "./app";
@@ -58,7 +59,7 @@ function renderHead(state: "running" | "ok" | "error" | "stopped" | "idle", code
   else if (state === "error") head.append(h("span.out-pill.err", null, h("i"), `Error · código ${code ?? "?"}${secs ? " · " + secs : ""}`));
   else if (state === "stopped") head.append(h("span.out-pill", null, h("i"), "Detenido"));
   if (running) head.append(iconButton(I.stop, "Detener", "Mayús+F5", () => stopRun(), "icon-btn"));
-  head.append(iconButton(I.copy, "Copiar la salida", null, () => navigator.clipboard.writeText(body.innerText), "icon-btn"));
+  head.append(iconButton(I.copy, "Copiar la salida", null, () => writeClip(body.innerText), "icon-btn"));
   head.append(iconButton(I.trash, "Limpiar", null, () => { clear(body); }, "icon-btn"));
   head.append(iconButton(I.x, "Cerrar el panel", "Ctrl+J", () => toggleOutput(false), "icon-btn"));
 }

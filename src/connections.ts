@@ -10,6 +10,10 @@ import { SidePanel } from "./sidebar";
 import { ask, confirm, contextMenu, iconButton, MenuItem, modal, prompt, toast } from "./ui";
 import { TAB_COLORS } from "./tabs";
 import { basename, clear, errMsg, h, joinLocal, svg } from "./util";
+import { displayName } from "./names";
+import { deviceSvg, deviceType, DEVICE_LABEL, folderIcon } from "./fileicon";
+import { failReason, lastUsed, markUsed, onConnState, whenText } from "./connstate";
+import { writeClip } from "./clip";
 
 const QUICK_FOLDER = "Conexiones rápidas (sin guardar)";
 
@@ -75,6 +79,7 @@ export async function openMstsc(c: Conn): Promise<void> {
 /** Doble clic: SSH → terminal; RDP y web → pestaña (o mstsc / navegador, `external`); web → navegador; credencial → copia el usuario. */
 export async function openConn(c: Conn, external = false) {
   const p = proto(c);
+  markUsed(c.id);
   try {
     if (p === "ssh") {
       (await import("./terminal")).openTerminal(c.id);
@@ -100,7 +105,7 @@ export async function openConn(c: Conn, external = false) {
       await openUrl(url);
     } else {
       if (c.user) {
-        await navigator.clipboard.writeText(c.user);
+        await writeClip(c.user);
         toast(`Usuario de «${c.name}» copiado`);
       } else toast("Esta credencial no tiene usuario");
     }
@@ -258,9 +263,13 @@ export class ConnPanel implements SidePanel {
     this.list = h("nav.tree.conn-tree", { "aria-label": "Conexiones" });
     // 1.6.1: Supr borra la conexión marcada (solo las del árbol personal).
     this.list.addEventListener("keydown", (e) => {
-      if (e.key !== "Delete" || !this.selected) return;
+      if (!this.selected) return;
       const c = app.remote.conns.find((x) => x.id === this.selected);
       if (!c) return;
+      if (e.key === "Enter") { e.preventDefault(); openConn(c); return; }
+      if (e.key === "F4" && !c.shared) { e.preventDefault(); app.remote.editConnection(c); return; }
+      if (e.ctrlKey && e.key.toLowerCase() === "d" && !c.shared) { e.preventDefault(); this.duplicate(c); return; }
+      if (e.key !== "Delete") return;
       e.preventDefault();
       if (c.shared) toast("Es del árbol común del equipo (solo lectura): no se puede borrar aquí", "info");
       else this.deleteConns([c]);
@@ -285,8 +294,9 @@ export class ConnPanel implements SidePanel {
       const r = add.getBoundingClientRect();
       this.moreMenu(r.left, r.bottom + 4);
     }, "icon-btn");
+    onConnState(() => this.render());
     this.el = h("div.side-pane.conn-pane", null,
-      h("div.side-head", null, h("div.side-title", { "data-tip": "Doble clic abre; clic derecho, más opciones. La contraseña se pide al conectar (o la da Bitwarden) y no se guarda en disco." }, "Conexiones"), add),
+      h("div.side-head", null, h("div.side-title", null, "Conexiones"), add),
       h("div.filter-wrap", null, this.filter, h("span.kbd-hint", { "aria-hidden": "true" }, "Ctrl K")),
       this.list);
   }
@@ -391,7 +401,7 @@ export class ConnPanel implements SidePanel {
       this.render();
     };
     const el = h("div.node.conn-folder", {
-      style: { paddingLeft: `${4 + depth * 14}px` },
+      style: { paddingLeft: "6px" },
       title: f.path,
       draggable: shared ? "false" : "true",
       ondragstart: (e: DragEvent) => { if (!shared) e.dataTransfer?.setData("text/drakode-folder", f.path); },
@@ -417,9 +427,10 @@ export class ConnPanel implements SidePanel {
         if (from) this.moveFolder(from, f.path);
       },
     },
+      indent(depth),
       h("span.chev", null, svg(open ? I.chevronDown : I.chevronRight)),
-      h("span.cicon.folder", null, svg(open ? I.folderOpen : I.folder)),
-      h("span.label", null, f.name),
+      folderIcon(open),
+      h("span.label", null, displayName(f.name)),
       h("span.meta", null, String(count)),
       h("span.row-actions", null,
         iconButton(I.terminal, "Abrir varias…", null, (e) => { e.stopPropagation(); chooseAndOpen(f.path, this.all(f)); }, "icon-btn")),
@@ -429,11 +440,11 @@ export class ConnPanel implements SidePanel {
 
   private row(c: Conn, depth: number): HTMLElement {
     const p = proto(c);
-    const on = p === "ssh" && app.remote.connected.has(c.id);
     const meta = p === "cred" ? c.user : p === "web" ? (c.url || c.host).replace(/^https?:\/\//, "") : c.host;
+    const dev = deviceType(c);
+    const state = connState(c);
     const el = h(`div.node.conn-row${this.selected === c.id ? ".selected" : ""}`, {
-      style: { paddingLeft: `${18 + depth * 14}px` },
-      title: `${c.name}\n${typeLabel(c)} · ${c.user ? c.user + "@" : ""}${p === "web" ? c.url : `${c.host}${c.port ? ":" + c.port : ""}`}${c.notes ? "\n" + c.notes : ""}\nDoble clic: abrir · Clic derecho: más opciones`,
+      style: { paddingLeft: "6px" },
       draggable: c.shared ? "false" : "true",
       tabindex: "-1",
       onclick: () => {
@@ -446,18 +457,19 @@ export class ConnPanel implements SidePanel {
       ondragstart: (e: DragEvent) => e.dataTransfer?.setData("text/drakode-conn", c.id),
       oncontextmenu: (e: MouseEvent) => {
         e.preventDefault();
+        hideCard();
         this.selected = c.id;
         this.connMenu(c, e.clientX, e.clientY);
       },
+      onmouseenter: () => scheduleCard(el, c),
+      onmouseleave: () => hideCard(),
     },
-      h(`span.cicon.${p}${c.tunnels?.length ? ".tun" : ""}`, null, svg(connIconFor(c))),
-      h("span.label", null, c.name, c.production ? h("b.prod-tag", { "data-tip": "Equipo en producción: se confirman los comandos peligrosos" }, "PROD") : null),
+      indent(depth),
+      h("span.chev"),
+      h(`span.cicon.${p}${c.tunnels?.length || c.via ? ".tun" : ""}`, null, svg(dev && dev !== "web" ? deviceSvg(dev) : connIconFor(c))),
+      h("span.label", null, c.production ? h("b.prod-tag", { "data-tip": "Equipo en producción: se confirman los comandos peligrosos" }, "PROD") : null, displayName(c.name)),
       meta ? h("span.cmeta", null, meta) : null,
-      p === "ssh" && on ? h("span.dot.on", { "aria-label": "Conectado" }) : null,
-      p === "ssh" ? h("span.row-actions", null,
-        iconButton(I.terminal, "Abrir terminal", null, (e) => { e.stopPropagation(); import("./terminal").then((m) => m.openTerminal(c.id)); }, "icon-btn"),
-        iconButton(I.folder, "Abrir archivos", null, (e) => { e.stopPropagation(); import("./filestab").then((m) => m.openFiles(c.id)); }, "icon-btn"),
-        c.url ? iconButton(I.web, `Abrir su web (${c.url.replace(/^https?:\/\//, "")})`, null, (e) => { e.stopPropagation(); openWebVia(c, c.url); }, "icon-btn") : null) : null,
+      p === "cred" ? null : h(`span.cstate.${state}`, { "aria-label": STATE_LABEL[state] }),
     );
     return el;
   }
@@ -465,57 +477,62 @@ export class ConnPanel implements SidePanel {
   private connMenu(c: Conn, x: number, y: number) {
     const p = proto(c);
     const on = app.remote.connected.has(c.id);
-    const copy = (text: string, what: string) => navigator.clipboard.writeText(text).then(() => toast(`${what} copiado`)).catch(() => {});
+    const copy = (text: string, what: string) => writeClip(text).then((ok) => toast(ok ? `${what} copiado` : "No se pudo copiar", ok ? "info" : "error")).catch(() => {});
+    // 1.9: menú corto: lo de siempre arriba y el resto en submenús (Abrir, Copiar, Más).
     const items: MenuItem[] = [{ title: true, label: `${typeLabel(c)} · ${c.user ? c.user + "@" : ""}${p === "web" ? c.url : c.host}` }];
+    const openMore: MenuItem[] = [];
+    const more: MenuItem[] = [];
     if (p === "ssh") {
       items.push(
-        { label: "Abrir terminal", action: () => import("./terminal").then((m) => m.openTerminal(c.id)) },
-        { label: "Abrir archivos", key: "Ctrl+E", action: () => import("./filestab").then((m) => m.openFiles(c.id)) },
-        { label: "Abrir carpeta en el explorador", action: async () => {
+        { label: "Abrir terminal", key: "Intro", action: () => import("./terminal").then((m) => m.openTerminal(c.id)) },
+        { label: "Abrir archivos (SFTP)", key: "Ctrl+E", action: () => import("./filestab").then((m) => m.openFiles(c.id)) },
+      );
+      openMore.push(
+        { label: "Carpeta del servidor en el explorador", action: async () => {
           if (await app.remote.ensureConnected(c.id)) {
             await app.sidebar.openRemoteFolder(c.id, c.name, c.remoteDir || ".");
             app.sidebar.setView("files");
           }
         } },
-        { label: "Ver un log en directo…", action: async () => {
+        { label: "Un log en directo (tail -F)…", action: async () => {
           const path = await prompt("Ver un log en directo", "Ruta del log en el servidor (tail -F, no se descarga)", "/var/log/messages", { okLabel: "Seguir" });
           if (path) (await import("./terminal")).openTail(c.id, path);
         } },
-        { separator: true, label: "" },
-        on ? { label: "Desconectar", action: () => app.remote.disconnect(c.id) } : { label: "Conectar", action: () => app.remote.connect(c.id) },
       );
-      items.push({ separator: true, label: "" });
-      if (c.url) items.push({ label: `Abrir la web del equipo (${c.url.replace(/^https?:\/\//, "")})`, action: () => openWebVia(c, c.url) });
-      items.push({ label: "Abrir una web por esta conexión…", action: () => openWebVia(c) });
-      items.push({ label: "Copia de configuración", action: () => import("./backupcfg").then((m) => m.configBackup(c)) });
+      if (c.url) openMore.push({ label: `La web del equipo (${c.url.replace(/^https?:\/\//, "")})`, action: () => openWebVia(c, c.url) });
+      openMore.push({ label: "Una web por esta conexión…", action: () => openWebVia(c) });
+      more.push({ label: "Copia de configuración", action: () => import("./backupcfg").then((m) => m.configBackup(c)) });
       if (on && c.tunnels?.length) {
-        items.push({ label: "Ver los túneles abiertos", action: async () => {
+        more.push({ label: "Ver los túneles abiertos", action: async () => {
           const st = await api.tunnelStates(c.id).catch(() => []);
           toast(st.length ? st.map((t) => `${t.ok ? "✓" : "✗"} ${t.label}${t.error ? " · " + t.error : ""}`).join("\n") : "Sin túneles abiertos", "info", 8000);
         } });
       }
+      more.push({ label: "Instalar mi clave pública en el servidor…", action: () => import("./conndialog").then((m) => m.installPublicKey(c)) });
     } else {
-      items.push({ label: p === "rdp" ? "Abrir Escritorio remoto" : p === "web" ? "Abrir en el navegador" : "Copiar usuario", action: () => openConn(c) });
-      if (p === "web") items.push({ label: settings.webMode === "browser" ? "Abrir en una pestaña de Drakode" : "Abrir en el navegador de Windows", action: () => (settings.webMode === "browser" ? import("./webtab").then((m) => m.openWebTab(c)) : openConn(c, true)) });
-      if (p === "rdp") items.push({ label: settings.rdpMode === "mstsc" ? "Abrir en una pestaña de Drakode" : "Abrir con mstsc (Windows)", action: () => (settings.rdpMode === "mstsc" ? import("./rdp").then((m) => m.openRdp(c)) : openConn(c, true)) });
+      items.push({ label: p === "rdp" ? "Abrir Escritorio remoto" : p === "web" ? "Abrir la web" : "Copiar usuario", key: "Intro", action: () => openConn(c) });
+      if (p === "web") openMore.push({ label: settings.webMode === "browser" ? "En una pestaña de Drakode" : "En el navegador de Windows", action: () => (settings.webMode === "browser" ? import("./webtab").then((m) => m.openWebTab(c)) : openConn(c, true)) });
+      if (p === "rdp") openMore.push({ label: settings.rdpMode === "mstsc" ? "En una pestaña de Drakode" : "Con mstsc (Windows)", action: () => (settings.rdpMode === "mstsc" ? import("./rdp").then((m) => m.openRdp(c)) : openConn(c, true)) });
     }
-    items.push({ separator: true, label: "" });
-    if (p !== "cred" && p !== "web") items.push({ label: "Copiar IP", action: () => copy(c.host, "IP") });
-    if (p === "web") items.push({ label: "Copiar dirección", action: () => copy(c.url, "Dirección") });
-    if (p === "ssh") items.push({ label: "Copiar comando ssh", action: () => copy(sshCommand(c), "Comando") });
+    if (openMore.length) items.push({ label: "Abrir", items: openMore });
+    if (p === "ssh") items.push(on ? { label: "Desconectar", action: () => app.remote.disconnect(c.id) } : { label: "Conectar sin abrir", action: () => app.remote.connect(c.id) });
+
+    const copyItems: MenuItem[] = [];
+    if (p !== "cred" && p !== "web") copyItems.push({ label: "IP", action: () => copy(c.host, "IP") });
+    if (p === "web") copyItems.push({ label: "Dirección", action: () => copy(c.url, "Dirección") });
+    if (p === "ssh") copyItems.push({ label: "Comando ssh", action: () => copy(sshCommand(c), "Comando") });
     // 1.7: usuario y contraseña desde Bitwarden (la contraseña se borra del portapapeles a los 30 s).
     if (c.secretSource === "bitwarden" && c.secretRef) {
-      items.push({ label: "Copiar usuario", action: () => import("./bwkey").then((m) => m.copyFromVault(c, "username")) });
-      items.push({ label: "Copiar contraseña (se borra a los 30 s)", action: () => import("./bwkey").then((m) => m.copyFromVault(c, "password")) });
-      items.push({ label: "Abrir la entrada de Bitwarden", action: () => import("./bwkey").then((m) => m.openItem(c)) });
-    } else if (c.user) items.push({ label: "Copiar usuario", action: () => copy(c.user, "Usuario") });
-    if (p === "ssh") {
-      items.push({ separator: true, label: "" });
-      items.push({ label: "Instalar mi clave pública en el servidor…", action: () => import("./conndialog").then((m) => m.installPublicKey(c)) });
-    }
+      copyItems.push({ label: "Usuario", action: () => import("./bwkey").then((m) => m.copyFromVault(c, "username")) });
+      copyItems.push({ label: "Contraseña (se borra a los 30 s)", action: () => import("./bwkey").then((m) => m.copyFromVault(c, "password")) });
+      more.push({ label: "Abrir la entrada de Bitwarden", action: () => import("./bwkey").then((m) => m.openItem(c)) });
+    } else if (c.user) copyItems.push({ label: "Usuario", action: () => copy(c.user, "Usuario") });
+    if (copyItems.length) items.push({ label: "Copiar", items: copyItems });
     items.push({ separator: true, label: "" });
+
     if (c.shared) {
       items.push({ label: "Copiar a mi árbol personal", action: () => this.copyToMine(c) });
+      if (more.length) items.push({ label: "Más", items: more });
       contextMenu(x, y, items);
       return;
     }
@@ -527,32 +544,36 @@ export class ConnPanel implements SidePanel {
         await app.remote.reloadConns();
         this.render();
       } });
+      if (more.length) items.push({ label: "Más", items: more });
       contextMenu(x, y, items);
       return;
     }
-    if (p === "ssh") items.push({ label: c.production ? "Quitar la marca «en producción»" : "Marcar como equipo en producción", action: async () => {
+    items.push({ label: "Editar…", key: "F4", action: () => app.remote.editConnection(c) });
+    // 1.7: duplicar abre la copia para cambiarle lo que haga falta (IP, nombre…).
+    items.push({ label: "Duplicar…", key: "Ctrl+D", action: () => this.duplicate(c) });
+    if (p === "ssh") more.unshift({ label: c.production ? "Quitar la marca «en producción»" : "Marcar como equipo en producción", action: async () => {
       await api.connSave({ ...c, production: !c.production }).catch((e) => toast(errMsg(e), "error"));
       await app.remote.reloadConns();
       this.render();
     } });
-    items.push({ label: "Editar…", action: () => app.remote.editConnection(c) });
-    // 1.7: duplicar abre la copia para cambiarle lo que haga falta (IP, nombre…).
-    items.push({ label: "Duplicar…", action: async () => {
-      try {
-        const saved = await api.connSave({ ...c, id: "", name: `${c.name} (copia)` });
-        await app.remote.reloadConns();
-        this.selected = saved.id;
-        this.render();
-        const fresh = app.remote.conns.find((x) => x.id === saved.id);
-        if (fresh) app.remote.editConnection(fresh);
-      } catch (e) {
-        toast(errMsg(e), "error");
-      }
-    } });
-    if (settings.teamFile) items.push({ label: "Proponer al árbol común…", action: () => proposeToTeam([c]) });
+    if (settings.teamFile) more.push({ label: "Proponer al árbol común…", action: () => proposeToTeam([c]) });
+    if (more.length) items.push({ label: "Más", items: more });
     items.push({ separator: true, label: "" });
     items.push({ label: "Borrar…", key: "Supr", action: () => this.deleteConns([c]) });
     contextMenu(x, y, items);
+  }
+
+  private async duplicate(c: Conn) {
+    try {
+      const saved = await api.connSave({ ...c, id: "", name: `${c.name} (copia)` });
+      await app.remote.reloadConns();
+      this.selected = saved.id;
+      this.render();
+      const fresh = app.remote.conns.find((x) => x.id === saved.id);
+      if (fresh) app.remote.editConnection(fresh);
+    } catch (e) {
+      toast(errMsg(e), "error");
+    }
   }
 
   private folderMenu(f: Folder | null, x: number, y: number, shared = false) {
@@ -585,13 +606,13 @@ export class ConnPanel implements SidePanel {
       // 1.7: color del cliente (raya fina en sus pestañas) y reconectar todo el cliente.
       const cur = settings.clientColors?.[f.name] || "";
       items.push({ separator: true, label: "" });
-      items.push(...TAB_COLORS.map(([col, name]) => ({ label: `${cur === col ? "✓ " : "   "}${col ? "Color del cliente: " + name : "Sin color de cliente"}`, swatch: col || undefined, action: () => {
+      items.push({ label: "Color del cliente", items: TAB_COLORS.map(([col, name]) => ({ label: `${cur === col ? "✓ " : ""}${col ? name : "Sin color"}`, swatch: col || undefined, action: () => {
         const map = { ...(settings.clientColors || {}) };
         if (col) map[f.name] = col;
         else delete map[f.name];
         update({ clientColors: map });
         app.ws.groups.forEach((g) => g.renderTabs());
-      } })));
+      } })) });
       items.push({ label: `Reconectar sus pestañas abiertas`, action: () => app.ws.reconnectClient(f.name) });
       items.push({ separator: true, label: "" });
     }
@@ -915,6 +936,83 @@ export async function importRdm() {
   await app.remote.reloadConns();
   toast(`Importadas ${added} conexiones de Remote Desktop Manager`);
 }
+
+/** Sangría con guías finas (como el árbol de WebStorm). */
+function indent(depth: number): HTMLElement | null {
+  if (!depth) return null;
+  const el = h("span.indent");
+  for (let i = 0; i < depth; i++) el.appendChild(h("i"));
+  return el;
+}
+
+type ConnStateKind = "on" | "fail" | "never" | "idle";
+const STATE_LABEL: Record<ConnStateKind, string> = { on: "Conectada", fail: "Falló la última vez", never: "No se ha abierto nunca", idle: "" };
+
+/** Verde si está abierta, rojo si falló la última vez, gris si no se ha usado nunca. */
+export function connState(c: Conn): ConnStateKind {
+  if (app.remote.connected.has(c.id) || app.ws?.groups.some((g) => g.tabs.some((t) => t.tabConn()?.id === c.id && t.live()))) return "on";
+  if (failReason(c.id) !== null) return "fail";
+  if (!lastUsed(c.id)) return "never";
+  return "idle";
+}
+
+// ---------- ficha al pasar el ratón ----------
+
+let cardTimer: number | undefined;
+let cardEl: HTMLElement | null = null;
+
+function hideCard() {
+  clearTimeout(cardTimer);
+  cardEl?.remove();
+  cardEl = null;
+}
+
+function scheduleCard(row: HTMLElement, c: Conn) {
+  hideCard();
+  cardTimer = window.setTimeout(() => {
+    if (!row.isConnected || !row.matches(":hover")) return;
+    showCard(row, c);
+  }, 550);
+}
+
+function showCard(row: HTMLElement, c: Conn) {
+  const p = proto(c);
+  const dev = deviceType(c);
+  const via = c.via ? app.remote.conns.find((x) => x.id === c.via) : null;
+  const state = connState(c);
+  const fail = failReason(c.id);
+  const addr = p === "web" ? c.url || c.host : `${c.host}${c.port ? ":" + c.port : ""}`;
+  const rows: [string, string | HTMLElement][] = [
+    ["Tipo", `${typeLabel(c)}${dev && DEVICE_LABEL[dev] && dev !== "web" ? " · " + DEVICE_LABEL[dev] : ""}`],
+    ["Dirección", h("span.mono", null, addr)],
+  ];
+  if (c.user) rows.push(["Usuario", h("span.mono", null, c.user)]);
+  if (via) rows.push(["Pasa por", displayName(via.name)]);
+  else if (c.jump) {
+    const j = app.remote.conns.find((x) => x.id === c.jump);
+    if (j) rows.push(["Bastión", displayName(j.name)]);
+  }
+  if (c.tunnels?.length) rows.push(["Túneles", `${c.tunnels.length}`]);
+  if (c.secretSource === "bitwarden") rows.push(["Contraseña", "Bitwarden"]);
+  rows.push(["Última vez", whenText(lastUsed(c.id))]);
+  rows.push(["Estado", state === "on" ? "Conectada" : state === "fail" ? `Falló${fail ? ": " + fail : ""}` : "Sin abrir"]);
+  cardEl = h("div.conn-card", { role: "tooltip" },
+    h("div.cc-head", null, h(`span.cicon.${p}`, null, svg(dev && dev !== "web" ? deviceSvg(dev) : connIconFor(c))), displayName(c.name)),
+    h("div.cc-grid", null, ...rows.flatMap(([k, v]) => [h("span", null, k), h("span", null, v)])),
+    c.notes ? h("div.cc-notes", null, c.notes.slice(0, 240)) : null,
+  );
+  document.body.appendChild(cardEl);
+  const r = row.getBoundingClientRect();
+  const cr = cardEl.getBoundingClientRect();
+  let left = r.right + 8;
+  if (left + cr.width > window.innerWidth - 8) left = Math.max(8, r.left - cr.width - 8);
+  let top = r.top - 6;
+  if (top + cr.height > window.innerHeight - 8) top = window.innerHeight - cr.height - 8;
+  cardEl.style.left = `${left}px`;
+  cardEl.style.top = `${Math.max(8, top)}px`;
+}
+document.addEventListener("mousedown", hideCard, true);
+window.addEventListener("blur", hideCard);
 
 export function connIcon() {
   return svg(I.servers);

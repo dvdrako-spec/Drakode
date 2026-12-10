@@ -1,4 +1,5 @@
 // Pestañas, grupos (editor dividido), edición y guardado.
+import { writeClip } from "./clip";
 import { Annotation, ChangeSet, EditorState } from "@codemirror/state";
 import {
   EditorView, ViewUpdate } from "@codemirror/view";
@@ -55,6 +56,7 @@ export class Workspace {
     this.el = h("div.groups");
     this.statusbar = h("div.statusbar");
     this.addGroup();
+    this.installSplitZones();
   }
 
   /** Hasta 4 columnas («Abrir todas» de una carpeta de conexiones). */
@@ -84,7 +86,9 @@ export class Workspace {
   }
 
   private layoutGroups() {
+    const zones = this.el.querySelector(":scope > .split-zones");
     clear(this.el);
+    if (zones) this.el.appendChild(zones);
     this.groups.forEach((g, i) => {
       if (i > 0) {
         const sp = h("div.splitter", { role: "separator", "aria-orientation": "vertical", "aria-label": "Arrastra para cambiar el tamaño", title: "Arrastra para cambiar el tamaño · doble clic: partes iguales" });
@@ -1083,6 +1087,61 @@ export class Workspace {
     document.dispatchEvent(new Event("drakode-view-change"));
   }
 
+  /** 1.9: pestaña soltada en un lado de la pantalla: ese lado de la vista dividida. */
+  splitTo(t: Tab, side: "left" | "right") {
+    if (this.groups.length === 1) {
+      if (t.group!.tabs.length < 2) return;
+      this.splitWith(t);
+      if (side === "left") {
+        this.groups.reverse();
+        this.layoutGroups();
+        this.groups.forEach((g) => g.renderTabs());
+      }
+      return;
+    }
+    const to = side === "left" ? this.groups[0] : this.groups[this.groups.length - 1];
+    if (t.group !== to) this.moveTab(t, to);
+    this.changed();
+    document.dispatchEvent(new Event("drakode-view-change"));
+  }
+
+  /** Zonas para soltar una pestaña a un lado (se ven solo mientras se arrastra). */
+  private installSplitZones() {
+    const left = h("div.zone.left", null, "Soltar a la izquierda");
+    const right = h("div.zone.right", null, "Soltar a la derecha");
+    const zones = h("div.split-zones", null, left, right);
+    let dragging = 0;
+    const hide = () => {
+      dragging = 0;
+      zones.classList.remove("show");
+      left.classList.remove("hot");
+      right.classList.remove("hot");
+    };
+    document.addEventListener("dragstart", (e) => {
+      if (!e.dataTransfer?.types.includes("text/drakode-tab")) return;
+      dragging = Number(e.dataTransfer.getData("text/drakode-tab")) || -1;
+      if (!zones.isConnected) this.el.appendChild(zones);
+      // Las webs (navegador nativo) taparían las zonas: se apartan mientras tanto.
+      setTimeout(() => zones.classList.add("show"), 0);
+    });
+    document.addEventListener("dragend", hide);
+    for (const [z, side] of [[left, "left"], [right, "right"]] as const) {
+      z.addEventListener("dragover", (e) => {
+        if (!dragging) return;
+        e.preventDefault();
+        z.classList.add("hot");
+      });
+      z.addEventListener("dragleave", () => z.classList.remove("hot"));
+      z.addEventListener("drop", (e) => {
+        e.preventDefault();
+        const id = Number(e.dataTransfer?.getData("text/drakode-tab"));
+        hide();
+        const t = this.allTabs().find((x) => x.id === id);
+        if (t) this.splitTo(t, side);
+      });
+    }
+  }
+
   /** Pone la pestaña en el lado derecho (vista dividida). */
   splitWith(t: Tab) {
     if (this.groups.length === 1) this.addGroup();
@@ -1181,7 +1240,7 @@ export class Workspace {
     }
     if (t instanceof TextTab && t.source.kind !== "untitled") {
       items.push({ separator: true, label: "" });
-      items.push({ label: "Copiar ruta", action: () => navigator.clipboard.writeText(t.source.kind === "untitled" ? "" : t.source.path) });
+      items.push({ label: "Copiar ruta", action: () => writeClip(t.source.kind === "untitled" ? "" : t.source.path) });
       items.push({ label: t.source.kind === "remote" ? "Recargar desde el servidor" : "Recargar desde el disco", action: () => this.reloadManual(t) });
       items.push({ label: "Comparar con…", key: "Ctrl+D", action: () => import("./compare").then((m) => m.compareMenu(t, x, y)) });
       items.push({ label: "Historial local", key: "Ctrl+Mayús+H", action: () => this.toggleHistory(t) });

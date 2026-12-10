@@ -1,4 +1,5 @@
 // Barra lateral: explorador de la carpeta local o de la carpeta del servidor.
+import { writeClip } from "./clip";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { api, Entry } from "./api";
 import { app } from "./app";
@@ -541,7 +542,7 @@ export class Sidebar {
     items.push({ separator: true, label: "" });
     items.push({ label: "Renombrar", key: "F2", action: () => this.renameNode(n) });
     items.push({ label: "Eliminar", key: "Supr", action: () => this.deleteNode(n) });
-    items.push({ label: "Copiar ruta", action: () => navigator.clipboard.writeText(e.path) });
+    items.push({ label: "Copiar ruta", action: () => writeClip(e.path) });
     if (r.kind === "local") items.push({ label: "Mostrar en el Explorador de Windows", action: () => reveal(e.path) });
     contextMenu(x, y, items);
   }
@@ -565,7 +566,7 @@ export class Sidebar {
       } });
       items.push({ label: "Renombrar", action: () => this.renameNode(n) });
       items.push({ label: "Eliminar", action: () => this.deleteNode(n) });
-      items.push({ label: "Copiar ruta", action: () => navigator.clipboard.writeText(n.entry.path) });
+      items.push({ label: "Copiar ruta", action: () => writeClip(n.entry.path) });
     }
     items.push({ separator: true, label: "" });
     items.push({ label: settings.showHidden ? "Ocultar archivos ocultos" : "Mostrar archivos ocultos", action: () => { update({ showHidden: !settings.showHidden }); this.refresh(); } });

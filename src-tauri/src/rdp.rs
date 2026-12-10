@@ -852,27 +852,60 @@ pub async fn rdp_resize(rdps: tauri::State<'_, Rdps>, id: u32, width: u32, heigh
     send(&rdps, id, Cmd::Resize { w: width, h: height, scale })
 }
 
-/// Portapapeles de este equipo. Se guarda el objeto para que en Linux lo
-/// copiado siga disponible.
+/// Portapapeles de este equipo. En Linux se guarda el objeto para que lo
+/// copiado siga disponible; en Windows (1.9) se abre y se suelta en cada uso,
+/// con reintentos, para no dejar el portapapeles ocupado (copiar y pegar en
+/// Drakode fallaba a ratos con un escritorio remoto abierto).
+#[cfg(not(windows))]
 static CLIP: Mutex<Option<arboard::Clipboard>> = Mutex::new(None);
 
-fn with_clip<T>(f: impl FnOnce(&mut arboard::Clipboard) -> Option<T>) -> Option<T> {
+#[cfg(not(windows))]
+fn get_local_clipboard() -> Option<String> {
     let mut g = lock(&CLIP);
     if g.is_none() {
         *g = arboard::Clipboard::new().ok();
     }
-    f(g.as_mut()?)
+    g.as_mut()?.get_text().ok()
+}
+
+#[cfg(windows)]
+fn get_local_clipboard() -> Option<String> {
+    for i in 0..8u64 {
+        match arboard::Clipboard::new().and_then(|mut c| c.get_text()) {
+            Ok(t) => return Some(t),
+            Err(arboard::Error::ContentNotAvailable) => return None,
+            Err(_) => std::thread::sleep(std::time::Duration::from_millis(25 + 25 * i)),
+        }
+    }
+    None
 }
 
 fn set_local_clipboard(text: &str) {
-    with_clip(|c| c.set_text(text.to_string()).ok());
+    #[cfg(not(windows))]
+    {
+        let mut g = lock(&CLIP);
+        if g.is_none() {
+            *g = arboard::Clipboard::new().ok();
+        }
+        if let Some(c) = g.as_mut() {
+            let _ = c.set_text(text.to_string());
+        }
+    }
+    #[cfg(windows)]
+    {
+        // Con reintentos y fuera del bucle de la sesión (no debe pararla).
+        let text = text.to_string();
+        std::thread::spawn(move || {
+            let _ = crate::clip::write_text(&text);
+        });
+    }
 }
 
 /// Al entrar en la pestaña: si en este equipo se copió texto nuevo, se ofrece
 /// al servidor (para pegarlo allí con Ctrl+V).
 #[tauri::command]
 pub async fn rdp_clipboard(rdps: tauri::State<'_, Rdps>, id: u32) -> CmdResult<()> {
-    let text = tauri::async_runtime::spawn_blocking(|| with_clip(|c| c.get_text().ok()).unwrap_or_default()).await.unwrap_or_default();
+    let text = tauri::async_runtime::spawn_blocking(|| get_local_clipboard().unwrap_or_default()).await.unwrap_or_default();
     send(&rdps, id, Cmd::LocalClipboard(text))
 }
 

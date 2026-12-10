@@ -99,6 +99,18 @@ export interface Settings {
   lastVersion: string;
   /** 1.7: asistente de primera ejecución ya visto. */
   welcomeDone: boolean;
+  /** 1.9: nombres del árbol y las pestañas en formato título («Aguinaga Mercedes»). */
+  titleCase: boolean;
+  /** 1.9: siglas propias que no se cambian con el formato título (separadas por comas). */
+  titleCaseKeep: string;
+  /** 1.9: última vez que se abrió cada conexión (id → milisegundos). */
+  connLastUsed: Record<string, number>;
+  /** 1.9: archivos (SFTP): orden de las columnas, vista previa y seguir a la terminal. */
+  sftpSort: { key: "name" | "size" | "modified" | "type"; desc: boolean };
+  sftpPreview: boolean;
+  sftpFollow: boolean;
+  /** 1.9: actualizar sola la carpeta del servidor que se ve (segundos; 0 = no). */
+  sftpAutoRefresh: number;
 }
 
 /** 1.6: funciones que no se ven salvo que se activen en Ajustes. */
@@ -179,6 +191,13 @@ export const defaults: Settings = {
   syncDir: "",
   lastVersion: "",
   welcomeDone: false,
+  titleCase: true,
+  titleCaseKeep: "",
+  connLastUsed: {},
+  sftpSort: { key: "name", desc: false },
+  sftpPreview: true,
+  sftpFollow: true,
+  sftpAutoRefresh: 10,
 };
 
 export interface Recent {

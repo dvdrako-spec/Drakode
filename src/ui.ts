@@ -62,17 +62,59 @@ export function noteError(msg: string) {
   if (recentErrors.length > 40) recentErrors.shift();
 }
 
+/** 1.9: avisos guardados (panel de notificaciones de la campana). */
+export interface Notice { msg: string; kind: "info" | "error"; at: number }
+export const notices: Notice[] = [];
+let unseen = 0;
+let unseenErr = false;
+const noticeListeners: (() => void)[] = [];
+export function onNotices(fn: () => void) {
+  noticeListeners.push(fn);
+}
+export function noticeBadge(): { n: number; error: boolean } {
+  return { n: unseen, error: unseenErr };
+}
+export function markNoticesSeen() {
+  unseen = 0;
+  unseenErr = false;
+  noticeListeners.forEach((f) => f());
+}
+export function clearNotices() {
+  notices.length = 0;
+  markNoticesSeen();
+}
+
+/** Aviso tipo globo abajo a la derecha: se va solo y queda en la campana. */
 export function toast(msg: string, kind: "info" | "error" = "info", ms = 3500, action?: [string, () => void]) {
   if (kind === "error") noteError(msg);
   if (!toastHost) {
     toastHost = h("div.toast-host");
     document.body.appendChild(toastHost);
   }
+  // Los avisos cortos de confirmación («copiado») no se guardan.
+  const keep = kind === "error" || msg.length > 40 || !!action;
+  if (keep) {
+    notices.unshift({ msg, kind, at: Date.now() });
+    if (notices.length > 100) notices.pop();
+    unseen++;
+    if (kind === "error") unseenErr = true;
+    noticeListeners.forEach((f) => f());
+  }
+  // Como mucho 3 globos a la vez.
+  while (toastHost.children.length >= 3) toastHost.firstElementChild?.remove();
+  const out = () => {
+    t.classList.add("out");
+    setTimeout(() => t.remove(), 220);
+  };
   // 1.7: aviso con un botón (p. ej. «Restaurar» o «Reproducir»).
-  const t = h(`div.toast${kind === "error" ? ".error" : ""}${action ? ".with-action" : ""}`, null, h("span", null, msg),
-    action ? h("button.btn.small", { onclick: () => { t.remove(); action[1](); } }, action[0]) : null);
+  const t = h(`div.toast${kind === "error" ? ".error" : ""}${action ? ".with-action" : ""}`, { role: kind === "error" ? "alert" : "status" }, h("span", null, msg),
+    action ? h("button.btn.small", { onclick: () => { t.remove(); action[1](); } }, action[0]) : null,
+    h("button.t-x", { "aria-label": "Cerrar aviso", onclick: out }, svg(I.x)));
   toastHost.appendChild(t);
-  setTimeout(() => t.remove(), kind === "error" ? Math.max(ms, 6000) : ms);
+  let timer = setTimeout(out, kind === "error" ? Math.max(ms, 6000) : ms);
+  // Mientras el ratón está encima no se va.
+  t.addEventListener("mouseenter", () => clearTimeout(timer));
+  t.addEventListener("mouseleave", () => (timer = setTimeout(out, 2000)));
 }
 
 // ---------- diálogos ----------
@@ -206,41 +248,96 @@ export interface MenuItem {
   disabled?: boolean;
   /** Muestra un cuadradito de color delante (grupos de color). */
   swatch?: string;
+  /** 1.9: submenú (se abre a la derecha al pasar el ratón o con →). */
+  items?: MenuItem[];
 }
 
 let openMenu: HTMLElement | null = null;
+let openSubs: HTMLElement[] = [];
 
 export function closeMenu() {
   openMenu?.remove();
   openMenu = null;
+  closeSubs(0);
+}
+
+function closeSubs(level: number) {
+  while (openSubs.length > level) openSubs.pop()?.remove();
+}
+
+const ARROW = `<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>`;
+
+/** Pinta una lista de opciones (menú o submenú). */
+function buildMenu(items: MenuItem[], level: number): HTMLElement {
+  const m = h("div.menu", { role: "menu" });
+  // Sin separadores repetidos ni al principio o al final.
+  const list = items.filter((it, i, a) => !(it.separator && (i === 0 || i === a.length - 1 || a[i - 1].separator)));
+  for (const it of list) {
+    if (it.separator) m.appendChild(h("hr"));
+    else if (it.title) m.appendChild(h("div.mtitle", null, it.label));
+    else {
+      const sub = it.items?.length ? it.items : null;
+      const b = h("button", {
+        role: "menuitem",
+        disabled: it.disabled,
+        "aria-haspopup": sub ? "menu" : undefined,
+        onclick: (e: MouseEvent) => {
+          if (sub) {
+            e.stopPropagation();
+            openSub(b, sub, level);
+            return;
+          }
+          closeMenu();
+          it.action?.();
+        },
+        onmouseenter: () => {
+          m.querySelectorAll(":scope > button.active").forEach((x) => x.classList.remove("active"));
+          if (sub) {
+            b.classList.add("active");
+            openSub(b, sub, level);
+          } else closeSubs(level);
+        },
+      }, it.swatch ? h("span.swatch", { style: { background: it.swatch } }) : null, h("span", null, it.label), it.key ? h("span.k", null, it.key) : null);
+      if (sub) {
+        const a = h("span.sub-arrow");
+        a.innerHTML = ARROW;
+        b.appendChild(a);
+      }
+      m.appendChild(b);
+    }
+  }
+  return m;
+}
+
+function place(m: HTMLElement, x: number, y: number) {
+  const r = m.getBoundingClientRect();
+  m.style.left = `${Math.max(6, Math.min(x, window.innerWidth - r.width - 6))}px`;
+  m.style.top = `${Math.max(6, Math.min(y, window.innerHeight - r.height - 6))}px`;
+}
+
+function openSub(btn: HTMLElement, items: MenuItem[], level: number) {
+  if (openSubs[level] && (openSubs[level] as any)._from === btn) return;
+  closeSubs(level);
+  const m = buildMenu(items, level + 1);
+  (m as any)._from = btn;
+  document.body.appendChild(m);
+  const r = btn.getBoundingClientRect();
+  const mr = m.getBoundingClientRect();
+  const x = r.right + mr.width + 4 > window.innerWidth ? r.left - mr.width - 2 : r.right + 2;
+  place(m, x, r.top - 5);
+  openSubs.push(m);
 }
 
 export function contextMenu(x: number, y: number, items: MenuItem[]) {
   closeMenu();
-  const m = h("div.menu", { role: "menu" });
-  for (const it of items) {
-    if (it.separator) m.appendChild(h("hr"));
-    else if (it.title) m.appendChild(h("div.mtitle", null, it.label));
-    else
-      m.appendChild(
-        h("button", {
-          role: "menuitem",
-          disabled: it.disabled,
-          onclick: () => {
-            closeMenu();
-            it.action?.();
-          },
-        }, it.swatch ? h("span.swatch", { style: { background: it.swatch } }) : null, h("span", null, it.label), it.key ? h("span.k", null, it.key) : null),
-      );
-  }
+  const m = buildMenu(items, 0);
   document.body.appendChild(m);
-  const r = m.getBoundingClientRect();
-  m.style.left = `${Math.min(x, window.innerWidth - r.width - 6)}px`;
-  m.style.top = `${Math.min(y, window.innerHeight - r.height - 6)}px`;
+  place(m, x, y);
   openMenu = m;
   setTimeout(() => {
     const away = (e: Event) => {
-      if (!m.contains(e.target as Node)) {
+      const t = e.target as Node;
+      if (!m.contains(t) && !openSubs.some((s) => s.contains(t))) {
         closeMenu();
         document.removeEventListener("mousedown", away, true);
       }
@@ -252,14 +349,101 @@ export function contextMenu(x: number, y: number, items: MenuItem[]) {
       document.removeEventListener("keydown", keys, true);
       return;
     }
+    const cur = openSubs[openSubs.length - 1] || openMenu;
+    const btns = [...cur.querySelectorAll<HTMLButtonElement>(":scope > button:not(:disabled)")];
+    const i = btns.findIndex((b) => b.classList.contains("active"));
+    const mark = (n: number) => {
+      btns.forEach((b) => b.classList.remove("active"));
+      const b = btns[(n + btns.length) % btns.length];
+      b?.classList.add("active");
+      b?.scrollIntoView({ block: "nearest" });
+    };
     if (e.key === "Escape") {
-      closeMenu();
-      e.stopPropagation();
-    }
+      if (openSubs.length) closeSubs(openSubs.length - 1);
+      else closeMenu();
+    } else if (e.key === "ArrowDown") mark(i + 1);
+    else if (e.key === "ArrowUp") mark(i < 0 ? -1 : i - 1);
+    else if (e.key === "ArrowRight" && i >= 0 && btns[i].getAttribute("aria-haspopup")) {
+      btns[i].click();
+      const sub = openSubs[openSubs.length - 1];
+      sub?.querySelector<HTMLButtonElement>(":scope > button:not(:disabled)")?.classList.add("active");
+    } else if (e.key === "ArrowLeft" && openSubs.length) closeSubs(openSubs.length - 1);
+    else if (e.key === "Enter" && i >= 0) btns[i].click();
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
   };
   document.addEventListener("keydown", keys, true);
 }
 
 export function closeX(onclick: () => void, label = "Cerrar"): HTMLButtonElement {
   return iconButton(I.x, label, null, onclick, "btn-sq.plain");
+}
+
+// ---------- 1.9: ventanita bajo un botón (notificaciones, tareas, pestañas) ----------
+
+let openPop: HTMLElement | null = null;
+
+export function closePopover() {
+  openPop?.remove();
+  openPop = null;
+}
+
+/** Abre una ventanita bajo `anchor` (alineada a su derecha). Devuelve el elemento. */
+export function popover(anchor: HTMLElement, content: HTMLElement, width = 360): HTMLElement {
+  closePopover();
+  closeMenu();
+  const p = h("div.popover", { style: { width: `${width}px` } }, content);
+  document.body.appendChild(p);
+  const r = anchor.getBoundingClientRect();
+  p.style.top = `${r.bottom + 6}px`;
+  p.style.left = `${Math.max(8, Math.min(r.right - width, window.innerWidth - width - 8))}px`;
+  openPop = p;
+  setTimeout(() => {
+    const away = (e: Event) => {
+      if (!p.isConnected) return document.removeEventListener("mousedown", away, true);
+      if (!p.contains(e.target as Node) && !anchor.contains(e.target as Node)) {
+        if (openPop === p) closePopover();
+        document.removeEventListener("mousedown", away, true);
+      }
+    };
+    document.addEventListener("mousedown", away, true);
+  }, 0);
+  const keys = (e: KeyboardEvent) => {
+    if (!p.isConnected) return document.removeEventListener("keydown", keys, true);
+    if (e.key === "Escape") {
+      e.stopPropagation();
+      closePopover();
+    }
+  };
+  document.addEventListener("keydown", keys, true);
+  return p;
+}
+
+/** Panel de notificaciones (campana). */
+export function noticesPanel(anchor: HTMLElement) {
+  if (openPop && anchor.getAttribute("aria-expanded") === "true") {
+    closePopover();
+    return;
+  }
+  const list = h("div.pop-list");
+  const fill = () => {
+    list.replaceChildren();
+    if (!notices.length) list.appendChild(h("div.pop-empty", null, "Sin notificaciones"));
+    for (const n of notices) {
+      const ic = h("span.n-ic");
+      ic.innerHTML = n.kind === "error" ? I.alert : I.info;
+      list.appendChild(h(`div.notif${n.kind === "error" ? ".error" : ""}`, null, ic, h("div.n-body", null, n.msg),
+        h("span.n-time", null, new Date(n.at).toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" }))));
+    }
+  };
+  fill();
+  const content = h("div", null,
+    h("div.pop-head", null, h("span", null, "Notificaciones"), h("span.grow"),
+      h("button.btn.small", { onclick: () => { clearNotices(); fill(); } }, "Borrar todo")),
+    list);
+  const p = popover(anchor, content, 380);
+  anchor.setAttribute("aria-expanded", "true");
+  new MutationObserver(() => { if (!p.isConnected) anchor.setAttribute("aria-expanded", "false"); }).observe(document.body, { childList: true });
+  markNoticesSeen();
 }

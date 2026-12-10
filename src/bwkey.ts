@@ -5,6 +5,7 @@
 // - Clic: menú con desbloquear, sincronizar, bloquear y Ajustes.
 // - Sincroniza al desbloquear y cada 10 min SOLO mientras está desbloqueada.
 // - Explica por qué se pide una contraseña a mano, con un botón para arreglarlo.
+import { writeClip } from "./clip";
 import { api, BwMiss, BwSync, Conn } from "./api";
 import { app } from "./app";
 import { settings, update } from "./settings";
@@ -319,7 +320,7 @@ export async function onAuthFailed(c: Conn): Promise<"retry" | "manual" | "cance
 export async function copyFromVault(c: Conn, field: "username" | "password") {
   if (c.secretSource !== "bitwarden") {
     if (field === "username" && c.user) {
-      await navigator.clipboard.writeText(c.user).catch(() => {});
+      await writeClip(c.user).catch(() => {});
       toast("Usuario copiado");
     } else toast("Esta conexión no está enlazada a Bitwarden");
     return;

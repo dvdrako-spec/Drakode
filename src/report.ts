@@ -2,6 +2,7 @@
 // (versión, Windows, tiempos, últimos errores y el registro de diagnóstico)
 // y quita contraseñas, sesiones de Bitwarden, tokens y correos antes de
 // guardarlo. Se guarda en Documentos\Drakode\informes y se copia al portapapeles.
+import { writeClip } from "./clip";
 import { api, slowCalls } from "./api";
 import { app } from "./app";
 import { startupTimes } from "./chrome";
@@ -84,7 +85,7 @@ export async function bugReport() {
     await api.createDir(dir).catch(() => {});
     const path = joinLocal(dir, `informe-drakode-${stamp()}.txt`);
     await api.writeText(path, text + "\n", "utf-8", "CRLF");
-    await navigator.clipboard.writeText(text).catch(() => {});
+    await writeClip(text).catch(() => {});
     toast(`Informe guardado en ${basename(path)} y copiado al portapapeles (sin contraseñas). Se abre la carpeta.`, "info", 7000);
     api.openWithSystem(dir).catch(() => {});
   } catch (e) {

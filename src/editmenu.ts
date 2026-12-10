@@ -1,5 +1,6 @@
 // 1.5.3: órdenes básicas del editor (como el Bloc de notas / Notepad++) y
 // menú de clic derecho propio dentro del editor.
+import { writeClip, readClip } from "./clip";
 import { EditorSelection, Extension, Prec } from "@codemirror/state";
 import { EditorView, highlightTrailingWhitespace, highlightWhitespace, keymap } from "@codemirror/view";
 import { copyLineDown, deleteLine, moveLineDown, moveLineUp, redo, selectAll, toggleComment, undo } from "@codemirror/commands";
@@ -84,7 +85,39 @@ export function editKeys(): Extension {
     { key: "Mod-Alt-d", run: insertDateTime },
     { key: "Alt-j", run: selectNextOccurrence },       // seleccionar la siguiente igual (varios cursores)
     { key: "Mod-Alt-Shift-j", run: selectSelectionMatches },
+    // 1.9: copiar, cortar y pegar por el portapapeles de Windows (con reintentos):
+    // el del navegador fallaba a ratos. Sin selección, copia o corta la línea entera.
+    { key: "Mod-c", run: (v) => clipCopy(v, false) },
+    { key: "Mod-x", run: (v) => clipCopy(v, true) },
+    { key: "Mod-v", run: clipPaste },
+    { key: "Shift-Insert", run: clipPaste },
   ]));
+}
+
+function clipCopy(v: EditorView, cut: boolean): boolean {
+  const st = v.state;
+  const sel = st.selection.ranges.filter((r) => !r.empty);
+  let text: string;
+  if (sel.length) {
+    text = sel.map((r) => st.sliceDoc(r.from, r.to)).join("\n");
+    if (cut && !st.readOnly) v.dispatch(st.replaceSelection(""), { userEvent: "delete.cut" });
+  } else {
+    const line = st.doc.lineAt(st.selection.main.head);
+    text = line.text + "\n";
+    if (cut && !st.readOnly) v.dispatch({ changes: { from: line.from, to: Math.min(st.doc.length, line.to + 1) }, userEvent: "delete.cut" });
+  }
+  writeClip(text).then((ok) => { if (!ok) toast("No se pudo copiar al portapapeles. Vuelve a intentarlo.", "error"); });
+  return true;
+}
+
+function clipPaste(v: EditorView): boolean {
+  if (v.state.readOnly) return false;
+  readClip().then((t) => {
+    if (t === null) return toast("No se pudo leer el portapapeles. Vuelve a intentarlo.", "error");
+    if (!t) return;
+    v.dispatch(v.state.replaceSelection(t.replace(/\r\n/g, "\n")), { userEvent: "input.paste", scrollIntoView: true });
+  });
+  return true;
 }
 
 /** Mostrar espacios y tabulaciones (y marcar los espacios al final). */
@@ -120,14 +153,15 @@ export function editorMenu(v: EditorView, x: number, y: number) {
     { label: "Rehacer", key: "Ctrl+Y", disabled: readonly, action: run(redo) },
     { separator: true, label: "" },
     { label: "Cortar", key: "Ctrl+X", disabled: readonly || !hasSel, action: () => {
-      navigator.clipboard.writeText(copySel()).catch(() => {});
+      writeClip(copySel()).catch(() => {});
       v.dispatch(v.state.replaceSelection(""), { userEvent: "delete.cut" });
       v.focus();
     } },
-    { label: "Copiar", key: "Ctrl+C", disabled: !hasSel, action: () => { navigator.clipboard.writeText(copySel()).catch(() => {}); v.focus(); } },
+    { label: "Copiar", key: "Ctrl+C", disabled: !hasSel, action: () => { writeClip(copySel()).catch(() => {}); v.focus(); } },
     { label: "Pegar", key: "Ctrl+V", disabled: readonly, action: async () => {
       try {
-        const clip = await navigator.clipboard.readText();
+        const clip = await readClip();
+        if (clip === null) throw new Error("clip");
         v.dispatch(v.state.replaceSelection(clip), { userEvent: "input.paste", scrollIntoView: true });
       } catch {
         toast("No se pudo leer el portapapeles: usa Ctrl+V");

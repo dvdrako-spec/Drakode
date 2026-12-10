@@ -1,4 +1,5 @@
 // Archivos remotos: conexiones SFTP, dos paneles tipo WinSCP y cola de transferencias.
+import { writeClip } from "./clip";
 import { listen } from "@tauri-apps/api/event";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { api, Conn, emptyConn, Entry, Progress, SshHost } from "./api";
@@ -635,7 +636,7 @@ export class RemoteView {
         : { label: s2s ? "Copiar al servidor de la izquierda" : "Bajar al equipo", key: "F6", action: () => this.download() });
       items.push({ label: "Renombrar", key: "F2", action: () => this.renameSel() });
       items.push({ label: "Eliminar", key: "Supr", action: () => this.deleteSel() });
-      items.push({ label: "Copiar ruta", action: () => navigator.clipboard.writeText(e.path) });
+      items.push({ label: "Copiar ruta", action: () => writeClip(e.path) });
     }
     items.push({ label: "Nueva carpeta", key: "F7", action: () => this.newFolder() });
     items.push({ label: "Actualizar", key: "Ctrl+R", action: () => this.loadPane(p) });

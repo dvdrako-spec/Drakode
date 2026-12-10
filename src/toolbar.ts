@@ -3,7 +3,9 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { app } from "./app";
 import { I } from "./icons";
 import { isDark, settings, update } from "./settings";
-import { contextMenu, iconButton, MenuItem } from "./ui";
+import { contextMenu, iconButton, MenuItem, noticeBadge, noticesPanel, onNotices, popover } from "./ui";
+import { renderTaskList, tasksButton } from "./tasks";
+import { displayName } from "./names";
 import type { Conn } from "./api";
 import { clear, h, svg } from "./util";
 import { CustomTab, TextTab } from "./workspace";
@@ -25,7 +27,30 @@ export function titlebar(): { el: HTMLElement; tabs: HTMLElement; renderWhere: (
     newTabMenu(r.left, r.bottom + 4);
   }, "tb-plus");
   tabs.appendChild(plus);
+  // 1.9: ▾ con todas las pestañas cuando no caben.
+  const allTabs: HTMLElement = iconButton(I.chevronsDown, "Todas las pestañas", null, () => {
+    const r = allTabs.getBoundingClientRect();
+    tabsMenu(r.left, r.bottom + 4);
+  }, "tb-more");
   const where = h("div.tb-where", { "data-tauri-drag-region": "" });
+  // 1.9: tareas en segundo plano y campana de notificaciones.
+  const tasks = tasksButton((b) => {
+    const list = h("div.pop-list");
+    renderTaskList(list);
+    popover(b, h("div", null, h("div.pop-head", null, "En segundo plano"), list), 360);
+    import("./tasks").then((m) => m.onTasks(() => { if (list.isConnected) renderTaskList(list); }));
+  });
+  const bell: HTMLElement = iconButton(I.bell, "Notificaciones", null, () => noticesPanel(bell), "tb-btn.tb-bell");
+  const bellN = h("span.bell-n");
+  const renderBell = () => {
+    const b = noticeBadge();
+    bellN.textContent = b.n > 9 ? "9+" : String(b.n);
+    bellN.classList.toggle("err", b.error);
+    if (b.n) bell.appendChild(bellN);
+    else bellN.remove();
+  };
+  onNotices(renderBell);
+  renderBell();
   // 1.7: la llave cambia de color (verde, ámbar sin conexión, rojo bloqueada) y abre un menú.
   const key: HTMLElement = iconButton(I.key, "Bitwarden: desbloquear y ver el estado", null, () => {
     const r = key.getBoundingClientRect();
@@ -40,8 +65,11 @@ export function titlebar(): { el: HTMLElement; tabs: HTMLElement; renderWhere: (
   const el = h("header.titlebar", { "data-tauri-drag-region": "" },
     h("div.tb-logo", { "data-tauri-drag-region": "", title: "Drakode" }, svg(I.logo(22))),
     tabs,
+    allTabs,
     h("div.tb-drag", { "data-tauri-drag-region": "" }),
+    tasks,
     where,
+    bell,
     key,
     more,
     h("div.winbtns", null,
@@ -61,6 +89,13 @@ export function titlebar(): { el: HTMLElement; tabs: HTMLElement; renderWhere: (
     const live = t!.live();
     where.append(h(`span.dot${live ? ".on" : ""}`, { "aria-label": live ? "Conectada" : "Sin conectar" }), h("span.tb-where-text", { "data-tauri-drag-region": "", title: w }, w));
   };
+  // ¿Caben las pestañas? Si no, aparece ▾.
+  const fit = () => {
+    const bar = tabs.querySelector(".tabbar") as HTMLElement | null;
+    allTabs.classList.toggle("show", !!bar && bar.scrollWidth > bar.clientWidth + 2);
+  };
+  new ResizeObserver(fit).observe(tabs);
+  new MutationObserver(fit).observe(tabs, { childList: true, subtree: true });
   return {
     el,
     tabs,
@@ -71,6 +106,19 @@ export function titlebar(): { el: HTMLElement; tabs: HTMLElement; renderWhere: (
   };
 }
 
+/** 1.9: lista de todas las pestañas abiertas (cuando no caben en la barra). */
+function tabsMenu(x: number, y: number) {
+  const items: MenuItem[] = [];
+  for (const g of app.ws.groups) {
+    if (app.ws.groups.length > 1) items.push({ title: true, label: g === app.ws.groups[0] ? "Izquierda" : "Derecha" });
+    for (const t of g.tabs) {
+      items.push({ label: `${t === app.ws.active ? "● " : ""}${t.pinned ? "📌 " : ""}${t.title()}${t.subtitle() ? " · " + t.subtitle() : ""}`, action: () => app.ws.activate(t) });
+    }
+  }
+  if (!items.length) items.push({ label: "No hay pestañas", disabled: true });
+  contextMenu(x, y, items);
+}
+
 /** Menú del «+» de las pestañas. */
 export function newTabMenu(x: number, y: number) {
   const conns = app.remote.sshConns();
@@ -79,7 +127,7 @@ export function newTabMenu(x: number, y: number) {
     { label: "Buscar conexión o pestaña…", key: "Ctrl+K", action: () => import("./palette").then((m) => m.openPalette()) },
     { label: "Terminal PowerShell", key: "Ctrl+Alt+T", action: () => import("./terminal").then((m) => m.openLocalTerminal(app.sidebar.localRoot() || "")) },
     { label: "PowerShell como administrador (ventana aparte)", action: () => import("./sidebar").then((m) => m.powershellAdmin(app.sidebar.localRoot() || "")) },
-    ...(conns.length ? [{ separator: true, label: "" }, ...conns.slice(0, 12).map((c) => ({ label: `Terminal · ${c.name}`, key: c.host, action: () => import("./terminal").then((m) => m.openTerminal(c.id)) }))] : []),
+    ...(conns.length ? [{ separator: true, label: "" }, ...conns.slice(0, 12).map((c) => ({ label: `Terminal · ${displayName(c.name)}`, key: c.host, action: () => import("./terminal").then((m) => m.openTerminal(c.id)) }))] : []),
     { separator: true, label: "" },
     { label: "Nuevo archivo", key: "Ctrl+N", action: () => app.ws.newFile() },
     { label: "Abrir archivo…", key: "Ctrl+O", action: () => commands.openFile() },
@@ -123,37 +171,44 @@ export class Toolbar {
     const log = t instanceof CustomTab && t.type === "log" ? (t as any) : null;
     const term = t instanceof CustomTab && t.type === "terminal";
     const remote = text?.source.kind === "remote";
-    // M(): al menú ☰ (con ✓ si está activo). B(): botón visible en la barra.
+    // 1.9: menú corto con submenús (Archivo, Editar, Ver, Herramientas), como WebStorm.
+    const file: MenuItem[] = [];
+    const edit: MenuItem[] = [];
+    const view: MenuItem[] = [];
+    const tools: MenuItem[] = [];
+    let cur = file;
     const M = (_icon: string, label: string, key: string | null, fn: (b: HTMLElement) => void, pressed?: boolean, disabled?: boolean) => {
-      menu.push({ label: `${pressed ? "✓ " : ""}${label}`, key: key || undefined, disabled, action: () => fn(el) });
+      cur.push({ label: `${pressed ? "✓ " : ""}${label}`, key: key || undefined, disabled, action: () => fn(el) });
     };
-    const msep = () => { if (menu.length && !menu[menu.length - 1].separator) menu.push({ separator: true, label: "" }); };
-    // 1.6: ya no hay fila de iconos: todo va al menú ⋯ (B = M).
     const B = M;
+    const msep = () => { if (cur.length && !cur[cur.length - 1].separator) cur.push({ separator: true, label: "" }); };
     const below = (_b: HTMLElement): [number, number] => [window.innerWidth - 320, 48];
-    const sep = msep;
-    // Lo de la pestaña activa (sesión) primero, como en la maqueta.
+    // Lo de la pestaña activa (sesión) primero, sin submenú.
     const own = t?.sessionMenu() || [];
-    if (own.length) {
-      menu.push(...own);
+    const session = own.length > 0;
+
+    // ----- Archivo
+    cur = file;
+    M(I.newFile, "Nuevo archivo", "Ctrl+N", () => app.ws.newFile());
+    M(I.openFile, "Abrir archivo…", "Ctrl+O", () => commands.openFile());
+    M(I.folder, "Abrir carpeta…", "Ctrl+Mayús+O", () => app.sidebar.pickFolder());
+    M(I.history, "Abrir rápido (recientes)", "Ctrl+P", () => commands.quickOpen());
+    M(I.history, "Cerrados recientemente…", "Ctrl+Mayús+T", () => app.ws.closedMenu(60, 44));
+    if (text) {
       msep();
+      if (remote) B(I.save, "Guardar y subir al servidor", "Ctrl+S", () => app.ws.save());
+      else B(I.save, "Guardar", "Ctrl+S", () => app.ws.save());
+      M(I.save, "Guardar como…", "Ctrl+Mayús+S", () => app.ws.save(text, true));
+      M(I.save, "Guardar todo", "Ctrl+Alt+S", () => app.ws.saveAll());
+      if (text.source.kind !== "untitled") {
+        M(I.refresh, text.source.kind === "remote" ? "Recargar desde el servidor" : "Recargar desde el disco", null, () => app.ws.reloadManual(text));
+        M(I.openFile, "Imprimir…", null, () => import("./editmenu").then((m) => m.printText(text.title(), text.state.doc.toString())));
+      }
     }
 
-    // En una sesión (terminal, escritorio, web) el menú es corto: lo de archivos está en «+».
-    const session = own.length > 0;
-    if (!session) M(I.newFile, "Nuevo archivo", "Ctrl+N", () => app.ws.newFile());
-    if (!session) M(I.openFile, "Abrir archivo…", "Ctrl+O", () => commands.openFile());
-    if (!session) M(I.folder, "Abrir carpeta…", "Ctrl+Mayús+O", () => app.sidebar.pickFolder());
-    M(I.history, "Abrir rápido (recientes)", "Ctrl+P", () => commands.quickOpen());
-    if (session) { /* nada que guardar */ } else if (remote) B(I.save, "Guardar y subir al servidor", "Ctrl+S", () => app.ws.save(), undefined, !text);
-    else B(I.save, "Guardar", "Ctrl+S", () => app.ws.save(), undefined, !text);
-    M(I.history, "Cerrados recientemente…", "Ctrl+Mayús+T", () => app.ws.closedMenu(60, 44));
-    if (text) M(I.save, "Guardar como…", "Ctrl+Mayús+S", () => app.ws.save(text, true));
-    if (!session) M(I.save, "Guardar todo", "Ctrl+Alt+S", () => app.ws.saveAll());
-    msep();
-    if (term || own.length) {
-      /* 1.6: la sesión ya puso lo suyo arriba */
-    } else {
+    // ----- Editar (solo con un archivo o un registro)
+    cur = edit;
+    if (!term && !session) {
       if (!log) {
         M(I.undo, "Deshacer", "Ctrl+Z", () => app.ws.undo(), undefined, !text || text.readonly);
         M(I.redo, "Rehacer", "Ctrl+Y", () => app.ws.redo(), undefined, !text || text.readonly);
@@ -172,55 +227,66 @@ export class Toolbar {
         M(I.folderSearch, "Buscar en la carpeta", "Ctrl+Mayús+F", () => app.sidebar.setView("search"));
         if (text) M(I.search, "Buscar en las pestañas abiertas…", null, () => app.ws.searchOpenTabs());
       }
-      sep();
       if (text) {
+        msep();
         if (text.source.kind === "local" && RUNNABLE.test(text.source.path)) {
           if (isRunning()) B(I.stop, "Detener", "Mayús+F5", () => stopRun());
           else B(I.run, "Ejecutar el script", "F5", () => runActive());
         }
-        if (STRUCTURED.has(text.lang.id)) {
-          B(I.format, "Formatear el documento", "Mayús+Alt+F", () => formatDocument(text), undefined, text.readonly);
-          if (text.lang.id === "json" || text.lang.id === "yaml" || text.lang.id === "xml") B(I.structure, "Vista de estructura", null, () => app.ws.toggleStructure(text), text.structureOpen);
-        }
+        if (STRUCTURED.has(text.lang.id)) B(I.format, "Formatear el documento", "Mayús+Alt+F", () => formatDocument(text), undefined, text.readonly);
         B(I.transform, "Convertir texto", null, (b) => transformMenu(...below(b)), undefined, text.readonly);
-        msep();
         M(I.snippet, "Fragmentos y plantillas", "Ctrl+Mayús+I", () => app.sidebar.setView("snippets"));
-      }
-      if (text || log) M(I.panel, "Panel de salida", "Ctrl+J", () => toggleOutput(), outputVisible());
-      msep();
-      M(I.wrap, "Ajuste de línea", "Alt+Z", () => commands.toggleWrap(), settings.wrap);
-      if (text) M(I.eye, "Mostrar espacios y tabulaciones", null, () => commands.toggleWhitespace(), settings.showWhitespace);
-      if (text?.lang.id === "markdown") {
-        B(I.eye, "Vista previa de Markdown", "Ctrl+Mayús+V", () => commands.toggleMdPreview(), text.mdMode !== "editor");
-      }
-      B(I.split, "Dividir el editor", "Ctrl+\\", () => app.ws.toggleSplit(), app.ws.groups.length > 1);
-      if (text && text.source.kind !== "untitled") {
-        M(I.compare, "Comparar archivos…", "Ctrl+D", () => commands.compare());
-        M(I.history, "Historial local del archivo", "Ctrl+Mayús+H", () => app.ws.toggleHistory(), text.historyOpen);
-        M(I.refresh, text.source.kind === "remote" ? "Recargar desde el servidor" : "Recargar desde el disco", null, () => app.ws.reloadManual(text));
-        M(I.openFile, "Imprimir…", null, () => import("./editmenu").then((m) => m.printText(text.title(), text.state.doc.toString())));
+        if (text.source.kind !== "untitled") {
+          M(I.compare, "Comparar archivos…", "Ctrl+D", () => commands.compare());
+          M(I.history, "Historial local del archivo", "Ctrl+Mayús+H", () => app.ws.toggleHistory(), text.historyOpen);
+        }
       }
     }
+
+    // ----- Ver
+    cur = view;
+    if (text) {
+      M(I.wrap, "Ajuste de línea", "Alt+Z", () => commands.toggleWrap(), settings.wrap);
+      M(I.eye, "Mostrar espacios y tabulaciones", null, () => commands.toggleWhitespace(), settings.showWhitespace);
+      if (text.lang.id === "markdown") B(I.eye, "Vista previa de Markdown", "Ctrl+Mayús+V", () => commands.toggleMdPreview(), text.mdMode !== "editor");
+      if (STRUCTURED.has(text.lang.id) && (text.lang.id === "json" || text.lang.id === "yaml" || text.lang.id === "xml")) B(I.structure, "Vista de estructura", null, () => app.ws.toggleStructure(text), text.structureOpen);
+    }
+    if (text || log) M(I.panel, "Panel de salida", "Ctrl+J", () => toggleOutput(), outputVisible());
+    if (!session) B(I.split, "Dividir el editor", "Ctrl+\\", () => app.ws.toggleSplit(), app.ws.groups.length > 1);
+    msep();
+    M(I.sidebar, settings.sidebar ? "Esconder el panel lateral" : "Mostrar el panel lateral", "Ctrl+B", () => commands.toggleSidebar());
+    if (!session) M(I.focus, term ? "Pantalla completa" : "Modo concentración", "F11", () => toggleF11());
+    M(I.max, "Restaurar el tamaño de la ventana", "Ctrl+Mayús+F11", () => restoreWindow());
     msep();
     M(I.fontSize, "Letra más grande", "Ctrl+más", () => commands.setFontSize(settings.fontSize + 1));
     M(I.fontSize, "Letra más pequeña", "Ctrl+menos", () => commands.setFontSize(settings.fontSize - 1));
-    if (!session) M(I.focus, term ? "Pantalla completa" : "Modo concentración", "F11", () => toggleF11());
-    M(I.max, "Restaurar el tamaño de la ventana", "Ctrl+Mayús+F11", () => restoreWindow());
     M(I.theme, isDark() ? "Tema claro" : "Tema oscuro", null, () => update({ theme: isDark() ? "light" : "dark" }));
-    M(I.sidebar, settings.sidebar ? "Esconder el panel lateral" : "Mostrar el panel lateral", "Ctrl+B", () => commands.toggleSidebar());
+    M(I.eye, "Nombres en formato título", null, () => update({ titleCase: !settings.titleCase }), settings.titleCase);
+
+    // ----- Herramientas
+    cur = tools;
     M(I.search, "Buscar conexión o pestaña…", "Ctrl+K", () => import("./palette").then((m) => m.openPalette()));
+    if (t?.sessionRef()) M(I.split, "Sacar la pestaña a otra ventana", null, () => import("./detach").then((m) => m.detachTab(t)));
+    M(I.terminal, "Reproducir una grabación…", null, () => import("./recorder").then((m) => m.pickRecording()));
+    M(I.history, "Papelera de conexiones…", null, () => import("./trash").then((m) => m.openTrash()));
     msep();
     M(I.save, "Exportar toda la configuración…", null, () => import("./configio").then((m) => m.exportConfig()));
     M(I.openFile, "Importar configuración…", null, () => import("./configio").then((m) => m.importConfig()));
-    M(I.faults, "Informe de errores…", null, () => import("./report").then((m) => m.bugReport()));
-    // 1.7
-    if (t?.sessionRef()) M(I.split, "Sacar la pestaña a otra ventana", null, () => import("./detach").then((m) => m.detachTab(t)));
-    M(I.terminal, "Reproducir una grabación…", null, () => import("./recorder").then((m) => m.pickRecording()));
     if (settings.syncDir) M(I.refresh, "Sincronizar con la carpeta compartida", null, () => import("./foldersync").then((m) => m.check("manual")));
-    M(I.history, "Papelera de conexiones…", null, () => import("./trash").then((m) => m.openTrash()));
-    M(I.eye, "Primeros pasos y ayuda rápida", null, () => import("./whatsnew").then((m) => m.showWelcome()));
     msep();
-    M(I.settings, "Ajustes", "Ctrl+,", () => commands.openSettings());
-    while (menu.length && menu[menu.length - 1].separator) menu.pop();
+    M(I.faults, "Informe de errores…", null, () => import("./report").then((m) => m.bugReport()));
+    M(I.eye, "Primeros pasos y ayuda rápida", null, () => import("./whatsnew").then((m) => m.showWelcome()));
+
+    const clean = (a: MenuItem[]) => {
+      while (a.length && a[a.length - 1].separator) a.pop();
+      return a;
+    };
+    if (own.length) menu.push(...own, { separator: true, label: "" });
+    if (clean(file).length) menu.push({ label: "Archivo", items: file });
+    if (clean(edit).length) menu.push({ label: "Editar", items: edit });
+    menu.push({ label: "Ver", items: clean(view) });
+    menu.push({ label: "Herramientas", items: clean(tools) });
+    menu.push({ separator: true, label: "" });
+    menu.push({ label: "Ajustes", key: "Ctrl+,", action: () => commands.openSettings() });
   }
 }

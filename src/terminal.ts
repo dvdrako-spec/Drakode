@@ -2,6 +2,7 @@
 // - SSH: usa la misma sesión que los archivos (Ctrl+Tab cambia y sigue viva).
 // - Local: PowerShell de este equipo.
 // - En directo: «tail -F» de un log del servidor, sin descargarlo.
+import { writeClip, readClip } from "./clip";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
@@ -31,10 +32,10 @@ listen<TermEvent>("term", (e) => live.get(e.payload.id)?.onEvent(e.payload));
 function theme() {
   // Selección bien visible en los dos temas (en la 1.1 casi no se veía en oscuro).
   return isDark()
-    // 1.5.3: colores Ayu Dark.
-    ? { background: "#08090c", foreground: "#bfbdb6", cursor: "#e6b450", cursorAccent: "#08090c", selectionBackground: "#2a5a8a", selectionForeground: "#ffffff", selectionInactiveBackground: "#253446",
-      black: "#1c1f25", red: "#ea6c73", green: "#7fd962", yellow: "#e6b450", blue: "#53bdfa", magenta: "#d2a6ff", cyan: "#90e1c6", white: "#c7c7c7",
-      brightBlack: "#5c6773", brightRed: "#f07178", brightGreen: "#aad94c", brightYellow: "#ffb454", brightBlue: "#59c2ff", brightMagenta: "#e6b6ff", brightCyan: "#95e6cb", brightWhite: "#ffffff" }
+    // 1.9: colores de WebStorm (tema Islands oscuro).
+    ? { background: "#191a1c", foreground: "#bcbec4", cursor: "#ced0d6", cursorAccent: "#191a1c", selectionBackground: "#214283", selectionForeground: "#ffffff", selectionInactiveBackground: "#2b3a55",
+      black: "#2b2d30", red: "#f0524f", green: "#5fb865", yellow: "#d6b04a", blue: "#3993d4", magenta: "#a771bf", cyan: "#2aacb8", white: "#bcbec4",
+      brightBlack: "#6f737a", brightRed: "#ff6b68", brightGreen: "#6aab73", brightYellow: "#e5c07b", brightBlue: "#56a8f5", brightMagenta: "#c77dbb", brightCyan: "#2fc4cf", brightWhite: "#ffffff" }
     : { background: "#ffffff", foreground: "#1d1d1f", cursor: "#1d1d1f", selectionBackground: "#9cc3ff", selectionForeground: "#000000", selectionInactiveBackground: "#d3e3fb", black: "#1d1d1f", brightBlack: "#6e6e73",
       white: "#c7c7cc", brightWhite: "#8e8e93", yellow: "#946200", brightYellow: "#7a5200", green: "#1a7f4b", brightGreen: "#13663b" };
 }
@@ -119,7 +120,7 @@ export class TerminalTab extends CustomTab {
     // Estilo PuTTY: seleccionar copia; clic derecho pega. Ctrl+clic derecho (o ⋯) abre el menú.
     this.host.addEventListener("mouseup", (e) => {
       if (e.button === 0 && settings.puttyMouse && this.term.hasSelection()) {
-        navigator.clipboard.writeText(this.term.getSelection()).catch(() => {});
+        writeClip(this.term.getSelection()).catch(() => {});
       }
     });
     this.host.addEventListener("contextmenu", (e) => {
@@ -626,7 +627,7 @@ export class TerminalTab extends CustomTab {
     if (e.type !== "keydown") return true;
     const k = e.key.toLowerCase();
     if (e.ctrlKey && k === "c" && (e.shiftKey || this.term.hasSelection())) {
-      navigator.clipboard.writeText(this.term.getSelection()).catch(() => {});
+      writeClip(this.term.getSelection()).catch(() => {});
       this.term.clearSelection();
       e.preventDefault();
       return false;
@@ -659,13 +660,12 @@ export class TerminalTab extends CustomTab {
 
   /** Pegar. Con varias líneas pregunta antes: se ejecutarían nada más pegarlas. */
   async paste() {
-    let t = "";
-    try {
-      t = await navigator.clipboard.readText();
-    } catch {
-      toast("No se pudo leer el portapapeles", "error");
+    const got = await readClip();
+    if (got === null) {
+      toast("No se pudo leer el portapapeles. Vuelve a intentarlo (Informe de errores guarda el motivo).", "error");
       return;
     }
+    let t = got;
     if (!t) return;
     const lines = t.replace(/\r\n/g, "\n").replace(/\n+$/, "").split("\n");
     if (settings.confirmPaste && lines.length > 1 && this.mode !== "local") {
@@ -746,7 +746,7 @@ export class TerminalTab extends CustomTab {
   private menu(x: number, y: number) {
     const sel = this.term.getSelection().trim();
     const items: MenuItem[] = [];
-    if (sel) items.push({ label: "Copiar", key: "Ctrl+C", action: () => navigator.clipboard.writeText(sel) });
+    if (sel) items.push({ label: "Copiar", key: "Ctrl+C", action: () => writeClip(sel) });
     items.push({ label: "Pegar", key: settings.puttyMouse ? "Clic derecho" : "Ctrl+V", action: () => this.paste() });
     items.push({ label: "Buscar…", key: "Ctrl+F", action: () => this.openFind() });
     if (this.mode === "ssh") items.push({ label: "Historial de comandos del cliente…", key: "Ctrl+Mayús+H", action: () => this.openCmdHistory() });
@@ -782,7 +782,7 @@ export class TerminalTab extends CustomTab {
         await api.transferEnqueue([{ connId: this.conn.id, direction: "down", local: dir, remote: p }]);
         toast(`Descargando ${basename(p)} en ${dir}`);
       }) });
-      items.push({ label: "Copiar ruta completa", action: () => go(async (p) => navigator.clipboard.writeText(p)) });
+      items.push({ label: "Copiar ruta completa", action: () => go(async (p) => writeClip(p)) });
     }
     items.push({ separator: true, label: "" });
     if (this.mode === "local") items.push(...this.tabMenuExtra());
