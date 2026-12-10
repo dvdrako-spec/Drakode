@@ -94,4 +94,14 @@ export const I = {
   shield: S(`<path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"></path><path d="M12 8v5M12 16h.01"></path>`),
   bolt: S(`<path d="M13 3L5 14h6l-1 7 8-11h-6z"></path>`),
   backup: S(`<path d="M4 7h16v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"></path><path d="M3 3h18v4H3zM10 11h4"></path>`),
+  // 1.9
+  alert: S(`<circle cx="12" cy="12" r="9"></circle><path d="M12 7.5v5.5M12 16.5h.01"></path>`),
+  info: S(`<circle cx="12" cy="12" r="9"></circle><path d="M12 11v5.5M12 7.5h.01"></path>`),
+  bell: S(`<path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"></path><path d="M10 20a2 2 0 0 0 4 0"></path>`),
+  chevronsDown: S(`<path d="m7 7 5 5 5-5M7 13l5 5 5-5"></path>`, 14),
+  eyeOff: S(`<path d="M3 3l18 18M10.6 6.1A10 10 0 0 1 12 6c6 0 10 6 10 6a17 17 0 0 1-3.2 3.7M6.6 7.6C3.9 9.4 2 12 2 12s4 6 10 6c1.8 0 3.4-.5 4.8-1.3"></path>`),
+  archive: S(`<rect x="3" y="4" width="18" height="5" rx="1"></rect><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9M10 13h4"></path>`),
+  props: S(`<rect x="4" y="3" width="16" height="18" rx="2"></rect><path d="M8 8h8M8 12h8M8 16h5"></path>`),
+  follow: S(`<path d="M4 12h12M12 6l6 6-6 6"></path><path d="M20 5v14"></path>`),
+  arrowUp: S(`<path d="M12 19V5M6 11l6-6 6 6"></path>`),
 };

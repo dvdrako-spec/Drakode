@@ -269,6 +269,7 @@ export const api = {
   sftpConnected: () => invoke<string[]>("sftp_connected"),
   sftpList: (id: string, path: string) => invoke<Entry[]>("sftp_list", { id, path }),
   sftpReadText: (id: string, path: string) => invoke<TextDoc>("sftp_read_text", { id, path }),
+  filePeek: (id: string, path: string, max: number) => invoke<string>("file_peek", { id, path, max }),
   sftpWriteText: (id: string, path: string, text: string, encoding: Encoding, eol: Eol) =>
     invoke<number>("sftp_write_text", { id, path, text, encoding, eol }),
   sftpMkdir: (id: string, path: string) => invoke<void>("sftp_mkdir", { id, path }),

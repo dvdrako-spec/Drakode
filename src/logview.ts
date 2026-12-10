@@ -1,4 +1,5 @@
 // Visor de registros grandes (solo lectura): filtro, seguir el final y Buscar fallos.
+import { writeClip } from "./clip";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { api, Bucket, FaultGroup, FaultReport, FilterInfo, LogInfo, LogLine, Profile } from "./api";
 import { app } from "./app";
@@ -912,7 +913,7 @@ export class LogTab extends CustomTab {
   }
 
   private async copySummary() {
-    await navigator.clipboard.writeText(this.summary());
+    await writeClip(this.summary());
     toast("Resumen copiado");
   }
 

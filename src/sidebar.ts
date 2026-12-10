@@ -1,14 +1,15 @@
 // Barra lateral: explorador de la carpeta local o de la carpeta del servidor.
+import { writeClip } from "./clip";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { api, Entry } from "./api";
 import { app } from "./app";
 import { refreshChrome } from "./chrome";
 import { I } from "./icons";
-import { byId, langFor } from "./languages";
 import { addRecent, extra, recents, removeRecent, settings, update } from "./settings";
 import { confirm, contextMenu, iconButton, MenuItem, prompt, toast } from "./ui";
 import { basename, clear, dirname, errMsg, fmtSize, h, joinLocal, joinRemote, remoteParent, svg } from "./util";
 import { looksLikeLog } from "./workspace";
+import { fileIcon, folderIcon } from "./fileicon";
 
 type Root =
   | { kind: "none" }
@@ -392,7 +393,6 @@ export class Sidebar {
     const remote = this.root.kind === "remote";
     const isLog = !e.dir && remote && looksLikeLog(e.path);
     const chev = e.dir ? svg(n.open ? I.chevronDown : I.chevronRight) : null;
-    const color = e.dir ? "" : langFor(e.path).color;
     const meta = isLog || (remote && !e.dir && e.size > 1024 * 1024) ? fmtSize(e.size) : "";
     const el = h(`div.node${this.selected === e.path ? ".selected" : ""}${e.hidden || e.name.startsWith(".") ? ".dim" : ""}`, {
       style: { paddingLeft: `${8 + n.depth * 14}px` },
@@ -410,7 +410,7 @@ export class Sidebar {
       },
     },
       h("span.chev", null, chev),
-      e.dir ? h("span.ftype.dir") : h("span.ftype", { style: { background: color || byId("text").color } }),
+      e.dir ? folderIcon(!!n.open) : fileIcon(e.name),
       h("span.label", null, e.name),
       meta ? h("span.meta", null, meta) : null,
     );
@@ -541,7 +541,7 @@ export class Sidebar {
     items.push({ separator: true, label: "" });
     items.push({ label: "Renombrar", key: "F2", action: () => this.renameNode(n) });
     items.push({ label: "Eliminar", key: "Supr", action: () => this.deleteNode(n) });
-    items.push({ label: "Copiar ruta", action: () => navigator.clipboard.writeText(e.path) });
+    items.push({ label: "Copiar ruta", action: () => writeClip(e.path) });
     if (r.kind === "local") items.push({ label: "Mostrar en el Explorador de Windows", action: () => reveal(e.path) });
     contextMenu(x, y, items);
   }
@@ -565,7 +565,7 @@ export class Sidebar {
       } });
       items.push({ label: "Renombrar", action: () => this.renameNode(n) });
       items.push({ label: "Eliminar", action: () => this.deleteNode(n) });
-      items.push({ label: "Copiar ruta", action: () => navigator.clipboard.writeText(n.entry.path) });
+      items.push({ label: "Copiar ruta", action: () => writeClip(n.entry.path) });
     }
     items.push({ separator: true, label: "" });
     items.push({ label: settings.showHidden ? "Ocultar archivos ocultos" : "Mostrar archivos ocultos", action: () => { update({ showHidden: !settings.showHidden }); this.refresh(); } });

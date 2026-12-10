@@ -2,6 +2,7 @@
 // - SSH: usa la misma sesión que los archivos (Ctrl+Tab cambia y sigue viva).
 // - Local: PowerShell de este equipo.
 // - En directo: «tail -F» de un log del servidor, sin descargarlo.
+import { writeClip, readClip } from "./clip";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
@@ -20,6 +21,9 @@ import { CustomTab, QuickAction, StatusItem } from "./workspace";
 import type { SessionRef } from "./tabs";
 import { dangerous, stripPrompt } from "./danger";
 import { MORE_RE, OutputHighlighter, palette, splitPrompt } from "./termcolor";
+import { markFailed, markOk } from "./connstate";
+import { endTask, setTask } from "./tasks";
+import { displayName } from "./names";
 
 interface TermEvent { id: number; kind: "data" | "closed"; data: string; code: number | null; dropped: boolean }
 
@@ -31,10 +35,10 @@ listen<TermEvent>("term", (e) => live.get(e.payload.id)?.onEvent(e.payload));
 function theme() {
   // Selección bien visible en los dos temas (en la 1.1 casi no se veía en oscuro).
   return isDark()
-    // 1.5.3: colores Ayu Dark.
-    ? { background: "#08090c", foreground: "#bfbdb6", cursor: "#e6b450", cursorAccent: "#08090c", selectionBackground: "#2a5a8a", selectionForeground: "#ffffff", selectionInactiveBackground: "#253446",
-      black: "#1c1f25", red: "#ea6c73", green: "#7fd962", yellow: "#e6b450", blue: "#53bdfa", magenta: "#d2a6ff", cyan: "#90e1c6", white: "#c7c7c7",
-      brightBlack: "#5c6773", brightRed: "#f07178", brightGreen: "#aad94c", brightYellow: "#ffb454", brightBlue: "#59c2ff", brightMagenta: "#e6b6ff", brightCyan: "#95e6cb", brightWhite: "#ffffff" }
+    // 1.9: colores de WebStorm (tema Islands oscuro).
+    ? { background: "#191a1c", foreground: "#bcbec4", cursor: "#ced0d6", cursorAccent: "#191a1c", selectionBackground: "#214283", selectionForeground: "#ffffff", selectionInactiveBackground: "#2b3a55",
+      black: "#2b2d30", red: "#f0524f", green: "#5fb865", yellow: "#d6b04a", blue: "#3993d4", magenta: "#a771bf", cyan: "#2aacb8", white: "#bcbec4",
+      brightBlack: "#6f737a", brightRed: "#ff6b68", brightGreen: "#6aab73", brightYellow: "#e5c07b", brightBlue: "#56a8f5", brightMagenta: "#c77dbb", brightCyan: "#2fc4cf", brightWhite: "#ffffff" }
     : { background: "#ffffff", foreground: "#1d1d1f", cursor: "#1d1d1f", selectionBackground: "#9cc3ff", selectionForeground: "#000000", selectionInactiveBackground: "#d3e3fb", black: "#1d1d1f", brightBlack: "#6e6e73",
       white: "#c7c7cc", brightWhite: "#8e8e93", yellow: "#946200", brightYellow: "#7a5200", green: "#1a7f4b", brightGreen: "#13663b" };
 }
@@ -116,10 +120,11 @@ export class TerminalTab extends CustomTab {
       app.ws.renderStatus();
     });
     this.term.attachCustomKeyEventHandler((e) => this.keys(e));
+    this.installLinks();
     // Estilo PuTTY: seleccionar copia; clic derecho pega. Ctrl+clic derecho (o ⋯) abre el menú.
     this.host.addEventListener("mouseup", (e) => {
       if (e.button === 0 && settings.puttyMouse && this.term.hasSelection()) {
-        navigator.clipboard.writeText(this.term.getSelection()).catch(() => {});
+        writeClip(this.term.getSelection()).catch(() => {});
       }
     });
     this.host.addEventListener("contextmenu", (e) => {
@@ -393,6 +398,7 @@ export class TerminalTab extends CustomTab {
       const ok = await app.remote.ensureConnected(this.conn.id);
       if (!ok) {
         this.state = "closed";
+        markFailed(this.conn.id, "No se ha conectado");
         this.setBanner("No se ha conectado. Pulsa Intro aquí o «Reintentar».", "error", ["Reintentar", () => this.start()]);
         this.group?.renderTabs();
         return;
@@ -409,6 +415,8 @@ export class TerminalTab extends CustomTab {
       this.logFile = r.log;
       live.set(this.termId, this);
       this.state = "open";
+      endTask(`reconnect-${this.n}`);
+      if (this.mode === "ssh") markOk(this.conn.id);
       this.pollTunnels();
       const msg = this.mode === "local" ? "PowerShell de este equipo" : this.mode === "tail" ? `Siguiendo ${this.tailPath} en directo (no se descarga). Ctrl+C lo para.` : `Conectado a ${this.conn.host}:${this.conn.port}`;
       if (this.guarded()) {
@@ -423,6 +431,7 @@ export class TerminalTab extends CustomTab {
       this.term.focus();
     } catch (e) {
       this.state = "closed";
+      if (this.mode === "ssh") markFailed(this.conn.id, errMsg(e));
       this.setBanner(errMsg(e), "error", ["Reintentar", () => this.start()]);
     }
     this.group?.renderTabs();
@@ -478,10 +487,16 @@ export class TerminalTab extends CustomTab {
     const waits = [2, 5, 10, 20, 30, 60, 60, 60];
     clearInterval(this.reconnectTimer);
     if (attempt >= waits.length) {
+      endTask(`reconnect-${this.n}`);
+      markFailed(this.conn.id, "No se pudo reconectar");
       this.setBanner("No se pudo reconectar. Pulsa Intro para intentarlo otra vez.", "error", ["Reconectar (Intro)", () => this.restart()]);
       return;
     }
     let left = waits[attempt];
+    setTask({ id: `reconnect-${this.n}`, label: `Reconectando ${displayName(this.conn.name)}`, detail: `intento ${attempt + 1} de ${waits.length}`, progress: null, cancel: () => {
+      clearInterval(this.reconnectTimer);
+      endTask(`reconnect-${this.n}`);
+    } });
     const show = () => this.setBanner(`Se cortó la conexión. Reconectando en ${left} s (intento ${attempt + 1} de ${waits.length})…`, "error", ["Reconectar ya", () => this.restart()]);
     show();
     this.reconnectTimer = window.setInterval(async () => {
@@ -626,7 +641,7 @@ export class TerminalTab extends CustomTab {
     if (e.type !== "keydown") return true;
     const k = e.key.toLowerCase();
     if (e.ctrlKey && k === "c" && (e.shiftKey || this.term.hasSelection())) {
-      navigator.clipboard.writeText(this.term.getSelection()).catch(() => {});
+      writeClip(this.term.getSelection()).catch(() => {});
       this.term.clearSelection();
       e.preventDefault();
       return false;
@@ -659,13 +674,12 @@ export class TerminalTab extends CustomTab {
 
   /** Pegar. Con varias líneas pregunta antes: se ejecutarían nada más pegarlas. */
   async paste() {
-    let t = "";
-    try {
-      t = await navigator.clipboard.readText();
-    } catch {
-      toast("No se pudo leer el portapapeles", "error");
+    const got = await readClip();
+    if (got === null) {
+      toast("No se pudo leer el portapapeles. Vuelve a intentarlo (Informe de errores guarda el motivo).", "error");
       return;
     }
+    let t = got;
     if (!t) return;
     const lines = t.replace(/\r\n/g, "\n").replace(/\n+$/, "").split("\n");
     if (settings.confirmPaste && lines.length > 1 && this.mode !== "local") {
@@ -698,6 +712,76 @@ export class TerminalTab extends CustomTab {
   }
 
   // ----- clic derecho sobre una ruta: abrir en Drakode, buscar fallos, descargar -----
+
+  /** 1.9: carpeta del prompt (para que el SFTP la siga); null si no es una SSH abierta. */
+  cwdNow(): string | null {
+    return this.mode === "ssh" && this.state === "open" ? this.guessCwd() : null;
+  }
+
+  /**
+   * 1.9: Ctrl+clic en una IP (abrir la conexión que la tiene, copiarla o crear
+   * una) o en una ruta absoluta (abrirla en Archivos).
+   */
+  private installLinks() {
+    const IP = /\b(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}\b/g;
+    const PATH = /(?:^|[\s'"=:(])((?:~|\/)[\w.\-@+]*(?:\/[\w.\-@+]+)+\/?)/g;
+    this.term.registerLinkProvider({
+      provideLinks: (y, cb) => {
+        const line = this.term.buffer.active.getLine(y - 1)?.translateToString(true) || "";
+        const links: import("@xterm/xterm").ILink[] = [];
+        const add = (start: number, text: string, activate: (e: MouseEvent) => void, tip: string) =>
+          links.push({
+            range: { start: { x: start + 1, y }, end: { x: start + text.length, y } },
+            text,
+            decorations: { pointerCursor: true, underline: true },
+            activate: (e) => {
+              if (e.ctrlKey || e.metaKey) activate(e);
+            },
+            hover: (e) => {
+              this.host.title = e.ctrlKey ? "" : tip;
+            },
+            leave: () => (this.host.title = ""),
+          });
+        for (const m of line.matchAll(IP)) add(m.index!, m[0], (e) => this.ipMenu(m[0], e), "Ctrl+clic: abrir o copiar esta IP");
+        if (this.mode === "ssh") {
+          for (const m of line.matchAll(PATH)) {
+            const start = m.index! + m[0].indexOf(m[1]);
+            add(start, m[1], () => this.openPathInFiles(m[1]), "Ctrl+clic: abrir en Archivos");
+          }
+        }
+        cb(links.length ? links : undefined);
+      },
+    });
+  }
+
+  private ipMenu(ip: string, e: MouseEvent) {
+    const matches = app.remote.conns.filter((c) => c.host === ip || c.host.startsWith(ip + ":"));
+    const items: MenuItem[] = [];
+    if (matches.length) {
+      items.push({ label: "Abrir", title: true });
+      for (const c of matches.slice(0, 12)) items.push({ label: `${displayName(c.name)} · ${(c.protocol || "ssh").toUpperCase()}`, action: () => import("./connections").then((m) => m.openConn(c)) });
+      items.push({ label: "", separator: true });
+    }
+    items.push({ label: `Copiar ${ip}`, action: () => writeClip(ip) });
+    items.push({ label: "Nueva conexión SSH a esta IP…", action: () => app.remote.editConnection(undefined, { host: ip, port: 22, protocol: "ssh", name: ip }) });
+    contextMenu(e.clientX, e.clientY, items);
+  }
+
+  private async openPathInFiles(p: string) {
+    if (p.startsWith("~")) {
+      const home = app.remote.homes.get(this.conn.id) || (await api.sftpConnect(this.conn.id).then((r) => r.home).catch(() => ""));
+      if (!home) return;
+      p = home.replace(/\/$/, "") + p.slice(1);
+    }
+    let dir = p.replace(/\/$/, "") || "/";
+    try {
+      const st = await api.sftpStat(this.conn.id, dir);
+      if (!st.dir) dir = dir.slice(0, dir.lastIndexOf("/")) || "/";
+    } catch {}
+    const m = await import("./filestab");
+    await m.openFiles(this.conn.id);
+    await app.remote.goRemote(dir);
+  }
 
   /** 1.8: carpeta a la que sube un archivo soltado encima (la del prompt). */
   dropDir(): string | null {
@@ -746,7 +830,7 @@ export class TerminalTab extends CustomTab {
   private menu(x: number, y: number) {
     const sel = this.term.getSelection().trim();
     const items: MenuItem[] = [];
-    if (sel) items.push({ label: "Copiar", key: "Ctrl+C", action: () => navigator.clipboard.writeText(sel) });
+    if (sel) items.push({ label: "Copiar", key: "Ctrl+C", action: () => writeClip(sel) });
     items.push({ label: "Pegar", key: settings.puttyMouse ? "Clic derecho" : "Ctrl+V", action: () => this.paste() });
     items.push({ label: "Buscar…", key: "Ctrl+F", action: () => this.openFind() });
     if (this.mode === "ssh") items.push({ label: "Historial de comandos del cliente…", key: "Ctrl+Mayús+H", action: () => this.openCmdHistory() });
@@ -782,7 +866,7 @@ export class TerminalTab extends CustomTab {
         await api.transferEnqueue([{ connId: this.conn.id, direction: "down", local: dir, remote: p }]);
         toast(`Descargando ${basename(p)} en ${dir}`);
       }) });
-      items.push({ label: "Copiar ruta completa", action: () => go(async (p) => navigator.clipboard.writeText(p)) });
+      items.push({ label: "Copiar ruta completa", action: () => go(async (p) => writeClip(p)) });
     }
     items.push({ separator: true, label: "" });
     if (this.mode === "local") items.push(...this.tabMenuExtra());

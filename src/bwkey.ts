@@ -5,6 +5,8 @@
 // - Clic: menú con desbloquear, sincronizar, bloquear y Ajustes.
 // - Sincroniza al desbloquear y cada 10 min SOLO mientras está desbloqueada.
 // - Explica por qué se pide una contraseña a mano, con un botón para arreglarlo.
+import { endTask, setTask } from "./tasks";
+import { writeClip } from "./clip";
 import { api, BwMiss, BwSync, Conn } from "./api";
 import { app } from "./app";
 import { settings, update } from "./settings";
@@ -27,6 +29,9 @@ function setBusy(what: string | null) {
   clearInterval(busyTimer);
   busy = what ? { what, since: Date.now() } : null;
   if (busy) busyTimer = window.setInterval(paint, 1000);
+  // 1.9: también en las tareas en segundo plano de la barra de título.
+  if (what) setTask({ id: "bitwarden", label: what, progress: null });
+  else endTask("bitwarden");
   paint();
 }
 
@@ -319,7 +324,7 @@ export async function onAuthFailed(c: Conn): Promise<"retry" | "manual" | "cance
 export async function copyFromVault(c: Conn, field: "username" | "password") {
   if (c.secretSource !== "bitwarden") {
     if (field === "username" && c.user) {
-      await navigator.clipboard.writeText(c.user).catch(() => {});
+      await writeClip(c.user).catch(() => {});
       toast("Usuario copiado");
     } else toast("Esta conexión no está enlazada a Bitwarden");
     return;

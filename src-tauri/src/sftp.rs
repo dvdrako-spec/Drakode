@@ -925,6 +925,24 @@ pub async fn read_from(l: &Live, path: &str, offset: u64, max: u64) -> CmdResult
     Ok(buf)
 }
 
+/// 1.9: primeros bytes de un archivo (de aquí si `id` está vacío, o del
+/// servidor) en base64, para la vista previa del SFTP. Máximo 8 MB.
+#[tauri::command]
+pub async fn file_peek(state: tauri::State<'_, Sftp>, id: String, path: String, max: u64) -> CmdResult<String> {
+    use base64::Engine;
+    let max = max.min(8 * 1024 * 1024);
+    let bytes = if id.is_empty() {
+        let f = std::fs::File::open(&path).map_err(|e| E::io(&path, e))?;
+        let mut buf = Vec::new();
+        std::io::Read::read_to_end(&mut std::io::Read::take(f, max), &mut buf).map_err(|e| E::io(&path, e))?;
+        buf
+    } else {
+        let l = state.get(&id).await?;
+        read_from(&l, &path, 0, max).await?
+    };
+    Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
+}
+
 pub async fn remote_size(l: &Live, path: &str) -> CmdResult<u64> {
     let m = l.sftp()?.metadata(path).await.map_err(|e| sftp_err(path, e))?;
     Ok(m.size.unwrap_or(0))

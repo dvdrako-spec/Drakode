@@ -12,6 +12,7 @@ import { ask, MenuItem, modal, prompt, toast } from "./ui";
 import { clear, errCode, errMsg, h } from "./util";
 import { CustomTab, QuickAction, StatusItem } from "./workspace";
 import type { SessionRef } from "./tabs";
+import { markFailed, markOk } from "./connstate";
 
 interface RdpEvent {
   id: number;
@@ -220,6 +221,7 @@ export class RdpTab extends CustomTab {
       this.attempt = 0;
     } catch (e) {
       const code = errCode(e);
+      if (code !== "need_secret" && code !== "cert_unknown") markFailed(this.conn.id, errMsg(e));
       if ((code === "need_secret" || code === "auth_failed") && this.conn.secretSource === "bitwarden" && !password && this.bwTries++ < 3) {
         const bw = await import("./bwkey");
         const r = code === "auth_failed" ? await bw.onAuthFailed(this.conn) : await bw.explainAndFix(this.conn);
@@ -280,6 +282,7 @@ export class RdpTab extends CustomTab {
         this.hideOverlay();
         this.paint();
         if (e.kind === "connected") {
+          markOk(this.conn.id);
           api.rdpClipboard(this.rdpId).catch(() => {});
           // Si el hueco cambió mientras se conectaba.
           setTimeout(() => this.onResize(), 300);

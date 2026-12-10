@@ -1,5 +1,6 @@
 // Diálogo de conexión (1.2): SSH, Escritorio remoto, Web y Credenciales;
 // túneles, bastión, «pasar por el SSH del cliente» y generar clave.
+import { writeClip } from "./clip";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { api, Conn, connLegacy, normConn, Protocol, Tunnel } from "./api";
 import { app } from "./app";
@@ -370,7 +371,7 @@ export async function generateKey(hint: string): Promise<string | null> {
   if (pass === null) return null;
   try {
     const k = await api.sshKeygen(path, pass, `${settings.userName || "drakode"}@${safe}`);
-    await navigator.clipboard.writeText(k.public).catch(() => {});
+    await writeClip(k.public).catch(() => {});
     toast(`Clave creada: ${basename(k.privatePath)}. La pública está copiada: pégala en authorized_keys (o usa «Instalar mi clave» en la conexión).`, "info", 8000);
     return k.privatePath;
   } catch (e) {

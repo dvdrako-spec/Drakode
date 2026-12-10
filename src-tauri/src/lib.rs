@@ -3,6 +3,7 @@
 mod backup;
 mod bitwarden;
 mod bwparse;
+mod clip;
 mod dircmp;
 mod encoding;
 mod error;
@@ -360,6 +361,7 @@ pub fn run() {
             sftp::sftp_connected,
             sftp::sftp_list,
             sftp::sftp_read_text,
+            sftp::file_peek,
             sftp::sftp_write_text,
             sftp::sftp_mkdir,
             sftp::sftp_create_file,
@@ -394,6 +396,8 @@ pub fn run() {
             rdp::rdp_input,
             rdp::rdp_resize,
             rdp::rdp_clipboard,
+            clip::clip_write,
+            clip::clip_read,
             rdp::rdp_redraw,
             rdp::rdp_close,
             rdp::rdp_cad,

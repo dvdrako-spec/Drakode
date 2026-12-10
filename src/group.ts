@@ -11,6 +11,8 @@ import type { Workspace } from "./workspace";
 import { CustomTab, Tab, TextTab } from "./tabs";
 import type { Conn } from "./api";
 import { settings } from "./settings";
+import { fileIcon } from "./fileicon";
+import { displayName } from "./names";
 
 // ---------- grupo (columna de pestañas) ----------
 
@@ -92,8 +94,12 @@ export class Group {
           if (id) this.ws.moveTabBefore(id, t);
         },
       },
-        t.icon() ? h("span.ticon", { style: { color: t.color() } }, svg(t.icon())) : h("span.ftype", { style: { background: t.color() } }),
-        t.title(),
+        t.icon()
+          ? h("span.ticon", { style: { color: t.color() } }, svg(t.icon()))
+          : t instanceof TextTab
+            ? fileIcon(t.title())
+            : h("span.ftype", { style: { background: t.color() } }),
+        t.tabConn() ? displayName(t.title()) : t.title(),
         t.subtitle() ? h("span.tsub", null, t.subtitle()) : null,
         badge ? h("span.trec", { title: badge.tip, "aria-label": badge.tip }, badge.text) : null,
         tunnelMark(t),

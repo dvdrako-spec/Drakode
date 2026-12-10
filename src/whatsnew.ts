@@ -11,6 +11,11 @@ import { h } from "./util";
 
 /** Tres líneas por versión: lo que más se nota. */
 const NOTES: Record<string, string[]> = {
+  "1.9.0": [
+    "Nuevo aspecto tipo WebStorm: paneles redondeados, nombres en formato título e iconos por tipo de equipo con su estado (verde, rojo, gris). Pasa el ratón por una conexión para ver su ficha.",
+    "Archivos (SFTP) renovado: ordenar por columnas, filtro, vista previa, aviso si ya existe, comprimir en el servidor, propiedades y sigue a la carpeta de la terminal.",
+    "Copiar y pegar más fiable. Ctrl+clic en una IP o una ruta de la terminal; avisos con campana y tareas en segundo plano en la barra de arriba.",
+  ],
   "1.8.0": [
     "Si falla el escritorio integrado, dice por qué y abre mstsc en grande en tu monitor. Bitwarden viene incluido y se desbloquea sin bloquear la app.",
     "Botón Captura (cámara) en terminal, escritorio y web; soltar un archivo en la terminal lo sube a la carpeta actual; Ctrl+Tab salta entre pestañas del mismo cliente.",

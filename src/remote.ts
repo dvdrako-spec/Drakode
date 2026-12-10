@@ -1,13 +1,17 @@
 // Archivos remotos: conexiones SFTP, dos paneles tipo WinSCP y cola de transferencias.
+import { writeClip } from "./clip";
 import { listen } from "@tauri-apps/api/event";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { api, Conn, emptyConn, Entry, Progress, SshHost } from "./api";
+import { api, Conn, emptyConn, Entry, Progress, SshHost, TransferReq } from "./api";
 import { app } from "./app";
 import { setMode } from "./chrome";
 import { I } from "./icons";
-import { langFor } from "./languages";
-import { extra, settings } from "./settings";
-import { ask, confirm, contextMenu, iconButton, modal, prompt, toast } from "./ui";
+import { extra, settings, update } from "./settings";
+import { ask, confirm, contextMenu, iconButton, MenuItem, modal, prompt, toast } from "./ui";
+import { fileIcon, folderIcon } from "./fileicon";
+import { displayName } from "./names";
+import { endTask, setTask } from "./tasks";
+import { markFailed, markOk } from "./connstate";
 import { basename, clear, dirname, errCode, errMsg, fmtDate, fmtSize, h, joinLocal, joinRemote, remoteParent, svg } from "./util";
 
 interface PaneState {
@@ -19,6 +23,24 @@ interface PaneState {
   el: HTMLElement;
   list: HTMLElement;
   pathInput: HTMLInputElement;
+  filterInput: HTMLInputElement;
+  /** Filtro por nombre (en minúsculas). */
+  filter: string;
+  /** Firma de lo leído (para no repintar si no cambió nada). */
+  sig: string;
+}
+
+/** Comillas de shell. */
+function q(s: string): string {
+  return `'${s.replace(/'/g, `'\\''`)}'`;
+}
+
+/** 0755 → rwxr-xr-x */
+function rwx(mode: number, dir: boolean): string {
+  const t = "rwxrwxrwx";
+  let r = dir ? "d" : "-";
+  for (let i = 0; i < 9; i++) r += mode & (1 << (8 - i)) ? t[i] : "-";
+  return r;
 }
 
 /** 1.7: el equipo no responde o rechaza la conexión (no es la contraseña): VPN o IP. */
@@ -31,8 +53,8 @@ export function unreachable(code: string, msg: string): boolean {
 export class RemoteView {
   el: HTMLElement;
   toolbarEl: HTMLElement;
-  private connsEl: HTMLElement;
   private panesEl: HTMLElement;
+  private previewEl: HTMLElement;
   private statusEl: HTMLElement;
   conns: Conn[] = [];
   connected = new Set<string>();
@@ -48,14 +70,16 @@ export class RemoteView {
 
   constructor() {
     this.toolbarEl = h("div.toolbar", { role: "toolbar", "aria-label": "Herramientas de transferencia" });
-    this.connsEl = h("nav.conns", { "aria-label": "Conexiones" });
     this.panesEl = h("div.panes");
+    this.previewEl = h("aside.fpreview", { "aria-label": "Vista previa" });
     this.queueEl = h("section.queue", { "aria-label": "Transferencias" });
     this.statusEl = h("div.statusbar");
-    this.el = h("div.remote", null, this.connsEl, this.panesEl);
+    this.el = h("div.remote", null, this.panesEl);
     this.local = this.makePane("local");
     this.remote = this.makePane("remote");
     listen<Progress>("transfer", (e) => this.onProgress(e.payload));
+    // 1.9: refresco automático y seguir la carpeta de la terminal (solo con la vista a la vista).
+    window.setInterval(() => this.tick().catch(() => {}), 1000);
   }
 
   /** 1.6: error al leer el árbol común (se enseña en el árbol, sin molestar). */
@@ -114,8 +138,14 @@ export class RemoteView {
   async selectConn(id: string) {
     const c = this.conns.find((x) => x.id === id);
     if (!c) return;
+    const changed = this.current?.id !== id;
     this.current = c;
     if (this.connected.has(id)) {
+      // 1.9: al cambiar de servidor, a su carpeta de inicio (no la ruta del anterior).
+      if (changed || !this.remote.path) {
+        this.remote.path = this.homes.get(id) || (await api.sftpRealpath(id, ".").catch(() => "/")) || "/";
+        this.followSeen.delete(id);
+      }
       await this.loadPane(this.remote);
       this.render();
     } else await this.connect(id);
@@ -163,10 +193,12 @@ export class RemoteView {
     try {
       const r = await api.sftpConnect(id, secret, accept, settings.keepAlive ?? 30);
       this.connected.add(id);
+      markOk(id);
       this.onConnChange();
       const bad = r.tunnels.filter((t) => !t.ok);
       if (bad.length) toast(bad.map((t) => `${t.label}: ${t.error}`).join("\n"), "error", 9000);
       else if (r.tunnels.length) toast(`Túneles abiertos: ${r.tunnels.map((t) => t.label).join(" · ")}`, "info", 5000);
+      this.homes.set(id, r.home);
       if (!this.current || this.current.id === id || !this.connected.has(this.current.id)) {
         this.current = c;
         this.remote.path = r.home;
@@ -210,9 +242,11 @@ export class RemoteView {
         return this.connect(id, s, accept);
       }
       if (unreachable(code, msg)) {
+        markFailed(id, "No llega al equipo (¿VPN o IP?)");
         toast(`No llega a ${c.name} (${c.host}:${c.port}). ¿Está conectada la VPN del cliente? ¿Es correcta la IP?\n${msg}`, "error", 9000);
         return false;
       }
+      markFailed(id, msg);
       toast(msg, "error");
       return false;
     }
@@ -323,13 +357,32 @@ export class RemoteView {
 
   private makePane(side: "local" | "remote"): PaneState {
     const list = h("div.flist", { tabindex: "0" });
-    const pathInput = h("input.ppath", { spellcheck: false, "aria-label": "Ruta" }) as HTMLInputElement;
+    const pathInput = h("input.ppath", { spellcheck: false, "aria-label": "Ruta", "data-tip": "Escribe una ruta · Tab completa el nombre de la carpeta" }) as HTMLInputElement;
+    const filterInput = h("input.pfilter", { spellcheck: false, placeholder: "Filtrar", "aria-label": "Filtrar por nombre" }) as HTMLInputElement;
     const el = h("section.pane", { "aria-label": side === "local" ? "Este equipo" : "Servidor" });
-    const p: PaneState = { side, path: "", entries: [], sel: new Set(), anchor: "", el, list, pathInput };
+    const p: PaneState = { side, path: "", entries: [], sel: new Set(), anchor: "", el, list, pathInput, filterInput, filter: "", sig: "" };
     pathInput.addEventListener("keydown", (e) => {
       if (e.key === "Enter") {
         p.path = pathInput.value.trim();
         this.loadPane(p);
+      } else if (e.key === "Tab" && !e.shiftKey) {
+        e.preventDefault();
+        this.completePath(p);
+      } else if (e.key === "Escape") {
+        pathInput.value = p.path;
+        list.focus();
+      }
+    });
+    filterInput.addEventListener("input", () => {
+      p.filter = filterInput.value.trim().toLowerCase();
+      this.renderPane(p);
+    });
+    filterInput.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        filterInput.value = "";
+        p.filter = "";
+        this.renderPane(p);
+        list.focus();
       }
     });
     el.addEventListener("mousedown", () => this.setFocus(side));
@@ -339,7 +392,7 @@ export class RemoteView {
         this.paneMenu(p, null, e.clientX, e.clientY);
       }
     });
-    // arrastrar de un panel al otro
+    // arrastrar de un panel al otro (a la carpeta que se ve)
     list.addEventListener("dragover", (e) => {
       if (e.dataTransfer?.types.includes("text/drakode-side")) e.preventDefault();
     });
@@ -347,10 +400,21 @@ export class RemoteView {
       const from = e.dataTransfer?.getData("text/drakode-side");
       if (from && from !== side) {
         e.preventDefault();
-        from === "local" ? this.upload() : this.download();
+        const src = from === "local" ? this.local : this.remote;
+        this.transfer(src, this.selected(src), p.path);
       }
     });
     return p;
+  }
+
+  /** 1.9: lleva el panel del servidor a una carpeta (Ctrl+clic en una ruta de la terminal). */
+  async goRemote(dir: string) {
+    this.followSeen.set(this.current?.id || "", dir);
+    this.go(this.remote, dir);
+  }
+
+  private other(p: PaneState): PaneState {
+    return p === this.local ? this.remote : this.local;
   }
 
   private setFocus(side: "local" | "remote") {
@@ -358,28 +422,39 @@ export class RemoteView {
     this.local.el.classList.toggle("focused", side === "local");
     this.remote.el.classList.toggle("focused", side === "remote");
     this.renderStatus();
+    this.schedulePreview();
   }
 
-  async loadPane(p: PaneState) {
+  /** Lee la carpeta de un panel. `quiet`: refresco automático (sin avisos ni perder la selección). */
+  async loadPane(p: PaneState, quiet = false) {
     try {
-      // Sin las carpetas de compatibilidad de Windows («Datos de programa»,
-      // «Mis documentos»…), salvo que se pidan los archivos ocultos.
+      let entries: Entry[] = [];
       if (p.side === "local" && this.leftConn) {
         if (!this.connected.has(this.leftConn)) this.leftConn = "";
-        else p.entries = await api.sftpList(this.leftConn, p.path);
+        else entries = await api.sftpList(this.leftConn, p.path);
       }
-      if (p.side === "local" && !this.leftConn) p.entries = (await api.listDir(p.path)).filter((e) => settings.showHidden || !e.hidden);
+      // Sin las carpetas de compatibilidad de Windows («Datos de programa»,
+      // «Mis documentos»…), salvo que se pidan los archivos ocultos.
+      if (p.side === "local" && !this.leftConn) entries = await api.listDir(p.path);
       else if (p.side === "remote") {
         if (!this.current || !this.connected.has(this.current.id)) {
           p.entries = [];
           this.renderPane(p);
           return;
         }
-        p.entries = await api.sftpList(this.current.id, p.path);
+        entries = await api.sftpList(this.current.id, p.path);
       }
-      p.sel.clear();
+      const sig = `${p.path}|${entries.map((e) => `${e.name}:${e.size}:${e.modified}`).join("/")}`;
+      if (quiet && sig === p.sig) return;
+      p.sig = sig;
+      p.entries = entries;
+      if (quiet) {
+        const still = new Set(entries.map((e) => e.path));
+        for (const s of [...p.sel]) if (!still.has(s)) p.sel.delete(s);
+      } else p.sel.clear();
     } catch (e) {
-      toast(errMsg(e), "error");
+      if (!quiet) toast(errMsg(e), "error");
+      else return;
     }
     this.renderPane(p);
   }
@@ -394,19 +469,58 @@ export class RemoteView {
 
   private parent(p: PaneState): string {
     if (p.side === "remote" || this.leftConn) return remoteParent(p.path);
-    const d = dirname(p.path);
-    return d;
+    return dirname(p.path);
+  }
+
+  private join(p: PaneState, dir: string, name: string): string {
+    return this.connOf(p) ? joinRemote(dir, name) : joinLocal(dir, name);
+  }
+
+  /** Lo que se ve: filtro, ocultos y orden por columna (carpetas siempre arriba). */
+  private visible(p: PaneState): Entry[] {
+    const remote = !!this.connOf(p);
+    let list = p.entries.filter((e) => settings.showHidden || !(remote ? e.name.startsWith(".") : e.hidden));
+    if (p.filter) list = list.filter((e) => e.name.toLowerCase().includes(p.filter));
+    const { key, desc } = settings.sftpSort;
+    const ext = (n: string) => (n.includes(".") ? n.slice(n.lastIndexOf(".") + 1).toLowerCase() : "");
+    const cmp = (a: Entry, b: Entry) => {
+      let r = 0;
+      if (key === "size") r = a.size - b.size;
+      else if (key === "modified") r = a.modified - b.modified;
+      else if (key === "type") r = ext(a.name).localeCompare(ext(b.name));
+      if (r === 0) r = a.name.localeCompare(b.name, "es", { numeric: true, sensitivity: "base" });
+      return desc ? -r : r;
+    };
+    return list.sort((a, b) => (a.dir !== b.dir ? (a.dir ? -1 : 1) : cmp(a, b)));
+  }
+
+  private sortBy(key: "name" | "size" | "modified" | "type") {
+    const s = settings.sftpSort;
+    update({ sftpSort: { key, desc: s.key === key ? !s.desc : key === "modified" } });
+    this.renderPane(this.local);
+    this.renderPane(this.remote);
   }
 
   private renderPane(p: PaneState) {
-    p.pathInput.value = p.path;
+    if (document.activeElement !== p.pathInput) p.pathInput.value = p.path;
     clear(p.list);
-    p.list.appendChild(h("div.fhead", null, h("span", null, "Nombre"), h("span.fs", null, "Tamaño"), h("span.fm", null, "Modificado")));
-    const up = h("div.frow", { ondblclick: () => this.go(p, this.parent(p)) }, h("span.fn", null, h("span.ftype.dir"), h("span", null, "..")), h("span.fs"), h("span.fm"));
-    p.list.appendChild(up);
-    for (const e of p.entries) {
-      const row = h(`div.frow${p.sel.has(e.path) ? ".sel" : ""}`, {
+    const s = settings.sftpSort;
+    const col = (key: "name" | "size" | "modified" | "type", label: string, cls: string) =>
+      h(`span.${cls}.sortable${s.key === key ? ".on" : ""}`, { onclick: () => this.sortBy(key), title: `Ordenar por ${label.toLowerCase()}` }, label, s.key === key ? h("i.sort-arrow", null, s.desc ? "▼" : "▲") : null);
+    p.list.appendChild(h("div.fhead", null, col("name", "Nombre", "fname"), col("type", "Tipo", "ft"), col("size", "Tamaño", "fs"), col("modified", "Modificado", "fm")));
+    const parent = this.parent(p);
+    if (parent && parent !== p.path) {
+      const up = h("div.frow.up", { "data-dir": "1", ondblclick: () => this.go(p, parent) },
+        h("span.fn", null, folderIcon(false), h("span", null, "..")), h("span.ft"), h("span.fs"), h("span.fm"));
+      this.dropOnFolder(up, p, parent);
+      p.list.appendChild(up);
+    }
+    const rows = this.visible(p);
+    for (const e of rows) {
+      const row = h(`div.frow${p.sel.has(e.path) ? ".sel" : ""}${e.hidden || e.name.startsWith(".") ? ".dim" : ""}`, {
         draggable: "true",
+        "data-dir": e.dir ? "1" : undefined,
+        "data-path": e.path,
         onclick: (ev: MouseEvent) => this.select(p, e, ev),
         ondblclick: () => this.openEntry(p, e),
         oncontextmenu: (ev: MouseEvent) => {
@@ -415,40 +529,144 @@ export class RemoteView {
           this.paneMenu(p, e, ev.clientX, ev.clientY);
         },
         ondragstart: (ev: DragEvent) => {
-          if (!p.sel.has(e.path)) this.select(p, e, ev as any);
+          if (!p.sel.has(e.path)) this.select(p, e, ev as MouseEvent);
+          this.dragging = true;
           ev.dataTransfer?.setData("text/drakode-side", p.side);
         },
+        ondragend: () => (this.dragging = false),
       },
-        h("span.fn", null, e.dir ? h("span.ftype.dir") : h("span.ftype", { style: { background: langFor(e.name).color } }), h("span", null, e.name)),
+        h("span.fn", null, e.dir ? folderIcon(false) : fileIcon(e.name), h("span", null, e.name)),
+        h("span.ft", null, e.dir ? "Carpeta" : e.name.includes(".") ? e.name.slice(e.name.lastIndexOf(".") + 1).toLowerCase() : ""),
         h("span.fs", null, e.dir ? "" : fmtSize(e.size)),
         h("span.fm", null, fmtDate(e.modified)),
       );
+      if (e.dir) this.dropOnFolder(row, p, e.path);
       p.list.appendChild(row);
     }
+    if (!rows.length && p.entries.length && p.filter) p.list.appendChild(h("div.side-note", null, `Nada contiene «${p.filter}»`));
     this.renderStatus();
+  }
+
+  /** Soltar encima de una carpeta: del otro panel copia; del mismo panel, mueve. */
+  private dropOnFolder(row: HTMLElement, p: PaneState, dir: string) {
+    row.addEventListener("dragover", (e) => {
+      if (!e.dataTransfer?.types.includes("text/drakode-side")) return;
+      e.preventDefault();
+      e.stopPropagation();
+      row.classList.add("drop");
+    });
+    row.addEventListener("dragleave", () => row.classList.remove("drop"));
+    row.addEventListener("drop", async (e) => {
+      row.classList.remove("drop");
+      const from = e.dataTransfer?.getData("text/drakode-side");
+      if (!from) return;
+      e.preventDefault();
+      e.stopPropagation();
+      this.dragging = false;
+      const src = from === "local" ? this.local : this.remote;
+      const items = this.selected(src).filter((x) => x.path !== dir);
+      if (!items.length) return;
+      if (src === p) await this.moveInto(p, items, dir);
+      else await this.transfer(src, items, dir);
+    });
+  }
+
+  /** Mueve dentro del mismo equipo o servidor (arrastrar a una carpeta del mismo panel). */
+  private async moveInto(p: PaneState, items: Entry[], dir: string) {
+    const cid = this.connOf(p);
+    for (const x of items) {
+      try {
+        if (cid) await api.sftpRename(cid, x.path, joinRemote(dir, x.name));
+        else await api.rename(x.path, joinLocal(dir, x.name));
+      } catch (er) {
+        toast(errMsg(er), "error");
+      }
+    }
+    await this.loadPane(p);
   }
 
   private select(p: PaneState, e: Entry, ev: MouseEvent) {
     this.setFocus(p.side);
+    const rows = this.visible(p);
     if (ev.ctrlKey) {
       p.sel.has(e.path) ? p.sel.delete(e.path) : p.sel.add(e.path);
       p.anchor = e.path;
     } else if (ev.shiftKey && p.anchor) {
-      const a = p.entries.findIndex((x) => x.path === p.anchor);
-      const b = p.entries.findIndex((x) => x.path === e.path);
+      const a = rows.findIndex((x) => x.path === p.anchor);
+      const b = rows.findIndex((x) => x.path === e.path);
       p.sel.clear();
-      for (let i = Math.min(a, b); i <= Math.max(a, b); i++) p.sel.add(p.entries[i].path);
+      for (let i = Math.min(a, b); i <= Math.max(a, b); i++) if (rows[i]) p.sel.add(rows[i].path);
     } else {
       p.sel.clear();
       p.sel.add(e.path);
       p.anchor = e.path;
     }
     this.renderPane(p);
+    this.schedulePreview();
   }
 
   private go(p: PaneState, path: string) {
     p.path = path;
+    p.filter = "";
+    p.filterInput.value = "";
     this.loadPane(p);
+  }
+
+  /** Tab en la ruta: completa el nombre de la carpeta; si hay varias, las enseña. */
+  private async completePath(p: PaneState) {
+    const v = p.pathInput.value;
+    const remote = !!this.connOf(p);
+    const sep = remote ? "/" : v.includes("/") && !v.includes("\\") ? "/" : "\\";
+    const cut = Math.max(v.lastIndexOf("/"), v.lastIndexOf("\\"));
+    const dir = cut >= 0 ? v.slice(0, cut + 1) : "";
+    const pre = (cut >= 0 ? v.slice(cut + 1) : v).toLowerCase();
+    if (!dir) return;
+    let list: Entry[] = [];
+    try {
+      const d = dir.length > 1 && (remote || !/^[a-z]:\\$/i.test(dir)) ? dir.replace(/[\\/]$/, "") || "/" : dir;
+      const cid = this.connOf(p);
+      list = cid ? await api.sftpList(cid, d) : await api.listDir(d);
+    } catch {
+      return;
+    }
+    const m = list.filter((e) => e.dir && e.name.toLowerCase().startsWith(pre) && (settings.showHidden || pre.startsWith(".") || !e.name.startsWith(".")));
+    if (!m.length) return;
+    if (m.length === 1) {
+      p.pathInput.value = dir + m[0].name + sep;
+      return;
+    }
+    // prefijo común y lista para elegir
+    let common = m[0].name;
+    for (const e of m) while (!e.name.toLowerCase().startsWith(common.toLowerCase())) common = common.slice(0, -1);
+    p.pathInput.value = dir + (common.length > pre.length ? common : v.slice(cut + 1));
+    const r = p.pathInput.getBoundingClientRect();
+    contextMenu(r.left, r.bottom + 2, m.slice(0, 40).map((e) => ({ label: e.name, action: () => this.go(p, this.join(p, dir.replace(/[\\/]$/, "") || "/", e.name)) })));
+  }
+
+  /** Desplegable de carpetas: las de arriba (hasta la raíz) y las de dentro. */
+  private foldersMenu(p: PaneState, anchor: HTMLElement) {
+    const items: MenuItem[] = [];
+    const ups: string[] = [];
+    let cur = p.path;
+    for (let i = 0; i < 30; i++) {
+      const up = this.parent({ ...p, path: cur });
+      if (!up || up === cur) break;
+      ups.push(up);
+      cur = up;
+    }
+    if (ups.length) {
+      items.push({ label: "Subir a", title: true });
+      ups.forEach((u) => items.push({ label: u, action: () => this.go(p, u) }));
+    }
+    const subs = this.visible(p).filter((e) => e.dir);
+    if (subs.length) {
+      if (items.length) items.push({ label: "", separator: true });
+      items.push({ label: "Carpetas de aquí", title: true });
+      subs.slice(0, 60).forEach((e) => items.push({ label: e.name, action: () => this.go(p, e.path) }));
+    }
+    if (!items.length) items.push({ label: "No hay más carpetas", disabled: true });
+    const r = anchor.getBoundingClientRect();
+    contextMenu(r.left, r.bottom + 2, items);
   }
 
   private async openEntry(p: PaneState, e: Entry) {
@@ -469,35 +687,139 @@ export class RemoteView {
     return p.entries.filter((e) => p.sel.has(e.path));
   }
 
-  async upload() {
-    if (!this.current) return;
-    const items = this.selected(this.local);
-    if (!items.length) return toast(this.leftConn ? "Selecciona archivos en el panel de la izquierda" : "Selecciona archivos en «Este equipo»");
-    if (this.leftConn) {
-      if (this.leftConn === this.current.id) return toast("Los dos paneles son el mismo servidor");
-      await api.transferEnqueue(items.map((e) => ({ connId: this.leftConn, toConn: this.current!.id, direction: "s2s" as const, local: this.remote.path, remote: e.path })));
-      return;
+  /** Copia lo elegido de un panel a una carpeta del otro (subir, bajar o de servidor a servidor). */
+  async transfer(from: PaneState, items: Entry[], destDir: string) {
+    if (!items.length) return toast("Selecciona primero qué copiar");
+    const to = this.other(from);
+    const src = this.connOf(from);
+    const dst = this.connOf(to);
+    if (!src && !dst) return toast("Los dos paneles son este equipo");
+    if (src && dst && src === dst) return toast("Los dos paneles son el mismo servidor");
+    if (from.side === "local" && !this.current) return toast("Elige primero un servidor");
+    const s2s = !!src && !!dst;
+    // conflictos: lo que ya existe en el destino
+    let existing: Entry[] = [];
+    try {
+      existing = destDir === to.path ? to.entries : dst ? await api.sftpList(dst, destDir) : await api.listDir(destDir);
+    } catch {}
+    const plan = await this.resolveConflicts(items, existing, !s2s);
+    if (!plan) return;
+    const reqs: TransferReq[] = [];
+    for (const e of items) {
+      const choice = plan.get(e.path) || "write";
+      if (choice === "skip") continue;
+      const rename = choice !== "write" && choice !== "skip" ? choice : "";
+      if (s2s) reqs.push({ connId: src, toConn: dst, direction: "s2s", local: destDir, remote: e.path });
+      else if (dst) reqs.push(rename
+        ? { connId: dst, direction: "up", local: e.path, remote: joinRemote(destDir, rename), exact: true }
+        : { connId: dst, direction: "up", local: e.path, remote: destDir });
+      else reqs.push(rename
+        ? { connId: src, direction: "down", local: joinLocal(destDir, rename), remote: e.path, exact: true }
+        : { connId: src, direction: "down", local: destDir, remote: e.path });
     }
-    await api.transferEnqueue(items.map((e) => ({ connId: this.current!.id, direction: "up", local: e.path, remote: this.remote.path })));
+    if (!reqs.length) return toast("Nada que copiar: se ha saltado todo");
+    try {
+      await api.transferEnqueue(reqs);
+    } catch (er) {
+      toast(errMsg(er), "error");
+    }
+  }
+
+  /**
+   * 1.9: si algo ya existe en el destino, preguntar: sobrescribir, saltar o
+   * renombrar (solo archivos), con «aplicar a todos». null = cancelado.
+   */
+  private async resolveConflicts(items: Entry[], existing: Entry[], canRename: boolean): Promise<Map<string, string> | null> {
+    const names = new Set(existing.map((e) => e.name.toLowerCase()));
+    const plan = new Map<string, string>();
+    const clash = items.filter((e) => names.has(e.name.toLowerCase()));
+    let all: "write" | "skip" | "rename" | "" = "";
+    for (let i = 0; i < clash.length; i++) {
+      const e = clash[i];
+      const left = clash.length - i;
+      let choice: "write" | "skip" | "rename" | "cancel" = all || "cancel";
+      if (!all) {
+        const box = h("input", { type: "checkbox", style: { width: "16px", height: "16px", accentColor: "var(--accent)" } }) as HTMLInputElement;
+        const ex = existing.find((x) => x.name.toLowerCase() === e.name.toLowerCase());
+        choice = await new Promise((resolve) => {
+          const fin = (v: "write" | "skip" | "rename" | "cancel") => {
+            close();
+            resolve(v);
+          };
+          const d = h("div.dialog.small", null,
+            h("h2", null, "Ya existe en el destino"),
+            h("p", null, h("b", null, e.name)),
+            h("p.meta", null, e.dir ? "Es una carpeta: se mezcla con la que hay." : `Nuevo: ${fmtSize(e.size)} · ${fmtDate(e.modified)}${ex ? `  —  El que hay: ${fmtSize(ex.size)} · ${fmtDate(ex.modified)}` : ""}`),
+            left > 1 ? h("label", { style: { display: "flex", gap: "8px", alignItems: "center" } }, box, `Hacer lo mismo con los ${left} que chocan`) : null,
+            h("div.buttons", null,
+              h("button.btn", { onclick: () => fin("cancel") }, "Cancelar"),
+              h("span.grow"),
+              h("button.btn", { onclick: () => fin("skip") }, "Saltar"),
+              canRename && !e.dir ? h("button.btn", { onclick: () => fin("rename") }, "Renombrar") : null,
+              h("button.btn.primary", { onclick: () => fin("write") }, e.dir ? "Mezclar" : "Sobrescribir")));
+          const close = modal(d, () => fin("cancel"));
+        });
+        if (choice === "cancel") return null;
+        if (box.checked) all = choice;
+      }
+      if (choice === "rename" && (!canRename || e.dir)) choice = "write";
+      if (choice === "rename") {
+        const dot = e.name.lastIndexOf(".");
+        const stem = dot > 0 ? e.name.slice(0, dot) : e.name;
+        const ext = dot > 0 ? e.name.slice(dot) : "";
+        let n = 1;
+        let name = `${stem} (${n})${ext}`;
+        while (names.has(name.toLowerCase())) name = `${stem} (${++n})${ext}`;
+        names.add(name.toLowerCase());
+        plan.set(e.path, name);
+      } else plan.set(e.path, choice);
+    }
+    return plan;
+  }
+
+  async upload() {
+    if (!this.current) return toast("Elige primero un servidor");
+    await this.transfer(this.local, this.selected(this.local), this.remote.path);
+  }
+
+  async download() {
+    if (!this.current) return;
+    await this.transfer(this.remote, this.selected(this.remote), this.local.path);
   }
 
   /** Sube archivos o carpetas de Windows (arrastrados desde el Explorador). */
   async uploadPaths(connId: string, paths: string[], remoteDir: string) {
     if (!paths.length) return;
     try {
-      await api.transferEnqueue(paths.map((p) => ({ connId, direction: "up" as const, local: p, remote: remoteDir })));
+      let existing: Entry[] = [];
+      if (this.current?.id === connId && remoteDir === this.remote.path) existing = this.remote.entries;
+      else existing = await api.sftpList(connId, remoteDir).catch(() => []);
+      const items: Entry[] = paths.map((p) => ({ name: basename(p), path: p, dir: false, size: 0, modified: 0, hidden: false }));
+      const plan = await this.resolveConflicts(items, existing, true);
+      if (!plan) return;
+      const reqs: TransferReq[] = [];
+      for (const e of items) {
+        const ch = plan.get(e.path) || "write";
+        if (ch === "skip") continue;
+        if (ch !== "write") reqs.push({ connId, direction: "up", local: e.path, remote: joinRemote(remoteDir, ch), exact: true });
+        else reqs.push({ connId, direction: "up", local: e.path, remote: remoteDir });
+      }
+      if (!reqs.length) return;
+      await api.transferEnqueue(reqs);
       const c = this.conns.find((x) => x.id === connId);
-      toast(`Subiendo ${paths.length === 1 ? basename(paths[0]) : `${paths.length} elementos`} a ${c?.name || "el servidor"}:${remoteDir}`);
+      toast(`Subiendo ${reqs.length === 1 ? basename(reqs[0].local) : `${reqs.length} elementos`} a ${c?.name || "el servidor"}:${remoteDir}`);
     } catch (e) {
       toast(errMsg(e), "error");
     }
   }
 
-  /** Dónde soltar en la vista de archivos: la carpeta del panel del servidor. */
+  /** Dónde soltar en la vista de archivos: la carpeta del servidor (o la carpeta de la fila). */
   dropTarget(el: Element | null): { connId: string; dir: string } | null {
     if (!el || !this.current || !this.connected.has(this.current.id)) return null;
     if (!this.remote.el.contains(el)) return null;
-    return { connId: this.current.id, dir: this.remote.path };
+    const row = el.closest(".frow[data-dir]") as HTMLElement | null;
+    const dir = row?.dataset.path || (row?.classList.contains("up") ? this.parent(this.remote) : "");
+    return { connId: this.current.id, dir: dir || this.remote.path };
   }
 
   /** Sincroniza la carpeta de «Este equipo» con la del servidor (como WinSCP). */
@@ -507,18 +829,6 @@ export class RemoteView {
     await m.syncDialog(this.current, this.local.path, this.remote.path);
     await this.loadPane(this.local);
     await this.loadPane(this.remote);
-  }
-
-  async download() {
-    if (!this.current) return;
-    const items = this.selected(this.remote);
-    if (!items.length) return toast("Selecciona archivos en el servidor");
-    if (this.leftConn) {
-      if (this.leftConn === this.current.id) return toast("Los dos paneles son el mismo servidor");
-      await api.transferEnqueue(items.map((e) => ({ connId: this.current!.id, toConn: this.leftConn, direction: "s2s" as const, local: this.local.path, remote: e.path })));
-      return;
-    }
-    await api.transferEnqueue(items.map((e) => ({ connId: this.current!.id, direction: "down", local: this.local.path, remote: e.path })));
   }
 
   private pane(): PaneState {
@@ -574,69 +884,274 @@ export class RemoteView {
     await this.loadPane(p);
   }
 
+  // ----- 1.9: comprimir, propiedades y vista previa -----
+
+  /** Ejecuta un comando en el servidor del panel, con tarea en la barra de título. */
+  private async run(p: PaneState, label: string, cmd: string): Promise<boolean> {
+    const cid = this.connOf(p);
+    if (!cid) return false;
+    const id = `sftp-cmd-${Date.now()}`;
+    setTask({ id, label, progress: null });
+    try {
+      const r = await api.sshExec(cid, cmd);
+      if (r.code !== 0) {
+        toast(`${label}: ${r.output.trim().split("\n").slice(-3).join("\n") || `código ${r.code}`}`, "error", 9000);
+        return false;
+      }
+      return true;
+    } catch (e) {
+      toast(errMsg(e), "error");
+      return false;
+    } finally {
+      endTask(id);
+      await this.loadPane(p);
+    }
+  }
+
+  private async compress(p: PaneState, items: Entry[], kind: "tgz" | "zip") {
+    const ext = kind === "tgz" ? ".tar.gz" : ".zip";
+    const def = (items.length === 1 ? items[0].name : basename(p.path) || "archivos") + ext;
+    const name = await prompt("Comprimir en el servidor", "Nombre del archivo", def, { okLabel: "Comprimir", selectStem: true });
+    if (!name) return;
+    const files = items.map((e) => q(e.name)).join(" ");
+    const cmd = kind === "tgz" ? `cd ${q(p.path)} && tar czf ${q(name)} -- ${files}` : `cd ${q(p.path)} && zip -rq ${q(name)} ${files}`;
+    if (await this.run(p, `Comprimiendo ${name}`, cmd)) toast(`Creado ${name}`);
+  }
+
+  private async extract(p: PaneState, e: Entry) {
+    const n = e.name.toLowerCase();
+    const cmd = /\.(tar\.gz|tgz)$/.test(n) ? `tar xzf ${q(e.name)}`
+      : /\.tar$/.test(n) ? `tar xf ${q(e.name)}`
+      : /\.(tar\.bz2|tbz2?)$/.test(n) ? `tar xjf ${q(e.name)}`
+      : /\.(tar\.xz|txz)$/.test(n) ? `tar xJf ${q(e.name)}`
+      : /\.zip$/.test(n) ? `unzip -oq ${q(e.name)}`
+      : /\.gz$/.test(n) ? `gunzip -k ${q(e.name)}`
+      : "";
+    if (!cmd) return;
+    if (await this.run(p, `Descomprimiendo ${e.name}`, `cd ${q(p.path)} && ${cmd}`)) toast(`Descomprimido ${e.name}`);
+  }
+
+  private async properties(p: PaneState, e: Entry) {
+    const cid = this.connOf(p);
+    const rows = h("div.props");
+    const add = (k: string, v: string | HTMLElement) => rows.appendChild(h("div.prop", null, h("span.k", null, k), h("span.v", null, v)));
+    add("Nombre", e.name);
+    add("Ruta", e.path);
+    add("Tipo", e.dir ? "Carpeta" : e.name.includes(".") ? `Archivo .${e.name.slice(e.name.lastIndexOf(".") + 1)}` : "Archivo");
+    const size = h("span", null, e.dir ? "Calculando…" : `${fmtSize(e.size)} (${e.size.toLocaleString("es")} bytes)`);
+    add("Tamaño", size);
+    add("Modificado", e.modified ? new Date(e.modified * 1000).toLocaleString("es") : "—");
+    const perms = h("span", null, cid ? "…" : "—");
+    const owner = h("span", null, cid ? "…" : "—");
+    if (cid) {
+      add("Permisos", perms);
+      add("Dueño", owner);
+    }
+    const d = h("div.dialog.small", null, h("h2", null, "Propiedades"), rows,
+      h("div.buttons", null,
+        h("button.btn", { onclick: () => writeClip(e.path) }, "Copiar ruta"),
+        h("span.grow"),
+        h("button.btn.primary", { onclick: () => close() }, "Cerrar")));
+    const close = modal(d, () => close());
+    if (cid) {
+      api.sftpPerms(cid, e.path).then((pr) => {
+        perms.textContent = `${pr.mode.toString(8).padStart(4, "0")}  ${rwx(pr.mode, e.dir)}`;
+        owner.textContent = `${pr.owner}:${pr.group}`;
+      }).catch(() => (perms.textContent = owner.textContent = "—"));
+      if (e.dir) api.sshExec(cid, `du -sk -- ${q(e.path)} 2>/dev/null | cut -f1`).then((r) => {
+        const kb = parseInt(r.output.trim(), 10);
+        size.textContent = Number.isFinite(kb) ? `${fmtSize(kb * 1024)}` : "No se pudo calcular";
+      }).catch(() => (size.textContent = "No se pudo calcular"));
+    } else if (e.dir) {
+      api.walkFiles(e.path, 20000).then(async (files) => {
+        size.textContent = `${files.length.toLocaleString("es")} archivos`;
+      }).catch(() => (size.textContent = "—"));
+    }
+  }
+
+  private previewTimer = 0;
+  private previewFor = "";
+
+  private schedulePreview() {
+    clearTimeout(this.previewTimer);
+    if (!settings.sftpPreview) return;
+    this.previewTimer = window.setTimeout(() => this.renderPreview(), 180);
+  }
+
+  private async renderPreview() {
+    const box = this.previewEl;
+    if (!settings.sftpPreview) return;
+    const p = this.pane();
+    const sel = this.selected(p);
+    const e = sel.length === 1 ? sel[0] : null;
+    const key = e ? `${this.connOf(p)}|${e.path}|${e.modified}` : "";
+    if (key === this.previewFor) return;
+    this.previewFor = key;
+    clear(box);
+    if (!e) {
+      box.appendChild(h("div.pv-empty", null, sel.length ? `${sel.length} elementos · ${fmtSize(sel.reduce((a, x) => a + x.size, 0))}` : "Elige un archivo para verlo aquí"));
+      return;
+    }
+    box.appendChild(h("div.pv-head", null, e.dir ? folderIcon(false) : fileIcon(e.name), h("span.pv-name", null, e.name)));
+    box.appendChild(h("div.pv-meta", null, `${e.dir ? "Carpeta" : fmtSize(e.size)} · ${fmtDate(e.modified)}`));
+    if (e.dir) return;
+    const cid = this.connOf(p);
+    const n = e.name.toLowerCase();
+    const img = /\.(png|jpe?g|gif|bmp|webp|svg|ico)$/.exec(n);
+    try {
+      if (img) {
+        if (e.size > 8 * 1024 * 1024) return box.appendChild(h("div.pv-empty", null, "Imagen demasiado grande para la vista previa"));
+        const b64 = await api.filePeek(cid, e.path, 8 * 1024 * 1024);
+        if (this.previewFor !== key) return;
+        const mime = img[1] === "svg" ? "image/svg+xml" : img[1] === "jpg" ? "image/jpeg" : img[1] === "ico" ? "image/x-icon" : `image/${img[1]}`;
+        box.appendChild(h("div.pv-img", null, h("img", { src: `data:${mime};base64,${b64}`, alt: e.name })));
+        return;
+      }
+      const b64 = await api.filePeek(cid, e.path, 64 * 1024);
+      if (this.previewFor !== key) return;
+      const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+      if (bytes.subarray(0, 4096).includes(0)) return box.appendChild(h("div.pv-empty", null, "Archivo binario: sin vista previa"));
+      let text = new TextDecoder("utf-8").decode(bytes);
+      if (text.includes("�")) text = new TextDecoder("windows-1252").decode(bytes);
+      box.appendChild(h("pre.pv-text", null, text + (e.size > bytes.length ? "\n…" : "")));
+      // los registros se ven por el final
+      if (/\.(log|out|txt)$|log/.test(n) && e.size > bytes.length) box.appendChild(h("div.pv-meta", null, "Se ven los primeros 64 KB · doble clic para abrirlo entero"));
+    } catch (er) {
+      if (this.previewFor === key) box.appendChild(h("div.pv-empty", null, errMsg(er)));
+    }
+  }
+
+  private togglePreview() {
+    update({ sftpPreview: !settings.sftpPreview });
+    this.previewFor = "";
+    this.render();
+    this.schedulePreview();
+  }
+
+  // ----- 1.9: refresco automático y seguir a la terminal -----
+
+  private ticks = 0;
+  private dragging = false;
+  private followSeen = new Map<string, string>();
+  homes = new Map<string, string>();
+
+  private visibleNow(): boolean {
+    return !document.hidden && this.el.isConnected && this.el.offsetParent !== null;
+  }
+
+  private async tick() {
+    if (!this.visibleNow() || this.dragging || document.querySelector(".ctx-menu, .dialog")) return;
+    this.ticks++;
+    if (this.ticks % 2 === 0) await this.followTerminal();
+    const every = settings.sftpAutoRefresh || 0;
+    if (every > 0 && this.ticks % every === 0) {
+      await this.loadPane(this.local, true);
+      await this.loadPane(this.remote, true);
+    }
+  }
+
+  /** Si hay una terminal SSH del mismo servidor, el panel va a la carpeta en la que está. */
+  private async followTerminal() {
+    const c = this.current;
+    if (!settings.sftpFollow || !c || !this.connected.has(c.id)) return;
+    const t = app.ws.allTabs().filter((x) => (x as { type?: string }).type === "terminal" && (x as { conn?: Conn }).conn?.id === c.id)
+      .map((x) => x as unknown as { cwdNow(): string | null }).find((x) => x.cwdNow());
+    let dir = t?.cwdNow() || "";
+    if (!dir) return;
+    if (dir === "~" || dir.startsWith("~/")) {
+      const home = this.homes.get(c.id);
+      if (!home) return;
+      dir = home.replace(/\/$/, "") + dir.slice(1);
+    }
+    if (this.followSeen.get(c.id) === dir) return;
+    this.followSeen.set(c.id, dir);
+    if (dir !== this.remote.path) this.go(this.remote, dir);
+  }
+
   private paneMenu(p: PaneState, e: Entry | null, x: number, y: number) {
-    const items = [];
-    if (e && !e.dir) items.push({ label: "Abrir en el editor", action: () => this.openEntry(p, e) });
+    const items: MenuItem[] = [];
+    const cid = this.connOf(p);
+    const sel = e ? (this.selected(p).length ? this.selected(p) : [e]) : [];
+    if (e && !e.dir) items.push({ label: "Abrir en el editor", key: "Intro", action: () => this.openEntry(p, e) });
+    if (e && e.dir) items.push({ label: "Abrir", key: "Intro", action: () => this.go(p, e.path) });
+    if (e) {
+      const s2s = !!this.leftConn;
+      items.push(p.side === "local"
+        ? { label: s2s ? "Copiar al servidor de la derecha" : "Subir al servidor", key: "F5", action: () => this.upload() }
+        : { label: s2s ? "Copiar al servidor de la izquierda" : "Bajar al equipo", key: "F6", action: () => this.download() });
+    }
+    const view: MenuItem[] = [];
+    if (e && p.side === "remote" && !e.dir && this.current) {
+      const c = this.current;
+      view.push({ label: "Visor de registros", action: async () => {
+        setMode("editor");
+        (await import("./logview")).openLogRemote(c.id, c.name, e.path);
+      } });
+      view.push({ label: "En directo (tail -F)", action: async () => {
+        setMode("editor");
+        (await import("./terminal")).openTail(c.id, e.path);
+      } });
+    }
     if (e && !e.dir && extra("hex")) {
       const c = p.side === "remote" ? this.current : null;
-      items.push({ label: "Ver en hexadecimal", action: async () => {
+      view.push({ label: "En hexadecimal", action: async () => {
         setMode("editor");
         (await import("./hexview")).openHex(c?.id || "", c?.name || "", e.path);
       } });
     }
-    if ((e?.dir || !e) && extra("dirCompare")) {
-      const c = p.side === "remote" ? this.current : null;
-      const path = e ? e.path : p.path;
-      items.push({ label: "Comparar carpeta con…", action: async () => {
+    if (e && p.side === "remote" && e.dir && this.current) {
+      const c = this.current;
+      view.push({ label: "Como carpeta del editor", action: () => {
         setMode("editor");
-        (await import("./dircompare")).compareFolderWith({ conn: c?.id || "", path });
+        app.sidebar.openRemoteFolder(c.id, c.name, e.path);
       } });
     }
+    if (view.length) items.push({ label: "Abrir con", items: view });
+    const cmp: MenuItem[] = [];
     if (e && p.side === "remote" && !e.dir && this.current) {
       const c = this.current;
-      items.push({ label: "Abrir en el visor de registros", action: async () => {
-        setMode("editor");
-        (await import("./logview")).openLogRemote(c.id, c.name, e.path);
-      } });
-      items.push({ label: "Ver en directo (tail -F)", action: async () => {
-        setMode("editor");
-        (await import("./terminal")).openTail(c.id, e.path);
-      } });
-      items.push({ label: "Comparar con el mismo en otra conexión…", action: async () => {
+      cmp.push({ label: "Con el mismo en otra conexión…", action: async () => {
         const m = await import("./compare");
         const pick = await m.pickRemoteFile(`Comparar «${e.name}» con…`, e.path, c.id);
         if (!pick || !(await this.ensureConnected(pick.connId))) return;
         setMode("editor");
         await m.compareEntries({ path: e.path, remote: true, connId: c.id }, { path: pick.path, remote: true, connId: pick.connId });
       } });
-      items.push({ label: "Comparar con un archivo local…", action: async () => {
-        const { open } = await import("@tauri-apps/plugin-dialog");
-        const lp = await open({ title: `Comparar «${e.name}» con`, defaultPath: this.local.path || undefined });
+      cmp.push({ label: "Con un archivo local…", action: async () => {
+        const lp = await openDialog({ title: `Comparar «${e.name}» con`, defaultPath: this.local.path || undefined });
         if (typeof lp !== "string") return;
         setMode("editor");
         (await import("./compare")).compareEntries({ path: lp, remote: false }, { path: e.path, remote: true, connId: c.id });
       } });
     }
-    if (e && p.side === "remote" && e.dir && this.current) {
-      const c = this.current;
-      items.push({ label: "Abrir como carpeta del editor", action: () => {
+    if ((e?.dir || !e) && extra("dirCompare")) {
+      const c = p.side === "remote" ? this.current : null;
+      const path = e ? e.path : p.path;
+      cmp.push({ label: "Carpeta con…", action: async () => {
         setMode("editor");
-        app.sidebar.openRemoteFolder(c.id, c.name, e.path);
+        (await import("./dircompare")).compareFolderWith({ conn: c?.id || "", path });
       } });
     }
-    if (e && this.connOf(p)) {
-      const cid = this.connOf(p);
-      items.push({ label: "Permisos…", action: () => this.chmodDialog(cid, this.selected(p).length ? this.selected(p) : [e], p) });
+    if (cmp.length) items.push({ label: "Comparar", items: cmp });
+    if (cid && e) {
+      const zip: MenuItem[] = [
+        { label: "En .tar.gz", action: () => this.compress(p, sel, "tgz") },
+        { label: "En .zip", action: () => this.compress(p, sel, "zip") },
+      ];
+      if (!e.dir && /\.(tar\.gz|tgz|tar|tar\.bz2|tbz2?|tar\.xz|txz|zip|gz)$/i.test(e.name)) zip.unshift({ label: "Descomprimir aquí", action: () => this.extract(p, e) }, { label: "", separator: true });
+      items.push({ label: "Comprimir", items: zip });
     }
     if (e) {
-      const s2s = !!this.leftConn;
-      items.push(p.side === "local"
-        ? { label: s2s ? "Copiar al servidor de la derecha" : "Subir al servidor", key: "F5", action: () => this.upload() }
-        : { label: s2s ? "Copiar al servidor de la izquierda" : "Bajar al equipo", key: "F6", action: () => this.download() });
+      items.push({ label: "", separator: true });
       items.push({ label: "Renombrar", key: "F2", action: () => this.renameSel() });
       items.push({ label: "Eliminar", key: "Supr", action: () => this.deleteSel() });
-      items.push({ label: "Copiar ruta", action: () => navigator.clipboard.writeText(e.path) });
+      items.push({ label: cid ? "Copiar ruta del servidor" : "Copiar ruta", action: () => writeClip(sel.map((x) => x.path).join("\n")) });
+      if (cid) items.push({ label: "Permisos…", action: () => this.chmodDialog(cid, sel, p) });
+      items.push({ label: "Propiedades", action: () => this.properties(p, e) });
+    } else {
+      items.push({ label: cid ? "Copiar ruta del servidor" : "Copiar ruta", action: () => writeClip(p.path) });
     }
+    items.push({ label: "", separator: true });
     items.push({ label: "Nueva carpeta", key: "F7", action: () => this.newFolder() });
     items.push({ label: "Actualizar", key: "Ctrl+R", action: () => this.loadPane(p) });
     contextMenu(x, y, items);
@@ -740,6 +1255,20 @@ export class RemoteView {
   private onProgress(p: Progress) {
     this.transfers.set(p.id, p);
     this.renderQueue();
+    // 1.9: las transferencias también salen en las tareas de la barra de título.
+    const act = [...this.transfers.values()].filter((t) => t.state === "running" || t.state === "queued");
+    if (act.length) {
+      const total = act.reduce((a, t) => a + t.total, 0);
+      const done = act.reduce((a, t) => a + t.done, 0);
+      const speed = act.reduce((a, t) => a + (t.state === "running" ? t.speed : 0), 0);
+      setTask({
+        id: "transfers",
+        label: act.length === 1 ? `${act[0].direction === "down" ? "Bajando" : "Subiendo"} ${act[0].name}` : `${act.length} transferencias`,
+        detail: speed ? `${fmtSize(speed)}/s` : undefined,
+        progress: total ? done / total : null,
+        cancel: () => act.forEach((t) => api.transferCancel(t.id).catch(() => {})),
+      });
+    } else endTask("transfers");
     if (p.state === "done") {
       // refresca el panel de destino
       if (p.direction === "up" && this.current) this.loadPane(this.remote);
@@ -757,6 +1286,7 @@ export class RemoteView {
     clear(q);
     q.classList.toggle("collapsed", this.queueCollapsed);
     const all = [...this.transfers.values()].sort((a, b) => b.id - a.id);
+    q.classList.toggle("q-empty", !all.length);
     const active = all.filter((t) => t.state === "running" || t.state === "queued" || t.state === "paused");
     const head = h("div.queue-head", null,
       h("span", null, "Transferencias"),
@@ -799,57 +1329,11 @@ export class RemoteView {
 
   render() {
     this.renderToolbar();
-    clear(this.connsEl);
-    this.connsEl.appendChild(h("div.side-section", null, "Conexiones"));
-    for (const c of this.sshConns()) {
-      const on = this.connected.has(c.id);
-      const item = h(`button.conn-item${this.current?.id === c.id ? ".active" : ""}`, {
-        title: `${c.user}@${c.host}:${c.port}`,
-        onclick: async () => {
-          this.current = c;
-          if (on) {
-            await this.loadPane(this.remote);
-            this.render();
-          } else await this.connect(c.id);
-        },
-        oncontextmenu: (e: MouseEvent) => {
-          e.preventDefault();
-          contextMenu(e.clientX, e.clientY, [
-            { label: "Abrir terminal", action: () => import("./terminal").then((m) => m.openTerminal(c.id)) },
-            on ? { label: "Desconectar", action: () => this.disconnect(c.id) } : { label: "Conectar", action: () => this.connect(c.id) },
-            { label: "Editar…", action: () => this.editConnection(c) },
-            { label: "Abrir carpeta en el editor", action: async () => {
-              if (await this.ensureConnected(c.id)) {
-                setMode("editor");
-                app.sidebar.openRemoteFolder(c.id, c.name, this.remote.path || c.remoteDir || ".");
-              }
-            } },
-          ]);
-        },
-      },
-        h(`span.dot${on ? ".on" : ""}`, { "aria-label": on ? "Conectado" : "Sin conectar" }),
-        h("span.cn", null, h("span", null, c.name), h("span.meta", null, `${c.user ? c.user + "@" : ""}${c.host}`)),
-      );
-      this.connsEl.appendChild(item);
-    }
-    this.connsEl.appendChild(h("button.conn-item", { onclick: () => this.editConnection(), style: { color: "var(--accent)" } },
-      svg(I.plus), h("span", null, "Nueva conexión")));
-    this.connsEl.appendChild(h("div.side-note", null, "Se leen también los servidores de tu ",
-      h("a", { href: "#", onclick: async (e: Event) => {
-        e.preventDefault();
-        const x = await this.pickSshHost();
-        if (x) {
-          const saved = await api.connSave({ ...emptyConn(), name: x.alias, host: x.host, port: x.port, user: x.user, auth: x.identity_file ? "key" : "password", keyPath: x.identity_file || "" });
-          this.conns = await api.connList();
-          await this.connect(saved.id);
-        }
-      } }, ".ssh\\config"), "."));
-
     clear(this.panesEl);
     // 1.5: el panel izquierdo puede ser este equipo u otro servidor conectado.
     const leftSel = h("select.pane-src", { "aria-label": "Qué se ve en el panel izquierdo", "data-tip": "Elige otro servidor para copiar de servidor a servidor" },
       h("option", { value: "" }, "Este equipo"),
-      ...this.sshConns().filter((c) => this.connected.has(c.id)).map((c) => h("option", { value: c.id, selected: c.id === this.leftConn }, c.name))) as HTMLSelectElement;
+      ...this.sshConns().filter((c) => this.connected.has(c.id)).map((c) => h("option", { value: c.id, selected: c.id === this.leftConn }, displayName(c.name)))) as HTMLSelectElement;
     leftSel.onchange = async () => {
       this.leftConn = leftSel.value;
       if (this.leftConn) {
@@ -858,25 +1342,57 @@ export class RemoteView {
       this.render();
       await this.loadPane(this.local);
     };
-    const localHead = h("div.pane-head", null, svg(this.leftConn ? I.servers : I.pc), leftSel, this.local.pathInput,
-      this.leftConn ? null : iconButton(I.folder, "Elegir carpeta", null, async () => {
-        const d = await openDialog({ directory: true, defaultPath: this.local.path });
-        if (typeof d === "string") this.go(this.local, d);
-      }, "icon-btn"));
-    const remoteName = this.current ? this.current.name : "Servidor";
-    const remoteHead = h("div.pane-head", null, svg(I.servers), h("span.pname", null, remoteName), this.remote.pathInput);
+    // 1.9: el servidor se elige aquí (sin una segunda lista de conexiones).
+    const ssh = this.sshConns().slice().sort((a, b) => displayName(a.name).localeCompare(displayName(b.name), "es"));
+    const rightSel = h("select.pane-src", { "aria-label": "Servidor del panel derecho" },
+      this.current ? null : h("option", { value: "", selected: true }, "Elige un servidor…"),
+      ...ssh.map((c) => h("option", { value: c.id, selected: c.id === this.current?.id }, `${this.connected.has(c.id) ? "● " : ""}${displayName(c.name)}`))) as HTMLSelectElement;
+    rightSel.onchange = () => rightSel.value && this.selectConn(rightSel.value);
+    const tools = (p: PaneState) => h("div.pane-tools", null,
+      iconButton(I.arrowUp, "Subir una carpeta", "Retroceso", () => this.go(p, this.parent(p)), "icon-btn"),
+      iconButton(I.refresh, "Actualizar", "Ctrl+R", () => this.loadPane(p), "icon-btn"),
+      iconButton(I.newFolder, "Nueva carpeta", "F7", () => {
+        this.setFocus(p.side);
+        this.newFolder();
+      }, "icon-btn"),
+      iconButton(settings.showHidden ? I.eye : I.eyeOff, settings.showHidden ? "Ocultar archivos ocultos" : "Mostrar archivos ocultos", null, () => {
+        update({ showHidden: !settings.showHidden });
+        this.render();
+        this.loadPane(this.local);
+        this.loadPane(this.remote);
+      }, `icon-btn${settings.showHidden ? ".on" : ""}`),
+      p.filterInput);
+    const pathRow = (p: PaneState, extraBtn?: HTMLElement | null) => {
+      const dd = iconButton(I.chevronDown, "Carpetas", null, () => this.foldersMenu(p, dd), "icon-btn");
+      return h("div.pane-path", null, p.pathInput, dd, extraBtn || null);
+    };
+    const localHead = h("div.pane-head", null, svg(this.leftConn ? I.servers : I.pc), leftSel, h("span.grow"), tools(this.local));
+    const localPath = pathRow(this.local, this.leftConn ? null : iconButton(I.folder, "Elegir carpeta de Windows", null, async () => {
+      const d = await openDialog({ directory: true, defaultPath: this.local.path });
+      if (typeof d === "string") this.go(this.local, d);
+    }, "icon-btn"));
+    const on = !!this.current && this.connected.has(this.current.id);
+    const remoteHead = h("div.pane-head", null, svg(I.servers), rightSel,
+      on ? h("span.dot.on", { "aria-label": "Conectado" }) : null,
+      on ? iconButton(I.power, "Desconectar", null, () => this.disconnect(this.current!.id), "icon-btn") : null,
+      h("span.grow"), tools(this.remote));
+    const remotePath = pathRow(this.remote, iconButton(I.follow, settings.sftpFollow ? "Sigue a la terminal SSH (clic para dejar de seguir)" : "Seguir la carpeta de la terminal SSH", null, () => {
+      update({ sftpFollow: !settings.sftpFollow });
+      this.followSeen.clear();
+      this.render();
+    }, `icon-btn${settings.sftpFollow ? ".on" : ""}`));
     clear(this.local.el);
-    this.local.el.append(localHead, this.local.list);
+    this.local.el.append(localHead, localPath, this.local.list);
     clear(this.remote.el);
-    this.remote.el.append(remoteHead, this.remote.list);
-    const row = h("div.panes-row", null, this.local.el, this.remote.el);
-    this.panesEl.append(row, h("div.pane-tip", null, "Doble clic en un archivo de texto lo abre en una pestaña; al guardar con Ctrl+S se sube al servidor."), this.queueEl);
+    this.remote.el.append(remoteHead, remotePath, this.remote.list);
+    const row = h("div.panes-row", null, this.local.el, this.remote.el, settings.sftpPreview ? this.previewEl : null);
+    this.panesEl.append(row, this.queueEl);
     this.renderPane(this.local);
-    if (this.current && this.connected.has(this.current.id)) this.renderPane(this.remote);
+    if (on) this.renderPane(this.remote);
     else {
       clear(this.remote.list);
       this.remote.pathInput.value = "";
-      this.remote.list.appendChild(h("div.empty", { style: { height: "100%" } }, this.conns.length ? "Elige una conexión a la izquierda" : "Crea una conexión para empezar"));
+      this.remote.list.appendChild(h("div.empty", { style: { height: "100%" } }, this.conns.length ? "Elige un servidor arriba, o abre uno desde el árbol de Conexiones" : "Crea una conexión para empezar"));
     }
     this.setFocus(this.focused);
     this.renderQueue();
@@ -886,26 +1402,19 @@ export class RemoteView {
     const el = this.toolbarEl;
     clear(el);
     const B = (icon: string, label: string, key: string | null, fn: () => void, cls = "tb") => el.appendChild(iconButton(icon, label, key, fn, cls));
-    B(I.code, "Volver al editor", "Ctrl+E", () => setMode("editor"));
-    el.appendChild(h("span.sep"));
     B(I.upload, "Subir al servidor", "F5", () => this.upload());
     B(I.download, "Bajar al equipo", "F6", () => this.download());
     B(I.sync, "Sincronizar carpetas (vista previa antes de copiar)", "Ctrl+Mayús+S", () => this.syncFolders());
     el.appendChild(h("span.sep"));
-    B(I.newFolder, "Nueva carpeta", "F7", () => this.newFolder());
     B(I.rename, "Renombrar", "F2", () => this.renameSel());
     B(I.trash, "Eliminar", "Supr", () => this.deleteSel());
-    B(I.refresh, "Actualizar", "Ctrl+R", () => this.loadPane(this.pane()));
-    el.appendChild(h("span.sep"));
-    B(I.openInEditor, "Abrir en el editor: al guardar se sube solo", "Intro", () => {
+    B(I.props, "Propiedades", null, () => {
       const [x] = this.selected(this.pane());
-      if (x) this.openEntry(this.pane(), x);
+      if (x) this.properties(this.pane(), x);
+      else toast("Elige un archivo o carpeta");
     });
     el.appendChild(h("span.grow"));
-    if (this.current && this.connected.has(this.current.id)) {
-      el.appendChild(h("span.conn-pill", null, h("span.dot.on"), `${this.current.user}@${this.current.host}`));
-      B(I.power, "Desconectar", null, () => this.disconnect(this.current!.id));
-    }
+    B(I.panel, settings.sftpPreview ? "Ocultar la vista previa" : "Ver la vista previa", null, () => this.togglePreview(), `tb${settings.sftpPreview ? ".on" : ""}`);
   }
 
   renderStatus() {

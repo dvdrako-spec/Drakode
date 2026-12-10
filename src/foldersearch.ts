@@ -2,11 +2,11 @@
 import { EditorView } from "@codemirror/view";
 import { api, SearchQuery, SearchResult } from "./api";
 import { app } from "./app";
-import { langFor } from "./languages";
 import { SidePanel } from "./sidebar";
 import { modal, toast } from "./ui";
 import { basename, clear, debounce, dirname, errMsg, fmtNum, fmtSize, h, isWin } from "./util";
 import { TextTab } from "./workspace";
+import { fileIcon } from "./fileicon";
 
 export class FolderSearchPanel implements SidePanel {
   el: HTMLElement;
@@ -127,7 +127,7 @@ export class FolderSearchPanel implements SidePanel {
     for (const f of r.files) {
       const dir = dirname(f.rel);
       this.results.appendChild(h("div.fh", { title: f.path },
-        h("span.ftype", { style: { background: langFor(f.path).color } }),
+        fileIcon(basename(f.path)),
         h("span.fname", null, basename(f.path)),
         f.gz ? h("span.badge", { "data-tip": "Dentro del .gz (solo lectura: no se reemplaza)" }, "gz") : null,
         dir && dir !== f.rel ? h("span.fdir", null, basename(dir)) : null,

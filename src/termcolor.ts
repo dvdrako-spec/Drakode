@@ -8,8 +8,8 @@
 
 export interface Palette { title: string; label: string; dots: string; ip: string; error: string; command: string; value: string }
 
-// 1.5.3: los mismos papeles con los colores de Ayu Dark.
-const DARK: Palette = { title: "89;194;255", label: "108;118;128", dots: "61;69;80", ip: "170;217;76", error: "242;109;120", command: "230;180;80", value: "191;189;182" };
+// 1.9: los mismos papeles con los colores de WebStorm (oscuro).
+const DARK: Palette = { title: "86;168;245", label: "122;126;133", dots: "67;69;74", ip: "106;171;115", error: "240;82;79", command: "229;192;123", value: "188;190;196" };
 const LIGHT: Palette = { title: "10;95;204", label: "90;90;96", dots: "176;176;182", ip: "26;127;75", error: "196;48;43", command: "148;98;0", value: "29;29;31" };
 
 export function palette(dark: boolean): Palette {

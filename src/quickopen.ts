@@ -1,4 +1,5 @@
 // Abrir rápido (Ctrl+P, maqueta 11): archivos recientes, de la carpeta abierta, conexiones y carpetas.
+import { displayName } from "./names";
 import { api } from "./api";
 import { app } from "./app";
 import { recents } from "./settings";
@@ -83,7 +84,7 @@ export async function quickOpen(global = false) {
     const p = c.protocol || "ssh";
     base.push({
       section: "Conexiones guardadas",
-      name: c.name,
+      name: displayName(c.name),
       // El cliente y la sede también cuentan al buscar (se buscan en «meta» abajo).
       meta: `${c.group ? c.group.replace(/\//g, " › ") + " · " : ""}${c.user ? c.user + "@" : ""}${p === "web" ? c.url || c.host : c.host}`,
       right: `${c.shared ? "Equipo · " : ""}${p === "ssh" ? "Terminal" : p === "rdp" ? "Escritorio" : p === "web" ? "Web" : "Credencial"}`,
