@@ -36,7 +36,7 @@ similar = "2"
 anyhow = "1"
 flate2 = "1"
 tauri-plugin-single-instance = "2"
-base64 = "0.22"
+base64 = "0.23"
 portable-pty = "0.9"
 rand = { version = "0.10", features = ["thread_rng"] }
 zeroize = { version = "1", features = ["serde"] }
