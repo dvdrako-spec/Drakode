@@ -21,6 +21,9 @@ import { CustomTab, QuickAction, StatusItem } from "./workspace";
 import type { SessionRef } from "./tabs";
 import { dangerous, stripPrompt } from "./danger";
 import { MORE_RE, OutputHighlighter, palette, splitPrompt } from "./termcolor";
+import { markFailed, markOk } from "./connstate";
+import { endTask, setTask } from "./tasks";
+import { displayName } from "./names";
 
 interface TermEvent { id: number; kind: "data" | "closed"; data: string; code: number | null; dropped: boolean }
 
@@ -117,6 +120,7 @@ export class TerminalTab extends CustomTab {
       app.ws.renderStatus();
     });
     this.term.attachCustomKeyEventHandler((e) => this.keys(e));
+    this.installLinks();
     // Estilo PuTTY: seleccionar copia; clic derecho pega. Ctrl+clic derecho (o ⋯) abre el menú.
     this.host.addEventListener("mouseup", (e) => {
       if (e.button === 0 && settings.puttyMouse && this.term.hasSelection()) {
@@ -394,6 +398,7 @@ export class TerminalTab extends CustomTab {
       const ok = await app.remote.ensureConnected(this.conn.id);
       if (!ok) {
         this.state = "closed";
+        markFailed(this.conn.id, "No se ha conectado");
         this.setBanner("No se ha conectado. Pulsa Intro aquí o «Reintentar».", "error", ["Reintentar", () => this.start()]);
         this.group?.renderTabs();
         return;
@@ -410,6 +415,8 @@ export class TerminalTab extends CustomTab {
       this.logFile = r.log;
       live.set(this.termId, this);
       this.state = "open";
+      endTask(`reconnect-${this.n}`);
+      if (this.mode === "ssh") markOk(this.conn.id);
       this.pollTunnels();
       const msg = this.mode === "local" ? "PowerShell de este equipo" : this.mode === "tail" ? `Siguiendo ${this.tailPath} en directo (no se descarga). Ctrl+C lo para.` : `Conectado a ${this.conn.host}:${this.conn.port}`;
       if (this.guarded()) {
@@ -424,6 +431,7 @@ export class TerminalTab extends CustomTab {
       this.term.focus();
     } catch (e) {
       this.state = "closed";
+      if (this.mode === "ssh") markFailed(this.conn.id, errMsg(e));
       this.setBanner(errMsg(e), "error", ["Reintentar", () => this.start()]);
     }
     this.group?.renderTabs();
@@ -479,10 +487,16 @@ export class TerminalTab extends CustomTab {
     const waits = [2, 5, 10, 20, 30, 60, 60, 60];
     clearInterval(this.reconnectTimer);
     if (attempt >= waits.length) {
+      endTask(`reconnect-${this.n}`);
+      markFailed(this.conn.id, "No se pudo reconectar");
       this.setBanner("No se pudo reconectar. Pulsa Intro para intentarlo otra vez.", "error", ["Reconectar (Intro)", () => this.restart()]);
       return;
     }
     let left = waits[attempt];
+    setTask({ id: `reconnect-${this.n}`, label: `Reconectando ${displayName(this.conn.name)}`, detail: `intento ${attempt + 1} de ${waits.length}`, progress: null, cancel: () => {
+      clearInterval(this.reconnectTimer);
+      endTask(`reconnect-${this.n}`);
+    } });
     const show = () => this.setBanner(`Se cortó la conexión. Reconectando en ${left} s (intento ${attempt + 1} de ${waits.length})…`, "error", ["Reconectar ya", () => this.restart()]);
     show();
     this.reconnectTimer = window.setInterval(async () => {
@@ -698,6 +712,76 @@ export class TerminalTab extends CustomTab {
   }
 
   // ----- clic derecho sobre una ruta: abrir en Drakode, buscar fallos, descargar -----
+
+  /** 1.9: carpeta del prompt (para que el SFTP la siga); null si no es una SSH abierta. */
+  cwdNow(): string | null {
+    return this.mode === "ssh" && this.state === "open" ? this.guessCwd() : null;
+  }
+
+  /**
+   * 1.9: Ctrl+clic en una IP (abrir la conexión que la tiene, copiarla o crear
+   * una) o en una ruta absoluta (abrirla en Archivos).
+   */
+  private installLinks() {
+    const IP = /\b(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}\b/g;
+    const PATH = /(?:^|[\s'"=:(])((?:~|\/)[\w.\-@+]*(?:\/[\w.\-@+]+)+\/?)/g;
+    this.term.registerLinkProvider({
+      provideLinks: (y, cb) => {
+        const line = this.term.buffer.active.getLine(y - 1)?.translateToString(true) || "";
+        const links: import("@xterm/xterm").ILink[] = [];
+        const add = (start: number, text: string, activate: (e: MouseEvent) => void, tip: string) =>
+          links.push({
+            range: { start: { x: start + 1, y }, end: { x: start + text.length, y } },
+            text,
+            decorations: { pointerCursor: true, underline: true },
+            activate: (e) => {
+              if (e.ctrlKey || e.metaKey) activate(e);
+            },
+            hover: (e) => {
+              this.host.title = e.ctrlKey ? "" : tip;
+            },
+            leave: () => (this.host.title = ""),
+          });
+        for (const m of line.matchAll(IP)) add(m.index!, m[0], (e) => this.ipMenu(m[0], e), "Ctrl+clic: abrir o copiar esta IP");
+        if (this.mode === "ssh") {
+          for (const m of line.matchAll(PATH)) {
+            const start = m.index! + m[0].indexOf(m[1]);
+            add(start, m[1], () => this.openPathInFiles(m[1]), "Ctrl+clic: abrir en Archivos");
+          }
+        }
+        cb(links.length ? links : undefined);
+      },
+    });
+  }
+
+  private ipMenu(ip: string, e: MouseEvent) {
+    const matches = app.remote.conns.filter((c) => c.host === ip || c.host.startsWith(ip + ":"));
+    const items: MenuItem[] = [];
+    if (matches.length) {
+      items.push({ label: "Abrir", title: true });
+      for (const c of matches.slice(0, 12)) items.push({ label: `${displayName(c.name)} · ${(c.protocol || "ssh").toUpperCase()}`, action: () => import("./connections").then((m) => m.openConn(c)) });
+      items.push({ label: "", separator: true });
+    }
+    items.push({ label: `Copiar ${ip}`, action: () => writeClip(ip) });
+    items.push({ label: "Nueva conexión SSH a esta IP…", action: () => app.remote.editConnection(undefined, { host: ip, port: 22, protocol: "ssh", name: ip }) });
+    contextMenu(e.clientX, e.clientY, items);
+  }
+
+  private async openPathInFiles(p: string) {
+    if (p.startsWith("~")) {
+      const home = app.remote.homes.get(this.conn.id) || (await api.sftpConnect(this.conn.id).then((r) => r.home).catch(() => ""));
+      if (!home) return;
+      p = home.replace(/\/$/, "") + p.slice(1);
+    }
+    let dir = p.replace(/\/$/, "") || "/";
+    try {
+      const st = await api.sftpStat(this.conn.id, dir);
+      if (!st.dir) dir = dir.slice(0, dir.lastIndexOf("/")) || "/";
+    } catch {}
+    const m = await import("./filestab");
+    await m.openFiles(this.conn.id);
+    await app.remote.goRemote(dir);
+  }
 
   /** 1.8: carpeta a la que sube un archivo soltado encima (la del prompt). */
   dropDir(): string | null {

@@ -280,6 +280,13 @@ class SettingsTab extends CustomTab {
         settings.teamFile ? h("button.btn.small", { onclick: () => app.remote.loadTeam(false).then(() => app.sidebar.connsChanged()) }, "Volver a leer") : null,
         settings.teamFile ? h("button.btn.small", { onclick: () => set("") }, "Quitar") : null));
     }
+    this.row("Nombres en formato título", "En el árbol y en las pestañas: «AYTO A CORUÑA» se ve «Ayto a Coruña». Siglas como MX-ONE o MiCC se respetan. No cambia el nombre guardado.", this.toggle(settings.titleCase !== false, (v) => { update({ titleCase: v }); app.sidebar.connsChanged(); app.ws.active?.group?.renderTabs(); }));
+    {
+      const keep = h("input.input", { value: settings.titleCaseKeep || "", placeholder: "p. ej. OAS, SBC, CPD", style: { width: "260px" }, spellcheck: false }) as HTMLInputElement;
+      keep.onchange = () => { update({ titleCaseKeep: keep.value }); app.sidebar.connsChanged(); };
+      this.row("Palabras que se dejan como están", "Separadas por comas (siglas propias de clientes).", keep);
+    }
+    this.row("Archivos: actualizar solo", "Vuelve a leer las carpetas de los dos paneles mientras se ven.", this.select(settings.sftpAutoRefresh ?? 10, [[0, "No"], [5, "Cada 5 s"], [10, "Cada 10 s"], [30, "Cada 30 s"]], (v) => update({ sftpAutoRefresh: v })));
     this.row("Mantener viva la sesión", "Manda un aviso al servidor cada cierto tiempo para que no corte la conexión por inactividad. Cada conexión puede llevar el suyo (al editarla).", this.select(settings.keepAlive, [[0, "No"], [15, "Cada 15 s"], [30, "Cada 30 s"], [60, "Cada minuto"], [120, "Cada 2 minutos"]], (v) => update({ keepAlive: v })));
     this.row("Ratón como PuTTY", "En la terminal, seleccionar copia y el clic derecho pega. El menú queda en Ctrl+clic derecho y en el botón ⋯.", this.toggle(settings.puttyMouse, (v) => update({ puttyMouse: v })));
     this.row("Avisar antes de pegar varias líneas", "Para no lanzar varios comandos sin querer.", this.toggle(settings.confirmPaste, (v) => update({ confirmPaste: v })));

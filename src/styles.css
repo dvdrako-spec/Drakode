@@ -1376,3 +1376,40 @@ body.term-full .main:focus-within { border-color: transparent; }
 :root.dark .btn.primary:hover { background: var(--accent-hover); }
 :root.dark .tooltip { background: #2b2d30; border-color: #43454a; color: var(--text); }
 :root.dark .fab { background: #2b2d30; border-color: #43454a; }
+
+/* ---------- 1.9: SFTP nuevo ---------- */
+.pane-head { height: 36px; gap: 6px; padding: 0 8px; }
+.pane-head .pane-src { max-width: 240px; }
+.pane-head .dot { flex: none; }
+.pane-tools { display: flex; align-items: center; gap: 2px; }
+.pane-tools .icon-btn.on { color: var(--accent); }
+.pfilter { width: 110px; height: 24px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg); color: var(--text); padding: 0 8px; font: inherit; font-size: 12px; margin-left: 4px; }
+.pfilter:focus { outline: none; border-color: var(--accent); }
+.pane-path { height: 32px; flex: none; display: flex; align-items: center; gap: 2px; padding: 0 8px; border-bottom: 1px solid var(--border); }
+.pane-path .ppath { flex-grow: 1; min-width: 0; height: 24px; border: 1px solid transparent; border-radius: 6px; background: transparent; padding: 0 8px; font-family: var(--font-mono); font-size: 12px; color: var(--text-2, var(--text)); }
+.pane-path .ppath:hover, .pane-path .ppath:focus { border-color: var(--border); background: var(--bg); outline: none; }
+.pane-path .icon-btn.on { color: var(--accent); }
+.frow, .fhead { grid-template-columns: minmax(0, 1fr) 64px 76px 96px; height: 24px; }
+.fhead { height: 26px; }
+.fhead .sortable { cursor: pointer; user-select: none; display: flex; align-items: center; gap: 4px; }
+.fhead .fs.sortable, .fhead .fm.sortable { justify-content: flex-end; }
+.fhead .sortable:hover, .fhead .sortable.on { color: var(--text); }
+.fhead .sort-arrow { font-style: normal; font-size: 8px; opacity: .8; }
+.frow .ft { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
+.frow.dim .fn { opacity: .6; }
+.pane.focused .frow.sel .ft { color: inherit; }
+.panes-row .fpreview { width: 300px; flex: none; border-left: 1px solid var(--border); display: flex; flex-direction: column; gap: 8px; padding: 10px; overflow: hidden; min-height: 0; }
+.fpreview .pv-head { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.fpreview .pv-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fpreview .pv-meta { font-size: 12px; color: var(--muted); }
+.fpreview .pv-empty { color: var(--muted); font-size: 12px; margin: auto; text-align: center; padding: 0 12px; }
+.fpreview .pv-text { flex: 1 1 auto; min-height: 0; overflow: auto; margin: 0; font-family: var(--font-mono); font-size: 11.5px; line-height: 1.45; white-space: pre; background: var(--bg-2, rgba(127,127,127,.06)); border-radius: 6px; padding: 8px; color: var(--text); }
+.fpreview .pv-img { flex: 1 1 auto; min-height: 0; display: flex; align-items: center; justify-content: center; background: repeating-conic-gradient(rgba(127,127,127,.12) 0 25%, transparent 0 50%) 0 0 / 16px 16px; border-radius: 6px; overflow: hidden; }
+.fpreview .pv-img img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.tb.on { color: var(--accent); }
+.props { display: grid; gap: 6px; margin: 6px 0 4px; }
+.prop { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 10px; font-size: 13px; }
+.prop .k { color: var(--muted); }
+.prop .v { word-break: break-all; font-variant-numeric: tabular-nums; }
+.queue.q-empty { height: 34px; }
+.queue.q-empty .queue-list { display: none; }

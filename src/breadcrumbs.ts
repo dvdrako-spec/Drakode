@@ -2,6 +2,7 @@
 //   CLIENTE › Conexión › /carpeta › archivo › ƒ función
 // Clic en cualquier tramo abre una lista para saltar a otra carpeta, archivo
 // o función.
+import { displayName } from "./names";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { api, Entry } from "./api";
@@ -120,7 +121,7 @@ export function renderBreadcrumbs(t: TextTab): HTMLElement | null {
     const group = conn?.group?.trim();
     if (group) {
       seg(group, "", (b) => menuAt(b, app.remote.conns.filter((c) => c.group === group && c.protocol === "ssh").map((c) => ({
-        label: c.name,
+        label: displayName(c.name),
         action: () => import("./filestab").then((m) => m.openFiles(c.id)),
       }))), "Otras conexiones de este cliente");
     }

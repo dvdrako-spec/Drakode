@@ -5,6 +5,7 @@
 // - Clic: menú con desbloquear, sincronizar, bloquear y Ajustes.
 // - Sincroniza al desbloquear y cada 10 min SOLO mientras está desbloqueada.
 // - Explica por qué se pide una contraseña a mano, con un botón para arreglarlo.
+import { endTask, setTask } from "./tasks";
 import { writeClip } from "./clip";
 import { api, BwMiss, BwSync, Conn } from "./api";
 import { app } from "./app";
@@ -28,6 +29,9 @@ function setBusy(what: string | null) {
   clearInterval(busyTimer);
   busy = what ? { what, since: Date.now() } : null;
   if (busy) busyTimer = window.setInterval(paint, 1000);
+  // 1.9: también en las tareas en segundo plano de la barra de título.
+  if (what) setTask({ id: "bitwarden", label: what, progress: null });
+  else endTask("bitwarden");
   paint();
 }
 

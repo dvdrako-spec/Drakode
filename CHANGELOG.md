@@ -5,6 +5,21 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ## [Sin publicar]
 
+## [1.9.0] - 2026-12-10
+
+### Añadido
+- Aspecto estilo WebStorm «Islands»: paneles redondeados sobre marco gris, colores de WebStorm en interfaz, terminal y editor, borde azul en el panel con foco, barras de desplazamiento finas.
+- Nombres de conexiones y carpetas en formato título (respeta siglas como MX-ONE, MiCC; lista propia en Ajustes).
+- Árbol: icono por tipo de equipo, estado (conectada / falló / nunca usada) y ficha al pasar el ratón. Duplicar conexión.
+- Iconos por tipo de archivo en pestañas, explorador, búsqueda y SFTP.
+- Desplegable de todas las pestañas; arrastrar una pestaña a un lado parte la pantalla.
+- Menús contextuales con submenús; avisos con campana e historial; tareas en segundo plano (Bitwarden, transferencias, reconexiones) en la barra de título.
+- SFTP: selector de servidor en el panel (sin segunda lista), ordenar por columna, filtro, ocultos, ruta con Tab y desplegable de carpetas, arrastrar a carpetas, conflictos (sobrescribir/saltar/renombrar), vista previa, comprimir/descomprimir, propiedades, refresco automático y seguir la carpeta de la terminal.
+- Terminal: Ctrl+clic en IP (abrir/copiar/nueva conexión) y en rutas (abrir en Archivos).
+
+### Arreglado
+- Copiar y pegar fallaba a veces en editor, terminal y PowerShell: portapapeles nativo con reintentos (también en el puente del escritorio remoto).
+
 ## [1.8.0] - 2026-12-08
 
 ### Añadido

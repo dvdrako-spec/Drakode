@@ -361,6 +361,7 @@ pub fn run() {
             sftp::sftp_connected,
             sftp::sftp_list,
             sftp::sftp_read_text,
+            sftp::file_peek,
             sftp::sftp_write_text,
             sftp::sftp_mkdir,
             sftp::sftp_create_file,

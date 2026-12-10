@@ -5,11 +5,11 @@ import { api, Entry } from "./api";
 import { app } from "./app";
 import { refreshChrome } from "./chrome";
 import { I } from "./icons";
-import { byId, langFor } from "./languages";
 import { addRecent, extra, recents, removeRecent, settings, update } from "./settings";
 import { confirm, contextMenu, iconButton, MenuItem, prompt, toast } from "./ui";
 import { basename, clear, dirname, errMsg, fmtSize, h, joinLocal, joinRemote, remoteParent, svg } from "./util";
 import { looksLikeLog } from "./workspace";
+import { fileIcon, folderIcon } from "./fileicon";
 
 type Root =
   | { kind: "none" }
@@ -393,7 +393,6 @@ export class Sidebar {
     const remote = this.root.kind === "remote";
     const isLog = !e.dir && remote && looksLikeLog(e.path);
     const chev = e.dir ? svg(n.open ? I.chevronDown : I.chevronRight) : null;
-    const color = e.dir ? "" : langFor(e.path).color;
     const meta = isLog || (remote && !e.dir && e.size > 1024 * 1024) ? fmtSize(e.size) : "";
     const el = h(`div.node${this.selected === e.path ? ".selected" : ""}${e.hidden || e.name.startsWith(".") ? ".dim" : ""}`, {
       style: { paddingLeft: `${8 + n.depth * 14}px` },
@@ -411,7 +410,7 @@ export class Sidebar {
       },
     },
       h("span.chev", null, chev),
-      e.dir ? h("span.ftype.dir") : h("span.ftype", { style: { background: color || byId("text").color } }),
+      e.dir ? folderIcon(!!n.open) : fileIcon(e.name),
       h("span.label", null, e.name),
       meta ? h("span.meta", null, meta) : null,
     );
