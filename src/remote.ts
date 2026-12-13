@@ -609,34 +609,162 @@ export class RemoteView {
     const frag = document.createDocumentFragment();
     for (const e of rows) {
       const row = h(`div.frow${p.sel.has(e.path) ? ".sel" : ""}${e.hidden || e.name.startsWith(".") ? ".dim" : ""}`, {
-        draggable: "true",
         "data-dir": e.dir ? "1" : undefined,
         "data-path": e.path,
-        onclick: (ev: MouseEvent) => this.select(p, e, ev),
+        onclick: (ev: MouseEvent) => {
+          if (this.justDragged) return;
+          this.select(p, e, ev);
+        },
         ondblclick: () => this.openEntry(p, e),
+        onpointerdown: (ev: PointerEvent) => {
+          if (ev.button === 0) this.startPointerDrag(p, e, ev);
+        },
         oncontextmenu: (ev: MouseEvent) => {
           ev.preventDefault();
           if (!p.sel.has(e.path)) this.select(p, e, ev);
           this.paneMenu(p, e, ev.clientX, ev.clientY);
         },
-        ondragstart: (ev: DragEvent) => {
-          if (!p.sel.has(e.path)) this.select(p, e, ev as MouseEvent);
-          this.dragging = true;
-          ev.dataTransfer?.setData("text/drakode-side", p.side);
-        },
-        ondragend: () => (this.dragging = false),
       },
         h("span.fn", null, e.dir ? folderIcon(false) : fileIcon(e.name), h("span", null, e.name)),
         h("span.ft", null, e.dir ? "Carpeta" : e.name.includes(".") ? e.name.slice(e.name.lastIndexOf(".") + 1).toLowerCase() : ""),
         h("span.fs", null, e.dir ? "" : fmtSize(e.size)),
         h("span.fm", null, fmtDate(e.modified)),
       );
-      if (e.dir) this.dropOnFolder(row, p, e.path);
       frag.appendChild(row);
     }
     p.list.appendChild(frag);
     if (!rows.length && p.entries.length && p.filter) p.list.appendChild(h("div.side-note", null, `Nada contiene «${p.filter}»`));
     this.renderStatus();
+  }
+
+  private justDragged = false;
+
+  /**
+   * Drag & Drop estilo WinSCP por eventos de puntero: funciona al 100% en
+   * Tauri 2 / WebView2 aunque `dragDropEnabled: true` esté activo para el
+   * Explorador de Windows. Permite arrastrar entre paneles o a cualquier carpeta.
+   */
+  private startPointerDrag(src: PaneState, entry: Entry, downEv: PointerEvent) {
+    const startX = downEv.clientX;
+    const startY = downEv.clientY;
+    let active = false;
+    let items: Entry[] = [];
+    let ghost: HTMLElement | null = null;
+    let ghostHint: HTMLElement | null = null;
+    let hiRow: HTMLElement | null = null;
+    let hiPane: HTMLElement | null = null;
+
+    const clearHi = () => {
+      hiRow?.classList.remove("drop");
+      hiPane?.classList.remove("drop-pane");
+      hiRow = null;
+      hiPane = null;
+    };
+
+    const resolveDrop = (x: number, y: number): { targetPane: PaneState; dir: string; label: string; rowEl: HTMLElement | null } | null => {
+      const el = document.elementFromPoint(x, y);
+      if (!el) return null;
+      const paneEl = el.closest(".pane") as HTMLElement | null;
+      if (!paneEl) return null;
+      const targetPane = paneEl === this.local.el ? this.local : paneEl === this.remote.el ? this.remote : null;
+      if (!targetPane) return null;
+      if (targetPane === this.remote && (!this.current || !this.connected.has(this.current.id))) return null;
+      const row = el.closest(".frow[data-dir]") as HTMLElement | null;
+      if (row) {
+        const dir = row.classList.contains("up") ? this.parent(targetPane) : row.dataset.path || "";
+        if (!dir) return null;
+        if (targetPane === src && items.some((it) => it.path === dir)) return null;
+        const folderName = row.classList.contains("up") ? ".." : basename(dir);
+        return {
+          targetPane,
+          dir,
+          label: targetPane === src ? `Mover a «${folderName}»` : `Copiar a «${folderName}»`,
+          rowEl: row,
+        };
+      }
+      if (targetPane !== src) {
+        const destName = targetPane === this.remote ? (this.current?.name || "servidor") : (this.leftConn ? this.connName(this.leftConn) : "Este equipo");
+        return {
+          targetPane,
+          dir: targetPane.path,
+          label: `${targetPane === this.remote ? "Subir" : "Bajar"} a ${destName}`,
+          rowEl: null,
+        };
+      }
+      return null;
+    };
+
+    const onMove = (ev: PointerEvent) => {
+      if (!active) {
+        if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 6) return;
+        active = true;
+        this.dragging = true;
+        if (!src.sel.has(entry.path)) {
+          src.sel.clear();
+          src.sel.add(entry.path);
+          src.anchor = entry.path;
+          this.syncSelection(src);
+        }
+        items = this.selected(src);
+        if (!items.length) return cleanup();
+        const title = items.length === 1 ? items[0].name : `${items.length} elementos`;
+        ghostHint = h("span.sftp-ghost-hint", null, "Arrastra al otro panel o a una carpeta");
+        ghost = h("div.sftp-ghost", null,
+          items.length === 1 ? (items[0].dir ? folderIcon(false) : fileIcon(items[0].name)) : svg(I.copy),
+          h("div.sftp-ghost-body", null, h("span.sftp-ghost-name", null, title), ghostHint),
+        );
+        document.body.appendChild(ghost);
+      }
+      if (ghost) {
+        ghost.style.transform = `translate3d(${ev.clientX + 14}px, ${ev.clientY + 14}px, 0)`;
+      }
+      clearHi();
+      const drop = resolveDrop(ev.clientX, ev.clientY);
+      if (drop) {
+        if (drop.rowEl) {
+          hiRow = drop.rowEl;
+          hiRow.classList.add("drop");
+        } else {
+          hiPane = drop.targetPane.el;
+          hiPane.classList.add("drop-pane");
+        }
+        if (ghostHint) ghostHint.textContent = drop.label;
+        ghost?.classList.add("ready");
+      } else {
+        if (ghostHint) ghostHint.textContent = "Arrastra al otro panel o a una carpeta";
+        ghost?.classList.remove("ready");
+      }
+    };
+
+    const cleanup = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onCancel);
+      clearHi();
+      ghost?.remove();
+      ghost = null;
+      this.dragging = false;
+    };
+
+    const onUp = (ev: PointerEvent) => {
+      const wasActive = active;
+      const drop = wasActive ? resolveDrop(ev.clientX, ev.clientY) : null;
+      cleanup();
+      if (!wasActive) return;
+      this.justDragged = true;
+      setTimeout(() => (this.justDragged = false), 80);
+      if (!drop || !items.length) return;
+      const valid = items.filter((x) => x.path !== drop.dir);
+      if (!valid.length) return;
+      if (drop.targetPane === src) this.moveInto(src, valid, drop.dir);
+      else this.transfer(src, valid, drop.dir);
+    };
+
+    const onCancel = () => cleanup();
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onCancel);
   }
 
   /** Actualiza la clase .sel en las filas existentes sin reconstruir el DOM. */
@@ -652,28 +780,9 @@ export class RemoteView {
     this.schedulePreview();
   }
 
-  /** Soltar encima de una carpeta: del otro panel copia; del mismo panel, mueve. */
-  private dropOnFolder(row: HTMLElement, p: PaneState, dir: string) {
-    row.addEventListener("dragover", (e) => {
-      if (!e.dataTransfer?.types.includes("text/drakode-side")) return;
-      e.preventDefault();
-      e.stopPropagation();
-      row.classList.add("drop");
-    });
-    row.addEventListener("dragleave", () => row.classList.remove("drop"));
-    row.addEventListener("drop", async (e) => {
-      row.classList.remove("drop");
-      const from = e.dataTransfer?.getData("text/drakode-side");
-      if (!from) return;
-      e.preventDefault();
-      e.stopPropagation();
-      this.dragging = false;
-      const src = from === "local" ? this.local : this.remote;
-      const items = this.selected(src).filter((x) => x.path !== dir);
-      if (!items.length) return;
-      if (src === p) await this.moveInto(p, items, dir);
-      else await this.transfer(src, items, dir);
-    });
+  /** Soltar encima de una carpeta: compatibilidad si el navegador dispara drop nativo. */
+  private dropOnFolder(_row: HTMLElement, _p: PaneState, _dir: string) {
+    /* Gestionado por startPointerDrag() para compatibilidad total con Tauri 2 WebView2. */
   }
 
   /** Mueve dentro del mismo equipo o servidor (arrastrar a una carpeta del mismo panel). */
@@ -1534,11 +1643,29 @@ export class RemoteView {
       this.followSeen.clear();
       this.render();
     }, `icon-btn${settings.sftpFollow ? ".on" : ""}`));
+    const localQuick = this.leftConn ? null : h("div.pane-quick", null,
+      h("button.pq-chip", { type: "button", onclick: async () => this.go(this.local, (await api.homeDir()) || "C:\\") }, "Inicio"),
+      h("button.pq-chip", { type: "button", onclick: async () => this.go(this.local, joinLocal((await api.homeDir()) || "C:\\", "Desktop")) }, "Escritorio"),
+      h("button.pq-chip", { type: "button", onclick: async () => this.go(this.local, (await api.documentsDir().catch(() => "")) || joinLocal((await api.homeDir()) || "C:\\", "Documents")) }, "Documentos"),
+      h("button.pq-chip", { type: "button", onclick: async () => this.go(this.local, joinLocal((await api.homeDir()) || "C:\\", "Downloads")) }, "Descargas"),
+    );
+    const remoteQuick = !on ? null : h("div.pane-quick", null,
+      h("button.pq-chip", { type: "button", onclick: () => this.go(this.remote, this.homes.get(this.current!.id) || "/") }, "~"),
+      h("button.pq-chip", { type: "button", onclick: () => this.go(this.remote, "/") }, "/"),
+      h("button.pq-chip", { type: "button", onclick: () => this.go(this.remote, "/var/log") }, "/var/log"),
+      h("button.pq-chip", { type: "button", onclick: () => this.go(this.remote, "/etc") }, "/etc"),
+      h("button.pq-chip", { type: "button", onclick: () => this.go(this.remote, "/tmp") }, "/tmp"),
+    );
+    const midRail = h("div.sftp-mid", { "aria-label": "Transferencia rápida" },
+      iconButton(I.upload, "Subir selección al servidor", "F5", () => this.upload(), "sftp-mid-btn"),
+      iconButton(I.download, "Bajar selección a este equipo", "F6", () => this.download(), "sftp-mid-btn"),
+      iconButton(I.sync, "Sincronizar carpetas", "Ctrl+Mayús+S", () => this.syncFolders(), "sftp-mid-btn"),
+    );
     clear(this.local.el);
-    this.local.el.append(localHead, localPath, this.local.list);
+    this.local.el.append(...[localHead, localPath, localQuick, this.local.list].filter((x): x is HTMLElement => !!x));
     clear(this.remote.el);
-    this.remote.el.append(remoteHead, remotePath, this.remote.list);
-    const row = h("div.panes-row", null, this.local.el, this.remote.el, settings.sftpPreview ? this.previewEl : null);
+    this.remote.el.append(...[remoteHead, remotePath, remoteQuick, this.remote.list].filter((x): x is HTMLElement => !!x));
+    const row = h("div.panes-row", null, this.local.el, midRail, this.remote.el, settings.sftpPreview ? this.previewEl : null);
     this.panesEl.append(row, this.queueEl);
     this.renderPane(this.local);
     if (on) this.renderPane(this.remote);

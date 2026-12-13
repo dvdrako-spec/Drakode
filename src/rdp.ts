@@ -6,9 +6,9 @@ import { listen } from "@tauri-apps/api/event";
 import { availableMonitors, getCurrentWindow, PhysicalPosition, PhysicalSize } from "@tauri-apps/api/window";
 import { api, Conn, RdpInput } from "./api";
 import { app } from "./app";
-import { extra, settings } from "./settings";
+import { extra, settings, update } from "./settings";
 import { I } from "./icons";
-import { ask, MenuItem, modal, prompt, toast } from "./ui";
+import { ask, contextMenu, MenuItem, modal, prompt, toast } from "./ui";
 import { clear, errCode, errMsg, h } from "./util";
 import { CustomTab, QuickAction, StatusItem } from "./workspace";
 import type { SessionRef } from "./tabs";
@@ -152,13 +152,68 @@ export class RdpTab extends CustomTab {
     this.connect();
   }
 
+  private sendCombo(codes: number[]) {
+    if (this.phase !== "open" || !this.rdpId) return;
+    const evs: RdpInput[] = [
+      ...codes.map((code) => ({ t: "key" as const, code, down: true })),
+      ...codes.slice().reverse().map((code) => ({ t: "key" as const, code, down: false })),
+    ];
+    api.rdpInput(this.rdpId, evs).catch((e) => toast(errMsg(e), "error"));
+    this.canvas.focus();
+  }
+
   private buildHud(): HTMLElement {
-    const btn = (icon: string, tip: string, fn: () => void, label?: string) => {
-      const b = h("button.rdp-hud-btn", { type: "button", "data-tip": tip, onclick: (e: MouseEvent) => { e.stopPropagation(); fn(); } });
+    const btn = (icon: string, tip: string, fn: (b: HTMLElement) => void, label?: string) => {
+      const b = h("button.rdp-hud-btn", { type: "button", "data-tip": tip, onclick: (e: MouseEvent) => { e.stopPropagation(); fn(b); } });
       b.innerHTML = icon;
       if (label) b.appendChild(h("span", null, label));
       return b;
     };
+    const resBtn = h("button.rdp-hud-btn.rdp-hud-res", {
+      type: "button",
+      "data-tip": "Cambiar resolución o escala HiDPI",
+      onclick: (e: MouseEvent) => {
+        e.stopPropagation();
+        const r = resBtn.getBoundingClientRect();
+        const setRes = (w: number, hh: number) => {
+          if (this.phase !== "open" || !this.rdpId) return;
+          const sc = settings.rdpHiDpi === false ? 100 : winScale();
+          this.lastSize = `${w}x${hh}@${sc}`;
+          api.rdpResize(this.rdpId, w, hh, sc).catch((er) => toast(errMsg(er), "error"));
+          this.canvas.focus();
+        };
+        contextMenu(r.left, r.bottom + 6, [
+          { title: true, label: "Resolución remota" },
+          { label: "Ajustar a la ventana (Auto)", action: () => { this.lastSize = ""; this.onResize(); this.canvas.focus(); } },
+          { label: "1920 × 1080 (Full HD)", action: () => setRes(1920, 1080) },
+          { label: "1600 × 900", action: () => setRes(1600, 900) },
+          { label: "1366 × 768", action: () => setRes(1366, 768) },
+          { label: "1280 × 720 (HD)", action: () => setRes(1280, 720) },
+          { separator: true, label: "" },
+          {
+            label: `${settings.rdpHiDpi === false ? "" : "✓ "}Escala HiDPI automática`,
+            action: () => {
+              update({ rdpHiDpi: settings.rdpHiDpi === false });
+              this.lastSize = "";
+              this.onResize();
+              this.updateHud();
+            },
+          },
+        ]);
+      },
+    }, this.hudMeta);
+    const keysBtn = btn(I.keyboard, "Enviar combinación de teclas", (b) => {
+      const r = b.getBoundingClientRect();
+      contextMenu(r.left, r.bottom + 6, [
+        { title: true, label: "Atajos al equipo remoto" },
+        { label: "Ctrl + Alt + Supr", action: () => this.cad() },
+        { label: "Ctrl + Mayús + Esc (Admin. tareas)", action: () => this.sendCombo([0x1d, 0x2a, 0x01]) },
+        { label: "Win + R (Ejecutar)", action: () => this.sendCombo([0xe05b, 0x13]) },
+        { label: "Win + L (Bloquear equipo)", action: () => this.sendCombo([0xe05b, 0x26]) },
+        { label: "Alt + Tab", action: () => this.sendCombo([0x38, 0x0f]) },
+        { label: "Tecla Windows (Inicio)", action: () => this.sendCombo([0xe05b]) },
+      ]);
+    }, "Teclas");
     const pinBtn = btn(I.pin, "Fijar barra superior", () => {
       this.hudPinned = !this.hudPinned;
       this.hud.classList.toggle("pinned", this.hudPinned);
@@ -166,9 +221,9 @@ export class RdpTab extends CustomTab {
       this.canvas.focus();
     });
     const bar = h("div.rdp-hud-bar", null,
-      h("span.rdp-hud-info", null, this.hudDot, h("span.rdp-hud-name", null, this.conn.name), this.hudMeta, this.hudTunnel),
+      h("span.rdp-hud-info", null, this.hudDot, h("span.rdp-hud-name", null, this.conn.name), resBtn, this.hudTunnel),
       h("span.rdp-hud-sep"),
-      btn(I.keyboard, "Enviar Ctrl+Alt+Supr al equipo remoto", () => this.cad(), "Ctrl+Alt+Supr"),
+      keysBtn,
       btn(I.copy, "Sincronizar portapapeles ahora", () => {
         if (this.phase === "open" && this.rdpId) {
           api.rdpClipboard(this.rdpId).then(() => toast("Portapapeles sincronizado", "info", 1500)).catch(() => {});

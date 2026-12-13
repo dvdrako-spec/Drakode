@@ -61,12 +61,18 @@ export function titlebar(): { el: HTMLElement; tabs: HTMLElement; renderWhere: (
     const r = more.getBoundingClientRect();
     app.toolbar.openMenu(r.right - 300, r.bottom + 4);
   }, "tb-btn");
+  const searchPill = h("button.tb-search", {
+    type: "button",
+    "aria-label": "Buscar conexiones, archivos o comandos (Ctrl+K)",
+    onclick: () => import("./palette").then((m) => m.openPalette()),
+  }, svg(I.search), h("span.tb-search-txt", null, "Buscar o conectar…"), h("kbd.tb-kbd", null, "Ctrl K"));
   const maxBtn = h("button", { "aria-label": "Maximizar", onclick: () => toggleMaximizeSafe() }, svg(I.max));
   const el = h("header.titlebar", { "data-tauri-drag-region": "" },
-    h("div.tb-logo", { "data-tauri-drag-region": "", title: "Drakode" }, svg(I.logo(22))),
+    h("div.tb-logo", { "data-tauri-drag-region": "", title: "Drakode 2.0 Preview" }, svg(I.logo(22)), h("span.tb-ver", null, "2.0")),
     tabs,
     allTabs,
     h("div.tb-drag", { "data-tauri-drag-region": "" }),
+    searchPill,
     tasks,
     where,
     bell,

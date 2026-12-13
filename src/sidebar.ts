@@ -93,8 +93,14 @@ export class Sidebar {
       if (this.view === v) b.classList.add("current");
       this.switcher.appendChild(b);
     }
-    this.switcher.appendChild(h("div.act-spacer"));
+    this.switcher.appendChild(h("div.act-sep"));
+    this.switcher.appendChild(iconButton(I.sync, "Archivos SFTP (doble panel)", "Ctrl+E", () => import("./filestab").then((m) => m.openFiles()), "act"));
     this.switcher.appendChild(iconButton(I.flask, "Banco de pruebas (SSH Linux / App)", "Ctrl+Mayús+U", () => import("./teststab").then((m) => m.openTestSuite()), "act"));
+    this.switcher.appendChild(h("div.act-spacer"));
+    this.switcher.appendChild(iconButton(I.theme, "Cambiar tema claro / oscuro", null, () => {
+      const dark = document.documentElement.classList.contains("dark");
+      update({ theme: dark ? "light" : "dark" });
+    }, "act"));
     this.switcher.appendChild(iconButton(I.settings, "Ajustes", "Ctrl+,", () => import("./settingsview").then((m) => m.openSettings()), "act"));
   }
 

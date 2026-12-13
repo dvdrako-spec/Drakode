@@ -423,18 +423,32 @@ export class TestSuiteTab extends CustomTab {
         }
       },
     }, "+ Nueva conexión SSH");
-    const refreshBtn = h("button.btn.small", { type: "button", onclick: () => this.refreshConns() }, "Actualizar lista");
+    const openTermBtn = h("button.btn.small", {
+      type: "button",
+      onclick: () => {
+        if (!this.sshSel.value) return toast("Elige primero una conexión SSH");
+        import("./terminal").then((m) => m.openTerminal(this.sshSel.value));
+      },
+    }, "Abrir Terminal");
+    const openSftpBtn = h("button.btn.small", {
+      type: "button",
+      onclick: () => {
+        if (!this.sshSel.value) return toast("Elige primero una conexión SSH");
+        import("./filestab").then((m) => m.openFiles(this.sshSel.value));
+      },
+    }, "Abrir SFTP");
+    const refreshBtn = h("button.btn.small", { type: "button", onclick: () => this.refreshConns() }, "Actualizar");
 
     const head = h("div.tests-head", null,
       h("div.tests-title-wrap", null,
-        h("div.tests-title-row", null, svg(I.flask), h("h1", null, "Banco de pruebas"), h("span.tests-badge", null, "v1.10 test")),
+        h("div.tests-title-row", null, svg(I.flask), h("h1", null, "Banco de pruebas"), h("span.tests-badge", null, "2.0 Preview")),
         h("p.tests-sub", null, "Selecciona una conexión SSH a un equipo Linux para verificar terminal, SFTP, integridad SHA-256, editor remoto, logs y túneles."),
       ),
       h("div.tests-actions", null, this.copyBtn, this.exportBtn, this.stopBtn, this.runBtn),
     );
 
     const targets = h("div.tests-card", null,
-      h("div.tests-card-head", null, h("span", null, "Equipos de prueba"), h("span.grow"), refreshBtn, newSshBtn),
+      h("div.tests-card-head", null, h("span", null, "Equipos de prueba"), h("span.grow"), openTermBtn, openSftpBtn, refreshBtn, newSshBtn),
       h("div.tests-grid", null,
         h("label.field-label", null, "Linux SSH (obligatorio)", this.sshSel),
         h("label.field-label", null, "Windows RDP (opcional)", this.rdpSel),

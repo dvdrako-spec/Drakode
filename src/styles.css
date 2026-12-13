@@ -1935,3 +1935,509 @@ body.term-full .main:focus-within { border-color: transparent; }
   color: var(--muted);
 }
 
+/* ==========================================================================
+   DRAKODE 2.0 PREVIEW · Sistema visual completo Zed + WebStorm + Apple
+   ========================================================================== */
+
+:root {
+  --frame: #e8ecf2;
+  --bg: #ffffff;
+  --bg-chrome: #f4f6fa;
+  --bg-toolbar: #f9fafc;
+  --bg-tabs: #f0f3f7;
+  --bg-input: #eef1f6;
+  --bg-hover: rgba(15, 23, 42, 0.055);
+  --bg-pressed: #e2e6ee;
+  --border: #e1e5ed;
+  --border-strong: #cfd6e2;
+  --accent: #0066dc;
+  --accent-hover: #0052b4;
+  --accent-soft: rgba(0, 102, 220, 0.1);
+}
+
+:root.dark {
+  --frame: #0b0d12;
+  --bg: #11141c;
+  --bg-chrome: #0f1219;
+  --bg-toolbar: #131722;
+  --bg-tabs: #0d1016;
+  --bg-input: #171b26;
+  --bg-hover: rgba(255, 255, 255, 0.06);
+  --bg-pressed: #1e2330;
+  --bg-active-line: #171c28;
+  --border: #1f2432;
+  --border-strong: #2c3345;
+  --sep: #222838;
+  --text: #e3e6ed;
+  --text-2: #c5cad6;
+  --text-3: #9da4b4;
+  --muted: #767e92;
+  --accent: #3b82f6;
+  --accent-hover: #60a5fa;
+  --accent-soft: rgba(59, 130, 246, 0.16);
+  --accent-text: #ffffff;
+  --sel-row: rgba(59, 130, 246, 0.24);
+  --sel-row-dim: rgba(255, 255, 255, 0.07);
+}
+
+/* Marco e Islas estilo WebStorm New UI / Zed */
+#app { background: var(--frame); }
+.body { gap: 8px; padding: 0 8px 6px 0; background: var(--frame); }
+.sidebar { background: var(--frame); border-right: 0; }
+.side-main, .main {
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+  overflow: hidden;
+}
+:root.dark .side-main, :root.dark .main {
+  border-color: #212634;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+.side-main:focus-within, .main:focus-within {
+  border-color: rgba(59, 130, 246, 0.5);
+}
+
+/* Barra de título unificada (44px) con Spotlight Search Pill */
+.titlebar {
+  height: 44px;
+  background: var(--frame);
+  border-bottom: 0;
+  padding-right: 2px;
+}
+.tb-logo {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 10px 0 12px;
+}
+.tb-ver {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 99px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  letter-spacing: 0.02em;
+}
+.tb-search {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 8px 0 10px;
+  margin-right: 6px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-chrome);
+  color: var(--muted);
+  font-size: 12px;
+  cursor: pointer;
+  flex: none;
+  max-width: 240px;
+}
+:root.dark .tb-search {
+  background: #141822;
+  border-color: #262c3c;
+}
+.tb-search:hover {
+  border-color: var(--accent);
+  color: var(--text);
+}
+.tb-search svg { width: 13px; height: 13px; flex: none; opacity: 0.8; }
+.tb-search-txt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tb-kbd, .bento-kbd {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--bg-pressed);
+  color: var(--text-3);
+  border: 1px solid var(--border);
+  flex: none;
+}
+
+/* Pestañas tipo píldora Apple / Zed */
+.tb-tabs .tabbar { background: transparent; border-bottom: 0; gap: 4px; }
+.tb-tabs .tab {
+  height: 30px;
+  border-radius: 8px;
+  padding: 0 8px 0 10px;
+  font-size: 12.5px;
+}
+.tb-tabs .tab.active {
+  background: var(--bg);
+  border-color: var(--border);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+:root.dark .tb-tabs .tab.active {
+  background: #191e2b;
+  border-color: #2c3448;
+  color: #ffffff;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+/* Raíl de actividad izquierdo */
+.activity { width: 46px; gap: 4px; padding: 6px 0 8px; background: var(--frame); }
+.activity .act { width: 34px; height: 34px; border-radius: 9px; }
+.activity .act-sep { width: 20px; height: 1px; background: var(--border-strong); margin: 4px 0; opacity: 0.7; }
+
+/* Barra de estado global inferior (26px) */
+.gstatus {
+  height: 26px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  background: var(--frame);
+  border-top: 1px solid var(--border);
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.gs-item { display: inline-flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gs-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-3);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.gs-btn svg { width: 12px; height: 12px; }
+.gs-btn:hover { background: var(--bg-hover); color: var(--text); }
+.gs-ver {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--muted);
+  padding-left: 4px;
+}
+
+/* ---------- Welcome Bento Dashboard (Zed + Apple + WebStorm) ---------- */
+.bento-welcome {
+  overflow: auto;
+  justify-content: flex-start;
+  padding: 36px 28px 40px;
+  background: var(--bg);
+}
+.bento-wrap {
+  width: 100%;
+  max-width: 860px;
+  margin: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.bento-hero {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.bento-brand {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.bento-h1-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.bento-brand h1 {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 650;
+  letter-spacing: -0.03em;
+}
+.bento-ver {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 99px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.bento-brand p {
+  margin: 2px 0 0;
+  font-size: 13.5px;
+  color: var(--muted);
+}
+.bento-spotlight {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 44px;
+  padding: 0 14px;
+  border-radius: 11px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-chrome);
+  color: var(--muted);
+  font-size: 13.5px;
+  text-align: left;
+  cursor: pointer;
+}
+:root.dark .bento-spotlight {
+  background: #161a25;
+  border-color: #283044;
+}
+.bento-spotlight span { flex: 1; }
+.bento-spotlight:hover {
+  border-color: var(--accent);
+  color: var(--text);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.bento-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.bento-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px;
+  border-radius: 11px;
+  border: 1px solid var(--border);
+  background: var(--bg-chrome);
+  text-align: left;
+  cursor: pointer;
+}
+:root.dark .bento-tile {
+  background: #151923;
+  border-color: #23293a;
+}
+.bento-tile:hover {
+  border-color: var(--accent);
+  transform: translateY(-1px);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.12);
+}
+.bento-tile.accent {
+  border-color: rgba(59, 130, 246, 0.45);
+  background: var(--accent-soft);
+}
+.bento-tile-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 2px;
+}
+.bento-ic {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  display: grid;
+  place-items: center;
+  color: var(--accent);
+}
+:root.dark .bento-ic {
+  background: #1c2230;
+  border-color: #2c3448;
+}
+.bento-tile-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+.bento-tile-desc {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.35;
+}
+.bento-cols {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.bento-card {
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  background: var(--bg-chrome);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+:root.dark .bento-card {
+  background: #141822;
+  border-color: #222838;
+}
+.bento-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-2);
+  padding: 0 4px;
+}
+.bento-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.bento-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 32px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.bento-row:hover { background: var(--bg-hover); }
+.bento-row-name { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bento-row-sub { margin-left: auto; font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 160px; }
+.bento-proto {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--bg-pressed);
+  color: var(--text-2);
+  flex: none;
+}
+.bento-proto.ssh { background: rgba(16, 185, 129, 0.16); color: #34d399; }
+.bento-proto.rdp { background: rgba(59, 130, 246, 0.18); color: #60a5fa; }
+.bento-proto.web { background: rgba(168, 85, 247, 0.18); color: #c084fc; }
+:root:not(.dark) .bento-proto.ssh { color: #059669; }
+:root:not(.dark) .bento-proto.rdp { color: #1d4ed8; }
+:root:not(.dark) .bento-proto.web { color: #7e22ce; }
+.bento-empty { padding: 14px 8px; font-size: 12px; color: var(--muted); text-align: center; }
+
+/* ---------- SFTP 2.0: Islands, Accesos rápidos, Raíl central y Drag & Drop ---------- */
+.remote { background: var(--frame); }
+.panes { gap: 8px; padding: 8px; background: var(--frame); }
+.panes-row { gap: 6px; }
+.pane {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  overflow: hidden;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+:root.dark .pane {
+  border-color: #212634;
+  background: #11141c;
+}
+.pane.focused {
+  border-color: rgba(59, 130, 246, 0.55);
+}
+.pane.drop-pane {
+  border-color: var(--accent) !important;
+  box-shadow: inset 0 0 0 2px var(--accent), 0 0 0 3px var(--accent-soft);
+}
+.frow.drop {
+  background: var(--accent-soft) !important;
+  outline: 1.5px solid var(--accent);
+  outline-offset: -1.5px;
+}
+.frow { height: 27px; }
+.pane-quick {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-chrome);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.pane-quick::-webkit-scrollbar { display: none; }
+.pq-chip {
+  height: 21px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex: none;
+}
+.pq-chip:hover {
+  border-color: var(--accent);
+  color: var(--text);
+  background: var(--accent-soft);
+}
+.sftp-mid {
+  flex: none;
+  width: 34px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.sftp-mid-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg);
+  color: var(--text-2);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.sftp-mid-btn:hover {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #ffffff;
+}
+.sftp-ghost {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 9999;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  border-radius: 10px;
+  background: rgba(20, 24, 34, 0.92);
+  backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45);
+  color: #f3f5f8;
+  max-width: 280px;
+}
+.sftp-ghost.ready {
+  border-color: #3b82f6;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45), 0 0 0 2px rgba(59, 130, 246, 0.35);
+}
+.sftp-ghost-body { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.sftp-ghost-name { font-size: 12.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sftp-ghost-hint { font-size: 11px; color: #93c5fd; white-space: nowrap; }
+
+.panes-row .fpreview {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+}
+.queue {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  overflow: hidden;
+}
+
+

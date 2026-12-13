@@ -18,35 +18,83 @@ import { initTooltips, toast } from "./ui";
 import { clear, errMsg, h, svg } from "./util";
 import { TextTab, Workspace } from "./workspace";
 
-function welcome(): HTMLElement {
-  const action = (icon: string, label: string, key: string, fn: () => void, primary = false) =>
-    h(`button.action${primary ? ".primary" : ""}`, { onclick: fn }, svg(icon), h("span", { style: { flexGrow: "1" } }, label), h("span.k", null, key));
-  return h("main.welcome", null,
-    svg(I.logo(72, 3)),
-    h("div", { style: { display: "flex", flexDirection: "column", alignItems: "center", gap: "6px" } },
-      h("h1", null, "Drakode"),
-      h("p", null, "Abre una conexión del árbol o búscala.")),
-    h("div.actions", null,
-      action(I.search, "Buscar conexión o pestaña…", "Ctrl K", () => import("./palette").then((m) => m.openPalette()), true),
-      action(I.servers, "Árbol de conexiones", "Ctrl B", () => app.sidebar.setView("conns")),
-      action(I.powershell, "Terminal PowerShell", "Ctrl Alt T", async () => (await import("./terminal")).openLocalTerminal(app.sidebar.localRoot() || "")),
-      action(I.folder, "Abrir carpeta…", "Ctrl Mayús O", () => app.sidebar.pickFolder()),
-      action(I.openFile, "Abrir archivo…", "Ctrl O", () => commands.openFile()),
-      action(I.flask, "Banco de pruebas (SSH Linux)…", "Ctrl Mayús U", () => import("./teststab").then((m) => m.openTestSuite())),
-    ),
-    closedBlock,
-    h("p.hint", null, "También puedes arrastrar archivos o carpetas a esta ventana. Ctrl+P abre rápido lo reciente."),
-  );
-}
+const closedBlock = h("div.bento-list");
+const quickConnsBlock = h("div.bento-list");
 
-const closedBlock = h("div.closed-list");
 function renderClosed() {
   clear(closedBlock);
   const list = app.ws.closed.slice(0, 5);
-  if (!list.length) return;
-  closedBlock.append(h("div.side-section", null, "Cerrados recientemente"),
-    ...list.map((r) => h("button.recent", { onclick: () => app.ws.reopen(r), title: r.path },
-      h("span.rname", null, r.title), h("span.rpath", null, r.connName ? `${r.connName} · ${r.path}` : r.path))));
+  if (!list.length) {
+    closedBlock.appendChild(h("div.bento-empty", null, "Sin pestañas cerradas recientemente"));
+    return;
+  }
+  closedBlock.append(...list.map((r) => h("button.bento-row", { onclick: () => app.ws.reopen(r), title: r.path },
+    h("span.bento-row-name", null, r.title),
+    h("span.bento-row-sub", null, r.connName ? `${r.connName} · ${r.path}` : r.path))));
+}
+
+function renderQuickConns() {
+  clear(quickConnsBlock);
+  const conns = app.remote.conns.slice(0, 6);
+  if (!conns.length) {
+    quickConnsBlock.appendChild(h("div.bento-empty", null, "Crea tu primera conexión SSH o RDP para verla aquí"));
+    return;
+  }
+  for (const c of conns) {
+    const p = (c.protocol || "ssh").toUpperCase();
+    const live = app.remote.connected.has(c.id);
+    quickConnsBlock.appendChild(h("button.bento-row", {
+      onclick: () => import("./connections").then((m) => m.openConn(c)),
+      title: `${c.user ? c.user + "@" : ""}${c.host}`,
+    },
+      h(`span.dot${live ? ".on" : ""}`),
+      h(`span.bento-proto.${p.toLowerCase()}`, null, p),
+      h("span.bento-row-name", null, c.name),
+      h("span.bento-row-sub.mono", null, c.host || c.url || "")));
+  }
+}
+
+function welcome(): HTMLElement {
+  const card = (icon: string, title: string, desc: string, key: string, fn: () => void, accent = false) =>
+    h(`button.bento-tile${accent ? ".accent" : ""}`, { type: "button", onclick: fn },
+      h("div.bento-tile-top", null, h("span.bento-ic", null, svg(icon)), h("kbd.bento-kbd", null, key)),
+      h("div.bento-tile-title", null, title),
+      h("div.bento-tile-desc", null, desc));
+  return h("main.welcome.bento-welcome", null,
+    h("div.bento-wrap", null,
+      h("div.bento-hero", null,
+        h("div.bento-brand", null,
+          svg(I.logo(46)),
+          h("div", null,
+            h("div.bento-h1-row", null, h("h1", null, "Drakode"), h("span.bento-ver", null, "2.0 Preview")),
+            h("p", null, "SSH, SFTP, RDP y visor de logs en un solo entorno."),
+          ),
+        ),
+        h("button.bento-spotlight", { type: "button", onclick: () => import("./palette").then((m) => m.openPalette()) },
+          svg(I.search),
+          h("span", null, "Buscar conexión, escribir usuario@ip o lanzar comando…"),
+          h("kbd.bento-kbd", null, "Ctrl K")),
+      ),
+      h("div.bento-grid", null,
+        card(I.sync, "Archivos SFTP", "Doble panel con arrastrar y soltar", "Ctrl E", () => openFiles(), true),
+        card(I.flask, "Banco de pruebas", "Batería completa con tu Linux SSH", "Ctrl Mayús U", () => import("./teststab").then((m) => m.openTestSuite())),
+        card(I.servers, "Nueva conexión", "Añade un servidor SSH, RDP o Web", "Ctrl B", () => app.remote.editConnection()),
+        card(I.powershell, "PowerShell local", "Terminal local en pestaña", "Ctrl Alt T", async () => (await import("./terminal")).openLocalTerminal(app.sidebar.localRoot() || "")),
+        card(I.folder, "Abrir carpeta", "Explorar proyecto o logs locales", "Ctrl Mayús O", () => app.sidebar.pickFolder()),
+        card(I.openFile, "Abrir archivo", "Editor CodeMirror o visor de logs", "Ctrl O", () => commands.openFile()),
+      ),
+      h("div.bento-cols", null,
+        h("section.bento-card", null,
+          h("div.bento-card-head", null, h("span", null, "Conexiones rápidas"), h("span.grow"),
+            h("button.btn.small", { type: "button", onclick: () => app.sidebar.setView("conns") }, "Ver árbol")),
+          quickConnsBlock),
+        h("section.bento-card", null,
+          h("div.bento-card-head", null, h("span", null, "Cerrados recientemente"), h("span.grow"),
+            h("button.btn.small", { type: "button", onclick: () => commands.quickOpen() }, "Ctrl P")),
+          closedBlock),
+      ),
+    ),
+  );
 }
 
 const t0 = performance.now();
@@ -77,8 +125,24 @@ async function main() {
   const editorBody = h("div.body", null, sidebar.el, main);
   const bodySlot = h("div", { style: { flexGrow: "1", display: "flex", flexDirection: "column", minHeight: "0" } });
   const statusSlot = h("div");
+  const globalStatus = h("footer.gstatus");
+  const renderGlobalStatus = () => {
+    clear(globalStatus);
+    const liveN = remote.connected.size;
+    const t = ws.active;
+    const info = t?.where() || (liveN ? `${liveN} ${liveN === 1 ? "conexión activa" : "conexiones activas"}` : "Listo");
+    const isDarkMode = document.documentElement.classList.contains("dark");
+    globalStatus.append(
+      h("span.gs-item", null, h(`span.dot${liveN ? ".on" : ""}`), h("span", null, info)),
+      h("span.grow"),
+      h("button.gs-btn", { type: "button", onclick: () => openFiles() }, svg(I.sync), "SFTP"),
+      h("button.gs-btn", { type: "button", onclick: () => import("./teststab").then((m) => m.openTestSuite()) }, svg(I.flask), "Pruebas"),
+      h("button.gs-btn", { type: "button", onclick: () => import("./settings").then((m) => m.update({ theme: isDarkMode ? "light" : "dark" })) }, svg(I.theme), isDarkMode ? "Oscuro" : "Claro"),
+      h("span.gs-ver", null, "Drakode 2.0 Preview"),
+    );
+  };
   const dropOverlay = h("div.drop-overlay", null, "Suelta para abrir");
-  root.append(tb.el, bodySlot, statusSlot, dropOverlay);
+  root.append(tb.el, bodySlot, statusSlot, globalStatus, dropOverlay);
 
   const computeTitle = () => {
     const t = ws.active;
@@ -92,10 +156,12 @@ async function main() {
   const syncChrome = () => {
     tb.setTitle(computeTitle());
     tb.renderWhere();
-    // 1.6: sin barra de estado abajo en las sesiones (terminal, escritorio, web…):
-    // solo se queda, fina, mientras se edita un archivo de texto.
     statusSlot.style.display = ws.active instanceof TextTab && !filesActive() ? "" : "none";
-    if (ws.isEmpty()) renderClosed();
+    renderGlobalStatus();
+    if (ws.isEmpty()) {
+      renderClosed();
+      renderQuickConns();
+    }
   };
   onRefreshChrome(() => {
     syncChrome();
@@ -133,7 +199,11 @@ async function main() {
   installShortcuts();
   const isMain = getCurrentWindow().label === "main";
   const remoteReady = remote.init().catch(() => {});
-  remote.onConnChange = () => sidebar.connsChanged();
+  remote.onConnChange = () => {
+    sidebar.connsChanged();
+    if (ws.isEmpty()) renderQuickConns();
+    renderGlobalStatus();
+  };
   // 1.7: una ventana sacada aparte solo abre la pestaña que se le pasó.
   if (!isMain) {
     document.body.classList.add("detached");
