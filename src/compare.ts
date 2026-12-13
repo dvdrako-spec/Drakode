@@ -214,6 +214,14 @@ export function compareMenu(t: TextTab, x: number, y: number) {
     } });
   } else if (t.source.kind === "local") {
     const local = t.source.path;
+    items.push({ label: "Versión en Git (HEAD)", action: async () => {
+      try {
+        const head = await api.gitShowHead(local);
+        openCompare({ ...current(t), title: "Actual (editando)" }, { title: "Git HEAD", sub: basename(local), text: head }, t.title());
+      } catch (e) {
+        toast(errMsg(e), "error");
+      }
+    } });
     const connected = app.remote.conns.filter((c) => app.remote.connected.has(c.id));
     for (const c of connected) {
       items.push({ label: `El mismo en ${c.name}…`, action: async () => {

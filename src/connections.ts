@@ -230,6 +230,30 @@ export async function openList(list: Conn[], sideBySide = false) {
   for (const c of rest) await openConn(c);
 }
 
+/** Espacio de cliente activo (vacío = todos los clientes). */
+let clientFilter = "";
+const clientFilterListeners: (() => void)[] = [];
+export function getClientFilter() {
+  return clientFilter;
+}
+export function setClientFilter(name: string) {
+  if (clientFilter === name) return;
+  clientFilter = name;
+  clientFilterListeners.forEach((f) => f());
+}
+export function onClientFilter(fn: () => void) {
+  clientFilterListeners.push(fn);
+}
+export function topClients(): string[] {
+  const set = new Set<string>();
+  for (const c of app.remote?.conns || []) {
+    if (c.temporary) continue;
+    const top = (c.group || "").split("/").map((x) => x.trim()).filter(Boolean)[0];
+    if (top) set.add(top);
+  }
+  return [...set].sort((a, b) => a.localeCompare(b, "es"));
+}
+
 export class ConnPanel implements SidePanel {
   el: HTMLElement;
   private list: HTMLElement;
@@ -295,16 +319,24 @@ export class ConnPanel implements SidePanel {
       this.moreMenu(r.left, r.bottom + 4);
     }, "icon-btn");
     onConnState(() => this.render());
+    onClientFilter(() => this.render());
     this.el = h("div.side-pane.conn-pane", null,
       h("div.side-head", null, h("div.side-title", null, "Conexiones"), add),
       h("div.filter-wrap", null, this.filter, h("span.kbd-hint", { "aria-hidden": "true" }, "Ctrl K")),
       this.list);
   }
 
-  /** Conexiones que pasan el filtro. */
+  /** Conexiones que pasan el filtro (texto + espacio de cliente activo). */
   private visible(): Conn[] {
     const q = this.filter.value.trim().toLowerCase();
-    return app.remote.conns.filter((c) => !q || `${c.name} ${c.host} ${c.group} ${c.user} ${c.url} ${c.notes}`.toLowerCase().includes(q));
+    const cf = getClientFilter();
+    return app.remote.conns.filter((c) => {
+      if (cf) {
+        const top = (c.group || "").split("/").map((x) => x.trim()).filter(Boolean)[0] || "";
+        if (top !== cf) return false;
+      }
+      return !q || `${c.name} ${c.host} ${c.group} ${c.user} ${c.url} ${c.notes}`.toLowerCase().includes(q);
+    });
   }
 
   onShow() {
@@ -529,6 +561,7 @@ export class ConnPanel implements SidePanel {
     if (c.secretSource === "bitwarden" && c.secretRef) {
       copyItems.push({ label: "Usuario", action: () => import("./bwkey").then((m) => m.copyFromVault(c, "username")) });
       copyItems.push({ label: "Contraseña (se borra a los 30 s)", action: () => import("./bwkey").then((m) => m.copyFromVault(c, "password")) });
+      copyItems.push({ label: "Código 2FA (TOTP)", action: () => import("./bwkey").then((m) => m.copyTotp(c)) });
       more.push({ label: "Abrir la entrada de Bitwarden", action: () => import("./bwkey").then((m) => m.openItem(c)) });
     } else if (c.user) copyItems.push({ label: "Usuario", action: () => copy(c.user, "Usuario") });
     if (copyItems.length) items.push({ label: "Copiar", items: copyItems });

@@ -1342,6 +1342,9 @@ export class RemoteView {
     }
     if (view.length) items.push({ label: "Abrir con", items: view });
     const cmp: MenuItem[] = [];
+    if (e && !e.dir) {
+      cmp.push({ label: "Con el archivo del panel opuesto", action: () => this.comparePanes(p, e) });
+    }
     if (e && p.side === "remote" && !e.dir && this.current) {
       const c = this.current;
       cmp.push({ label: "Con el mismo en otra conexión…", action: async () => {
@@ -1638,11 +1641,14 @@ export class RemoteView {
       on ? h("span.dot.on", { "aria-label": "Conectado" }) : null,
       on ? iconButton(I.power, "Desconectar", null, () => this.disconnect(this.current!.id), "icon-btn") : null,
       h("span.grow"), tools(this.remote));
-    const remotePath = pathRow(this.remote, iconButton(I.follow, settings.sftpFollow ? "Sigue a la terminal SSH (clic para dejar de seguir)" : "Seguir la carpeta de la terminal SSH", null, () => {
-      update({ sftpFollow: !settings.sftpFollow });
-      this.followSeen.clear();
-      this.render();
-    }, `icon-btn${settings.sftpFollow ? ".on" : ""}`));
+    const remotePath = pathRow(this.remote, h("span.pane-path-extra", null,
+      on ? iconButton(I.search, "Buscar archivos en esta carpeta del servidor", null, () => this.remoteFind(), "icon-btn") : null,
+      iconButton(I.follow, settings.sftpFollow ? "Sigue a la terminal SSH (clic para dejar de seguir)" : "Seguir la carpeta de la terminal SSH", null, () => {
+        update({ sftpFollow: !settings.sftpFollow });
+        this.followSeen.clear();
+        this.render();
+      }, `icon-btn${settings.sftpFollow ? ".on" : ""}`),
+    ));
     const localQuick = this.leftConn ? null : h("div.pane-quick", null,
       h("button.pq-chip", { type: "button", onclick: async () => this.go(this.local, (await api.homeDir()) || "C:\\") }, "Inicio"),
       h("button.pq-chip", { type: "button", onclick: async () => this.go(this.local, joinLocal((await api.homeDir()) || "C:\\", "Desktop")) }, "Escritorio"),
@@ -1659,6 +1665,7 @@ export class RemoteView {
     const midRail = h("div.sftp-mid", { "aria-label": "Transferencia rápida" },
       iconButton(I.upload, "Subir selección al servidor", "F5", () => this.upload(), "sftp-mid-btn"),
       iconButton(I.download, "Bajar selección a este equipo", "F6", () => this.download(), "sftp-mid-btn"),
+      iconButton(I.compare, "Comparar archivo local ↔ remoto", null, () => this.comparePanes(), "sftp-mid-btn"),
       iconButton(I.sync, "Sincronizar carpetas", "Ctrl+Mayús+S", () => this.syncFolders(), "sftp-mid-btn"),
     );
     clear(this.local.el);
@@ -1678,14 +1685,90 @@ export class RemoteView {
     this.renderQueue();
   }
 
+  /** Compara el archivo seleccionado con su homólogo (o selección) en el panel opuesto. */
+  async comparePanes(from?: PaneState, item?: Entry) {
+    const p = from || this.pane();
+    const other = this.other(p);
+    const a = item && !item.dir ? item : this.selected(p).find((x) => !x.dir);
+    if (!a) return toast("Selecciona un archivo para comparar");
+    const b = this.selected(other).find((x) => !x.dir)
+      || other.entries.find((x) => !x.dir && x.name.toLowerCase() === a.name.toLowerCase());
+    if (!b) return toast(`No hay «${a.name}» ni otro archivo seleccionado en el panel opuesto`);
+    const cidA = this.connOf(p);
+    const cidB = this.connOf(other);
+    const left = p.side === "local"
+      ? (cidA ? { path: a.path, remote: true, connId: cidA } : { path: a.path, remote: false })
+      : (cidB ? { path: b.path, remote: true, connId: cidB } : { path: b.path, remote: false });
+    const right = p.side === "local"
+      ? (cidB ? { path: b.path, remote: true, connId: cidB } : { path: b.path, remote: false })
+      : (cidA ? { path: a.path, remote: true, connId: cidA } : { path: a.path, remote: false });
+    setMode("editor");
+    await (await import("./compare")).compareEntries(left, right);
+  }
+
+  /** Búsqueda remota rápida en el servidor conectado (find -maxdepth 5 -iname). */
+  async remoteFind() {
+    const c = this.current;
+    if (!c || !this.connected.has(c.id)) return toast("Conecta primero con un servidor");
+    const base = this.remote.path || "/";
+    const inp = h("input.input", { placeholder: "Nombre o patrón (ej: *.conf, sip, error*.log)", spellcheck: false }) as HTMLInputElement;
+    const status = h("div.meta", null, `Buscando dentro de ${base} (hasta 5 niveles)`);
+    const results = h("div.rfind-list");
+    let running = false;
+    const runSearch = async () => {
+      const term = inp.value.trim();
+      if (!term || running) return;
+      running = true;
+      status.textContent = "Buscando en el servidor…";
+      clear(results);
+      try {
+        const pat = term.includes("*") || term.includes("?") ? term : `*${term}*`;
+        const r = await api.sshExec(c.id, `find ${q(base)} -maxdepth 5 -iname ${q(pat)} 2>/dev/null | head -n 80`);
+        const lines = r.output.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+        status.textContent = lines.length ? `${lines.length} resultado${lines.length === 1 ? "" : "s"}${lines.length === 80 ? " (máx. 80)" : ""}` : "Sin coincidencias";
+        for (const full of lines) {
+          const name = basename(full);
+          const dir = full.slice(0, Math.max(1, full.lastIndexOf("/"))) || "/";
+          const row = h("div.rfind-row", null,
+            fileIcon(name),
+            h("span.rfind-path", { onclick: () => { close(); this.go(this.remote, dir); } },
+              h("b", null, name),
+              h("span.meta", null, dir)),
+            h("button.btn.small", { onclick: () => { close(); setMode("editor"); app.ws.openRemote(c.id, c.name, full); } }, "Editar"),
+            /\.(log|out|txt)$/i.test(name) ? h("button.btn.small", { onclick: async () => { close(); setMode("editor"); (await import("./logview")).openLogRemote(c.id, c.name, full); } }, "Log") : null,
+          );
+          results.appendChild(row);
+        }
+      } catch (e) {
+        status.textContent = errMsg(e);
+      } finally {
+        running = false;
+      }
+    };
+    inp.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); runSearch(); }
+    });
+    const d = h("div.dialog.rfind-dlg", null,
+      h("h2", null, `Buscar en ${displayName(c.name)}`),
+      h("div.rfind-bar", null, inp, h("button.btn.primary", { onclick: runSearch }, "Buscar")),
+      status,
+      results,
+      h("div.buttons", null, h("span.grow"), h("button.btn", { onclick: () => close() }, "Cerrar")),
+    );
+    const close = modal(d, () => close());
+    setTimeout(() => inp.focus(), 20);
+  }
+
   private renderToolbar() {
     const el = this.toolbarEl;
     clear(el);
     const B = (icon: string, label: string, key: string | null, fn: () => void, cls = "tb") => el.appendChild(iconButton(icon, label, key, fn, cls));
     B(I.upload, "Subir al servidor", "F5", () => this.upload());
     B(I.download, "Bajar al equipo", "F6", () => this.download());
+    B(I.compare, "Comparar archivo local ↔ remoto", null, () => this.comparePanes());
     B(I.sync, "Sincronizar carpetas (vista previa antes de copiar)", "Ctrl+Mayús+S", () => this.syncFolders());
     el.appendChild(h("span.sep"));
+    B(I.search, "Buscar archivos en el servidor", null, () => this.remoteFind());
     B(I.rename, "Renombrar", "F2", () => this.renameSel());
     B(I.trash, "Eliminar", "Supr", () => this.deleteSel());
     B(I.props, "Propiedades", null, () => {

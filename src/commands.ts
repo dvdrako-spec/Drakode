@@ -167,6 +167,7 @@ export function installShortcuts() {
     else if (ctrl && e.shiftKey && k === "f") app.sidebar.setView("search");
     else if (ctrl && e.shiftKey && k === "e") app.sidebar.setView("files");
     else if (ctrl && e.shiftKey && k === "i") app.sidebar.setView("snippets");
+    else if (ctrl && e.shiftKey && k === "a") import("./agenttab").then((m) => m.openAgentTab());
     else if (ctrl && e.shiftKey && k === "u") import("./teststab").then((m) => m.openTestSuite());
     // 1.6: Ctrl+K (y Ctrl+Mayús+K) = búsqueda global en pestañas y conexiones (también usuario@ip).
     else if (ctrl && !e.altKey && k === "k") import("./palette").then((m) => m.openPalette());

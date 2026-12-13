@@ -7,7 +7,7 @@ import { api, Conn } from "./api";
 import { app } from "./app";
 import { I } from "./icons";
 import { extra, settings } from "./settings";
-import { ask, isDialogOpen, prompt, toast } from "./ui";
+import { ask, contextMenu, isDialogOpen, prompt, toast } from "./ui";
 import { errCode, errMsg, h, svg } from "./util";
 import { CustomTab, StatusItem } from "./workspace";
 import type { SessionRef } from "./tabs";
@@ -51,6 +51,7 @@ export class WebTab extends CustomTab {
   private addr: HTMLInputElement;
   private banner: HTMLElement;
   private dot: HTMLElement;
+  private reloadBtn: HTMLElement;
   label = "";
   url: string;
   private pageTitle = "";
@@ -60,6 +61,8 @@ export class WebTab extends CustomTab {
   private visibleNow = false;
   private ro: ResizeObserver;
   private pingTimer = 0;
+  private reloadTimer = 0;
+  private reloadSec = 0;
   private fails = 0;
   private downSince = 0;
   private closed = false;
@@ -78,6 +81,10 @@ export class WebTab extends CustomTab {
     this.banner = h("div.term-banner.web-banner", { hidden: true });
     this.slot = h("div.web-slot", null, h("div.side-note", null, "Abriendo…"));
     const btn = (label: string, tip: string, fn: () => void) => h("button.btn.small", { onclick: fn, "data-tip": tip }, label);
+    this.reloadBtn = h("button.btn.small.web-auto", {
+      "data-tip": "Auto-recarga periódica (ideal para consolas MX-ONE/SBC o dashboards)",
+      onclick: () => this.openReloadMenu(),
+    }, svg(I.clock), h("span", null, "Auto"));
     this.el = h("div.web-tab", null,
       h("div.term-bar.web-bar", null,
         ib(I.back, "Atrás", () => this.nav("back")),
@@ -86,6 +93,8 @@ export class WebTab extends CustomTab {
         this.dot,
         this.addr,
         conn.user ? btn("Entrar", `Rellena el usuario «${conn.user}» y la contraseña en la página y entra`, () => this.login()) : null,
+        conn.secretSource === "bitwarden" && conn.secretRef ? btn("2FA", "Copia el código TOTP (2FA) desde Bitwarden", () => import("./bwkey").then((m) => m.copyTotp(conn))) : null,
+        this.reloadBtn,
         ib(I.camera, "Captura (solo la web): copia y guarda en Documentos\\Drakode\\capturas\\cliente", () => this.capture()),
         btn("Descargas", "Abre la carpeta de descargas de este cliente", () => this.openDownloads()),
         !extra("f12") ? null : btn("F12", "Herramientas de desarrollador (también con F12 dentro de la página)", () => this.label && api.webDevtools(this.label).catch((e) => toast(errMsg(e), "error")))),
@@ -95,6 +104,41 @@ export class WebTab extends CustomTab {
     this.ro.observe(this.slot);
     window.addEventListener("resize", this.onWinResize);
     this.open();
+  }
+
+  private setAutoReload(sec: number) {
+    clearInterval(this.reloadTimer);
+    this.reloadTimer = 0;
+    this.reloadSec = sec;
+    const lbl = this.reloadBtn.querySelector("span");
+    if (lbl) lbl.textContent = sec ? (sec >= 60 ? `${sec / 60}m` : `${sec}s`) : "Auto";
+    this.reloadBtn.classList.toggle("on", sec > 0);
+    if (sec > 0) {
+      this.reloadTimer = window.setInterval(() => {
+        if (!document.hidden && this.label && this.shown) this.nav("reload");
+      }, sec * 1000);
+      toast(`Auto-recarga activada cada ${sec >= 60 ? `${sec / 60} min` : `${sec} s`}`, "info", 2200);
+    } else {
+      toast("Auto-recarga desactivada", "info", 1800);
+    }
+    app.ws.renderStatus();
+  }
+
+  private openReloadMenu() {
+    const r = this.reloadBtn.getBoundingClientRect();
+    const opts = [
+      { sec: 0, label: "Desactivada" },
+      { sec: 30, label: "Cada 30 segundos" },
+      { sec: 60, label: "Cada 1 minuto" },
+      { sec: 300, label: "Cada 5 minutos" },
+    ];
+    contextMenu(r.left, r.bottom + 4, [
+      { title: true, label: "Auto-recarga de la página" },
+      ...opts.map((o) => ({
+        label: `${this.reloadSec === o.sec ? "✓ " : ""}${o.label}`,
+        action: () => this.setAutoReload(o.sec),
+      })),
+    ]);
   }
 
   title() {
@@ -141,9 +185,11 @@ export class WebTab extends CustomTab {
   sessionMenu() {
     const items = [
       { label: "Volver a cargar", action: () => this.nav("reload") },
+      { label: this.reloadSec ? `Desactivar auto-recarga (${this.reloadSec >= 60 ? `${this.reloadSec / 60}m` : `${this.reloadSec}s`})` : "Auto-recarga cada 1 min", action: () => this.setAutoReload(this.reloadSec ? 0 : 60) },
       { label: "Descargas de este cliente", action: () => this.openDownloads() },
     ];
     if (this.conn.user) items.push({ label: `Entrar como ${this.conn.user}`, action: () => this.login() });
+    if (this.conn.secretSource === "bitwarden" && this.conn.secretRef) items.push({ label: "Copiar código 2FA (TOTP)", action: () => import("./bwkey").then((m) => m.copyTotp(this.conn)) });
     items.push({ label: "Captura de la página", action: () => this.capture() });
     if (extra("f12")) items.push({ label: "Herramientas de desarrollador (F12)", action: () => { if (this.label) api.webDevtools(this.label).catch((e) => toast(errMsg(e), "error")); } });
     return items;
@@ -151,6 +197,7 @@ export class WebTab extends CustomTab {
   status(): StatusItem[] {
     const s: StatusItem[] = [{ text: this.client ? `Cliente: ${this.client}` : "Web" }];
     if (this.conn.via || this.via) s.push({ text: "Por el túnel SSH del cliente" });
+    if (this.reloadSec) s.push({ text: `Auto-recarga: ${this.reloadSec >= 60 ? `${this.reloadSec / 60}m` : `${this.reloadSec}s`}` });
     if (this.downSince) s.push({ text: "No responde" });
     return s;
   }
@@ -168,6 +215,7 @@ export class WebTab extends CustomTab {
     this.ro.disconnect();
     window.removeEventListener("resize", this.onWinResize);
     clearInterval(this.pingTimer);
+    clearInterval(this.reloadTimer);
     if (this.label) {
       live.delete(this.label);
       api.webClose(this.label).catch(() => {});

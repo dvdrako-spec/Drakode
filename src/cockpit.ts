@@ -5,7 +5,7 @@ import { app } from "./app";
 import { writeClip } from "./clip";
 import { fileIcon, folderIcon } from "./fileicon";
 import { I } from "./icons";
-import { toast } from "./ui";
+import { prompt, toast } from "./ui";
 import { clear, errMsg, fmtSize, h, remoteParent, svg } from "./util";
 
 export interface Telemetry {
@@ -552,6 +552,49 @@ export class ServerCockpit {
         : h("div.ck-card-foot", null, h("span", null, "Sin unidades en fallo"), h("button.ck-link", { type: "button", onclick: () => this.cb.runCmd("systemctl --type=service --state=running --no-pager | head -n 25", true) }, "Ver activos")),
     );
 
+    // 5b. Túneles SSH en vivo (crear -L al vuelo sin desconectar)
+    const tunListEl = h("div.ck-procs");
+    const refreshTuns = () => {
+      api.tunnelStates(this.conn.id).then((st) => {
+        clear(tunListEl);
+        if (!st.length) {
+          tunListEl.appendChild(h("div.ck-card-foot", null, h("span", null, "Sin túneles activos")));
+          return;
+        }
+        for (const t of st) {
+          tunListEl.appendChild(h("button.ck-ip-chip", {
+            type: "button",
+            title: t.error || "Clic para copiar 127.0.0.1:" + t.port,
+            onclick: () => { writeClip(`127.0.0.1:${t.port}`); toast(`127.0.0.1:${t.port} copiado`, "info", 1500); },
+          }, `${t.ok ? "●" : "○"} ${t.label || `127.0.0.1:${t.port}`}`));
+        }
+      }).catch(() => {});
+    };
+    refreshTuns();
+    const tunCard = h("section.ck-card", null,
+      h("div.ck-card-top", null,
+        h("span.ck-card-title", null, "Túneles SSH"),
+        h("button.ck-link", {
+          type: "button",
+          onclick: async () => {
+            const spec = await prompt("Nuevo túnel local (-L)", "Destino desde este servidor (ej. 127.0.0.1:8080 o 10.0.0.5:443)", "127.0.0.1:8080", { okLabel: "Abrir túnel" });
+            if (!spec) return;
+            const m = /^([^:\s]+):(\d+)$/.exec(spec.trim());
+            if (!m) return toast("Formato esperado: host:puerto (ej. 127.0.0.1:8080)", "error");
+            try {
+              const lport = await api.tunnelLocal(this.conn.id, m[1], Number(m[2]));
+              await writeClip(`127.0.0.1:${lport}`);
+              toast(`Túnel activo: 127.0.0.1:${lport} → ${m[1]}:${m[2]} (copiado)`, "info", 5000);
+              refreshTuns();
+            } catch (e) {
+              toast(errMsg(e), "error");
+            }
+          },
+        }, "+ Túnel -L"),
+      ),
+      tunListEl,
+    );
+
     // 6. Top procesos
     const procCard = d.procs.length ? h("section.ck-card", null,
       h("div.ck-card-top", null, h("span.ck-card-title", null, "Top procesos"), h("span.ck-card-sub", null, "CPU / RAM")),
@@ -563,7 +606,7 @@ export class ServerCockpit {
       ),
     ) : null;
 
-    this.drawerBody.append(...[mxCard, cpuCard, memCard, diskCard, svcCard, netCard, procCard].filter((x): x is HTMLElement => !!x));
+    this.drawerBody.append(...[mxCard, cpuCard, memCard, diskCard, tunCard, svcCard, netCard, procCard].filter((x): x is HTMLElement => !!x));
   }
 
   private renderCmds() {

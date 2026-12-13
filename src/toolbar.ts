@@ -66,9 +66,48 @@ export function titlebar(): { el: HTMLElement; tabs: HTMLElement; renderWhere: (
     "aria-label": "Buscar conexiones, archivos o comandos (Ctrl+K)",
     onclick: () => import("./palette").then((m) => m.openPalette()),
   }, svg(I.search), h("span.tb-search-txt", null, "Buscar o conectar…"), h("kbd.tb-kbd", null, "Ctrl K"));
+  const wsBtn = h("button.tb-ws", {
+    type: "button",
+    hidden: true,
+    "data-tip": "Cambiar espacio de cliente (filtra el árbol de conexiones)",
+    onclick: async () => {
+      const m = await import("./connections");
+      const clients = m.topClients();
+      const cur = m.getClientFilter();
+      const r = wsBtn.getBoundingClientRect();
+      contextMenu(r.left, r.bottom + 4, [
+        { title: true, label: "Espacio de cliente" },
+        { label: `${!cur ? "✓ " : ""}Todos los clientes`, action: () => { m.setClientFilter(""); renderWs(); } },
+        ...(clients.length ? [{ separator: true, label: "" }] : []),
+        ...clients.map((cl) => ({
+          label: `${cur === cl ? "✓ " : ""}${cl}`,
+          swatch: settings.clientColors?.[cl],
+          action: () => {
+            m.setClientFilter(cl);
+            app.sidebar.setView("conns");
+            renderWs();
+          },
+        })),
+      ]);
+    },
+  });
+  const renderWs = async () => {
+    const m = await import("./connections");
+    const clients = m.topClients();
+    const cur = m.getClientFilter();
+    wsBtn.hidden = !clients.length;
+    if (!clients.length) return;
+    clear(wsBtn);
+    const col = cur ? settings.clientColors?.[cur] : "";
+    wsBtn.classList.toggle("active", !!cur);
+    if (col) wsBtn.appendChild(h("span.tb-ws-dot", { style: { background: col } }));
+    wsBtn.append(h("span", null, cur || "Todos"), svg(I.chevronDown));
+  };
+  import("./connections").then((m) => m.onClientFilter(() => renderWs()));
   const maxBtn = h("button", { "aria-label": "Maximizar", onclick: () => toggleMaximizeSafe() }, svg(I.max));
   const el = h("header.titlebar", { "data-tauri-drag-region": "" },
     h("div.tb-logo", { "data-tauri-drag-region": "", title: "Drakode 2.0 Preview" }, svg(I.logo(22)), h("span.tb-ver", null, "2.0")),
+    wsBtn,
     tabs,
     allTabs,
     h("div.tb-drag", { "data-tauri-drag-region": "" }),
@@ -89,7 +128,10 @@ export function titlebar(): { el: HTMLElement; tabs: HTMLElement; renderWhere: (
   });
   const renderWhere = () => {
     clear(where);
+    renderWs();
     const t = app.ws.active;
+    // En terminal SSH ya se muestra la telemetría viva en el HUD del Cockpit: evitamos duplicarlo.
+    if (t instanceof CustomTab && t.type === "terminal") return;
     const w = t?.where() || "";
     if (!w) return;
     const live = t!.live();
@@ -139,6 +181,7 @@ export function newTabMenu(x: number, y: number) {
     { label: "Abrir archivo…", key: "Ctrl+O", action: () => commands.openFile() },
     { label: "Abrir carpeta…", key: "Ctrl+Mayús+O", action: () => app.sidebar.pickFolder() },
     { separator: true, label: "" },
+    { label: "Asistente y diagnóstico (sin suscripción)", key: "Ctrl+Mayús+A", action: () => import("./agenttab").then((m) => m.openAgentTab()) },
     { label: "Banco de pruebas (SSH Linux)…", key: "Ctrl+Mayús+U", action: () => import("./teststab").then((m) => m.openTestSuite()) },
   ]);
 }

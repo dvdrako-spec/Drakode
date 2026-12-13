@@ -1026,6 +1026,47 @@ pub async fn bw_copy(state: tauri::State<'_, crate::sftp::Sftp>, conn_id: String
     Ok(())
 }
 
+/// Copia el código TOTP (2FA) de la entrada de Bitwarden al portapapeles (con
+/// borrado automático a los 30 s) y devuelve el código para mostrar aviso.
+#[tauri::command]
+pub async fn bw_totp(state: tauri::State<'_, crate::sftp::Sftp>, conn_id: String) -> CmdResult<String> {
+    let conn = crate::sftp::find_conn_pub(&state, &conn_id).ok_or_else(|| E::msg("Conexión no encontrada"))?;
+    let item_id = conn.secret_ref.trim().to_string();
+    if item_id.is_empty() {
+        return Err(E::msg("Esta conexión no está enlazada a una entrada de Bitwarden"));
+    }
+    let Some((key, bw)) = session() else {
+        return Err(E::code("bw_locked", "Desbloquea Bitwarden primero"));
+    };
+    let code = tokio::task::spawn_blocking(move || {
+        let out = bw_blocking(&key, &bw, &["get", "totp", &item_id], Duration::from_secs(15)).map_err(|m| E::code(&m.code, m.message))?;
+        if !out.status.success() {
+            let err = strip_ansi(String::from_utf8_lossy(&out.stderr).trim());
+            return Err(E::msg(if err.is_empty() { "Esta entrada no tiene código TOTP (2FA)".into() } else { err }));
+        }
+        let s = strip_ansi(String::from_utf8_lossy(&out.stdout).trim());
+        if s.is_empty() {
+            return Err(E::msg("Esta entrada no tiene código TOTP (2FA)"));
+        }
+        Ok(s)
+    })
+    .await
+    .map_err(|e| E::msg(e.to_string()))??;
+    let mut cb = arboard::Clipboard::new().map_err(|e| E::msg(format!("No se pudo usar el portapapeles: {e}")))?;
+    cb.set_text(code.as_str()).map_err(|e| E::msg(format!("No se pudo copiar: {e}")))?;
+    let wipe = code.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(30));
+        if let Ok(mut cb) = arboard::Clipboard::new() {
+            if cb.get_text().map(|t| t == wipe).unwrap_or(false) {
+                let _ = cb.set_text(String::new());
+                let _ = cb.clear();
+            }
+        }
+    });
+    Ok(code)
+}
+
 /// La contraseña de una conexión para escribirla en su terminal (1.7):
 /// la de Bitwarden o la escrita a mano en esta sesión. Nunca va a la interfaz.
 pub fn secret_for_typing(conn: &Conn) -> Result<Secret, Miss> {

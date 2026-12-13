@@ -47,8 +47,20 @@ impl SecretProvider for Bitwarden {
     }
 }
 
+/// 1Password CLI (`op read op://Vault/Item/password`) como proveedor adicional.
+pub struct OnePassword;
+
+impl SecretProvider for OnePassword {
+    fn id(&self) -> &'static str {
+        "1password"
+    }
+    fn get(&self, conn: &Conn) -> Option<Secret> {
+        crate::gitops::onepassword_read(&conn.secret_ref)
+    }
+}
+
 fn providers() -> Vec<Box<dyn SecretProvider>> {
-    vec![Box::new(AskEveryTime), Box::new(Bitwarden)]
+    vec![Box::new(AskEveryTime), Box::new(Bitwarden), Box::new(OnePassword)]
 }
 
 /// Busca la contraseña en el proveedor que tenga asignado la conexión.

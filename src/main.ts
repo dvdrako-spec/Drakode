@@ -77,11 +77,11 @@ function welcome(): HTMLElement {
       ),
       h("div.bento-grid", null,
         card(I.sync, "Archivos SFTP", "Doble panel con arrastrar y soltar", "Ctrl E", () => openFiles(), true),
+        card(I.spark, "Asistente y diagnóstico", "Analizador MX-ONE/Linux + Ollama gratis", "Ctrl Mayús A", () => import("./agenttab").then((m) => m.openAgentTab())),
         card(I.flask, "Banco de pruebas", "Batería completa con tu Linux SSH", "Ctrl Mayús U", () => import("./teststab").then((m) => m.openTestSuite())),
         card(I.servers, "Nueva conexión", "Añade un servidor SSH, RDP o Web", "Ctrl B", () => app.remote.editConnection()),
         card(I.powershell, "PowerShell local", "Terminal local en pestaña", "Ctrl Alt T", async () => (await import("./terminal")).openLocalTerminal(app.sidebar.localRoot() || "")),
-        card(I.folder, "Abrir carpeta", "Explorar proyecto o logs locales", "Ctrl Mayús O", () => app.sidebar.pickFolder()),
-        card(I.openFile, "Abrir archivo", "Editor CodeMirror o visor de logs", "Ctrl O", () => commands.openFile()),
+        card(I.folder, "Abrir carpeta", "IDE con Git gutter y LSP integrado", "Ctrl Mayús O", () => app.sidebar.pickFolder()),
       ),
       h("div.bento-cols", null,
         h("section.bento-card", null,
@@ -126,19 +126,47 @@ async function main() {
   const bodySlot = h("div", { style: { flexGrow: "1", display: "flex", flexDirection: "column", minHeight: "0" } });
   const statusSlot = h("div");
   const globalStatus = h("footer.gstatus");
+  let lastGitDir = "";
+  let gitCache: { isRepo: boolean; branch: string; dirty: number } | null = null;
+  const refreshGit = (dir: string) => {
+    if (dir === lastGitDir) return;
+    lastGitDir = dir;
+    if (!dir) {
+      gitCache = null;
+      return;
+    }
+    api.gitInfo(dir).then((info) => {
+      if (lastGitDir === dir) {
+        gitCache = info.isRepo ? info : null;
+        renderGlobalStatus();
+      }
+    }).catch(() => {
+      if (lastGitDir === dir) gitCache = null;
+    });
+  };
   const renderGlobalStatus = () => {
     clear(globalStatus);
     const liveN = remote.connected.size;
     const t = ws.active;
     const info = t?.where() || (liveN ? `${liveN} ${liveN === 1 ? "conexión activa" : "conexiones activas"}` : "Listo");
     const isDarkMode = document.documentElement.classList.contains("dark");
+    const localRoot = sidebar.localRoot() || "";
+    refreshGit(localRoot);
+    const gitPill = gitCache?.isRepo
+      ? h("span.gs-git", { title: `Repositorio Git · rama ${gitCache.branch}${gitCache.dirty ? ` (${gitCache.dirty} cambios)` : ""}` },
+        svg(I.merge), h("span", null, gitCache.branch), gitCache.dirty ? h("span.gs-dirty", null, `${gitCache.dirty}`) : null)
+      : null;
     globalStatus.append(
-      h("span.gs-item", null, h(`span.dot${liveN ? ".on" : ""}`), h("span", null, info)),
-      h("span.grow"),
-      h("button.gs-btn", { type: "button", onclick: () => openFiles() }, svg(I.sync), "SFTP"),
-      h("button.gs-btn", { type: "button", onclick: () => import("./teststab").then((m) => m.openTestSuite()) }, svg(I.flask), "Pruebas"),
-      h("button.gs-btn", { type: "button", onclick: () => import("./settings").then((m) => m.update({ theme: isDarkMode ? "light" : "dark" })) }, svg(I.theme), isDarkMode ? "Oscuro" : "Claro"),
-      h("span.gs-ver", null, "Drakode 2.0 Preview"),
+      ...[
+        h("span.gs-item", null, h(`span.dot${liveN ? ".on" : ""}`), h("span", null, info)),
+        gitPill,
+        h("span.grow"),
+        h("button.gs-btn", { type: "button", onclick: () => openFiles() }, svg(I.sync), "SFTP"),
+        h("button.gs-btn", { type: "button", onclick: () => import("./agenttab").then((m) => m.openAgentTab()) }, svg(I.spark), "Asistente"),
+        h("button.gs-btn", { type: "button", onclick: () => import("./teststab").then((m) => m.openTestSuite()) }, svg(I.flask), "Pruebas"),
+        h("button.gs-btn", { type: "button", onclick: () => import("./settings").then((m) => m.update({ theme: isDarkMode ? "light" : "dark" })) }, svg(I.theme), isDarkMode ? "Oscuro" : "Claro"),
+        h("span.gs-ver", null, "Drakode 2.0 Preview"),
+      ].filter((x): x is HTMLElement => !!x),
     );
   };
   const dropOverlay = h("div.drop-overlay", null, "Suelta para abrir");

@@ -33,6 +33,22 @@ export type TermMode = "ssh" | "local" | "tail";
 const live = new Map<number, TerminalTab>();
 listen<TermEvent>("term", (e) => live.get(e.payload.id)?.onEvent(e.payload));
 
+/** 2.0: Modo Broadcast — escribe a la vez en todas las terminales SSH abiertas. */
+let broadcastOn = false;
+export function isBroadcast() {
+  return broadcastOn;
+}
+export function setBroadcast(on: boolean) {
+  broadcastOn = on;
+  for (const t of live.values()) t.syncBroadcastUi();
+  if (on) {
+    const n = [...live.values()].filter((t) => t.mode === "ssh" && t.state === "open").length;
+    toast(`Broadcast activo en ${n} ${n === 1 ? "terminal SSH" : "terminales SSH"} (todo lo que escribas va a todas)`, "info", 4500);
+  } else {
+    toast("Broadcast desactivado", "info", 1800);
+  }
+}
+
 function theme() {
   // 2.0: armonizado con la isla Zed/Apple (#11141c) y paleta ANSI de alto contraste.
   return isDark()
@@ -91,6 +107,7 @@ export class TerminalTab extends CustomTab {
   private cockpit: ServerCockpit | null = null;
   private dockCwd: HTMLElement | null = null;
   private dockRecBtn: HTMLButtonElement | null = null;
+  private dockBroadcastBtn: HTMLButtonElement | null = null;
 
   constructor(public conn: Conn, public mode: TermMode = "ssh", public tailPath = "", private cwd = "") {
     super();
@@ -160,6 +177,19 @@ export class TerminalTab extends CustomTab {
         title: "Grabar sesión para reproducirla",
         onclick: () => (this.rec ? this.stopRecording() : this.startRecording()),
       }, h("span.td-rec-dot"), "Grabar") as HTMLButtonElement;
+      this.dockBroadcastBtn = h("button.td-btn.td-bcast", {
+        type: "button",
+        title: "Modo Broadcast: enviar lo que escribes a todas las terminales SSH abiertas a la vez",
+        onclick: () => setBroadcast(!broadcastOn),
+      }, "Broadcast") as HTMLButtonElement;
+      const analyzeBtn = h("button.td-btn", {
+        type: "button",
+        title: "Analizar la selección o las últimas líneas en el Asistente (sin suscripción requerida)",
+        onclick: () => {
+          const text = this.term.getSelection().trim() || this.screenText(45).trim();
+          import("./agenttab").then((m) => m.openAgentWithContext(`${this.conn.name} (${this.conn.host})`, text));
+        },
+      }, svg(I.bolt), "Analizar");
       const zoom = (delta: number) => {
         const next = Math.max(10, Math.min(24, (this.term.options.fontSize || 13) + delta));
         this.term.options.fontSize = next;
@@ -183,6 +213,8 @@ export class TerminalTab extends CustomTab {
           }, c.label)),
         ),
         h("span.grow"),
+        this.dockBroadcastBtn,
+        analyzeBtn,
         this.dockRecBtn,
         h("button.td-btn", { type: "button", title: "Reducir fuente", onclick: () => zoom(-1) }, "A-"),
         h("button.td-btn", { type: "button", title: "Aumentar fuente", onclick: () => zoom(1) }, "A+"),
@@ -190,6 +222,7 @@ export class TerminalTab extends CustomTab {
       const termMain = h("div.term-main", null, this.host, dock);
       const stage = h("div.term-stage", null, termMain, this.cockpit.drawerEl);
       this.el = h(`div.term-tab${this.guarded() ? ".is-prod" : ""}`, null, this.cockpit.hudEl, this.banner, this.findBar, stage);
+      this.syncBroadcastUi();
     } else {
       this.el = h("div.term-tab", null, this.banner, this.findBar, this.host);
     }
@@ -718,9 +751,26 @@ export class TerminalTab extends CustomTab {
     this.term.focus();
   }
 
-  private send(d: string) {
+  syncBroadcastUi() {
+    const on = broadcastOn && this.mode === "ssh";
+    this.el?.classList.toggle("is-broadcast", on);
+    this.dockBroadcastBtn?.classList.toggle("on", on);
+  }
+
+  private send(d: string, fromBroadcast = false) {
     if (this.state !== "open") return;
     api.termWrite(this.termId, d).catch(() => {});
+    if (broadcastOn && !fromBroadcast && this.mode === "ssh") {
+      for (const other of live.values()) {
+        if (other === this || other.mode !== "ssh" || other.state !== "open") continue;
+        // En equipos PROD, nunca dejamos pasar un Intro destructivo por broadcast sin confirmación.
+        if (other.guarded() && d.includes("\r") && dangerous(other.currentLine() + d.split("\r")[0])) {
+          toast(`Broadcast bloqueado en ${other.conn.name} (PRODUCCIÓN)`, "error", 4000);
+          continue;
+        }
+        other.send(d, true);
+      }
+    }
   }
 
   /** Prueba automática (1.5.2): escribe una orden como si se tecleara y pulsa Intro. */

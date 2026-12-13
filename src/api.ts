@@ -363,12 +363,21 @@ export const api = {
   bwState: () => invoke<BwSync>("bw_state"),
   /** Copia usuario o contraseña al portapapeles (la contraseña se borra a los 30 s). */
   bwCopy: (connId: string, field: "username" | "password") => invoke<void>("bw_copy", { connId, field }),
+  bwTotp: (connId: string) => invoke<string>("bw_totp", { connId }),
   /** 1.7: abre otra ventana de Drakode que abrirá `handoff`. */
   windowDetach: (handoff: string, title: string) => invoke<string>("window_detach", { handoff, title }),
   windowHandoff: () => invoke<string | null>("window_handoff"),
   bwCheck: (ids: string[]) => invoke<BwCheck[]>("bw_check", { ids }),
   /** Escribe la contraseña de la conexión en la terminal (no pasa por aquí). */
   termTypeSecret: (id: number, connId: string, enter: boolean) => invoke<void>("term_type_secret", { id, connId, enter }),
+
+  // 2.0: Git IDE, Agentes opcionales (Ollama gratis / CLIs) y Multi-Vault
+  gitInfo: (dir: string) => invoke<{ isRepo: boolean; branch: string; dirty: number }>("git_info", { dir }),
+  gitFileMarks: (path: string) => invoke<{ line: number; kind: "add" | "mod" | "del" }[]>("git_file_marks", { path }),
+  gitShowHead: (path: string) => invoke<string>("git_show_head", { path }),
+  agentsDetect: (ollamaUrl?: string) => invoke<{ id: string; name: string; kind: "cli" | "local_llm" | "offline"; available: boolean; detail: string; free: boolean }[]>("agents_detect", { ollamaUrl: ollamaUrl || null }),
+  ollamaAsk: (req: { url: string; model: string; prompt: string }) => invoke<string>("ollama_ask", { req }),
+  vaultProviders: () => invoke<{ id: string; name: string; available: boolean; detail: string }[]>("vault_providers"),
 
   profilesLoad: () => invoke<Profile[]>("profiles_load"),
   profilesSave: (profiles: Profile[]) => invoke<void>("profiles_save", { profiles }),

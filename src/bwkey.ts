@@ -338,3 +338,20 @@ export async function copyFromVault(c: Conn, field: "username" | "password") {
     toast(errMsg(e), "error");
   }
 }
+
+/** Copia el código 2FA (TOTP) de la entrada enlazada en Bitwarden (auto-borrado 30 s). */
+export async function copyTotp(c: Conn) {
+  if (c.secretSource !== "bitwarden" || !c.secretRef) {
+    toast("Esta conexión no está enlazada a Bitwarden");
+    return;
+  }
+  if (!st.unlocked && !(await unlock())) return;
+  try {
+    const code = await api.bwTotp(c.id);
+    const pretty = code.length === 6 ? `${code.slice(0, 3)} ${code.slice(3)}` : code;
+    toast(`Código 2FA copiado: ${pretty} (se borra en 30 s)`, "info", 5000);
+  } catch (e) {
+    if (errCode(e) === "locked" && (await unlock())) return copyTotp(c);
+    toast(errMsg(e), "error");
+  }
+}

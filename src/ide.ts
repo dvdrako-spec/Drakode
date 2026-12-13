@@ -1,7 +1,7 @@
 // IDE (1.5): plegar bloques, ShellCheck, servidores de lenguaje (LSP) y
 // formatear al guardar.
-import { Compartment, EditorState, Extension } from "@codemirror/state";
-import { EditorView, ViewPlugin, ViewUpdate } from "@codemirror/view";
+import { Compartment, EditorState, Extension, RangeSetBuilder, StateEffect, StateField } from "@codemirror/state";
+import { EditorView, gutter, GutterMarker, hoverTooltip, ViewPlugin, ViewUpdate } from "@codemirror/view";
 import { codeFolding, foldGutter, foldService, indentUnit } from "@codemirror/language";
 import { Diagnostic, linter, lintGutter, forceLinting } from "@codemirror/lint";
 import { autocompletion, Completion, CompletionContext, CompletionResult } from "@codemirror/autocomplete";
@@ -10,13 +10,13 @@ import { parseDocument } from "yaml";
 import { api } from "./api";
 import { app } from "./app";
 import { formatJson, formatXml } from "./lint";
-import { extra, settings } from "./settings";
+import { settings } from "./settings";
 import { ask, toast } from "./ui";
-import { dirname, errCode, errMsg, isWin } from "./util";
+import { dirname, errCode, errMsg, h, isWin } from "./util";
 import type { TextTab } from "./tabs";
 
-/** 1.6: LSP solo si está activado en Ajustes › Avanzado. */
-const lspOn = () => settings.lsp && extra("lsp");
+/** 2.0: LSP disponible directamente cuando está activado en Ajustes (sin flag oculto). */
+const lspOn = () => !!settings.lsp;
 
 export const ideC = new Compartment();
 
@@ -343,6 +343,107 @@ function completionSource(t: TextTab) {
   };
 }
 
+// ---------- LSP Hover (documentación al pasar el ratón) ----------
+
+function hoverText(contents: Json): string {
+  if (!contents) return "";
+  if (typeof contents === "string") return contents;
+  if (Array.isArray(contents)) return contents.map(hoverText).filter(Boolean).join("\n\n");
+  if (typeof contents.value === "string") return contents.value;
+  return "";
+}
+
+function lspHoverExt(t: TextTab): Extension {
+  return hoverTooltip(async (view, pos) => {
+    const d = await docInfo(t).catch(() => null);
+    if (!d) return null;
+    await d.client.sync(d.info, view.state.doc.toString());
+    const line = view.state.doc.lineAt(pos);
+    const res = await d.client.request("textDocument/hover", {
+      textDocument: { uri: d.info.uri },
+      position: { line: line.number - 1, character: pos - line.from },
+    });
+    const text = hoverText(res?.contents).trim();
+    if (!text) return null;
+    return {
+      pos,
+      above: true,
+      create() {
+        const dom = h("div.ide-hover", null, h("pre", null, text.slice(0, 1400)));
+        return { dom };
+      },
+    };
+  }, { hoverTime: 350 });
+}
+
+// ---------- Git Diff Gutter (estilo WebStorm / Zed) ----------
+
+class GitMarker extends GutterMarker {
+  constructor(private kind: "add" | "mod" | "del") {
+    super();
+  }
+  toDOM() {
+    return h(`span.git-mark.${this.kind}`, { title: this.kind === "add" ? "Línea añadida (Git)" : this.kind === "mod" ? "Línea modificada (Git)" : "Línea eliminada (Git)" });
+  }
+}
+
+const setGitMarks = StateEffect.define<{ line: number; kind: "add" | "mod" | "del" }[]>();
+
+const gitMarksField = StateField.define({
+  create() {
+    return new RangeSetBuilder<GutterMarker>().finish();
+  },
+  update(set, tr) {
+    let cur = set.map(tr.changes);
+    for (const e of tr.effects) {
+      if (e.is(setGitMarks)) {
+        const b = new RangeSetBuilder<GutterMarker>();
+        const sorted = e.value.slice().sort((a, c) => a.line - c.line);
+        const seen = new Set<number>();
+        for (const m of sorted) {
+          if (m.line < 1 || m.line > tr.state.doc.lines || seen.has(m.line)) continue;
+          seen.add(m.line);
+          const pos = tr.state.doc.line(m.line).from;
+          b.add(pos, pos, new GitMarker(m.kind));
+        }
+        cur = b.finish();
+      }
+    }
+    return cur;
+  },
+});
+
+function gitGutterExt(path: string): Extension {
+  const load = (view: EditorView) => {
+    api.gitFileMarks(path).then((marks) => {
+      if (!view.dom.isConnected) return;
+      view.dispatch({ effects: setGitMarks.of(marks) });
+    }).catch(() => {});
+  };
+  return [
+    gitMarksField,
+    gutter({
+      class: "cm-git-gutter",
+      markers: (v) => v.state.field(gitMarksField),
+    }),
+    ViewPlugin.define((view) => {
+      let timer = 0;
+      load(view);
+      return {
+        update(u: ViewUpdate) {
+          if (u.docChanged) {
+            clearTimeout(timer);
+            timer = window.setTimeout(() => load(view), 1200);
+          }
+        },
+        destroy() {
+          clearTimeout(timer);
+        },
+      };
+    }),
+  ];
+}
+
 /** Cierra el documento en el servidor al cerrar la pestaña. */
 export async function ideClose(t: TextTab) {
   const lang = LSP_LANG[t.lang.id];
@@ -354,15 +455,19 @@ export async function ideClose(t: TextTab) {
 /** Extensiones del IDE para una pestaña (según su lenguaje). */
 export function ideExt(t: TextTab): Extension {
   const ext: Extension[] = [];
+  if (t.source.kind === "local") ext.push(gitGutterExt(t.source.path));
   const lsp = !!LSP_LANG[t.lang.id] && lspOn();
   const sc = t.lang.id === "shell" && settings.shellcheck;
   if (lsp || sc) ext.push(linter(lintSource(t), { delay: 700 }), lintGutter());
-  if (lsp) ext.push(autocompletion({ override: [completionSource(t)], activateOnTyping: true }));
-  // Mantiene la vista enlazada para pintar los errores que llegan sin pedirlos.
-  if (lsp) ext.push(ViewPlugin.define((view) => {
-    docInfo(t).then((d) => d && (d.info.view = view)).catch(() => {});
-    return { update(_u: ViewUpdate) {} };
-  }));
+  if (lsp) {
+    ext.push(autocompletion({ override: [completionSource(t)], activateOnTyping: true }));
+    ext.push(lspHoverExt(t));
+    // Mantiene la vista enlazada para pintar los errores que llegan sin pedirlos.
+    ext.push(ViewPlugin.define((view) => {
+      docInfo(t).then((d) => d && (d.info.view = view)).catch(() => {});
+      return { update(_u: ViewUpdate) {} };
+    }));
+  }
   return ext;
 }
 

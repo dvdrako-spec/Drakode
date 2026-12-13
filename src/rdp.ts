@@ -113,6 +113,8 @@ export class RdpTab extends CustomTab {
   private hudDot: HTMLElement;
   private hudTunnel: HTMLElement;
   private hudPinned = false;
+  private viewOnly = false;
+  private viewBtn!: HTMLElement;
   rdpId = 0;
   phase: Phase = "connecting";
   private ro: ResizeObserver;
@@ -152,8 +154,30 @@ export class RdpTab extends CustomTab {
     this.connect();
   }
 
+  private setViewOnly(on: boolean) {
+    this.viewOnly = on;
+    if (on) this.releaseAll();
+    this.el.classList.toggle("is-viewonly", on);
+    if (this.viewBtn) {
+      this.viewBtn.classList.toggle("warn-on", on);
+      const lbl = this.viewBtn.querySelector("span");
+      if (lbl) lbl.textContent = on ? "Solo lectura" : "Ver";
+    }
+    if (on) {
+      this.hud.classList.add("pinned");
+    } else if (!this.hudPinned) {
+      this.hud.classList.remove("pinned");
+    }
+    app.ws.renderStatus();
+    toast(on ? "Modo solo lectura activo: clics y teclas bloqueados" : "Control interactivo restaurado", "info", 2200);
+  }
+
   private sendCombo(codes: number[]) {
     if (this.phase !== "open" || !this.rdpId) return;
+    if (this.viewOnly) {
+      toast("Modo solo lectura activo: desactívalo para enviar teclas", "info", 2200);
+      return;
+    }
     const evs: RdpInput[] = [
       ...codes.map((code) => ({ t: "key" as const, code, down: true })),
       ...codes.slice().reverse().map((code) => ({ t: "key" as const, code, down: false })),
@@ -214,9 +238,12 @@ export class RdpTab extends CustomTab {
         { label: "Tecla Windows (Inicio)", action: () => this.sendCombo([0xe05b]) },
       ]);
     }, "Teclas");
+    this.viewBtn = btn(I.eye, "Modo solo lectura: bloquea clics y teclado (ideal para producción)", () => {
+      this.setViewOnly(!this.viewOnly);
+    }, "Ver");
     const pinBtn = btn(I.pin, "Fijar barra superior", () => {
       this.hudPinned = !this.hudPinned;
-      this.hud.classList.toggle("pinned", this.hudPinned);
+      this.hud.classList.toggle("pinned", this.hudPinned || this.viewOnly);
       pinBtn.classList.toggle("on", this.hudPinned);
       this.canvas.focus();
     });
@@ -224,6 +251,7 @@ export class RdpTab extends CustomTab {
       h("span.rdp-hud-info", null, this.hudDot, h("span.rdp-hud-name", null, this.conn.name), resBtn, this.hudTunnel),
       h("span.rdp-hud-sep"),
       keysBtn,
+      this.viewBtn,
       btn(I.copy, "Sincronizar portapapeles ahora", () => {
         if (this.phase === "open" && this.rdpId) {
           api.rdpClipboard(this.rdpId).then(() => toast("Portapapeles sincronizado", "info", 1500)).catch(() => {});
@@ -294,6 +322,7 @@ export class RdpTab extends CustomTab {
   }
   sessionMenu(): MenuItem[] {
     const items: MenuItem[] = [
+      { label: `${this.viewOnly ? "✓ " : ""}Modo solo lectura (bloquear entrada)`, action: () => this.setViewOnly(!this.viewOnly) },
       { label: "Ctrl+Alt+Supr", action: () => this.cad() },
       { label: "Pantalla completa", key: "F11", action: () => this.fullscreen(false) },
       { label: "Todos los monitores", action: () => this.fullscreen(true) },
@@ -311,6 +340,7 @@ export class RdpTab extends CustomTab {
   }
   status(): StatusItem[] {
     const s: StatusItem[] = [{ text: this.phase === "open" ? "Escritorio remoto conectado" : this.phase === "connecting" ? "Conectando…" : "Desconectado" }];
+    if (this.viewOnly) s.push({ text: "Solo lectura" });
     if (this.dw) s.push({ text: `${this.dw} × ${this.dh}` });
     return s;
   }
@@ -580,7 +610,7 @@ export class RdpTab extends CustomTab {
   // ---------- ratón y teclado ----------
 
   private send(ev: RdpInput) {
-    if (this.phase !== "open" || !this.rdpId) return;
+    if (this.phase !== "open" || !this.rdpId || this.viewOnly) return;
     // Los movimientos seguidos se juntan en uno.
     const last = this.pending[this.pending.length - 1];
     if (ev.t === "move" && last?.t === "move") this.pending[this.pending.length - 1] = ev;
@@ -658,6 +688,10 @@ export class RdpTab extends CustomTab {
 
   async cad() {
     if (this.phase !== "open") return;
+    if (this.viewOnly) {
+      toast("Modo solo lectura activo: desactívalo para enviar Ctrl+Alt+Supr", "info", 2200);
+      return;
+    }
     await api.rdpCad(this.rdpId).catch((e) => toast(errMsg(e), "error"));
     this.canvas.focus();
   }

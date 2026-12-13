@@ -8,6 +8,7 @@ mod dircmp;
 mod encoding;
 mod error;
 mod fsops;
+mod gitops;
 mod history;
 mod ide;
 mod localfiles;
@@ -459,10 +460,17 @@ pub fn run() {
             bitwarden::bw_sync,
             bitwarden::bw_state,
             bitwarden::bw_copy,
+            bitwarden::bw_totp,
             bitwarden::bw_check,
             term::term_type_secret,
             windows::window_detach,
             windows::window_handoff,
+            gitops::git_info,
+            gitops::git_file_marks,
+            gitops::git_show_head,
+            gitops::agents_detect,
+            gitops::ollama_ask,
+            gitops::vault_providers,
         ])
         .run(context)
         .expect("error al iniciar Drakode");

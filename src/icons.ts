@@ -105,4 +105,6 @@ export const I = {
   follow: S(`<path d="M4 12h12M12 6l6 6-6 6"></path><path d="M20 5v14"></path>`),
   arrowUp: S(`<path d="M12 19V5M6 11l6-6 6 6"></path>`),
   flask: S(`<path d="M9 3h6M10 3v5.5L4.5 18a2 2 0 0 0 1.7 3h11.6a2 2 0 0 0 1.7-3L14 8.5V3"></path><path d="M7.5 14h9"></path>`),
+  spark: S(`<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"></path><path d="M19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z"></path>`),
+  clock: S(`<circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path>`),
 };
