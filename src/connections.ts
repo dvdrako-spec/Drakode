@@ -469,6 +469,10 @@ export class ConnPanel implements SidePanel {
       h(`span.cicon.${p}${c.tunnels?.length || c.via ? ".tun" : ""}`, null, svg(dev && dev !== "web" ? deviceSvg(dev) : connIconFor(c))),
       h("span.label", null, c.production ? h("b.prod-tag", { "data-tip": "Equipo en producción: se confirman los comandos peligrosos" }, "PROD") : null, displayName(c.name)),
       meta ? h("span.cmeta", null, meta) : null,
+      p === "ssh" ? h("span.conn-quick", null,
+        iconButton(I.folder, "Abrir SFTP", null, (e) => { e.stopPropagation(); hideCard(); import("./filestab").then((m) => m.openFiles(c.id)); }, "cq-btn"),
+        iconButton(I.terminal, "Abrir Terminal", null, (e) => { e.stopPropagation(); hideCard(); import("./terminal").then((m) => m.openTerminal(c.id)); }, "cq-btn"),
+      ) : null,
       p === "cred" ? null : h(`span.cstate.${state}`, { "aria-label": STATE_LABEL[state] }),
     );
     return el;

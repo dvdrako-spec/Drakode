@@ -6,11 +6,11 @@
 // (ls --color, vim, top…) o la terminal está en pantalla alternativa, se
 // deja tal cual.
 
-export interface Palette { title: string; label: string; dots: string; ip: string; error: string; command: string; value: string }
+export interface Palette { title: string; label: string; dots: string; ip: string; error: string; warn: string; ok: string; command: string; value: string }
 
-// 1.9: los mismos papeles con los colores de WebStorm (oscuro).
-const DARK: Palette = { title: "86;168;245", label: "122;126;133", dots: "67;69;74", ip: "106;171;115", error: "240;82;79", command: "229;192;123", value: "188;190;196" };
-const LIGHT: Palette = { title: "10;95;204", label: "90;90;96", dots: "176;176;182", ip: "26;127;75", error: "196;48;43", command: "148;98;0", value: "29;29;31" };
+// 2.0: paleta Zed / Apple de alto contraste para MX-ONE y Linux.
+const DARK: Palette = { title: "96;165;250", label: "139;148;167", dots: "75;85;105", ip: "52;211;153", error: "248;113;113", warn: "251;191;36", ok: "52;211;153", command: "251;191;36", value: "227;230;237" };
+const LIGHT: Palette = { title: "0;102;220", label: "90;96;110", dots: "160;166;178", ip: "5;150;105", error: "217;48;37", warn: "180;83;9", ok: "5;150;105", command: "161;98;7", value: "29;29;31" };
 
 export function palette(dark: boolean): Palette {
   return dark ? DARK : LIGHT;
@@ -20,6 +20,9 @@ const fg = (rgb: string, bold = false) => `\x1b[${bold ? "1;" : ""}38;2;${rgb}m`
 const RESET = "\x1b[0m";
 
 const ERROR_RE = /\b(error(es|s)?|fail(ed|ure)?|fallo|fall[óo]|denied|denegad[oa]s?|refused|rechazad[oa]s?|timed? ?out|tiempo de espera agotado|unreachable|inalcanzable|desconectad[oa]s?|disconnected|not found|no se encuentra|no encontrad[oa]|fatal|cr[íi]tic[oa]|critical|abort(ed)?|no route to host|permission denied)\b/i;
+const OK_TOKEN_RE = /\b(ACTIVE|RUNNING|ONLINE|CONNECTED|ESTABLISHED|OPERATIONAL|ENABLED|OK|UP)\b/g;
+const WARN_TOKEN_RE = /\b(STANDBY|PASSIVE|MAJOR|MINOR|WARNING|WARN|DEGRADED|SLOW|WAIT(ING)?)\b/g;
+const CRIT_TOKEN_RE = /\b(CRITICAL|DOWN|OFFLINE|FAILED|INACTIVE|DEAD|ALARM)\b/g;
 const IPV4_RE = /\b(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}(?:\/\d{1,2}|:\d{1,5})?\b/g;
 const IPV6_RE = /(?<![\w:])(?:[0-9a-f]{1,4}:){1,7}(?::?[0-9a-f]{1,4}){1,7}(?:%\w+)?(?![\w:])|(?<![\w:])::(?:[0-9a-f]{1,4}:?){1,7}(?![\w:])/gi;
 // «   Dirección IPv4. . . . . . . . . : 192.168.1.15»
@@ -29,11 +32,19 @@ const TITLE_RE = /^\S[^\x1b]{1,100}:\s*$/;
 // Prompt habitual: PowerShell, usuario@equipo, MX-ONE…
 const PROMPT_RE = /^(PS [^>\n]{1,200}> |\[[^\]\n]{1,100}\][$#] |\S{1,160}?[$#>%] )(\S.*)$/;
 
-/** Colorea las IPs y palabras de error dentro de un trozo de línea. */
+/** Colorea las IPs y estados semánticos (MX-ONE / Linux) dentro de un trozo de línea. */
 export function inline(text: string, p: Palette): string {
   if (!text || text.includes("\x1b")) return text;
   let out = text.replace(IPV4_RE, (m) => `${fg(p.ip, true)}${m}${RESET}`);
   out = out.replace(IPV6_RE, (m) => (/[a-f]/i.test(m) || m.includes("::") ? `${fg(p.ip, true)}${m}${RESET}` : m));
+  // Resaltado de tokens de estado (evitando tocar secuencias ANSI recién insertadas).
+  out = out.replace(/\x1b\[[0-9;]*m|[^\x1b]+/g, (seg) => {
+    if (seg.startsWith("\x1b")) return seg;
+    return seg
+      .replace(CRIT_TOKEN_RE, (m) => `${fg(p.error, true)}${m}${RESET}`)
+      .replace(WARN_TOKEN_RE, (m) => `${fg(p.warn, true)}${m}${RESET}`)
+      .replace(OK_TOKEN_RE, (m) => `${fg(p.ok, true)}${m}${RESET}`);
+  });
   return out;
 }
 

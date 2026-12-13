@@ -2440,4 +2440,594 @@ body.term-full .main:focus-within { border-color: transparent; }
   overflow: hidden;
 }
 
+/* ==========================================================================
+   DRAKODE 2.0 COCKPIT · Telemetría en vivo, MX-ONE/Linux & Mini-SFTP
+   ========================================================================== */
+
+.term-tab.is-prod {
+  box-shadow: inset 0 2px 0 #f0524f;
+}
+.term-stage {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+.term-main {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+}
+.term-main .term-host {
+  flex: 1 1 0;
+  min-height: 0;
+  padding: 8px 12px 6px;
+  background: var(--bg);
+}
+
+/* ---------- Telemetry HUD (barra superior en sesiones SSH) ---------- */
+.ck-hud {
+  height: 38px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 12px;
+  background: var(--bg-chrome);
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+  user-select: none;
+}
+:root.dark .ck-hud {
+  background: linear-gradient(180deg, #161b26 0%, #121620 100%);
+  border-bottom-color: #202636;
+}
+.ck-hud-left {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  overflow: hidden;
+}
+.ck-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--muted);
+  flex: none;
+}
+.ck-dot.on {
+  background: #34d399;
+  box-shadow: 0 0 8px rgba(52, 211, 153, 0.6);
+}
+.ck-pill {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: var(--bg-pressed);
+  color: var(--text-2);
+  flex: none;
+}
+.ck-pill.mx {
+  background: rgba(59, 130, 246, 0.18);
+  color: #60a5fa;
+  border: 1px solid rgba(59, 130, 246, 0.32);
+}
+:root:not(.dark) .ck-pill.mx { color: #0052b4; background: rgba(0, 102, 220, 0.12); }
+.ck-pill.prod {
+  background: rgba(240, 82, 79, 0.18);
+  color: #f87171;
+  border: 1px solid rgba(240, 82, 79, 0.35);
+}
+:root:not(.dark) .ck-pill.prod { color: #c42b1c; background: rgba(196, 43, 28, 0.12); }
+.ck-pill.ok {
+  background: rgba(52, 211, 153, 0.16);
+  color: #34d399;
+}
+:root:not(.dark) .ck-pill.ok { color: #059669; }
+.ck-host {
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ck-meta {
+  color: var(--muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ck-rtt {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  padding: 1px 6px;
+  border-radius: 99px;
+  background: rgba(52, 211, 153, 0.12);
+  color: #34d399;
+  flex: none;
+}
+:root:not(.dark) .ck-rtt { color: #059669; }
+
+.ck-hud-gauges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.ck-gauge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+:root.dark .ck-gauge {
+  background: rgba(255, 255, 255, 0.03);
+  border-color: #252c3e;
+}
+.ck-gauge:hover {
+  border-color: var(--accent);
+}
+.ck-gl {
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+.ck-gbar {
+  width: 34px;
+  height: 4px;
+  border-radius: 99px;
+  background: var(--bg-pressed);
+  overflow: hidden;
+}
+.ck-gbar i, .ck-bar-lg i, .ck-bar-sm i {
+  display: block;
+  height: 100%;
+  border-radius: 99px;
+  transition: width 420ms cubic-bezier(0.22, 1, 0.36, 1), background-color 240ms ease;
+}
+.ck-gbar i.ok, .ck-bar-lg i.ok, .ck-bar-sm i.ok { background: #34d399; }
+.ck-gbar i.warn, .ck-bar-lg i.warn, .ck-bar-sm i.warn { background: #fbbf24; }
+.ck-gbar i.crit, .ck-bar-lg i.crit, .ck-bar-sm i.crit { background: #f87171; }
+.ck-gv {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  min-width: 28px;
+  text-align: right;
+}
+
+.ck-hud-acts {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+.ck-hud-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text-2);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+:root.dark .ck-hud-btn {
+  background: rgba(255, 255, 255, 0.035);
+  border-color: #252c3e;
+}
+.ck-hud-btn svg { width: 13px; height: 13px; flex: none; }
+.ck-hud-btn:hover { border-color: var(--accent); color: var(--text); }
+.ck-hud-btn.on {
+  background: var(--accent-soft);
+  border-color: rgba(59, 130, 246, 0.45);
+  color: var(--accent);
+}
+
+/* ---------- Slide-Over Cockpit Drawer (312px) ---------- */
+.ck-drawer {
+  width: 0;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-left: 0 solid var(--border);
+  background: var(--bg-chrome);
+  transition: width 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.ck-drawer.open {
+  width: 312px;
+  border-left-width: 1px;
+}
+:root.dark .ck-drawer {
+  background: #0e1118;
+  border-left-color: #202636;
+}
+.ck-head {
+  height: 40px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px 0 10px;
+  border-bottom: 1px solid var(--border);
+}
+.ck-seg { flex: 1; }
+.ck-seg button { flex: 1; padding: 0 6px; font-size: 11.5px; }
+.ck-body {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.ck-empty {
+  margin: auto;
+  text-align: center;
+  font-size: 12px;
+  color: var(--muted);
+  padding: 20px 12px;
+}
+.ck-card {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  padding: 10px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+:root.dark .ck-card {
+  background: #141822;
+  border-color: #222838;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
+}
+.ck-mx-card {
+  border-color: rgba(59, 130, 246, 0.35) !important;
+  background: linear-gradient(180deg, rgba(59, 130, 246, 0.09) 0%, var(--bg) 100%) !important;
+}
+.ck-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ck-card-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-2);
+  letter-spacing: 0.01em;
+}
+.ck-card-sub { font-size: 10.5px; color: var(--muted); }
+.ck-card-val {
+  font-family: var(--font-mono);
+  font-size: 15px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+.ck-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.ck-spark-wrap { width: 100%; height: 52px; }
+.ck-spark { width: 100%; height: 52px; display: block; }
+.ck-bar-lg {
+  height: 7px;
+  border-radius: 99px;
+  background: var(--bg-pressed);
+  overflow: hidden;
+}
+.ck-bar-sm {
+  height: 4px;
+  border-radius: 99px;
+  background: var(--bg-pressed);
+  overflow: hidden;
+}
+.ck-disks { display: flex; flex-direction: column; gap: 6px; }
+.ck-disk {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 5px 6px;
+  margin: -2px -6px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+.ck-disk:hover { background: var(--bg-hover); }
+.ck-disk-row {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11.5px;
+  color: var(--text);
+}
+.ck-disk-row .muted { color: var(--muted); font-variant-numeric: tabular-nums; }
+.ck-ips { display: flex; flex-wrap: wrap; gap: 5px; }
+.ck-ip-chip {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg-chrome);
+  color: var(--text);
+  cursor: pointer;
+}
+.ck-ip-chip:hover { border-color: var(--accent); color: var(--accent); }
+.ck-svcs { display: flex; flex-wrap: wrap; gap: 5px; }
+.ck-svc-err {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(240, 82, 79, 0.35);
+  background: rgba(240, 82, 79, 0.14);
+  color: #f87171;
+  cursor: pointer;
+}
+.ck-svc-err:hover { background: rgba(240, 82, 79, 0.25); }
+.ck-link {
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  padding: 0;
+}
+.ck-link:hover { text-decoration: underline; }
+.ck-procs { display: flex; flex-direction: column; gap: 4px; }
+.ck-proc {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+}
+.ck-proc-cmd { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ck-proc-stat { color: var(--muted); font-variant-numeric: tabular-nums; flex: none; }
+.ck-mx-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.ck-mx-btn {
+  height: 28px;
+  border-radius: 7px;
+  border: 1px solid rgba(59, 130, 246, 0.3);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.ck-mx-btn:hover {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+
+/* Cockpit: Comandos & Playbooks */
+.ck-cmd-top { display: flex; gap: 6px; align-items: center; }
+.ck-search { flex: 1; height: 26px !important; font-size: 12px; }
+.ck-cmd-list { display: flex; flex-direction: column; gap: 4px; }
+.ck-sec {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  margin: 8px 2px 2px;
+}
+.ck-play-item, .ck-cmd-run {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  text-align: left;
+  cursor: pointer;
+}
+:root.dark .ck-play-item, :root.dark .ck-cmd-run {
+  background: #141822;
+  border-color: #222838;
+}
+.ck-play-item:hover, .ck-cmd-run:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.ck-play-head { display: flex; align-items: center; justify-content: space-between; font-size: 12px; font-weight: 500; color: var(--text); }
+.ck-play-arrow { font-size: 9px; color: var(--accent); opacity: 0.8; }
+.ck-play-cmd, .ck-cmd-code { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Cockpit: Mini-SFTP inline */
+.ck-fquick { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.ck-fpath {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+}
+.ck-fpath-txt { flex: 1; min-width: 0; font-size: 11px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ck-flist { display: flex; flex-direction: column; gap: 2px; }
+.ck-frow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 27px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.ck-frow:hover { background: var(--bg-hover); }
+.ck-fname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ck-fsize { font-size: 10.5px; color: var(--muted); flex: none; }
+.ck-ftail {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  cursor: pointer;
+  flex: none;
+}
+
+/* ---------- Terminal Bottom Command Dock (30px) ---------- */
+.term-dock {
+  height: 30px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  background: var(--bg-chrome);
+  border-top: 1px solid var(--border);
+  font-size: 11.5px;
+}
+:root.dark .term-dock {
+  background: #0e1118;
+  border-top-color: #1f2432;
+}
+.td-cwd {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  max-width: 220px;
+  cursor: pointer;
+}
+.td-cwd svg { width: 12px; height: 12px; color: var(--accent); flex: none; }
+.td-cwd span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.td-cwd:hover { background: var(--bg-hover); color: var(--text); }
+.td-chips { display: flex; align-items: center; gap: 4px; overflow: hidden; }
+.td-chip {
+  height: 21px;
+  padding: 0 7px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.td-chip:hover {
+  border-color: var(--accent);
+  color: var(--text);
+  background: var(--accent-soft);
+}
+.td-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.td-btn:hover { background: var(--bg-hover); color: var(--text); }
+.td-rec-dot { width: 6px; height: 6px; border-radius: 50%; background: #f0524f; }
+
+/* ---------- Árbol de conexiones: acciones rápidas al pasar el ratón ---------- */
+.conn-quick {
+  display: none;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+  flex: none;
+}
+.conn-row:hover .conn-quick,
+.conn-row.selected:hover .conn-quick {
+  display: inline-flex;
+}
+.conn-row:hover .cmeta { display: none !important; }
+.cq-btn {
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-3);
+  display: grid;
+  place-items: center;
+  padding: 0;
+  cursor: pointer;
+}
+.cq-btn svg { width: 13px; height: 13px; }
+.cq-btn:hover { background: var(--accent); color: #ffffff; }
+
+/* ---------- Spotlight / QuickOpen Glassmorphism (Apple + Zed) ---------- */
+.qo-scrim {
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+.qo {
+  border-radius: 14px !important;
+  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.45), 0 0 0 1px var(--border-strong) !important;
+  backdrop-filter: blur(24px) saturate(160%);
+  -webkit-backdrop-filter: blur(24px) saturate(160%);
+}
+:root.dark .qo {
+  background: rgba(20, 24, 34, 0.88) !important;
+  border-color: rgba(255, 255, 255, 0.12) !important;
+}
+.qo .qi input { font-size: 15px; }
+
+
 

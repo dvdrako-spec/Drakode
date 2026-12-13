@@ -24,6 +24,7 @@ import { MORE_RE, OutputHighlighter, palette, splitPrompt } from "./termcolor";
 import { markFailed, markOk } from "./connstate";
 import { endTask, setTask } from "./tasks";
 import { displayName } from "./names";
+import { dockChipsFor, ServerCockpit } from "./cockpit";
 
 interface TermEvent { id: number; kind: "data" | "closed"; data: string; code: number | null; dropped: boolean }
 
@@ -33,13 +34,13 @@ const live = new Map<number, TerminalTab>();
 listen<TermEvent>("term", (e) => live.get(e.payload.id)?.onEvent(e.payload));
 
 function theme() {
-  // Selección bien visible en los dos temas (en la 1.1 casi no se veía en oscuro).
+  // 2.0: armonizado con la isla Zed/Apple (#11141c) y paleta ANSI de alto contraste.
   return isDark()
-    // 1.9: colores de WebStorm (tema Islands oscuro).
-    ? { background: "#191a1c", foreground: "#bcbec4", cursor: "#ced0d6", cursorAccent: "#191a1c", selectionBackground: "#214283", selectionForeground: "#ffffff", selectionInactiveBackground: "#2b3a55",
-      black: "#2b2d30", red: "#f0524f", green: "#5fb865", yellow: "#d6b04a", blue: "#3993d4", magenta: "#a771bf", cyan: "#2aacb8", white: "#bcbec4",
-      brightBlack: "#6f737a", brightRed: "#ff6b68", brightGreen: "#6aab73", brightYellow: "#e5c07b", brightBlue: "#56a8f5", brightMagenta: "#c77dbb", brightCyan: "#2fc4cf", brightWhite: "#ffffff" }
-    : { background: "#ffffff", foreground: "#1d1d1f", cursor: "#1d1d1f", selectionBackground: "#9cc3ff", selectionForeground: "#000000", selectionInactiveBackground: "#d3e3fb", black: "#1d1d1f", brightBlack: "#6e6e73",
+    ? { background: "#11141c", foreground: "#e3e6ed", cursor: "#60a5fa", cursorAccent: "#11141c", selectionBackground: "rgba(59, 130, 246, 0.38)", selectionForeground: "#ffffff", selectionInactiveBackground: "rgba(59, 130, 246, 0.2)",
+      black: "#1e2330", red: "#f87171", green: "#34d399", yellow: "#fbbf24", blue: "#60a5fa", magenta: "#c084fc", cyan: "#22d3ee", white: "#d1d5db",
+      brightBlack: "#64748b", brightRed: "#fca5a5", brightGreen: "#6ee7b7", brightYellow: "#fde68a", brightBlue: "#93c5fd", brightMagenta: "#d8b4fe", brightCyan: "#67e8f9", brightWhite: "#ffffff" }
+    : { background: "#ffffff", foreground: "#1d1d1f", cursor: "#0066dc", selectionBackground: "rgba(0, 102, 220, 0.22)", selectionForeground: "#000000", selectionInactiveBackground: "rgba(0, 102, 220, 0.12)", black: "#1d1d1f", brightBlack: "#6e6e73",
+      red: "#d93025", brightRed: "#c42b1c", blue: "#0066dc", brightBlue: "#2563eb", cyan: "#0891b2", brightCyan: "#0e7490", magenta: "#9333ea", brightMagenta: "#7e22ce",
       white: "#c7c7cc", brightWhite: "#8e8e93", yellow: "#946200", brightYellow: "#7a5200", green: "#1a7f4b", brightGreen: "#13663b" };
 }
 
@@ -86,15 +87,20 @@ export class TerminalTab extends CustomTab {
   private tunTimer = 0;
   /** 1.7: grabación para reproducir (asciicast). */
   rec: import("./recorder").Recording | null = null;
+  /** 2.0: Cockpit en vivo (telemetría, playbooks MX-ONE/Linux y mini-SFTP). */
+  private cockpit: ServerCockpit | null = null;
+  private dockCwd: HTMLElement | null = null;
+  private dockRecBtn: HTMLButtonElement | null = null;
 
   constructor(public conn: Conn, public mode: TermMode = "ssh", public tailPath = "", private cwd = "") {
     super();
     this.n = ++TerminalTab.count;
     this.term = new Terminal({
       fontFamily: '"JetBrains Mono Variable", "JetBrains Mono", Consolas, monospace',
-      fontSize: 13,
-      lineHeight: 1.2,
+      fontSize: settings.fontSize || 13,
+      lineHeight: 1.32,
       cursorBlink: mode !== "tail",
+      cursorStyle: "bar",
       scrollback: 20000,
       allowProposedApi: true,
       theme: theme(),
@@ -108,9 +114,85 @@ export class TerminalTab extends CustomTab {
     this.banner = h("div.term-banner");
     this.findInput = h("input.input.small", { placeholder: "Buscar en la terminal", "aria-label": "Buscar en la terminal", spellcheck: false }) as HTMLInputElement;
     this.findBar = this.makeFindBar();
-    // 1.6: sin barra de arriba ni de comandos: la sesión ocupa todo. Lo que había
-    // está en los botones flotantes (Group.addQuick) y en el menú ⋯ de la barra de título.
-    this.el = h("div.term-tab", null, this.banner, this.findBar, this.host);
+
+    if (mode === "ssh") {
+      this.cockpit = new ServerCockpit(conn, {
+        runCmd: (cmd, execute) => {
+          if (this.state !== "open") return;
+          if (execute) {
+            if (this.guarded()) this.guardedSend(cmd + "\r");
+            else this.send(cmd + "\r");
+          } else {
+            this.send(cmd);
+          }
+          this.term.focus();
+        },
+        getSavedCmds: () => this.cmdList(),
+        addSavedCmd: async () => {
+          const sel = this.term.getSelection().trim();
+          const c = await prompt("Guardar comando", "Comando", sel.includes("\n") ? "" : sel, { okLabel: "Guardar" });
+          if (c) {
+            await this.saveCmds([...this.cmdList(), c]);
+            this.cockpit?.setTab("cmds");
+          }
+        },
+        openSftp: () => import("./filestab").then((m) => m.openFiles(this.conn.id)),
+        splitSftp: () => this.splitView(),
+        toggleRec: () => (this.rec ? this.stopRecording() : this.startRecording()),
+        isRec: () => !!this.rec,
+        onLayoutChange: () => {
+          requestAnimationFrame(() => this.onResize());
+          setTimeout(() => this.onResize(), 200);
+        },
+      });
+      this.dockCwd = h("button.td-cwd", {
+        type: "button",
+        title: "Abrir carpeta actual en el explorador del Cockpit",
+        onclick: () => {
+          const d = this.cwdNow();
+          this.cockpit?.setOpen(true);
+          this.cockpit?.setTab("files");
+          if (d) this.cockpit?.syncDir(d);
+        },
+      }, svg(I.folder), h("span", null, "~"));
+      this.dockRecBtn = h("button.td-btn", {
+        type: "button",
+        title: "Grabar sesión para reproducirla",
+        onclick: () => (this.rec ? this.stopRecording() : this.startRecording()),
+      }, h("span.td-rec-dot"), "Grabar") as HTMLButtonElement;
+      const zoom = (delta: number) => {
+        const next = Math.max(10, Math.min(24, (this.term.options.fontSize || 13) + delta));
+        this.term.options.fontSize = next;
+        this.onResize();
+        this.term.focus();
+      };
+      const dock = h("div.term-dock", null,
+        this.dockCwd,
+        h("div.td-chips", null,
+          ...dockChipsFor(conn).map((c) => h("button.td-chip", {
+            type: "button",
+            title: `Ejecutar «${c.cmd}» (Mayús+clic: escribir sin Intro)`,
+            onclick: (e: MouseEvent) => {
+              if (this.state !== "open") return;
+              if (!e.shiftKey) {
+                if (this.guarded()) this.guardedSend(c.cmd + "\r");
+                else this.send(c.cmd + "\r");
+              } else this.send(c.cmd);
+              this.term.focus();
+            },
+          }, c.label)),
+        ),
+        h("span.grow"),
+        this.dockRecBtn,
+        h("button.td-btn", { type: "button", title: "Reducir fuente", onclick: () => zoom(-1) }, "A-"),
+        h("button.td-btn", { type: "button", title: "Aumentar fuente", onclick: () => zoom(1) }, "A+"),
+      );
+      const termMain = h("div.term-main", null, this.host, dock);
+      const stage = h("div.term-stage", null, termMain, this.cockpit.drawerEl);
+      this.el = h(`div.term-tab${this.guarded() ? ".is-prod" : ""}`, null, this.cockpit.hudEl, this.banner, this.findBar, stage);
+    } else {
+      this.el = h("div.term-tab", null, this.banner, this.findBar, this.host);
+    }
     this.term.open(this.host);
     this.term.onData((d) => this.onInput(d));
     this.term.onBinary((d) => this.send(d));
@@ -297,6 +379,7 @@ export class TerminalTab extends CustomTab {
     this.state = "open";
     this.setBanner("", "");
     this.pollTunnels();
+    this.cockpit?.start();
     requestAnimationFrame(() => {
       this.onResize();
       api.termResize(this.termId, this.term.cols, this.term.rows).catch(() => {});
@@ -418,6 +501,7 @@ export class TerminalTab extends CustomTab {
       endTask(`reconnect-${this.n}`);
       if (this.mode === "ssh") markOk(this.conn.id);
       this.pollTunnels();
+      this.cockpit?.start();
       const msg = this.mode === "local" ? "PowerShell de este equipo" : this.mode === "tail" ? `Siguiendo ${this.tailPath} en directo (no se descarga). Ctrl+C lo para.` : `Conectado a ${this.conn.host}:${this.conn.port}`;
       if (this.guarded()) {
         // En producción el aviso se queda visible.
@@ -438,6 +522,17 @@ export class TerminalTab extends CustomTab {
     app.ws.changed();
   }
 
+  private cwdSyncTimer = 0;
+  private updateDockCwd() {
+    if (!this.dockCwd) return;
+    clearTimeout(this.cwdSyncTimer);
+    this.cwdSyncTimer = window.setTimeout(() => {
+      const d = this.cwdNow();
+      const sp = this.dockCwd?.querySelector("span");
+      if (sp && d) sp.textContent = d;
+    }, 220);
+  }
+
   onEvent(ev: TermEvent) {
     if (ev.kind === "data") {
       const bin = atob(ev.data);
@@ -451,13 +546,18 @@ export class TerminalTab extends CustomTab {
         clearTimeout(this.flushTimer);
         if (this.hl.pending) this.flushTimer = window.setTimeout(() => this.term.write(this.hl.flush()), 40);
       } else this.term.write(this.hl.flush() + text);
-      if (!alt) this.liveColor();
+      if (!alt) {
+        this.liveColor();
+        this.updateDockCwd();
+      }
       this.autoMore(text);
     } else {
       clearTimeout(this.flushTimer);
+      clearTimeout(this.cwdSyncTimer);
       this.term.write(this.hl.flush());
       live.delete(ev.id);
       this.state = "closed";
+      this.cockpit?.stop();
       if (ev.dropped && settings.autoReconnect && this.mode !== "local") {
         this.term.write("\r\n\x1b[33m[se cortó la conexión · reconectando…]\x1b[0m\r\n");
         this.autoReconnect(0);
@@ -1022,6 +1122,8 @@ export class TerminalTab extends CustomTab {
   dispose() {
     clearInterval(this.reconnectTimer);
     clearInterval(this.tunTimer);
+    clearTimeout(this.cwdSyncTimer);
+    this.cockpit?.dispose();
     if (this.rec) this.stopRecording(true);
     this.ro.disconnect();
     if (this.termId) {
