@@ -600,13 +600,17 @@ impl Dirty {
 /// alto total, en u16 little-endian) + píxeles RGBA.
 fn frame(image: &DecodedImage, l: u16, t: u16, r: u16, b: u16) -> Vec<u8> {
     let (iw, ih) = (image.width(), image.height());
+    if iw == 0 || ih == 0 {
+        return Vec::new();
+    }
     let r = r.min(iw.saturating_sub(1));
     let b = b.min(ih.saturating_sub(1));
     if l > r || t > b {
         return Vec::new();
     }
     let (w, h) = (r - l + 1, b - t + 1);
-    let mut out = Vec::with_capacity(12 + w as usize * h as usize * 4);
+    let row_bytes = w as usize * 4;
+    let mut out = Vec::with_capacity(12 + row_bytes * h as usize);
     for v in [l, t, w, h, iw, ih] {
         out.extend_from_slice(&v.to_le_bytes());
     }
@@ -614,10 +618,14 @@ fn frame(image: &DecodedImage, l: u16, t: u16, r: u16, b: u16) -> Vec<u8> {
     let data = image.data();
     for y in t..=b {
         let start = y as usize * stride + l as usize * 4;
-        let row = &data[start..start + w as usize * 4];
+        if start + row_bytes > data.len() {
+            break;
+        }
+        let dst_start = out.len();
+        out.extend_from_slice(&data[start..start + row_bytes]);
         // RgbA32: R, G, B, A. El alfa del escritorio no se usa: siempre opaco.
-        for px in row.chunks_exact(4) {
-            out.extend_from_slice(&[px[0], px[1], px[2], 255]);
+        for alpha in out[dst_start..].iter_mut().skip(3).step_by(4) {
+            *alpha = 255;
         }
     }
     out

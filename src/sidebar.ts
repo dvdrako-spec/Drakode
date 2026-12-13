@@ -94,6 +94,7 @@ export class Sidebar {
       this.switcher.appendChild(b);
     }
     this.switcher.appendChild(h("div.act-spacer"));
+    this.switcher.appendChild(iconButton(I.flask, "Banco de pruebas (SSH Linux / App)", "Ctrl+Mayús+U", () => import("./teststab").then((m) => m.openTestSuite()), "act"));
     this.switcher.appendChild(iconButton(I.settings, "Ajustes", "Ctrl+,", () => import("./settingsview").then((m) => m.openSettings()), "act"));
   }
 

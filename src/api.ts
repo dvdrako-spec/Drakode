@@ -282,6 +282,9 @@ export const api = {
   transferCancel: (id: number) => invoke<void>("transfer_cancel", { id }),
   transferPause: (id: number) => invoke<void>("transfer_pause", { id }),
   transferResume: (id: number) => invoke<void>("transfer_resume", { id }),
+  transferPauseAll: (runningIds: number[]) => invoke<void>("transfer_pause_all", { runningIds }),
+  transferResumeAll: () => invoke<number>("transfer_resume_all"),
+  transferCancelAll: (runningIds: number[]) => invoke<void>("transfer_cancel_all", { runningIds }),
 
   historyAdd: (key: string, display: string, text: string, kind: string, label?: string) =>
     invoke<Version | null>("history_add", { key, display, text, kind, label }),

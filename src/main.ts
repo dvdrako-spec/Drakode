@@ -32,6 +32,7 @@ function welcome(): HTMLElement {
       action(I.powershell, "Terminal PowerShell", "Ctrl Alt T", async () => (await import("./terminal")).openLocalTerminal(app.sidebar.localRoot() || "")),
       action(I.folder, "Abrir carpeta…", "Ctrl Mayús O", () => app.sidebar.pickFolder()),
       action(I.openFile, "Abrir archivo…", "Ctrl O", () => commands.openFile()),
+      action(I.flask, "Banco de pruebas (SSH Linux)…", "Ctrl Mayús U", () => import("./teststab").then((m) => m.openTestSuite())),
     ),
     closedBlock,
     h("p.hint", null, "También puedes arrastrar archivos o carpetas a esta ventana. Ctrl+P abre rápido lo reciente."),

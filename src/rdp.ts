@@ -65,6 +65,42 @@ function winScale(): number {
 
 type Phase = "connecting" | "open" | "closed";
 
+/** Caché LRU de cursores del servidor (evita crear canvas + PNG en cada movimiento). */
+const cursorCache = new Map<string, string>();
+const MAX_CURSOR_CACHE = 64;
+
+function cachedCursorUrl(text: string, hx: number, hy: number): string | null {
+  const key = `${hx}:${hy}:${text}`;
+  const hit = cursorCache.get(key);
+  if (hit) {
+    // refresca orden LRU
+    cursorCache.delete(key);
+    cursorCache.set(key, hit);
+    return hit;
+  }
+  const m = /^(\d+)x(\d+):(.*)$/.exec(text);
+  if (!m) return null;
+  const w = Number(m[1]), hh = Number(m[2]);
+  if (!w || !hh || w > 256 || hh > 256) return null;
+  const bin = atob(m[3]);
+  if (bin.length !== w * hh * 4) return null;
+  const px = new Uint8ClampedArray(bin.length);
+  for (let i = 0; i < bin.length; i++) px[i] = bin.charCodeAt(i);
+  const c = document.createElement("canvas");
+  c.width = w;
+  c.height = hh;
+  const g = c.getContext("2d");
+  if (!g) return null;
+  g.putImageData(new ImageData(px, w, hh), 0, 0);
+  const css = `url(${c.toDataURL("image/png")}) ${Math.min(hx, w - 1)} ${Math.min(hy, hh - 1)}, default`;
+  if (cursorCache.size >= MAX_CURSOR_CACHE) {
+    const first = cursorCache.keys().next().value;
+    if (first !== undefined) cursorCache.delete(first);
+  }
+  cursorCache.set(key, css);
+  return css;
+}
+
 export class RdpTab extends CustomTab {
   type = "rdp" as const;
   el: HTMLElement;
@@ -72,6 +108,11 @@ export class RdpTab extends CustomTab {
   private ctx: CanvasRenderingContext2D;
   private host: HTMLElement;
   private overlay: HTMLElement;
+  private hud: HTMLElement;
+  private hudMeta: HTMLElement;
+  private hudDot: HTMLElement;
+  private hudTunnel: HTMLElement;
+  private hudPinned = false;
   rdpId = 0;
   phase: Phase = "connecting";
   private ro: ResizeObserver;
@@ -84,6 +125,7 @@ export class RdpTab extends CustomTab {
   private flushQueued = false;
   private lastSize = "";
   private userClosed = false;
+  private onVisChange: () => void;
   /** Tamaño del escritorio remoto (en píxeles reales). */
   dw = 0;
   dh = 0;
@@ -93,15 +135,71 @@ export class RdpTab extends CustomTab {
     this.canvas = h("canvas.rdp-canvas", { tabindex: "0", "aria-label": `Escritorio remoto de ${conn.name}` }) as HTMLCanvasElement;
     this.ctx = this.canvas.getContext("2d", { alpha: false })!;
     this.overlay = h("div.rdp-overlay");
-    this.host = h("div.rdp-host", null, this.canvas, this.overlay);
-    // 1.6: sin barra de arriba: el escritorio ocupa todo. Los botones van flotando
-    // abajo a la derecha (se ven al acercar el ratón) y en el menú ⋯.
+    this.hudDot = h("span.rdp-hud-dot");
+    this.hudMeta = h("span.rdp-hud-meta", null, "Conectando…");
+    this.hudTunnel = h("span.rdp-hud-badge", { hidden: !conn.via }, "Túnel SSH");
+    this.hud = this.buildHud();
+    this.host = h("div.rdp-host", null, this.canvas, this.hud, this.overlay);
     this.el = h("div.rdp-tab", null, this.host);
     this.bindInput();
+    this.onVisChange = () => {
+      if (document.hidden) this.releaseAll();
+    };
+    document.addEventListener("visibilitychange", this.onVisChange);
     this.ro = new ResizeObserver(() => this.onResize());
     this.ro.observe(this.host);
     rdpTabs.add(this);
     this.connect();
+  }
+
+  private buildHud(): HTMLElement {
+    const btn = (icon: string, tip: string, fn: () => void, label?: string) => {
+      const b = h("button.rdp-hud-btn", { type: "button", "data-tip": tip, onclick: (e: MouseEvent) => { e.stopPropagation(); fn(); } });
+      b.innerHTML = icon;
+      if (label) b.appendChild(h("span", null, label));
+      return b;
+    };
+    const pinBtn = btn(I.pin, "Fijar barra superior", () => {
+      this.hudPinned = !this.hudPinned;
+      this.hud.classList.toggle("pinned", this.hudPinned);
+      pinBtn.classList.toggle("on", this.hudPinned);
+      this.canvas.focus();
+    });
+    const bar = h("div.rdp-hud-bar", null,
+      h("span.rdp-hud-info", null, this.hudDot, h("span.rdp-hud-name", null, this.conn.name), this.hudMeta, this.hudTunnel),
+      h("span.rdp-hud-sep"),
+      btn(I.keyboard, "Enviar Ctrl+Alt+Supr al equipo remoto", () => this.cad(), "Ctrl+Alt+Supr"),
+      btn(I.copy, "Sincronizar portapapeles ahora", () => {
+        if (this.phase === "open" && this.rdpId) {
+          api.rdpClipboard(this.rdpId).then(() => toast("Portapapeles sincronizado", "info", 1500)).catch(() => {});
+        }
+        this.canvas.focus();
+      }),
+      btn(I.camera, "Capturar escritorio remoto", () => import("./capture").then((m) => m.captureSession(this.conn, { kind: "canvas", canvas: this.canvas }))),
+      btn(I.split, "Miniaturas de escritorios remotos", () => showThumbnails()),
+      btn(I.refresh, "Reconectar sesión RDP", () => this.reconnectNow()),
+      btn(I.focus, "Pantalla completa (F11)", () => this.fullscreen(false)),
+      pinBtn,
+    );
+    return h("div.rdp-hud", null, h("div.rdp-hud-handle"), bar);
+  }
+
+  private updateHud() {
+    this.hudDot.classList.toggle("ok", this.phase === "open");
+    this.hudDot.classList.toggle("busy", this.phase === "connecting");
+    const scale = settings.rdpHiDpi === false ? 100 : winScale();
+    if (this.phase === "open") {
+      this.hudMeta.textContent = this.dw ? `${this.dw}×${this.dh}${scale > 100 ? ` · ${scale}%` : ""}` : "Conectado";
+    } else if (this.phase === "connecting") {
+      this.hudMeta.textContent = "Conectando…";
+    } else {
+      this.hudMeta.textContent = "Desconectado";
+    }
+    this.hudTunnel.hidden = !this.conn.via;
+    if (this.conn.via) {
+      const ok = this.phase === "open" && app.remote.connected.has(this.conn.via);
+      this.hudTunnel.classList.toggle("ok", ok);
+    }
   }
 
   title() {
@@ -175,10 +273,13 @@ export class RdpTab extends CustomTab {
   dispose() {
     this.userClosed = true;
     clearTimeout(this.reconnectTimer);
+    clearTimeout(this.resizeTimer);
+    document.removeEventListener("visibilitychange", this.onVisChange);
     this.ro.disconnect();
     rdpTabs.delete(this);
     if (this.rdpId) {
       live.delete(this.rdpId);
+      early.delete(this.rdpId);
       api.rdpClose(this.rdpId, this.conn.id, true).catch(() => {});
     }
   }
@@ -307,6 +408,7 @@ export class RdpTab extends CustomTab {
   }
 
   private paint() {
+    this.updateHud();
     this.group?.renderTabs();
     app.ws.renderStatus();
     app.ws.changed();
@@ -363,7 +465,7 @@ export class RdpTab extends CustomTab {
   // ---------- imagen ----------
 
   private setDesktop(w: number, hgt: number) {
-    if (w === this.dw && hgt === this.dh) return;
+    if (!w || !hgt || (w === this.dw && hgt === this.dh)) return;
     const old = this.dw ? this.ctx.getImageData(0, 0, this.dw, this.dh) : null;
     this.dw = w;
     this.dh = hgt;
@@ -371,13 +473,15 @@ export class RdpTab extends CustomTab {
     this.canvas.height = hgt;
     if (old) this.ctx.putImageData(old, 0, 0);
     this.fitCanvas();
+    this.updateHud();
     app.ws.renderStatus();
   }
 
   /** El lienzo ocupa el hueco manteniendo la proporción (sin deformar). */
   private fitCanvas() {
-    if (!this.dw) return;
+    if (!this.dw || !this.dh) return;
     const r = this.host.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) return;
     const k = Math.min(r.width / this.dw, r.height / this.dh);
     this.canvas.style.width = `${Math.floor(this.dw * k)}px`;
     this.canvas.style.height = `${Math.floor(this.dh * k)}px`;
@@ -388,6 +492,7 @@ export class RdpTab extends CustomTab {
     const v = new DataView(buf);
     const x = v.getUint16(0, true), y = v.getUint16(2, true), w = v.getUint16(4, true), hh = v.getUint16(6, true);
     const fw = v.getUint16(8, true), fh = v.getUint16(10, true);
+    if (!w || !hh || !fw || !fh) return;
     if (fw !== this.dw || fh !== this.dh) this.setDesktop(fw, fh);
     if (buf.byteLength < 12 + w * hh * 4) return;
     const img = new ImageData(new Uint8ClampedArray(buf, 12, w * hh * 4), w, hh);
@@ -398,17 +503,8 @@ export class RdpTab extends CustomTab {
     if (e.text === "default") this.canvas.style.cursor = "default";
     else if (e.text === "none") this.canvas.style.cursor = "none";
     else {
-      const m = /^(\d+)x(\d+):(.*)$/.exec(e.text);
-      if (!m) return;
-      const w = Number(m[1]), hh = Number(m[2]);
-      const bin = atob(m[3]);
-      const px = new Uint8ClampedArray(bin.length);
-      for (let i = 0; i < bin.length; i++) px[i] = bin.charCodeAt(i);
-      const c = document.createElement("canvas");
-      c.width = w;
-      c.height = hh;
-      c.getContext("2d")!.putImageData(new ImageData(px, w, hh), 0, 0);
-      this.canvas.style.cursor = `url(${c.toDataURL("image/png")}) ${Math.min(e.width, w - 1)} ${Math.min(e.height, hh - 1)}, default`;
+      const css = cachedCursorUrl(e.text, e.width, e.height);
+      if (css) this.canvas.style.cursor = css;
     }
   }
 
@@ -445,8 +541,9 @@ export class RdpTab extends CustomTab {
     }
   }
 
-  private pos(e: MouseEvent): { x: number; y: number } {
+  private pos(e: MouseEvent): { x: number; y: number } | null {
     const r = this.canvas.getBoundingClientRect();
+    if (!r.width || !r.height || !this.dw || !this.dh) return null;
     const x = Math.round(((e.clientX - r.left) / r.width) * this.dw);
     const y = Math.round(((e.clientY - r.top) / r.height) * this.dh);
     return { x: Math.max(0, Math.min(this.dw - 1, x)), y: Math.max(0, Math.min(this.dh - 1, y)) };
@@ -458,19 +555,25 @@ export class RdpTab extends CustomTab {
 
   private bindInput() {
     const c = this.canvas;
-    c.addEventListener("pointermove", (e) => this.send({ t: "move", ...this.pos(e) }));
+    c.addEventListener("pointermove", (e) => {
+      const p = this.pos(e);
+      if (p) this.send({ t: "move", ...p });
+    });
     c.addEventListener("pointerdown", (e) => {
       c.focus();
-      c.setPointerCapture(e.pointerId);
-      this.send({ t: "move", ...this.pos(e) });
+      try { c.setPointerCapture(e.pointerId); } catch {}
+      const p = this.pos(e);
+      if (p) this.send({ t: "move", ...p });
       this.send({ t: "button", b: e.button, down: true });
       e.preventDefault();
     });
     c.addEventListener("pointerup", (e) => {
-      this.send({ t: "move", ...this.pos(e) });
+      const p = this.pos(e);
+      if (p) this.send({ t: "move", ...p });
       this.send({ t: "button", b: e.button, down: false });
       e.preventDefault();
     });
+    c.addEventListener("pointercancel", () => this.releaseAll());
     c.addEventListener("contextmenu", (e) => e.preventDefault());
     c.addEventListener("wheel", (e) => {
       e.preventDefault();
@@ -603,23 +706,44 @@ export function showThumbnails() {
   const grid = h("div.rdp-thumbs");
   const items = tabs.map((t) => {
     const c = h("canvas.rdp-thumb-img", { width: 320, height: 200 }) as HTMLCanvasElement;
-    const card = h("button.rdp-thumb", { onclick: () => { close(); app.ws.activate(t); } }, c,
-      h("div.rdp-thumb-name", null, h("span.dot", { style: { background: t.phase === "open" ? "var(--ok)" : "var(--muted)" } }), t.conn.name));
+    const capBtn = h("button.icon-btn", { type: "button", title: "Capturar", onclick: (e: MouseEvent) => {
+      e.stopPropagation();
+      import("./capture").then((m) => m.captureSession(t.conn, { kind: "canvas", canvas: t.canvas }));
+    } });
+    capBtn.innerHTML = I.camera;
+    const recBtn = h("button.icon-btn", { type: "button", title: "Reconectar", onclick: (e: MouseEvent) => {
+      e.stopPropagation();
+      t.reconnectNow();
+    } });
+    recBtn.innerHTML = I.refresh;
+    const meta = h("div.rdp-thumb-meta", null,
+      t.dw ? `${t.dw}×${t.dh}` : t.phase === "connecting" ? "Conectando…" : "Desconectado",
+      t.conn.via ? h("span.rdp-thumb-badge", null, "SSH") : null,
+    );
+    const card = h("div.rdp-thumb", { tabindex: "0", role: "button", onclick: () => { close(); app.ws.activate(t); } },
+      c,
+      h("div.rdp-thumb-foot", null,
+        h("div.rdp-thumb-title", null,
+          h("div.rdp-thumb-name", null, h("span.dot", { style: { background: t.phase === "open" ? "var(--ok)" : "var(--muted)" } }), h("span", null, t.conn.name)),
+          meta),
+        h("div.rdp-thumb-acts", null, capBtn, recBtn),
+      ),
+    );
     grid.appendChild(card);
     return { t, c };
   });
   const paint = () => {
     for (const { t, c } of items) {
       const g = c.getContext("2d")!;
-      g.fillStyle = "#1c1c1e";
+      g.fillStyle = "#111318";
       g.fillRect(0, 0, c.width, c.height);
       if (t.dw && t.canvas.width) {
         const k = Math.min(c.width / t.dw, c.height / t.dh);
         const w = t.dw * k, hh = t.dh * k;
         g.drawImage(t.canvas, (c.width - w) / 2, (c.height - hh) / 2, w, hh);
       } else {
-        g.fillStyle = "#8e8e93";
-        g.font = "13px system-ui";
+        g.fillStyle = "#7d828c";
+        g.font = "12px system-ui";
         g.textAlign = "center";
         g.fillText(t.phase === "connecting" ? "Conectando…" : "Desconectado", c.width / 2, c.height / 2);
       }

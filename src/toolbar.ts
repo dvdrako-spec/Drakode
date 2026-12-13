@@ -132,6 +132,8 @@ export function newTabMenu(x: number, y: number) {
     { label: "Nuevo archivo", key: "Ctrl+N", action: () => app.ws.newFile() },
     { label: "Abrir archivo…", key: "Ctrl+O", action: () => commands.openFile() },
     { label: "Abrir carpeta…", key: "Ctrl+Mayús+O", action: () => app.sidebar.pickFolder() },
+    { separator: true, label: "" },
+    { label: "Banco de pruebas (SSH Linux)…", key: "Ctrl+Mayús+U", action: () => import("./teststab").then((m) => m.openTestSuite()) },
   ]);
 }
 
