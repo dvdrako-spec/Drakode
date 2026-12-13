@@ -111,6 +111,8 @@ export interface Settings {
   sftpFollow: boolean;
   /** 1.9: actualizar sola la carpeta del servidor que se ve (segundos; 0 = no). */
   sftpAutoRefresh: number;
+  /** 2.0: paleta visual curada (obsidian, sequoia, midnight, emerald). */
+  themePreset?: "obsidian" | "sequoia" | "midnight" | "emerald";
 }
 
 /** 1.6: funciones que no se ven salvo que se activen en Ajustes. */
@@ -198,6 +200,7 @@ export const defaults: Settings = {
   sftpPreview: true,
   sftpFollow: true,
   sftpAutoRefresh: 10,
+  themePreset: "obsidian",
 };
 
 export interface Recent {
@@ -248,16 +251,21 @@ media.addEventListener("change", () => {
 });
 
 export function isDark() {
+  if (settings.themePreset === "sequoia") return false;
+  if (settings.themePreset === "obsidian" || settings.themePreset === "midnight" || settings.themePreset === "emerald") return true;
   return settings.theme === "dark" || (settings.theme === "system" && media.matches);
 }
 
 let micaActive = false;
 export async function applyTheme() {
   const root = document.documentElement;
-  root.classList.toggle("dark", isDark());
+  const preset = settings.themePreset || (settings.theme === "light" ? "sequoia" : "obsidian");
+  const dark = preset === "sequoia" ? false : true;
+  root.classList.toggle("dark", dark);
+  root.dataset.preset = preset;
   root.style.setProperty("--editor-size", `${settings.fontSize}px`);
   try {
-    micaActive = await api.setMica(settings.mica, isDark());
+    micaActive = await api.setMica(settings.mica, dark);
   } catch {
     micaActive = false;
   }

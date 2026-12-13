@@ -6,7 +6,7 @@ import { listen } from "@tauri-apps/api/event";
 import { api } from "./api";
 import { app, initApp } from "./app";
 import { onRefreshChrome, onSetMode, refreshChrome, setStartupTimes } from "./chrome";
-import { commands, installShortcuts } from "./commands";
+import { installShortcuts } from "./commands";
 import { installHistoryPanel } from "./historyview";
 import { I } from "./icons";
 import { RemoteView } from "./remote";
@@ -14,88 +14,10 @@ import { FilesTab, filesActive, openFiles } from "./filestab";
 import { loadSettings, onSettingsChange, settings } from "./settings";
 import { Sidebar } from "./sidebar";
 import { titlebar, Toolbar } from "./toolbar";
-import { initTooltips, toast } from "./ui";
+import { FleetPanel, THEME_PRESETS } from "./fleet";
+import { contextMenu, initTooltips, toast } from "./ui";
 import { clear, errMsg, h, svg } from "./util";
 import { TextTab, Workspace } from "./workspace";
-
-const closedBlock = h("div.bento-list");
-const quickConnsBlock = h("div.bento-list");
-
-function renderClosed() {
-  clear(closedBlock);
-  const list = app.ws.closed.slice(0, 5);
-  if (!list.length) {
-    closedBlock.appendChild(h("div.bento-empty", null, "Sin pestañas cerradas recientemente"));
-    return;
-  }
-  closedBlock.append(...list.map((r) => h("button.bento-row", { onclick: () => app.ws.reopen(r), title: r.path },
-    h("span.bento-row-name", null, r.title),
-    h("span.bento-row-sub", null, r.connName ? `${r.connName} · ${r.path}` : r.path))));
-}
-
-function renderQuickConns() {
-  clear(quickConnsBlock);
-  const conns = app.remote.conns.slice(0, 6);
-  if (!conns.length) {
-    quickConnsBlock.appendChild(h("div.bento-empty", null, "Crea tu primera conexión SSH o RDP para verla aquí"));
-    return;
-  }
-  for (const c of conns) {
-    const p = (c.protocol || "ssh").toUpperCase();
-    const live = app.remote.connected.has(c.id);
-    quickConnsBlock.appendChild(h("button.bento-row", {
-      onclick: () => import("./connections").then((m) => m.openConn(c)),
-      title: `${c.user ? c.user + "@" : ""}${c.host}`,
-    },
-      h(`span.dot${live ? ".on" : ""}`),
-      h(`span.bento-proto.${p.toLowerCase()}`, null, p),
-      h("span.bento-row-name", null, c.name),
-      h("span.bento-row-sub.mono", null, c.host || c.url || "")));
-  }
-}
-
-function welcome(): HTMLElement {
-  const card = (icon: string, title: string, desc: string, key: string, fn: () => void, accent = false) =>
-    h(`button.bento-tile${accent ? ".accent" : ""}`, { type: "button", onclick: fn },
-      h("div.bento-tile-top", null, h("span.bento-ic", null, svg(icon)), h("kbd.bento-kbd", null, key)),
-      h("div.bento-tile-title", null, title),
-      h("div.bento-tile-desc", null, desc));
-  return h("main.welcome.bento-welcome", null,
-    h("div.bento-wrap", null,
-      h("div.bento-hero", null,
-        h("div.bento-brand", null,
-          svg(I.logo(46)),
-          h("div", null,
-            h("div.bento-h1-row", null, h("h1", null, "Drakode"), h("span.bento-ver", null, "2.0 Preview")),
-            h("p", null, "SSH, SFTP, RDP y visor de logs en un solo entorno."),
-          ),
-        ),
-        h("button.bento-spotlight", { type: "button", onclick: () => import("./palette").then((m) => m.openPalette()) },
-          svg(I.search),
-          h("span", null, "Buscar conexión, escribir usuario@ip o lanzar comando…"),
-          h("kbd.bento-kbd", null, "Ctrl K")),
-      ),
-      h("div.bento-grid", null,
-        card(I.sync, "Archivos SFTP", "Doble panel con arrastrar y soltar", "Ctrl E", () => openFiles(), true),
-        card(I.spark, "Asistente y diagnóstico", "Analizador MX-ONE/Linux + Ollama gratis", "Ctrl Mayús A", () => import("./agenttab").then((m) => m.openAgentTab())),
-        card(I.flask, "Banco de pruebas", "Batería completa con tu Linux SSH", "Ctrl Mayús U", () => import("./teststab").then((m) => m.openTestSuite())),
-        card(I.servers, "Nueva conexión", "Añade un servidor SSH, RDP o Web", "Ctrl B", () => app.remote.editConnection()),
-        card(I.powershell, "PowerShell local", "Terminal local en pestaña", "Ctrl Alt T", async () => (await import("./terminal")).openLocalTerminal(app.sidebar.localRoot() || "")),
-        card(I.folder, "Abrir carpeta", "IDE con Git gutter y LSP integrado", "Ctrl Mayús O", () => app.sidebar.pickFolder()),
-      ),
-      h("div.bento-cols", null,
-        h("section.bento-card", null,
-          h("div.bento-card-head", null, h("span", null, "Conexiones rápidas"), h("span.grow"),
-            h("button.btn.small", { type: "button", onclick: () => app.sidebar.setView("conns") }, "Ver árbol")),
-          quickConnsBlock),
-        h("section.bento-card", null,
-          h("div.bento-card-head", null, h("span", null, "Cerrados recientemente"), h("span.grow"),
-            h("button.btn.small", { type: "button", onclick: () => commands.quickOpen() }, "Ctrl P")),
-          closedBlock),
-      ),
-    ),
-  );
-}
 
 const t0 = performance.now();
 
@@ -119,7 +41,8 @@ async function main() {
   initApp({ ws, sidebar, toolbar, remote });
   installHistoryPanel();
 
-  const welcomeEl = welcome();
+  const fleetHome = new FleetPanel();
+  const welcomeEl = h("main.welcome.fleet-welcome", null, fleetHome.el);
   ws.welcome = welcomeEl;
   const main = h("div.main", null, ws.el, welcomeEl);
   const editorBody = h("div.body", null, sidebar.el, main);
@@ -149,23 +72,39 @@ async function main() {
     const liveN = remote.connected.size;
     const t = ws.active;
     const info = t?.where() || (liveN ? `${liveN} ${liveN === 1 ? "conexión activa" : "conexiones activas"}` : "Listo");
-    const isDarkMode = document.documentElement.classList.contains("dark");
+    const curPreset = THEME_PRESETS.find((p) => p.id === (settings.themePreset || "obsidian")) || THEME_PRESETS[0];
     const localRoot = sidebar.localRoot() || "";
     refreshGit(localRoot);
     const gitPill = gitCache?.isRepo
       ? h("span.gs-git", { title: `Repositorio Git · rama ${gitCache.branch}${gitCache.dirty ? ` (${gitCache.dirty} cambios)` : ""}` },
         svg(I.merge), h("span", null, gitCache.branch), gitCache.dirty ? h("span.gs-dirty", null, `${gitCache.dirty}`) : null)
       : null;
+    const themeBtn = h("button.gs-btn", {
+      type: "button",
+      "data-tip": "Cambiar tema visual (Obsidian, Sequoia, Midnight, Emerald)",
+      onclick: () => {
+        const r = themeBtn.getBoundingClientRect();
+        contextMenu(r.left, r.top - 150, [
+          { title: true, label: "Tema visual" },
+          ...THEME_PRESETS.map((p) => ({
+            label: `${curPreset.id === p.id ? "✓ " : ""}${p.label}`,
+            swatch: p.dot,
+            action: () => import("./settings").then((m) => m.update({ themePreset: p.id, theme: p.theme })),
+          })),
+        ]);
+      },
+    }, svg(I.theme), curPreset.label);
     globalStatus.append(
       ...[
         h("span.gs-item", null, h(`span.dot${liveN ? ".on" : ""}`), h("span", null, info)),
         gitPill,
         h("span.grow"),
+        h("button.gs-btn", { type: "button", onclick: () => import("./fleet").then((m) => m.openFleetTab()) }, svg(I.live), "Flota"),
         h("button.gs-btn", { type: "button", onclick: () => openFiles() }, svg(I.sync), "SFTP"),
         h("button.gs-btn", { type: "button", onclick: () => import("./agenttab").then((m) => m.openAgentTab()) }, svg(I.spark), "Asistente"),
-        h("button.gs-btn", { type: "button", onclick: () => import("./teststab").then((m) => m.openTestSuite()) }, svg(I.flask), "Pruebas"),
-        h("button.gs-btn", { type: "button", onclick: () => import("./settings").then((m) => m.update({ theme: isDarkMode ? "light" : "dark" })) }, svg(I.theme), isDarkMode ? "Oscuro" : "Claro"),
-        h("span.gs-ver", null, "Drakode 2.0 Preview"),
+        h("button.gs-btn", { type: "button", onclick: () => import("./teststab").then((m) => m.openTestSuite()) }, svg(I.flask), "Pruebas & QA"),
+        themeBtn,
+        h("span.gs-ver", null, "Studio 2.0"),
       ].filter((x): x is HTMLElement => !!x),
     );
   };
@@ -186,10 +125,7 @@ async function main() {
     tb.renderWhere();
     statusSlot.style.display = ws.active instanceof TextTab && !filesActive() ? "" : "none";
     renderGlobalStatus();
-    if (ws.isEmpty()) {
-      renderClosed();
-      renderQuickConns();
-    }
+    if (ws.isEmpty()) fleetHome.render();
   };
   onRefreshChrome(() => {
     syncChrome();
@@ -229,7 +165,7 @@ async function main() {
   const remoteReady = remote.init().catch(() => {});
   remote.onConnChange = () => {
     sidebar.connsChanged();
-    if (ws.isEmpty()) renderQuickConns();
+    if (ws.isEmpty()) fleetHome.render();
     renderGlobalStatus();
   };
   // 1.7: una ventana sacada aparte solo abre la pestaña que se le pasó.
@@ -239,7 +175,7 @@ async function main() {
   } else {
     remoteReady.then(() => ws.restoreSession()).then(async () => {
       await ws.offerRecovery().catch(() => {});
-      if (ws.isEmpty()) renderClosed();
+      if (ws.isEmpty()) fleetHome.render();
       // 1.7: novedades tras actualizar, asistente de la primera vez y carpeta compartida.
       import("./whatsnew").then((m) => m.afterStart()).catch(() => {});
     }).catch(() => {});

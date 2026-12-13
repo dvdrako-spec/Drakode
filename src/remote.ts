@@ -606,9 +606,25 @@ export class RemoteView {
       p.list.appendChild(up);
     }
     const rows = this.visible(p);
+    const otherMap = this.diffHighlight ? new Map(this.other(p).entries.map((x) => [x.name.toLowerCase(), x])) : null;
     const frag = document.createDocumentFragment();
     for (const e of rows) {
-      const row = h(`div.frow${p.sel.has(e.path) ? ".sel" : ""}${e.hidden || e.name.startsWith(".") ? ".dim" : ""}`, {
+      let diffCls = "";
+      let diffBadge: HTMLElement | null = null;
+      if (otherMap && !e.dir) {
+        const peer = otherMap.get(e.name.toLowerCase());
+        if (!peer) {
+          diffCls = ".diff-only";
+          diffBadge = h("span.fdiff.only", { title: "Solo existe en este panel" }, "Solo aquí");
+        } else if (e.modified && peer.modified && e.modified > peer.modified + 2) {
+          diffCls = ".diff-newer";
+          diffBadge = h("span.fdiff.newer", { title: "Más reciente que en el otro panel" }, "Más nuevo");
+        } else if (e.size !== peer.size) {
+          diffCls = ".diff-size";
+          diffBadge = h("span.fdiff.size", { title: `Tamaño distinto (otro panel: ${fmtSize(peer.size)})` }, "≠ Tamaño");
+        }
+      }
+      const row = h(`div.frow${p.sel.has(e.path) ? ".sel" : ""}${e.hidden || e.name.startsWith(".") ? ".dim" : ""}${diffCls}`, {
         "data-dir": e.dir ? "1" : undefined,
         "data-path": e.path,
         onclick: (ev: MouseEvent) => {
@@ -625,7 +641,7 @@ export class RemoteView {
           this.paneMenu(p, e, ev.clientX, ev.clientY);
         },
       },
-        h("span.fn", null, e.dir ? folderIcon(false) : fileIcon(e.name), h("span", null, e.name)),
+        h("span.fn", null, e.dir ? folderIcon(false) : fileIcon(e.name), h("span", null, e.name), diffBadge),
         h("span.ft", null, e.dir ? "Carpeta" : e.name.includes(".") ? e.name.slice(e.name.lastIndexOf(".") + 1).toLowerCase() : ""),
         h("span.fs", null, e.dir ? "" : fmtSize(e.size)),
         h("span.fm", null, fmtDate(e.modified)),
@@ -1759,6 +1775,8 @@ export class RemoteView {
     setTimeout(() => inp.focus(), 20);
   }
 
+  private diffHighlight = false;
+
   private renderToolbar() {
     const el = this.toolbarEl;
     clear(el);
@@ -1766,6 +1784,12 @@ export class RemoteView {
     B(I.upload, "Subir al servidor", "F5", () => this.upload());
     B(I.download, "Bajar al equipo", "F6", () => this.download());
     B(I.compare, "Comparar archivo local ↔ remoto", null, () => this.comparePanes());
+    B(I.eye, this.diffHighlight ? "Desactivar resaltado de diferencias entre paneles" : "Resaltar diferencias entre carpetas (Solo aquí / Más nuevo / ≠ Tamaño)", null, () => {
+      this.diffHighlight = !this.diffHighlight;
+      this.renderToolbar();
+      this.renderPane(this.local);
+      this.renderPane(this.remote);
+    }, `tb${this.diffHighlight ? ".on" : ""}`);
     B(I.sync, "Sincronizar carpetas (vista previa antes de copiar)", "Ctrl+Mayús+S", () => this.syncFolders());
     el.appendChild(h("span.sep"));
     B(I.search, "Buscar archivos en el servidor", null, () => this.remoteFind());

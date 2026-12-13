@@ -189,7 +189,7 @@ const COCKPIT_KEY = "drakode.cockpit.open";
 export class ServerCockpit {
   hudEl: HTMLElement;
   drawerEl: HTMLElement;
-  private tab: "monitor" | "cmds" | "files" = "monitor";
+  private tab: "monitor" | "cmds" | "files" | "audit" = "monitor";
   private open = false;
   private timer = 0;
   private polling = false;
@@ -202,13 +202,16 @@ export class ServerCockpit {
   private miniPath = "";
   private miniEntries: Entry[] = [];
   private miniLoading = false;
+  private auditRunning = false;
+  private auditTitle = "";
+  private auditCards: { sev: "ok" | "warn" | "crit"; title: string; summary: string; raw: string }[] = [];
 
   // HUD refs
   private hudLeft: HTMLElement;
   private hudGauges: HTMLElement;
   private hudToggleBtn!: HTMLButtonElement;
   private drawerBody: HTMLElement;
-  private segBtns: Record<"monitor" | "cmds" | "files", HTMLButtonElement>;
+  private segBtns: Record<"monitor" | "cmds" | "files" | "audit", HTMLButtonElement>;
 
   constructor(private conn: Conn, private cb: CockpitCallbacks) {
     // Abierto por defecto la primera vez para dar impacto inmediato (recordando preferencia del usuario).
@@ -240,14 +243,15 @@ export class ServerCockpit {
       h("div.ck-hud-acts", null, sftpBtn, splitBtn, this.hudToggleBtn),
     );
 
-    const mkSeg = (id: "monitor" | "cmds" | "files", label: string) =>
+    const mkSeg = (id: "monitor" | "cmds" | "files" | "audit", label: string) =>
       h("button", { type: "button", onclick: () => this.setTab(id) }, label) as HTMLButtonElement;
     this.segBtns = {
       monitor: mkSeg("monitor", "Monitor"),
-      cmds: mkSeg("cmds", "Comandos"),
+      audit: mkSeg("audit", "Auditoría"),
+      cmds: mkSeg("cmds", "Playbooks"),
       files: mkSeg("files", "Archivos"),
     };
-    const seg = h("div.segmented.ck-seg", null, this.segBtns.monitor, this.segBtns.cmds, this.segBtns.files);
+    const seg = h("div.segmented.ck-seg", null, this.segBtns.monitor, this.segBtns.audit, this.segBtns.cmds, this.segBtns.files);
     const closeBtn = h("button.icon-btn", { type: "button", title: "Ocultar Cockpit", onclick: () => this.setOpen(false) });
     closeBtn.innerHTML = I.x;
     this.drawerBody = h("div.ck-body");
@@ -295,7 +299,7 @@ export class ServerCockpit {
     this.hudToggleBtn.classList.toggle("on", this.open);
   }
 
-  setTab(t: "monitor" | "cmds" | "files") {
+  setTab(t: "monitor" | "cmds" | "files" | "audit") {
     this.tab = t;
     if (t === "files" && this.alive && !this.miniEntries.length) this.loadMiniDir(this.miniPath || ".");
     this.renderDrawer();
@@ -446,13 +450,150 @@ export class ServerCockpit {
   }
 
   private renderDrawer() {
-    for (const k of ["monitor", "cmds", "files"] as const) {
+    for (const k of ["monitor", "audit", "cmds", "files"] as const) {
       this.segBtns[k].setAttribute("aria-pressed", String(this.tab === k));
     }
     clear(this.drawerBody);
     if (this.tab === "monitor") this.renderMonitor();
+    else if (this.tab === "audit") this.renderAudit();
     else if (this.tab === "cmds") this.renderCmds();
     else this.renderFiles();
+  }
+
+  private renderAudit() {
+    const actions = h("div.ck-audit-head", null,
+      h("button.btn.small.primary", {
+        type: "button",
+        disabled: this.auditRunning || !this.alive,
+        onclick: () => this.runVisualAudit("linux"),
+      }, svg(I.shield), this.auditRunning ? "Auditando…" : "Auditar Linux"),
+      h("button.btn.small", {
+        type: "button",
+        disabled: this.auditRunning || !this.alive,
+        onclick: () => this.runVisualAudit("mxone"),
+      }, svg(I.bolt), "Auditar MX-ONE"),
+    );
+    this.drawerBody.appendChild(actions);
+
+    if (!this.auditCards.length) {
+      this.drawerBody.appendChild(h("div.ck-empty", null,
+        "Lanza una auditoría visual de solo lectura en 1 clic: comprueba discos, memoria, servicios fallidos, puertos en escucha y errores recientes (o alarmas/rutas SIP en MX-ONE) con tarjetas OK / AVISO / CRÍTICO."));
+      return;
+    }
+
+    const fullText = this.auditCards.map((c) => `[${c.sev.toUpperCase()}] ${c.title}: ${c.summary}\n${c.raw}`).join("\n\n");
+    this.drawerBody.appendChild(h("div.ck-audit-bar", null,
+      h("span.meta", null, this.auditTitle),
+      h("span.grow"),
+      h("button.btn.small", {
+        type: "button",
+        onclick: () => import("./agenttab").then((m) => m.openAgentWithContext(`${this.conn.name} · ${this.auditTitle}`, fullText)),
+      }, svg(I.spark), "Enviar al Asistente"),
+    ));
+
+    for (const card of this.auditCards) {
+      const det = h("pre.ck-audit-raw", { hidden: true }, card.raw || "(sin salida)");
+      const el = h(`section.ck-card.ck-acard.${card.sev}`, null,
+        h("div.ck-card-top", {
+          style: { cursor: "pointer" },
+          onclick: () => { det.hidden = !det.hidden; },
+        },
+        h(`span.ck-asev.${card.sev}`, null, card.sev === "ok" ? "OK" : card.sev === "warn" ? "AVISO" : "CRÍTICO"),
+        h("span.ck-card-title", null, card.title),
+        h("span.grow"),
+        h("span.meta", null, "Detalle ▾"),
+        ),
+        h("div.ck-audit-sum", null, card.summary),
+        det,
+      );
+      this.drawerBody.appendChild(el);
+    }
+  }
+
+  private async runVisualAudit(kind: "linux" | "mxone") {
+    if (this.auditRunning || !this.alive) return;
+    this.auditRunning = true;
+    this.auditTitle = kind === "mxone" ? "Auditoría MX-ONE" : "Auditoría Linux";
+    this.renderDrawer();
+    const cards: { sev: "ok" | "warn" | "crit"; title: string; summary: string; raw: string }[] = [];
+    const run = async (cmd: string) => (await api.sshExec(this.conn.id, cmd).catch((e) => ({ code: 1, output: errMsg(e) }))).output.trim();
+    try {
+      if (kind === "linux") {
+        const [diskOut, failOut, portsOut, errOut] = await Promise.all([
+          run("df -PTh -x tmpfs -x devtmpfs -x squashfs 2>/dev/null | tail -n +2"),
+          run("systemctl --failed --no-legend --plain 2>/dev/null | head -n 15"),
+          run("ss -tlnp 2>/dev/null | head -n 20 || netstat -tln 2>/dev/null | head -n 20"),
+          run("journalctl -p err -n 15 --no-pager 2>/dev/null || dmesg -l err,crit 2>/dev/null | tail -n 15"),
+        ]);
+        const hotDisks = diskOut.split(/\r?\n/).filter((l) => {
+          const m = /(\d+)%/.exec(l);
+          return m && parseInt(m[1], 10) >= 85;
+        });
+        cards.push({
+          sev: hotDisks.length ? "crit" : "ok",
+          title: "Almacenamiento y discos",
+          summary: hotDisks.length ? `${hotDisks.length} partición(es) por encima del 85 %` : "Todas las particiones por debajo del 85 %",
+          raw: diskOut,
+        });
+        const failedLines = failOut.split(/\r?\n/).filter((l) => l.trim() && !/0 loaded units/i.test(l));
+        cards.push({
+          sev: failedLines.length ? "crit" : "ok",
+          title: "Servicios systemd",
+          summary: failedLines.length ? `${failedLines.length} servicio(s) en estado failed` : "Sin servicios fallidos",
+          raw: failOut || "0 servicios fallidos",
+        });
+        const portCount = Math.max(0, portsOut.split(/\r?\n/).filter(Boolean).length - 1);
+        cards.push({
+          sev: "ok",
+          title: "Puertos TCP en escucha",
+          summary: `${portCount} sockets escuchando`,
+          raw: portsOut,
+        });
+        const errLines = errOut.split(/\r?\n/).filter(Boolean);
+        cards.push({
+          sev: errLines.length > 5 ? "warn" : "ok",
+          title: "Errores recientes del sistema",
+          summary: errLines.length ? `${errLines.length} líneas de error recientes` : "Sin errores recientes en journal/dmesg",
+          raw: errOut || "Limpio",
+        });
+      } else {
+        const [alarmOut, limOut, sipOut, diskOut] = await Promise.all([
+          run("command -v alarm >/dev/null && alarm -p 2>&1 | head -n 40 || echo 'Comando alarm no disponible en este equipo'"),
+          run("command -v lim_status >/dev/null && lim_status 2>&1 | head -n 25 || echo 'lim_status no disponible'"),
+          run("command -v sip_route >/dev/null && sip_route -print 2>&1 | head -n 30 || echo 'sip_route no disponible'"),
+          run("df -PTh -x tmpfs -x devtmpfs 2>/dev/null | tail -n +2"),
+        ]);
+        const hasCrit = /\b(CRITICAL|MAJOR)\b/i.test(alarmOut);
+        cards.push({
+          sev: hasCrit ? "crit" : /no disponible/i.test(alarmOut) ? "warn" : "ok",
+          title: "Alarmas MX-ONE",
+          summary: hasCrit ? "Se detectaron alarmas MAJOR/CRITICAL" : /no disponible/i.test(alarmOut) ? "No parece ser un nodo MX-ONE" : "Sin alarmas críticas visibles",
+          raw: alarmOut,
+        });
+        cards.push({
+          sev: /DOWN|FAIL|FAULT/i.test(limOut) ? "crit" : /no disponible/i.test(limOut) ? "warn" : "ok",
+          title: "Estado de LIMs",
+          summary: /no disponible/i.test(limOut) ? "Comando lim_status no encontrado" : "Salida de lim_status capturada",
+          raw: limOut,
+        });
+        cards.push({
+          sev: /DOWN|OUT/i.test(sipOut) ? "warn" : "ok",
+          title: "Rutas SIP",
+          summary: /no disponible/i.test(sipOut) ? "Comando sip_route no encontrado" : "Rutas SIP comprobadas",
+          raw: sipOut,
+        });
+        cards.push({
+          sev: /9\d%|100%/.test(diskOut) ? "crit" : "ok",
+          title: "Discos del nodo",
+          summary: /9\d%|100%/.test(diskOut) ? "Hay particiones por encima del 90 %" : "Espacio en disco correcto",
+          raw: diskOut,
+        });
+      }
+      this.auditCards = cards;
+    } finally {
+      this.auditRunning = false;
+      this.renderDrawer();
+    }
   }
 
   private renderMonitor() {

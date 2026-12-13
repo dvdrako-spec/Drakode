@@ -1,7 +1,10 @@
-// Pestaña dedicada de Banco de Pruebas (v1.10-test):
-// Permite elegir cualquier conexión SSH a un Linux (y opcionalmente RDP/Web)
-// y lanzar una batería completa end-to-end sobre toda la aplicación con
-// progreso en vivo, tiempos en ms y exportación de informe CSV / Markdown.
+// Banco de Pruebas y Revisión QA (Drakode Studio 2.0):
+// 1. «Qué ha cambiado y Revisión»: lista transparente de mejoras, novedades y partes
+//    sin cambios (Antes vs Ahora), con botón «Probar ahora», veredicto (OK / Mejorable / Fallo)
+//    y anotaciones persistentes en disco.
+// 2. «Batería E2E Automática»: 19 pruebas reales contra tu servidor Linux SSH + IDE + Agentes + Bóvedas.
+// 3. «Cuaderno de Fallos e Ideas»: anota cualquier fallo o idea y copia el informe completo
+//    en Markdown con 1 clic para compartirlo.
 import { listen } from "@tauri-apps/api/event";
 import { api, Conn, Progress } from "./api";
 import { app } from "./app";
@@ -9,11 +12,13 @@ import { writeClip } from "./clip";
 import { I } from "./icons";
 import { displayName } from "./names";
 import { toast } from "./ui";
-import { clear, errMsg, fmtSize, h, joinLocal, joinRemote, svg } from "./util";
+import { clear, debounce, errMsg, fmtSize, h, joinLocal, joinRemote, svg } from "./util";
 import { CustomTab, StatusItem } from "./workspace";
 import type { SessionRef } from "./tabs";
 
 type TestStatus = "idle" | "running" | "pass" | "fail" | "skip";
+type Verdict = "pending" | "ok" | "improve" | "bug";
+type BugSev = "blocker" | "bug" | "visual" | "idea";
 
 interface TestCase {
   id: string;
@@ -23,6 +28,7 @@ interface TestCase {
   status: TestStatus;
   ms: number;
   detail: string;
+  needsSsh?: boolean;
   run: (ctx: RunCtx) => Promise<string>;
 }
 
@@ -36,7 +42,33 @@ interface RunCtx {
   aborted: () => boolean;
 }
 
-/** Espera a que termine una lista de transferencias SFTP por sus IDs. */
+interface ReviewItem {
+  id: string;
+  area: "Estética" | "Flota" | "SSH" | "SFTP" | "RDP / Web" | "IDE" | "Asistente" | "Seguridad";
+  kind: "nuevo" | "mejorado" | "igual";
+  title: string;
+  before: string;
+  after: string;
+  tryLabel?: string;
+  tryAction?: () => void;
+}
+
+interface BugNote {
+  id: string;
+  area: string;
+  sev: BugSev;
+  text: string;
+  at: string;
+}
+
+interface QaStore {
+  verdicts: Record<string, Verdict>;
+  notes: Record<string, string>;
+  bugs: BugNote[];
+}
+
+const QA_STORE_KEY = "qa_review_v2";
+
 function waitTransfers(ids: number[], timeoutMs = 45000): Promise<Map<number, Progress>> {
   return new Promise((resolve, reject) => {
     const wanted = new Set(ids);
@@ -77,37 +109,48 @@ function waitTransfers(ids: number[], timeoutMs = 45000): Promise<Map<number, Pr
 export class TestSuiteTab extends CustomTab {
   type = "tests" as const;
   el: HTMLElement;
+  private view: "review" | "auto" | "bugs" = "review";
+  private areaFilter = "Todos";
+  private qa: QaStore = { verdicts: {}, notes: {}, bugs: [] };
+  private reviewItems: ReviewItem[];
+  private cases: TestCase[];
+
+  private navEl!: HTMLElement;
+  private kpiEl!: HTMLElement;
+  private contentEl!: HTMLElement;
   private sshSel!: HTMLSelectElement;
   private rdpSel!: HTMLSelectElement;
   private webSel!: HTMLSelectElement;
   private runBtn!: HTMLButtonElement;
   private stopBtn!: HTMLButtonElement;
   private exportBtn!: HTMLButtonElement;
-  private copyBtn!: HTMLButtonElement;
   private progressFill!: HTMLElement;
   private summaryEl!: HTMLElement;
   private listEl!: HTMLElement;
   private running = false;
   private stopFlag = false;
-  private cases: TestCase[] = [];
+
+  private saveQa = debounce(() => {
+    api.saveStore(QA_STORE_KEY, this.qa).catch(() => {});
+  }, 300);
 
   constructor() {
     super();
+    this.reviewItems = this.buildReviewItems();
     this.cases = this.buildCases();
-    this.el = h("div.tests-tab");
+    this.el = h("div.tests-tab.qa-workbench");
     this.renderShell();
-    this.refreshConns();
-    this.renderCases();
+    this.loadQa();
   }
 
   title() {
-    return "Pruebas";
+    return "Pruebas y QA";
   }
   icon() {
     return I.flask;
   }
   color() {
-    return "#0a5fcc";
+    return "#3b82f6";
   }
   key() {
     return "tests";
@@ -116,12 +159,213 @@ export class TestSuiteTab extends CustomTab {
     return null;
   }
   onShow() {
-    this.refreshConns();
+    if (this.view === "auto") this.refreshConns();
   }
   status(): StatusItem[] {
+    const ok = Object.values(this.qa.verdicts).filter((v) => v === "ok").length;
+    const bugs = Object.values(this.qa.verdicts).filter((v) => v === "bug").length + this.qa.bugs.length;
     const pass = this.cases.filter((c) => c.status === "pass").length;
-    const fail = this.cases.filter((c) => c.status === "fail").length;
-    return [{ text: `Banco de pruebas · ${pass}/${this.cases.length} OK${fail ? ` · ${fail} fallos` : ""}` }];
+    return [{ text: `QA · ${ok}/${this.reviewItems.length} revisadas OK · ${bugs} fallos anotados · E2E ${pass}/${this.cases.length}` }];
+  }
+
+  private async loadQa() {
+    try {
+      const saved = await api.loadStore<Partial<QaStore>>(QA_STORE_KEY);
+      if (saved && typeof saved === "object") {
+        this.qa = {
+          verdicts: saved.verdicts || {},
+          notes: saved.notes || {},
+          bugs: Array.isArray(saved.bugs) ? saved.bugs : [],
+        };
+      }
+    } catch {}
+    this.renderCurrentView();
+  }
+
+  private buildReviewItems(): ReviewItem[] {
+    const firstSsh = () => app.remote.conns.find((c) => (c.protocol || "ssh") === "ssh");
+    return [
+      {
+        id: "ui-themes",
+        area: "Estética",
+        kind: "nuevo",
+        title: "4 Temas curados (Obsidian, Sequoia Claro, Midnight, Emerald) + Islas flotantes",
+        before: "Solo tema claro gris plano por defecto y modo oscuro negro puro; Mica tapaba los colores.",
+        after: "4 paletas Apple/Zed/WebStorm con islas flotantes, profundidad real y selector en 1 clic abajo y en el raíl.",
+        tryLabel: "Probar temas en Flota →",
+        tryAction: () => import("./fleet").then((m) => m.openFleetTab()),
+      },
+      {
+        id: "ui-client-ws",
+        area: "Estética",
+        kind: "nuevo",
+        title: "Selector de Espacio de Cliente en la barra superior",
+        before: "Todo el árbol de clientes mezclado; había que buscar o desplegar manualmente cada carpeta.",
+        after: "Píldora en la barra de título para aislar un cliente concreto (con su color) o ver Todos.",
+      },
+      {
+        id: "fleet-radar",
+        area: "Flota",
+        kind: "nuevo",
+        title: "Centro de Mando de Flota con Ping TCP paralelo y Conexión rápida",
+        before: "Pantalla de bienvenida estática sin estado de red de tus equipos.",
+        after: "Radar de tarjetas con latencia real en ms en paralelo, filtros SSH/RDP/Web/PROD y barra usuario@ip directa.",
+        tryLabel: "Abrir Flota →",
+        tryAction: () => import("./fleet").then((m) => m.openFleetTab()),
+      },
+      {
+        id: "fleet-topo",
+        area: "Flota",
+        kind: "nuevo",
+        title: "Mapa interactivo de Topología de Red (SVG)",
+        before: "No existía vista visual de bastiones SSH ni de qué equipos saltan por túnel.",
+        after: "Diagrama SVG interactivo: Tu equipo → Bastiones SSH → MX-ONE/Linux/RDP/Web con clic directo para abrir.",
+        tryLabel: "Ver Flota / Topología →",
+        tryAction: () => import("./fleet").then((m) => m.openFleetTab()),
+      },
+      {
+        id: "ssh-cockpit",
+        area: "SSH",
+        kind: "nuevo",
+        title: "Cockpit SSH en vivo: HUD + CPU Sparkline + RAM/Discos + Mini-SFTP",
+        before: "Terminal negra clásica igual que PuTTY o MobaXterm.",
+        after: "Cabecera con CPU/RAM/Disco/RTT/Uptime en vivo y panel lateral deslizable con Monitor, Playbooks y Archivos.",
+        tryLabel: "Abrir Terminal SSH →",
+        tryAction: () => {
+          const c = firstSsh();
+          if (c) import("./terminal").then((m) => m.openTerminal(c.id));
+          else toast("Crea primero una conexión SSH");
+        },
+      },
+      {
+        id: "ssh-audit",
+        area: "SSH",
+        kind: "nuevo",
+        title: "Auditoría Visual 1-clic (Linux y MX-ONE) dentro del Cockpit",
+        before: "Había que teclear comandos a mano y leer decenas de líneas en terminal.",
+        after: "Pestaña «Auditoría» en el Cockpit: tarjetas semáforo OK/AVISO/CRÍTICO (discos, systemd, puertos, alarmas MX-ONE) + envío al Asistente.",
+      },
+      {
+        id: "ssh-tunnels",
+        area: "SSH",
+        kind: "nuevo",
+        title: "Túneles SSH -L al vuelo desde el Cockpit",
+        before: "Había que editar la conexión y reconectar para abrir un túnel nuevo.",
+        after: "Botón «+ Túnel -L» dentro del Monitor del Cockpit que reenvía un puerto al instante y copia 127.0.0.1:puerto.",
+      },
+      {
+        id: "ssh-broadcast",
+        area: "SSH",
+        kind: "nuevo",
+        title: "Modo Broadcast multi-servidor (con protección PROD)",
+        before: "No se podía escribir el mismo comando en varias terminales a la vez.",
+        after: "Botón Broadcast en la barra inferior de la terminal: replica en todas las SSH abiertas con borde ámbar y bloqueo en PROD.",
+      },
+      {
+        id: "sftp-dnd",
+        area: "SFTP",
+        kind: "mejorado",
+        title: "SFTP: Arrastrar y soltar estilo WinSCP (Pointer Drag & Drop)",
+        before: "HTML5 drag&drop no funcionaba porque WebView2/Tauri lo interceptaba.",
+        after: "Arrastre real con puntero, píldora flotante y soltado entre paneles y sobre carpetas.",
+        tryLabel: "Abrir SFTP →",
+        tryAction: () => import("./filestab").then((m) => m.openFiles()),
+      },
+      {
+        id: "sftp-diff-search",
+        area: "SFTP",
+        kind: "nuevo",
+        title: "SFTP: Resaltar diferencias entre carpetas + Comparar 1-clic + Búsqueda remota",
+        before: "No marcaba qué archivos eran más nuevos o distintos entre local y remoto ni buscaba archivos en el servidor.",
+        after: "Badges visuales («Solo aquí», «Más nuevo», «≠ Tamaño»), diff directo Local↔Remoto y buscador remoto (find).",
+        tryLabel: "Abrir SFTP →",
+        tryAction: () => import("./filestab").then((m) => m.openFiles()),
+      },
+      {
+        id: "sftp-queue",
+        area: "SFTP",
+        kind: "mejorado",
+        title: "SFTP: Cola con velocidad suavizada (EWMA), ETA y controles en lote",
+        before: "Velocidad inestable, sin tiempo restante estimado ni pausar/cancelar todo.",
+        after: "Velocidad estable, ETA en segundos/minutos y botones Pausar todo / Reanudar todo / Cancelar todo.",
+      },
+      {
+        id: "rdp-hud-ro",
+        area: "RDP / Web",
+        kind: "mejorado",
+        title: "RDP: HUD flotante + Selector de resolución/HiDPI + Atajos + Modo Solo Lectura",
+        before: "Canvas RDP sin barra rápida, sin atajos (Win+R, Ctrl+Mayús+Esc) y con riesgo de clic accidental en PROD.",
+        after: "HUD estilo Apple con resolución, menú de combinaciones de teclas, caché de cursor optimizada y botón «Solo lectura».",
+      },
+      {
+        id: "web-watchdog",
+        area: "RDP / Web",
+        kind: "mejorado",
+        title: "WebTab: Auto-recarga (30s / 1m / 5m) + Botón 2FA TOTP de Bitwarden",
+        before: "Sin recarga automática para consolas/dashboards ni acceso rápido al código 2FA.",
+        after: "Selector de auto-recarga periódica en la barra web y botón «2FA» si la conexión usa Bitwarden.",
+      },
+      {
+        id: "ide-git-lsp",
+        area: "IDE",
+        kind: "mejorado",
+        title: "IDE: Git Diff Gutter en vivo + Rama Git en pie + Comparar con HEAD + LSP Hover",
+        before: "Sin marcas Git en el editor, LSP escondido tras un ajuste oculto y sin tooltips al pasar el ratón.",
+        after: "Marcas verde/azul/rojo en tiempo real, rama y cambios en la barra inferior, Diff con HEAD y LSP Hover activo.",
+        tryLabel: "Abrir carpeta IDE →",
+        tryAction: () => app.sidebar.pickFolder(),
+      },
+      {
+        id: "assistant-free",
+        area: "Asistente",
+        kind: "nuevo",
+        title: "Asistente y Diagnóstico 100 % sin suscripciones (Offline + Ollama + CLIs)",
+        before: "No existía ayuda integrada para diagnosticar fallos de MX-ONE/SIP/Linux.",
+        after: "Analizador determinista offline siempre gratis, soporte Ollama local gratuito, detección de Gemini/Claude/Codex CLI y redacción automática de secretos.",
+        tryLabel: "Abrir Asistente →",
+        tryAction: () => import("./agenttab").then((m) => m.openAgentTab()),
+      },
+      {
+        id: "logs-assistant",
+        area: "Asistente",
+        kind: "mejorado",
+        title: "Visor de Logs conectado al Asistente («Analizar» en 1 clic)",
+        before: "El visor filtraba líneas pero no interpretaba fallos ni sugería comandos de verificación.",
+        after: "Botón «Analizar» en la barra del visor que envía las líneas visibles/errores directamente al Asistente.",
+      },
+      {
+        id: "vault-totp",
+        area: "Seguridad",
+        kind: "mejorado",
+        title: "Bitwarden 2FA (TOTP) + Base Multi-Vault (1Password op:// y KeePassXC)",
+        before: "Bitwarden solo copiaba usuario y contraseña; sin soporte para códigos 2FA ni otros gestores.",
+        after: "Copiar código 2FA (auto-borrado 30 s) en menú contextual y WebTab + proveedor 1Password en Rust.",
+      },
+      {
+        id: "unchanged-rdp-audio",
+        area: "RDP / Web",
+        kind: "igual",
+        title: "Sin cambios aún: Audio RDP, redirección de discos locales y multi-monitor nativo",
+        before: "IronRDP integrado soporta vídeo, ratón, teclado, cursores y portapapeles texto.",
+        after: "Sigue igual (sin redirección de audio ni carpetas en RDP integrado; para eso sigue disponible mstsc).",
+      },
+      {
+        id: "unchanged-git-ui",
+        area: "IDE",
+        kind: "igual",
+        title: "Sin cambios aún: Panel visual de Git Commit / Push / Ramas completo",
+        before: "No había gestor gráfico de commits/ramas.",
+        after: "Ahora tienes Git Diff Gutter, rama en el pie y Diff con HEAD, pero commit/push aún se hace en terminal.",
+      },
+      {
+        id: "unchanged-mobile-sync",
+        area: "Seguridad",
+        kind: "igual",
+        title: "Sin cambios aún: Diálogo visual para enlazar 1Password / KeePassXC desde UI",
+        before: "El diálogo de conexión solo enlaza visualmente con Bitwarden.",
+        after: "El backend Rust ya detecta 1Password/KeePassXC y soporta op://, pero el selector visual del diálogo aún solo muestra Bitwarden.",
+      },
+    ];
   }
 
   private buildCases(): TestCase[] {
@@ -162,11 +406,28 @@ export class TestSuiteTab extends CustomTab {
         status: "idle",
         ms: 0,
         detail: "",
+        needsSsh: true,
         run: async (ctx) => {
           const r = await api.sshExec(ctx.ssh.id, "uname -sr && whoami && pwd");
           if (r.code !== 0) throw new Error(`Código ${r.code}: ${r.output.trim()}`);
           const lines = r.output.trim().split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
           return lines.join(" · ");
+        },
+      },
+      {
+        id: "cockpit-probe",
+        cat: "Cockpit",
+        name: "Telemetría Cockpit SSH (CPU, RAM, Disco, Uptime)",
+        desc: "Comprueba que el servidor Linux responde a la sonda de métricas del Cockpit.",
+        status: "idle",
+        ms: 0,
+        detail: "",
+        needsSsh: true,
+        run: async (ctx) => {
+          const r = await api.sshExec(ctx.ssh.id, "hostname && nproc && free -m | awk '/Mem:/{print $3\"/\"$2\"MB\"}' && df -h / | tail -n1 | awk '{print $5}'");
+          if (r.code !== 0) throw new Error(`Código ${r.code}`);
+          const parts = r.output.trim().split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+          return `Host ${parts[0] || "?"} · ${parts[1] || "?"} cores · RAM ${parts[2] || "?"} · Disco / ${parts[3] || "?"}`;
         },
       },
       {
@@ -177,6 +438,7 @@ export class TestSuiteTab extends CustomTab {
         status: "idle",
         ms: 0,
         detail: "",
+        needsSsh: true,
         run: async (ctx) => {
           const t = await api.termOpen(ctx.ssh.id, 100, 30, "echo DRAKODE_PTY_OK", null);
           await new Promise((r) => setTimeout(r, 350));
@@ -193,6 +455,7 @@ export class TestSuiteTab extends CustomTab {
         status: "idle",
         ms: 0,
         detail: "",
+        needsSsh: true,
         run: async (ctx) => {
           const home = await api.sftpRealpath(ctx.ssh.id, ".");
           const entries = await api.sftpList(ctx.ssh.id, home);
@@ -207,6 +470,7 @@ export class TestSuiteTab extends CustomTab {
         status: "idle",
         ms: 0,
         detail: "",
+        needsSsh: true,
         run: async (ctx) => {
           await api.sftpMkdir(ctx.ssh.id, ctx.remoteBase);
           const upDir = joinLocal(ctx.localBase, "subir");
@@ -226,6 +490,22 @@ export class TestSuiteTab extends CustomTab {
         },
       },
       {
+        id: "sftp-find",
+        cat: "SFTP",
+        name: "SFTP: búsqueda remota rápida (find)",
+        desc: "Ejecuta búsqueda remota sobre la carpeta de pruebas y verifica coincidencia.",
+        status: "idle",
+        ms: 0,
+        detail: "",
+        needsSsh: true,
+        run: async (ctx) => {
+          const r = await api.sshExec(ctx.ssh.id, `find '${ctx.remoteBase}' -maxdepth 3 -type f 2>/dev/null | head -n 20`);
+          const found = r.output.trim().split(/\r?\n/).filter(Boolean);
+          if (!found.length) throw new Error("find no devolvió archivos subidos");
+          return `${found.length} archivos encontrados en ${ctx.remoteBase}`;
+        },
+      },
+      {
         id: "sftp-download-sha",
         cat: "SFTP",
         name: "SFTP: descarga e integridad SHA-256",
@@ -233,6 +513,7 @@ export class TestSuiteTab extends CustomTab {
         status: "idle",
         ms: 0,
         detail: "",
+        needsSsh: true,
         run: async (ctx) => {
           const downDir = joinLocal(ctx.localBase, "bajar");
           await api.createDir(downDir).catch(() => {});
@@ -250,9 +531,7 @@ export class TestSuiteTab extends CustomTab {
           const hashes = await api.testSha256(downloadedPaths);
           let ok = 0;
           for (let i = 0; i < ctx.prepared.length; i++) {
-            if (hashes[i] !== ctx.prepared[i].sha256) {
-              throw new Error(`SHA-256 distinto en ${ctx.prepared[i].rel}`);
-            }
+            if (hashes[i] !== ctx.prepared[i].sha256) throw new Error(`SHA-256 distinto en ${ctx.prepared[i].rel}`);
             ok++;
           }
           return `${ok}/${ctx.prepared.length} archivos idénticos (SHA-256 verificado)`;
@@ -266,6 +545,7 @@ export class TestSuiteTab extends CustomTab {
         status: "idle",
         ms: 0,
         detail: "",
+        needsSsh: true,
         run: async (ctx) => {
           const f1 = joinRemote(ctx.remoteBase, "check_a.sh");
           const f2 = joinRemote(ctx.remoteBase, "check_b.sh");
@@ -288,6 +568,7 @@ export class TestSuiteTab extends CustomTab {
         status: "idle",
         ms: 0,
         detail: "",
+        needsSsh: true,
         run: async (ctx) => {
           const path = joinRemote(ctx.remoteBase, "editor_test.conf");
           const body = "# Prueba Drakode\nclave=acción_ñ_€\n";
@@ -338,6 +619,7 @@ export class TestSuiteTab extends CustomTab {
         status: "idle",
         ms: 0,
         detail: "",
+        needsSsh: true,
         run: async (ctx) => {
           const port = await api.tunnelLocal(ctx.ssh.id, "127.0.0.1", ctx.ssh.port || 22);
           const probe = await api.testProbe("127.0.0.1", port);
@@ -353,11 +635,55 @@ export class TestSuiteTab extends CustomTab {
         status: "idle",
         ms: 0,
         detail: "",
+        needsSsh: true,
         run: async (ctx) => {
           await api.sftpRemove(ctx.ssh.id, ctx.remoteBase, true);
           const st = await api.sftpStat(ctx.ssh.id, ctx.remoteBase);
           if (st.exists) throw new Error("La carpeta temporal sigue existiendo");
           return `Eliminada ${ctx.remoteBase}`;
+        },
+      },
+      {
+        id: "ide-git",
+        cat: "IDE",
+        name: "Motor Git del IDE (git_info)",
+        desc: "Verifica que el backend consulta correctamente el estado Git de la carpeta local o de usuario.",
+        status: "idle",
+        ms: 0,
+        detail: "",
+        run: async () => {
+          const dir = app.sidebar.localRoot() || (await api.homeDir());
+          const info = await api.gitInfo(dir);
+          return info.isRepo ? `Repo Git detectado · rama «${info.branch}» (${info.dirty} cambios)` : `Motor Git OK (${dir} no es repo Git)`;
+        },
+      },
+      {
+        id: "agents-detect",
+        cat: "Asistente",
+        name: "Motores de Diagnóstico y Agentes (sin suscripción)",
+        desc: "Verifica detección del analizador offline, Ollama local y CLIs instaladas.",
+        status: "idle",
+        ms: 0,
+        detail: "",
+        run: async () => {
+          const list = await api.agentsDetect();
+          const avail = list.filter((a) => a.available).map((a) => a.name);
+          if (!avail.length) throw new Error("Ni siquiera el analizador offline figura disponible");
+          return `${avail.length}/${list.length} disponibles: ${avail.join(", ")}`;
+        },
+      },
+      {
+        id: "vault-providers",
+        cat: "Seguridad",
+        name: "Detección Multi-Vault (Bitwarden / 1Password / KeePassXC)",
+        desc: "Comprueba qué gestores de contraseñas están instalados en este equipo.",
+        status: "idle",
+        ms: 0,
+        detail: "",
+        run: async () => {
+          const list = await api.vaultProviders();
+          const avail = list.filter((v) => v.available).map((v) => v.name);
+          return avail.length ? `Detectados: ${avail.join(", ")}` : "Ninguna CLI de bóveda en PATH (modo manual OK)";
         },
       },
       {
@@ -402,13 +728,146 @@ export class TestSuiteTab extends CustomTab {
   }
 
   private renderShell() {
+    this.navEl = h("div.qa-nav");
+    this.kpiEl = h("div.qa-kpis");
+    this.contentEl = h("div.qa-content");
+
+    const head = h("div.tests-head", null,
+      h("div.tests-title-wrap", null,
+        h("div.tests-title-row", null, svg(I.flask), h("h1", null, "Banco de Pruebas y Revisión QA"), h("span.tests-badge", null, "Studio 2.0")),
+        h("p.tests-sub", null, "Revisa exactamente qué ha cambiado y qué no, prueba cada mejora en 1 clic, ejecuta 19 tests automáticos y anota los fallos que encuentres."),
+      ),
+      h("div.tests-actions", null,
+        h("button.btn.primary", { type: "button", onclick: () => this.copyFullReport() }, svg(I.copy), "Copiar informe completo"),
+      ),
+    );
+
+    this.el.append(head, this.kpiEl, this.navEl, this.contentEl);
+  }
+
+  private renderHeaderStats() {
+    clear(this.kpiEl);
+    const total = this.reviewItems.length;
+    const ok = this.reviewItems.filter((i) => this.qa.verdicts[i.id] === "ok").length;
+    const improve = this.reviewItems.filter((i) => this.qa.verdicts[i.id] === "improve").length;
+    const bugs = this.reviewItems.filter((i) => this.qa.verdicts[i.id] === "bug").length + this.qa.bugs.length;
+    const e2ePass = this.cases.filter((c) => c.status === "pass").length;
+
+    const box = (n: string, lbl: string, tone = "") => h(`div.qa-kpi${tone ? "." + tone : ""}`, null, h("b", null, n), h("span", null, lbl));
+    this.kpiEl.append(
+      box(`${ok}/${total}`, "Mejoras aprobadas (OK)", ok ? "ok" : ""),
+      box(String(improve), "Marcadas «Mejorable»", improve ? "warn" : ""),
+      box(String(bugs), "Fallos anotados", bugs ? "err" : ""),
+      box(`${e2ePass}/${this.cases.length}`, "Tests E2E automáticos OK", e2ePass ? "ok" : ""),
+    );
+
+    clear(this.navEl);
+    const tab = (id: typeof this.view, icon: string, label: string, count?: number) =>
+      h(`button.qa-tab${this.view === id ? ".on" : ""}`, {
+        type: "button",
+        onclick: () => {
+          this.view = id;
+          this.renderCurrentView();
+        },
+      }, svg(icon), h("span", null, label), count !== undefined ? h("span.qa-tab-n", null, String(count)) : null);
+
+    this.navEl.append(
+      tab("review", I.props, "Qué ha cambiado y Revisión", this.reviewItems.length),
+      tab("auto", I.flask, "Batería Automática E2E", this.cases.length),
+      tab("bugs", I.faults, "Cuaderno de Fallos e Ideas", this.qa.bugs.length),
+    );
+    app.ws.renderStatus();
+  }
+
+  private renderCurrentView() {
+    this.renderHeaderStats();
+    clear(this.contentEl);
+    if (this.view === "review") this.renderReviewView();
+    else if (this.view === "auto") this.renderAutoView();
+    else this.renderBugsView();
+  }
+
+  // ---------- VISTA 1: QUÉ HA CAMBIADO Y REVISIÓN MANUAL ----------
+
+  private renderReviewView() {
+    const areas = ["Todos", "Estética", "Flota", "SSH", "SFTP", "RDP / Web", "IDE", "Asistente", "Seguridad", "Solo sin cambios"];
+    const bar = h("div.qa-filters", null,
+      ...areas.map((a) => h(`button.fl-chip${this.areaFilter === a ? ".on" : ""}`, {
+        type: "button",
+        onclick: () => {
+          this.areaFilter = a;
+          this.renderCurrentView();
+        },
+      }, a)),
+    );
+
+    const list = h("div.qa-list");
+    const items = this.reviewItems.filter((it) => {
+      if (this.areaFilter === "Todos") return true;
+      if (this.areaFilter === "Solo sin cambios") return it.kind === "igual";
+      return it.area === this.areaFilter;
+    });
+
+    for (const it of items) {
+      const verdict: Verdict = this.qa.verdicts[it.id] || "pending";
+      const note = this.qa.notes[it.id] || "";
+      const kindLabel = it.kind === "nuevo" ? "NUEVO" : it.kind === "mejorado" ? "MEJORADO" : "SIN CAMBIOS";
+
+      const vBtn = (v: Verdict, label: string, cls: string) =>
+        h(`button.qa-vbtn.${cls}${verdict === v ? ".on" : ""}`, {
+          type: "button",
+          onclick: () => {
+            this.qa.verdicts[it.id] = verdict === v ? "pending" : v;
+            this.saveQa();
+            this.renderCurrentView();
+          },
+        }, label);
+
+      const noteInput = h("input.input.qa-note", {
+        value: note,
+        placeholder: "Anota aquí cualquier fallo, detalle visual o qué mejorarías… (se guarda solo)",
+        oninput: () => {
+          this.qa.notes[it.id] = noteInput.value;
+          this.saveQa();
+        },
+      }) as HTMLInputElement;
+
+      const card = h(`article.qa-item.v-${verdict}.k-${it.kind}`, null,
+        h("div.qa-item-top", null,
+          h(`span.qa-kind.${it.kind}`, null, kindLabel),
+          h("span.qa-area", null, it.area),
+          h("b.qa-it-title", null, it.title),
+          h("span.grow"),
+          it.tryAction ? h("button.btn.small", { type: "button", onclick: it.tryAction }, it.tryLabel || "Probar →") : null,
+        ),
+        h("div.qa-diff", null,
+          h("div.qa-diff-col.before", null, h("span.qa-dlbl", null, "Antes (v1.9)"), h("p", null, it.before)),
+          h("div.qa-diff-col.after", null, h("span.qa-dlbl", null, "Ahora (2.0)"), h("p", null, it.after)),
+        ),
+        h("div.qa-item-foot", null,
+          h("div.qa-verdicts", null,
+            vBtn("ok", "✓ Me gusta / OK", "ok"),
+            vBtn("improve", "⚠ Mejorable", "warn"),
+            vBtn("bug", "✗ Hay fallo", "err"),
+          ),
+          noteInput,
+        ),
+      );
+      list.appendChild(card);
+    }
+
+    this.contentEl.append(bar, list);
+  }
+
+  // ---------- VISTA 2: BATERÍA AUTOMÁTICA E2E ----------
+
+  private renderAutoView() {
     this.sshSel = h("select.input.tests-sel", { "aria-label": "Conexión SSH Linux para pruebas" }) as HTMLSelectElement;
     this.rdpSel = h("select.input.tests-sel", { "aria-label": "Conexión RDP opcional" }) as HTMLSelectElement;
     this.webSel = h("select.input.tests-sel", { "aria-label": "Conexión Web opcional" }) as HTMLSelectElement;
-    this.runBtn = h("button.btn.primary", { type: "button", onclick: () => this.runAll() }, "Ejecutar pruebas") as HTMLButtonElement;
-    this.stopBtn = h("button.btn", { type: "button", disabled: true, onclick: () => { this.stopFlag = true; } }, "Detener") as HTMLButtonElement;
-    this.exportBtn = h("button.btn", { type: "button", disabled: true, onclick: () => this.exportCsv() }, "Guardar CSV") as HTMLButtonElement;
-    this.copyBtn = h("button.btn", { type: "button", disabled: true, onclick: () => this.copyMarkdown() }, "Copiar resumen") as HTMLButtonElement;
+    this.runBtn = h("button.btn.primary", { type: "button", disabled: this.running, onclick: () => this.runAll() }, this.running ? "Ejecutando…" : "Ejecutar 19 pruebas") as HTMLButtonElement;
+    this.stopBtn = h("button.btn", { type: "button", disabled: !this.running, onclick: () => { this.stopFlag = true; } }, "Detener") as HTMLButtonElement;
+    this.exportBtn = h("button.btn", { type: "button", onclick: () => this.exportCsv() }, "Guardar CSV") as HTMLButtonElement;
     this.progressFill = h("div.tests-prog-fill");
     this.summaryEl = h("div.tests-summary");
     this.listEl = h("div.tests-list");
@@ -423,32 +882,13 @@ export class TestSuiteTab extends CustomTab {
         }
       },
     }, "+ Nueva conexión SSH");
-    const openTermBtn = h("button.btn.small", {
-      type: "button",
-      onclick: () => {
-        if (!this.sshSel.value) return toast("Elige primero una conexión SSH");
-        import("./terminal").then((m) => m.openTerminal(this.sshSel.value));
-      },
-    }, "Abrir Terminal");
-    const openSftpBtn = h("button.btn.small", {
-      type: "button",
-      onclick: () => {
-        if (!this.sshSel.value) return toast("Elige primero una conexión SSH");
-        import("./filestab").then((m) => m.openFiles(this.sshSel.value));
-      },
-    }, "Abrir SFTP");
     const refreshBtn = h("button.btn.small", { type: "button", onclick: () => this.refreshConns() }, "Actualizar");
 
-    const head = h("div.tests-head", null,
-      h("div.tests-title-wrap", null,
-        h("div.tests-title-row", null, svg(I.flask), h("h1", null, "Banco de pruebas"), h("span.tests-badge", null, "2.0 Preview")),
-        h("p.tests-sub", null, "Selecciona una conexión SSH a un equipo Linux para verificar terminal, SFTP, integridad SHA-256, editor remoto, logs y túneles."),
-      ),
-      h("div.tests-actions", null, this.copyBtn, this.exportBtn, this.stopBtn, this.runBtn),
-    );
-
     const targets = h("div.tests-card", null,
-      h("div.tests-card-head", null, h("span", null, "Equipos de prueba"), h("span.grow"), openTermBtn, openSftpBtn, refreshBtn, newSshBtn),
+      h("div.tests-card-head", null,
+        h("span", null, "Equipos para batería automática E2E"),
+        h("span.grow"),
+        refreshBtn, newSshBtn, this.exportBtn, this.stopBtn, this.runBtn),
       h("div.tests-grid", null,
         h("label.field-label", null, "Linux SSH (obligatorio)", this.sshSel),
         h("label.field-label", null, "Windows RDP (opcional)", this.rdpSel),
@@ -461,10 +901,13 @@ export class TestSuiteTab extends CustomTab {
       this.summaryEl,
     );
 
-    this.el.append(head, targets, prog, this.listEl);
+    this.contentEl.append(targets, prog, this.listEl);
+    this.refreshConns();
+    this.renderCases();
   }
 
   private refreshConns(selectSshId?: string) {
+    if (!this.sshSel) return;
     const prevSsh = selectSshId || this.sshSel.value;
     const prevRdp = this.rdpSel.value;
     const prevWeb = this.webSel.value;
@@ -486,18 +929,15 @@ export class TestSuiteTab extends CustomTab {
 
     clear(this.rdpSel);
     this.rdpSel.appendChild(h("option", { value: "" }, "— Omitir RDP —"));
-    for (const c of rdp) {
-      this.rdpSel.appendChild(h("option", { value: c.id, selected: c.id === prevRdp }, `${displayName(c.name)} (${c.host})`));
-    }
+    for (const c of rdp) this.rdpSel.appendChild(h("option", { value: c.id, selected: c.id === prevRdp }, `${displayName(c.name)} (${c.host})`));
 
     clear(this.webSel);
     this.webSel.appendChild(h("option", { value: "" }, "— Omitir Web —"));
-    for (const c of web) {
-      this.webSel.appendChild(h("option", { value: c.id, selected: c.id === prevWeb }, `${displayName(c.name)} (${c.url || c.host})`));
-    }
+    for (const c of web) this.webSel.appendChild(h("option", { value: c.id, selected: c.id === prevWeb }, `${displayName(c.name)} (${c.url || c.host})`));
   }
 
   private renderCases() {
+    if (!this.listEl) return;
     clear(this.listEl);
     const total = this.cases.length;
     const pass = this.cases.filter((c) => c.status === "pass").length;
@@ -521,7 +961,7 @@ export class TestSuiteTab extends CustomTab {
 
     for (const tc of this.cases) {
       const badgeText: Record<TestStatus, string> = { idle: "Pendiente", running: "Probando…", pass: "OK", fail: "Fallo", skip: "Omitida" };
-      const row = h(`div.test-case.${tc.status}`, null,
+      this.listEl.appendChild(h(`div.test-case.${tc.status}`, null,
         h(`span.tc-pill.${tc.status}`, null, badgeText[tc.status]),
         h("span.tc-cat", null, tc.cat),
         h("div.tc-body", null,
@@ -529,10 +969,9 @@ export class TestSuiteTab extends CustomTab {
           h("div.tc-desc", null, tc.detail || tc.desc),
         ),
         h("span.tc-ms", null, tc.ms ? `${tc.ms} ms` : ""),
-      );
-      this.listEl.appendChild(row);
+      ));
     }
-    app.ws.renderStatus();
+    this.renderHeaderStats();
   }
 
   private async runAll() {
@@ -546,8 +985,6 @@ export class TestSuiteTab extends CustomTab {
     this.stopFlag = false;
     this.runBtn.disabled = true;
     this.stopBtn.disabled = false;
-    this.exportBtn.disabled = true;
-    this.copyBtn.disabled = true;
     for (const c of this.cases) {
       c.status = "idle";
       c.ms = 0;
@@ -559,15 +996,7 @@ export class TestSuiteTab extends CustomTab {
     const reportDir = await api.testReportDir().catch(() => "");
     const localBase = joinLocal(reportDir || (await api.homeDir()), `tmp-${stamp}`);
     await api.createDir(localBase).catch(() => {});
-    const ctx: RunCtx = {
-      ssh,
-      rdp,
-      web,
-      remoteBase: `/tmp/drakode-test-${stamp}`,
-      localBase,
-      prepared: [],
-      aborted: () => this.stopFlag,
-    };
+    const ctx: RunCtx = { ssh, rdp, web, remoteBase: `/tmp/drakode-test-${stamp}`, localBase, prepared: [], aborted: () => this.stopFlag };
 
     let sshReady = false;
     try {
@@ -577,8 +1006,7 @@ export class TestSuiteTab extends CustomTab {
           tc.detail = "Detenido por el usuario";
           continue;
         }
-        // Si falló la conexión SSH, omitimos las pruebas que dependen de ella (salvo local/logs/opcionales).
-        if (!sshReady && ["ssh-exec", "pty", "sftp-list", "sftp-upload", "sftp-download-sha", "sftp-ops", "editor-history", "tunnel", "cleanup"].includes(tc.id)) {
+        if (!sshReady && tc.needsSsh) {
           tc.status = "skip";
           tc.detail = "Requiere sesión SSH abierta";
           this.renderCases();
@@ -607,18 +1035,87 @@ export class TestSuiteTab extends CustomTab {
         this.renderCases();
       }
     } finally {
-      // Limpia carpeta temporal local sin molestar si falla.
       api.remove(localBase).catch(() => {});
       this.running = false;
-      this.runBtn.disabled = false;
-      this.stopBtn.disabled = true;
-      this.exportBtn.disabled = false;
-      this.copyBtn.disabled = false;
+      if (this.runBtn) this.runBtn.disabled = false;
+      if (this.stopBtn) this.stopBtn.disabled = true;
       const fail = this.cases.filter((c) => c.status === "fail").length;
       const pass = this.cases.filter((c) => c.status === "pass").length;
       toast(fail ? `Pruebas terminadas: ${pass} OK, ${fail} fallos` : `Todas las pruebas completadas (${pass} OK)`, fail ? "error" : "info", 5000);
     }
   }
+
+  // ---------- VISTA 3: CUADERNO DE FALLOS E IDEAS ----------
+
+  private renderBugsView() {
+    const areaSel = h("select.input", { "aria-label": "Área" },
+      ...["Estética", "Flota", "SSH / Terminal", "SFTP", "RDP", "Web", "IDE", "Asistente", "Bitwarden", "General"].map((a) => h("option", { value: a }, a)),
+    ) as HTMLSelectElement;
+    const sevSel = h("select.input", { "aria-label": "Tipo" },
+      h("option", { value: "bug" }, "Fallo funcional"),
+      h("option", { value: "visual" }, "Fallo visual / diseño"),
+      h("option", { value: "blocker" }, "Bloqueante / crash"),
+      h("option", { value: "idea" }, "Idea / mejora"),
+    ) as HTMLSelectElement;
+    const textInp = h("input.input", {
+      placeholder: "Describe el fallo o lo que cambiarías (ej: «En el panel SFTP la barra superior se corta al estrechar»)",
+      spellcheck: true,
+    }) as HTMLInputElement;
+
+    const addBug = () => {
+      const text = textInp.value.trim();
+      if (!text) return toast("Escribe primero la descripción del fallo o idea");
+      this.qa.bugs.unshift({
+        id: Date.now().toString(36),
+        area: areaSel.value,
+        sev: sevSel.value as BugSev,
+        text,
+        at: new Date().toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" }),
+      });
+      this.saveQa();
+      this.renderCurrentView();
+      toast("Anotado en el cuaderno de fallos");
+    };
+    textInp.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); addBug(); }
+    });
+
+    const form = h("div.tests-card.qa-bug-form", null,
+      h("div.tests-card-head", null, h("span", null, "Anotar fallo o idea libre"), h("span.grow"),
+        h("span.meta", null, "Se guarda automáticamente en disco y se incluye al copiar el informe")),
+      h("div.qa-bug-row", null, areaSel, sevSel, textInp, h("button.btn.primary", { type: "button", onclick: addBug }, "+ Añadir")),
+    );
+
+    const list = h("div.qa-bug-list");
+    if (!this.qa.bugs.length) {
+      list.appendChild(h("div.fl-empty", null,
+        h("h3", null, "Sin fallos anotados todavía"),
+        h("p", null, "Cada vez que veas algo que no te gusta o falla al probar Drakode, anótalo aquí o directamente en la pestaña «Qué ha cambiado». Después pulsa «Copiar informe completo» arriba y pégalo en el chat.")));
+    } else {
+      const sevLabel: Record<BugSev, string> = { blocker: "BLOQUEANTE", bug: "FALLO", visual: "VISUAL", idea: "IDEA" };
+      for (const b of this.qa.bugs) {
+        list.appendChild(h(`div.qa-bug-card.${b.sev}`, null,
+          h(`span.qa-bsev.${b.sev}`, null, sevLabel[b.sev]),
+          h("span.qa-area", null, b.area),
+          h("span.qa-btxt", null, b.text),
+          h("span.meta", null, b.at),
+          h("button.icon-btn", {
+            type: "button",
+            title: "Eliminar anotación",
+            onclick: () => {
+              this.qa.bugs = this.qa.bugs.filter((x) => x.id !== b.id);
+              this.saveQa();
+              this.renderCurrentView();
+            },
+          }, svg(I.trash)),
+        ));
+      }
+    }
+
+    this.contentEl.append(form, list);
+  }
+
+  // ---------- EXPORTACIÓN ----------
 
   private async exportCsv() {
     try {
@@ -630,26 +1127,57 @@ export class TestSuiteTab extends CustomTab {
         ...this.cases.map((c) => [c.cat, c.name, c.status.toUpperCase(), String(c.ms), c.detail]),
       ];
       await api.testWriteCsv(path, rows, []);
-      toast(`Informe guardado en ${path}`, "info", 6000);
+      toast(`Informe CSV guardado en ${path}`, "info", 6000);
     } catch (e) {
       toast(errMsg(e), "error");
     }
   }
 
-  private async copyMarkdown() {
-    const lines = [
-      `# Informe de pruebas Drakode (${new Date().toLocaleString("es")})`,
+  private async copyFullReport() {
+    const lines: string[] = [
+      `# Revisión y Pruebas Drakode Studio 2.0 (${new Date().toLocaleString("es")})`,
       "",
-      "| Categoría | Prueba | Estado | Tiempo | Detalle |",
-      "|---|---|---|---:|---|",
-      ...this.cases.map((c) => `| ${c.cat} | ${c.name} | ${c.status.toUpperCase()} | ${c.ms} ms | ${c.detail.replace(/\|/g, "/")} |`),
     ];
+
+    const reviewed = this.reviewItems.filter((it) => (this.qa.verdicts[it.id] && this.qa.verdicts[it.id] !== "pending") || (this.qa.notes[it.id] || "").trim());
+    if (reviewed.length) {
+      lines.push("## 1. Revisión de mejoras", "", "| Área | Cambio | Veredicto | Notas / Fallos |", "|---|---|---|---|");
+      const vMap: Record<Verdict, string> = { pending: "Pendiente", ok: "OK", improve: "MEJORABLE", bug: "FALLO" };
+      for (const it of reviewed) {
+        const v = this.qa.verdicts[it.id] || "pending";
+        const n = (this.qa.notes[it.id] || "").replace(/\|/g, "/").trim();
+        lines.push(`| ${it.area} | ${it.title} | ${vMap[v]} | ${n || "—"} |`);
+      }
+      lines.push("");
+    }
+
+    if (this.qa.bugs.length) {
+      lines.push("## 2. Cuaderno de fallos e ideas", "");
+      for (const b of this.qa.bugs) {
+        lines.push(`- **[${b.sev.toUpperCase()} · ${b.area}]** ${b.text} _(${b.at})_`);
+      }
+      lines.push("");
+    }
+
+    const ran = this.cases.some((c) => c.status !== "idle");
+    if (ran) {
+      lines.push("## 3. Batería automática E2E", "", "| Categoría | Prueba | Estado | Tiempo | Detalle |", "|---|---|---|---:|---|");
+      for (const c of this.cases) {
+        lines.push(`| ${c.cat} | ${c.name} | ${c.status.toUpperCase()} | ${c.ms} ms | ${c.detail.replace(/\|/g, "/")} |`);
+      }
+      lines.push("");
+    }
+
+    if (!reviewed.length && !this.qa.bugs.length && !ran) {
+      lines.push("_Todavía no se han marcado veredictos, anotado fallos ni ejecutado pruebas E2E._");
+    }
+
     await writeClip(lines.join("\n"));
-    toast("Resumen Markdown copiado al portapapeles");
+    toast("Informe completo copiado en Markdown: pégalo directamente en el chat", "info", 4500);
   }
 }
 
-/** Abre o activa la pestaña de Banco de Pruebas. */
+/** Abre o activa la pestaña de Banco de Pruebas y Revisión QA. */
 export function openTestSuite() {
   const existing = app.ws.find("tests");
   if (existing) return app.ws.activate(existing);

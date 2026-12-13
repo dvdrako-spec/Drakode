@@ -180,6 +180,21 @@ export class LogTab extends CustomTab {
       this.setFollow(!this.following);
       followBtn.setAttribute("aria-pressed", String(this.following));
     } }, "Seguir el final");
+    const analyzeBtn = h("button.chip.log-ai-chip", {
+      "data-tip": "Envía las líneas visibles/errores al Asistente de Diagnóstico (offline / Ollama)",
+      onclick: async () => {
+        if (!this.info) return;
+        try {
+          const start = Math.max(0, this.count - 120);
+          const lines = await api.logLines(this.info.id, start, Math.min(120, this.count), this.filtered);
+          const text = lines.map((l) => l.text).join("\n").trim();
+          if (!text) return toast("No hay líneas visibles para analizar");
+          (await import("./agenttab")).openAgentWithContext(this.title(), text);
+        } catch (e) {
+          toast(errMsg(e), "error");
+        }
+      },
+    }, svg(I.spark), "Analizar");
     return h("div.log-filter", null,
       h("label.field", null, svg(I.filter), this.filterInput),
       chip("Expresión regular", "regex", ".*", true),
@@ -187,6 +202,7 @@ export class LogTab extends CustomTab {
       chip("Ocultar coincidencias (mostrar las demás)", "invert", "Ocultar coincidencias"),
       h("button.chip", { onclick: (e: MouseEvent) => this.savedMenu(e.clientX, e.clientY + 10) }, "Filtros guardados ▾"),
       followBtn,
+      analyzeBtn,
     );
   }
 

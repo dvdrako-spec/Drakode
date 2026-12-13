@@ -94,14 +94,25 @@ export class Sidebar {
       this.switcher.appendChild(b);
     }
     this.switcher.appendChild(h("div.act-sep"));
+    this.switcher.appendChild(iconButton(I.live, "Centro de Mando de Flota y Topología", null, () => import("./fleet").then((m) => m.openFleetTab()), "act"));
     this.switcher.appendChild(iconButton(I.sync, "Archivos SFTP (doble panel)", "Ctrl+E", () => import("./filestab").then((m) => m.openFiles()), "act"));
     this.switcher.appendChild(iconButton(I.spark, "Asistente y diagnóstico (sin suscripción)", "Ctrl+Mayús+A", () => import("./agenttab").then((m) => m.openAgentTab()), "act"));
-    this.switcher.appendChild(iconButton(I.flask, "Banco de pruebas (SSH Linux / App)", "Ctrl+Mayús+U", () => import("./teststab").then((m) => m.openTestSuite()), "act"));
+    this.switcher.appendChild(iconButton(I.flask, "Banco de pruebas y revisión QA", "Ctrl+Mayús+U", () => import("./teststab").then((m) => m.openTestSuite()), "act"));
     this.switcher.appendChild(h("div.act-spacer"));
-    this.switcher.appendChild(iconButton(I.theme, "Cambiar tema claro / oscuro", null, () => {
-      const dark = document.documentElement.classList.contains("dark");
-      update({ theme: dark ? "light" : "dark" });
-    }, "act"));
+    const themeAct = iconButton(I.theme, "Cambiar tema visual (Obsidian, Sequoia, Midnight, Emerald)", null, async () => {
+      const { THEME_PRESETS } = await import("./fleet");
+      const cur = settings.themePreset || "obsidian";
+      const r = themeAct.getBoundingClientRect();
+      contextMenu(r.right + 6, r.top - 90, [
+        { title: true, label: "Tema visual" },
+        ...THEME_PRESETS.map((p) => ({
+          label: `${cur === p.id ? "✓ " : ""}${p.label}`,
+          swatch: p.dot,
+          action: () => update({ themePreset: p.id, theme: p.theme }),
+        })),
+      ]);
+    }, "act");
+    this.switcher.appendChild(themeAct);
     this.switcher.appendChild(iconButton(I.settings, "Ajustes", "Ctrl+,", () => import("./settingsview").then((m) => m.openSettings()), "act"));
   }
 
