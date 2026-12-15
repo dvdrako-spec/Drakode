@@ -5,6 +5,11 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ## [Sin publicar]
 
+## [1.9.1] - 2026-12-15
+
+### Añadido
+- Auditoría completa con nota (Ajustes › Pruebas): prueba de verdad unas 80 funciones y deja un informe HTML y CSV con nota sobre 100 por bloques: editor frente a Notepad++ (funciones y atajos), pestañas con muchas abiertas, ventana pequeña/mediana/maximizada/pantalla completa (menús que se esconden), terminal (última línea tapada, cursor, botones flotantes encima del texto, tamaño real que ve PowerShell o el servidor, texto desordenado), copiar y pegar (Windows, editor, terminal, portapapeles ocupado por otro programa, con escritorio remoto y web delante) y PowerShell como administrador en pestaña. Solo mide: no cambia nada.
+
 ## [1.9.0] - 2026-12-10
 
 ### Añadido

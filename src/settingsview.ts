@@ -418,6 +418,12 @@ class SettingsTab extends CustomTab {
           h("div", { style: { flexGrow: "1", display: "flex", flexDirection: "column", gap: "2px" } }, h("b", null, "Prueba de conexión"),
             line("Linux", env.linux), line("Windows", env.rdp), line("Web", env.web)),
           h("button.btn.primary", { onclick: () => import("./pruebas").then((m) => m.openTestDialog()) }, "Abrir…"))),
+      // 1.9.1: auditoría completa con nota (editor frente a Notepad++, pestañas, ventana, terminal, portapapeles).
+      h("div.box", null,
+        h("div", { style: { display: "flex", alignItems: "center", gap: "10px" } },
+          h("div", { style: { flexGrow: "1", display: "flex", flexDirection: "column" } }, h("b", null, "Auditoría completa con nota"),
+            h("span", { style: { fontSize: "12px", color: "var(--muted)" } }, "Prueba sola el editor frente a Notepad++, las pestañas, la ventana grande y pequeña, la terminal, copiar y pegar y PowerShell. Deja un informe con nota sobre 100 y lo que falla o falta. No necesita el entorno de pruebas.")),
+          h("button.btn.primary", { onclick: () => import("./auditoria").then((m) => m.abrirAuditoria()) }, "Empezar…"))),
       h("div.box", null,
         h("div", { style: { display: "flex", alignItems: "center", gap: "10px" } },
           h("div", { style: { flexGrow: "1", display: "flex", flexDirection: "column" } }, h("b", null, "Informes anteriores"),
