@@ -514,8 +514,8 @@ export class ConnPanel implements SidePanel {
         this.selected = c.id;
         this.connMenu(c, e.clientX, e.clientY);
       },
-      onmouseenter: () => scheduleCard(el, c),
-      onmouseleave: () => hideCard(),
+      onmouseenter: () => scheduleCard(el, c, (x, y) => this.connMenu(c, x, y)),
+      onmouseleave: () => leaveSoon(),
     },
       indent(depth),
       h("span.chev"),
@@ -1038,15 +1038,42 @@ function hideCard() {
   cardEl = null;
 }
 
-function scheduleCard(row: HTMLElement, c: Conn) {
+/** 2.1: la ficha se queda si el ratón pasa a ella (tiene botones). */
+function leaveSoon() {
+  clearTimeout(cardTimer);
+  cardTimer = window.setTimeout(() => {
+    if (!cardEl?.matches(":hover")) hideCard();
+  }, 220);
+}
+
+function scheduleCard(row: HTMLElement, c: Conn, menu: (x: number, y: number) => void) {
   hideCard();
   cardTimer = window.setTimeout(() => {
     if (!row.isConnected || !row.matches(":hover")) return;
-    showCard(row, c);
+    showCard(row, c, menu);
   }, 550);
 }
 
-function showCard(row: HTMLElement, c: Conn) {
+function cardActions(c: Conn, menu: (x: number, y: number) => void): HTMLElement | null {
+  const p = proto(c);
+  if (p === "cred") return null;
+  const btn = (label: string, fn: (b: HTMLElement) => void, primary = false) => {
+    const b: HTMLElement = h(`button.cc-btn${primary ? ".primary" : ""}`, { onclick: (e: MouseEvent) => { e.stopPropagation(); fn(b); } }, label);
+    return b;
+  };
+  const client = (c.group || "").split("/")[0].trim();
+  const acc = client ? accessCachedSync(client) : null;
+  return h("div.cc-actions", null,
+    btn(connState(c) === "on" ? "Ir a la sesión" : "Conectar", () => { hideCard(); openConn(c); }, true),
+    p === "ssh" ? btn("Archivos", () => { hideCard(); import("./filestab").then((m) => m.openFiles(c.id)); }) : null,
+    acc?.text ? btn("Copiar acceso", () => {
+      writeClip(acc.text).then((ok) => toast(ok ? "Información de acceso copiada" : "No se pudo copiar", ok ? "info" : "error")).catch(() => {});
+    }) : null,
+    h("span.grow"),
+    btn("⋯", (b) => { const r = b.getBoundingClientRect(); hideCard(); menu(r.left, r.bottom + 4); }));
+}
+
+function showCard(row: HTMLElement, c: Conn, menu: (x: number, y: number) => void) {
   const p = proto(c);
   const dev = deviceType(c);
   const via = c.via ? app.remote.conns.find((x) => x.id === c.via) : null;
@@ -1067,11 +1094,12 @@ function showCard(row: HTMLElement, c: Conn) {
   if (c.secretSource === "bitwarden") rows.push(["Contraseña", "Bitwarden"]);
   rows.push(["Última vez", whenText(lastUsed(c.id))]);
   rows.push(["Estado", state === "on" ? "Conectada" : state === "fail" ? `Falló${fail ? ": " + fail : ""}` : "Sin abrir"]);
-  cardEl = h("div.conn-card", { role: "tooltip" },
+  cardEl = h("div.conn-card", { role: "dialog", "aria-label": `Ficha de ${displayName(c.name)}`, onmouseleave: () => leaveSoon() },
     h("div.cc-head", null, h(`span.cicon.${p}`, null, svg(dev && dev !== "web" ? deviceSvg(dev) : connIconFor(c))), displayName(c.name)),
     h("div.cc-grid", null, ...rows.flatMap(([k, v]) => [h("span", null, k), h("span", null, v)])),
     c.notes ? h("div.cc-notes", null, h("div.cc-label", null, "Guía"), c.notes.split("\n").slice(0, 6).join("\n").slice(0, 320)) : null,
     accessLine(c),
+    cardActions(c, menu),
   );
   document.body.appendChild(cardEl);
   const r = row.getBoundingClientRect();
@@ -1090,7 +1118,7 @@ function accessLine(c: Conn): HTMLElement | null {
   if (!acc?.text) return null;
   let first = acc.text.split("\n").find((l) => l.trim()) || "";
   if (settings.demoMode && demoMod) first = demoMod.demoText(first);
-  return h("div.cc-access", null, h("span.cc-label", null, "Acceso"), first.trim(), h("span.muted", null, " · clic derecho › Acceso"));
+  return h("div.cc-access", null, h("span.cc-label", null, "Acceso"), first.trim());
 }
 
 let demoMod: typeof import("./anon") | null = null;
@@ -1104,7 +1132,9 @@ function accessCachedSync(client: string) {
   return accessMod?.accessCached(client) || null;
 }
 
-document.addEventListener("mousedown", hideCard, true);
+document.addEventListener("mousedown", (e) => {
+  if (!cardEl?.contains(e.target as Node)) hideCard();
+}, true);
 window.addEventListener("blur", hideCard);
 
 export function connIcon() {

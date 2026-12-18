@@ -1634,3 +1634,13 @@ body.focus-mode .titlebar::before, body.detached .titlebar::before { height: 2px
 .welcome .closed-list { width: min(720px, 100%); }
 @media (prefers-reduced-motion: reduce) { .wcard, .wsearch { transition: none; } .wcard:hover { transform: none; } }
 .welcome > * { flex-shrink: 0; }
+/* 2.1: ficha con botones */
+.conn-card { pointer-events: auto; }
+.conn-card .cc-actions { display: flex; gap: 6px; border-top: 1px solid var(--border); padding-top: 8px; margin-top: 2px; }
+.conn-card .cc-btn { height: 26px; padding: 0 10px; border-radius: 7px; border: 1px solid var(--border); background: transparent; color: var(--text); font-size: 12px; }
+.conn-card .cc-btn:hover { background: var(--bg-hover); }
+.conn-card .cc-btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+.conn-card .cc-btn.primary:hover { background: var(--accent-hover); }
+.conn-card .grow { flex: 1; }
+.conn-card .cc-head .cicon { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; background: color-mix(in srgb, currentColor 12%, transparent); flex: none; }
+.conn-card .cc-head .cicon svg { width: 18px; height: 18px; }
