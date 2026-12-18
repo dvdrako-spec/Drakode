@@ -93,9 +93,9 @@ export class TerminalTab extends CustomTab {
     super();
     this.n = ++TerminalTab.count;
     this.term = new Terminal({
-      fontFamily: '"JetBrains Mono Variable", "JetBrains Mono", Consolas, monospace',
+      fontFamily: '"JetBrains Mono Variable", "JetBrains Mono", "Cascadia Mono", Consolas, monospace',
       fontSize: 13,
-      lineHeight: 1.2,
+      lineHeight: 1.35,
       cursorBlink: mode !== "tail",
       scrollback: 20000,
       allowProposedApi: true,
@@ -114,6 +114,8 @@ export class TerminalTab extends CustomTab {
     // está en los botones flotantes (Group.addQuick) y en el menú ⋯ de la barra de título.
     this.el = h("div.term-tab", null, this.banner, this.findBar, this.host);
     this.term.open(this.host);
+    // 2.0: dibujar con la tarjeta gráfica si la hay (más fluido con mucha salida).
+    this.useGpu();
     this.term.onData((d) => this.onInput(d));
     this.term.onBinary((d) => this.send(d));
     this.term.onResize(({ cols, rows }) => {
@@ -143,6 +145,32 @@ export class TerminalTab extends CustomTab {
       this.term.options.theme = theme();
       this.hl.palette = palette(isDark());
     });
+  }
+
+  /**
+   * 2.0: terminal acelerado por GPU (WebGL) con respaldo automático: en PCs sin
+   * tarjeta de verdad, máquinas virtuales (adaptador básico) o si WebGL falla o
+   * se pierde, se queda el dibujo normal. Ajustes › General › Terminal acelerado.
+   */
+  private async useGpu() {
+    const mode = settings.termGpu || "auto";
+    if (mode === "off") return;
+    try {
+      if (mode === "auto") {
+        const g = await gpuInfo();
+        if (g.basic) return;
+      }
+      if (!document.createElement("canvas").getContext("webgl2")) return;
+      const { WebglAddon } = await import("@xterm/addon-webgl");
+      const gl = new WebglAddon();
+      gl.onContextLoss(() => {
+        gl.dispose();
+        import("./ui").then((m) => m.noteError("Terminal: se perdió la aceleración gráfica; se sigue sin ella"));
+      });
+      this.term.loadAddon(gl);
+    } catch (e) {
+      import("./ui").then((m) => m.noteError(`Terminal: sin aceleración gráfica (${errMsg(e)})`));
+    }
   }
 
   title() {
@@ -1045,6 +1073,12 @@ export class TerminalTab extends CustomTab {
     }
     this.term.dispose();
   }
+}
+
+let gpuCache: Promise<{ name: string; basic: boolean }> | null = null;
+function gpuInfo() {
+  if (!gpuCache) gpuCache = api.gpuInfo().catch(() => ({ name: "", basic: true }));
+  return gpuCache;
 }
 
 // ----- pantalla completa (F11) -----

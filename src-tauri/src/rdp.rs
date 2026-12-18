@@ -550,7 +550,9 @@ pub async fn rdp_connect(
     };
     let (w, h) = fit(opts.width, opts.height);
     let (tx, rx) = unbounded_channel::<Cmd>();
-    let (framed, result) = establish(&app, &conn, &secret, accept, DesktopSize { width: w, height: h }, Look { scale: opts.scale, low: opts.low_bandwidth }, Some(tx.clone())).await?;
+    let (framed, result) =
+        establish(&app, &conn, &secret, accept, DesktopSize { width: w, height: h }, Look { scale: opts.scale, low: opts.low_bandwidth }, Some(tx.clone()))
+            .await?;
 
     // Conectado: la contraseña queda en memoria para reconectar.
     lock(&rdps.secrets).insert(conn_id.clone(), secret);

@@ -42,7 +42,9 @@ fn set_mica(window: tauri::WebviewWindow, enabled: bool, dark: bool) -> Result<b
     {
         use tauri::window::{Effect, EffectsBuilder};
         let _ = window.set_theme(Some(if dark { tauri::Theme::Dark } else { tauri::Theme::Light }));
-        if enabled && windows_build() >= 22000 {
+        // 2.0: sin Mica en máquinas virtuales o con el adaptador de vídeo básico
+        // (sin aceleración): ahí el efecto va lento y se ve mal.
+        if enabled && windows_build() >= 22000 && !gpu().basic {
             window.set_effects(EffectsBuilder::new().effect(Effect::Mica).build()).map_err(|e| e.to_string())?;
             return Ok(true);
         }
@@ -54,6 +56,55 @@ fn set_mica(window: tauri::WebviewWindow, enabled: bool, dark: bool) -> Result<b
         let _ = (window, enabled, dark);
         Ok(false)
     }
+}
+
+/// 2.0: tarjeta gráfica: nombre y si es básica o de máquina virtual (sin
+/// aceleración de verdad). Con eso se quita Mica y la terminal no usa la GPU.
+#[derive(serde::Serialize, Clone, Default)]
+pub struct GpuInfo {
+    pub name: String,
+    pub basic: bool,
+}
+
+fn gpu() -> GpuInfo {
+    static GPU: std::sync::OnceLock<GpuInfo> = std::sync::OnceLock::new();
+    GPU.get_or_init(|| {
+        #[cfg(windows)]
+        {
+            use winreg::enums::HKEY_LOCAL_MACHINE;
+            let class = r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}";
+            let mut names = Vec::new();
+            if let Ok(k) = winreg::RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey(class) {
+                for sub in k.enum_keys().flatten().filter(|s| s.chars().all(|c| c.is_ascii_digit())) {
+                    if let Ok(d) = k.open_subkey(&sub).and_then(|s| s.get_value::<String, _>("DriverDesc")) {
+                        names.push(d);
+                    }
+                }
+            }
+            let is_basic = |n: &str| {
+                let l = n.to_lowercase();
+                ["basic display", "basic render", "vmware", "virtualbox", "hyper-v", "qxl", "red hat", "parallels", "citrix", "remotefx", "virtio"]
+                    .iter()
+                    .any(|x| l.contains(x))
+            };
+            // Con una tarjeta de verdad y además el adaptador básico, cuenta la de verdad.
+            let real = names.iter().find(|n| !is_basic(n)).cloned();
+            match real {
+                Some(n) => GpuInfo { name: n, basic: false },
+                None => GpuInfo { name: names.first().cloned().unwrap_or_default(), basic: true },
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            GpuInfo::default()
+        }
+    })
+    .clone()
+}
+
+#[tauri::command]
+fn gpu_info() -> GpuInfo {
+    gpu()
 }
 
 /// Número de compilación de Windows (Windows 11 es >= 22000), leído una sola
@@ -298,6 +349,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             set_mica,
             diag::conn_diagnose,
+            gpu_info,
             clip::clip_seq,
             bitwarden::bw_copy_item,
             startup_paths,

@@ -147,7 +147,8 @@ export interface TestEnv {
 }
 
 export const defaults: Settings = {
-  theme: "light",
+  // 2.0: por defecto sigue el tema de Windows (en vivo).
+  theme: "system",
   mica: true,
   fontSize: 13,
   wrap: false,
