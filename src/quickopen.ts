@@ -133,11 +133,15 @@ export async function quickOpen(global = false) {
       if (f.score >= 0) scored.push({ it, score: f.score, marks: f.marks });
       else if (global && q && it.meta.toLowerCase().includes(q.toLowerCase())) scored.push({ it, score: 0, marks: [] });
     }
-    if (global && /^[^\s@]+@[^\s@]+$/.test(q)) {
-      scored.unshift({ it: { section: "Conexión rápida", name: q, meta: "Conectar por SSH sin guardar", right: "Intro", run: async () => {
+    // 2.0: conexión rápida eligiendo SSH, escritorio remoto o web («usuario@ip», «ip[:puerto]» o una dirección web).
+    const isUrl = /^https?:\/\/\S+$/i.test(q);
+    const isHost = /^([^\s@]+@)?(\d{1,3}(\.\d{1,3}){3}|[a-z0-9][a-z0-9.-]*\.[a-z]{2,}|[a-z0-9-]+)(:\d{1,5})?$/i.test(q) && (q.includes("@") || /\d+\.\d+\.\d+\.\d+/.test(q) || q.includes("."));
+    if (global && (isUrl || isHost)) {
+      const kinds: ["ssh" | "rdp" | "web", string][] = isUrl ? [["web", "Abrir la web sin guardar"]] : [["ssh", "Terminal SSH sin guardar"], ["rdp", "Escritorio remoto sin guardar"], ["web", "Abrir la web sin guardar"]];
+      kinds.forEach(([kind, meta], i) => scored.unshift({ it: { section: "Conexión rápida", name: `${kind === "ssh" ? "SSH" : kind === "rdp" ? "Escritorio remoto" : "Web"} · ${q}`, meta, right: i === 0 ? "Intro" : "", run: async () => {
         close();
-        (await import("./connections")).quickConnect(q);
-      } }, score: 999, marks: [] });
+        (await import("./connections")).quickConnectAs(q, kind);
+      } }, score: 999 - i, marks: [] }));
     }
     if (q && root && !global) {
       const seen = new Set(base.map((b) => b.meta + b.name));

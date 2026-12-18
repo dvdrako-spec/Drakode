@@ -666,8 +666,10 @@ body.col-resize, body.col-resize * { cursor: col-resize !important; user-select:
 .term-banner:empty { display: none; }
 .term-banner.error { background: var(--danger-soft); color: var(--danger); }
 .term-banner.info { background: var(--accent-soft); }
-.term-host { flex-grow: 1; min-height: 0; padding: 6px 4px 4px 10px; }
-.term-host .xterm { height: 100%; }
+/* 2.0: el relleno va en .xterm y no en .term-host: con box-sizing border-box el
+   FitAddon contaba el relleno como alto útil y la última fila quedaba cortada. */
+.term-host { flex-grow: 1; min-height: 0; padding: 0; overflow: hidden; }
+.term-host .xterm { height: 100%; padding: 6px 4px 4px 10px; }
 .term-host .xterm-viewport { scrollbar-width: thin; }
 .term-cmds { flex: none; display: flex; align-items: center; gap: 6px; padding: 6px 10px; flex-wrap: wrap; background: var(--bg-tabs); border-top: 1px solid var(--border); color: var(--text); }
 .term-cmds-title { font-size: 11px; font-weight: 600; color: var(--muted); letter-spacing: 0.04em; text-transform: uppercase; margin-right: 4px; }
@@ -675,9 +677,12 @@ body.col-resize, body.col-resize * { cursor: col-resize !important; user-select:
 .files-tab { flex-grow: 1; min-height: 0; display: flex; flex-direction: column; }
 
 /* Pantalla completa de la terminal (F11) */
-body.term-full .titlebar, body.term-full .toolbar, body.term-full .sidebar, body.term-full .statusbar, body.term-full .term-bar { display: none !important; }
-body.term-full .tabbar { position: absolute; left: 0; right: 0; top: 0; z-index: 20; transform: translateY(-100%); transition: transform 0.18s ease; box-shadow: var(--shadow); }
-body.term-full.show-tabs .tabbar { transform: none; }
+body.term-full .toolbar, body.term-full .sidebar, body.term-full .statusbar, body.term-full .term-bar { display: none !important; }
+/* 2.0: modo enfoque. La cabecera (con las pestañas) se esconde arriba y baja,
+   superpuesta, al acercar el ratón al borde; la sesión no se redimensiona. */
+body.term-full .titlebar { position: fixed; left: 0; right: 0; top: 0; z-index: 40; transform: translateY(-100%); transition: transform 0.15s ease; box-shadow: var(--shadow); }
+body.term-full.show-tabs .titlebar { transform: none; }
+@media (prefers-reduced-motion: reduce) { body.term-full .titlebar { transition: none; } }
 body.term-full .group { position: relative; }
 
 /* Modo concentración */
@@ -1030,10 +1035,12 @@ body.focus-mode .titlebar .toolbar { display: flex !important; }
 .fab:hover, .fab:focus-within { opacity: 1; }
 .fab.hide-idle { opacity: 0; }
 .fab.hide-idle:hover, .fab.hide-idle:focus-within { opacity: 1; }
+/* 2.0: arriba a la derecha; el borde transparente agranda la zona donde aparece. */
+.fab.top { top: 6px; bottom: auto; right: 10px; }
+@media (prefers-reduced-motion: reduce) { .fab { transition: none; } }
 .fab-btn { width: 30px; height: 30px; border: 0; border-radius: 7px; background: transparent; color: var(--text-3); display: grid; place-items: center; }
 .fab-btn:hover { background: var(--bg-hover); color: var(--text); }
 .fab-btn[aria-pressed="true"] { color: var(--accent); }
-.term-tab .term-host { padding-bottom: 4px; }
 /* Pantalla completa: la cabecera (con las pestañas) baja al acercar el ratón arriba. */
 body.term-full header.titlebar { display: flex !important; position: fixed; top: 0; left: 0; right: 0; z-index: 30; transform: translateY(-100%); transition: transform 0.18s ease; box-shadow: var(--shadow); }
 body.term-full.show-tabs header.titlebar { transform: none; }
@@ -1182,7 +1189,7 @@ body.capturing .fab, body.capturing .toast-host, body.capturing .term-banner { v
   --syn-var: #c77dbb;
   --syn-heading: #56a8f5;
 }
-:root:not(.dark) { --sel-row: #d5e1ff; --sel-row-dim: #e8eaee; --frame: #f0f1f3; }
+:root:not(.dark) { --sel-row: #d5e1ff; --sel-row-dim: #e8eaee; --frame: #f2f3f5; }
 :root.mica.dark { --frame: rgba(38, 40, 44, 0.94); --bg-chrome: #191a1c; }
 :root.dark .term-tab { background: #191a1c; }
 
@@ -1413,3 +1420,111 @@ body.term-full .main:focus-within { border-color: transparent; }
 .prop .v { word-break: break-all; font-variant-numeric: tabular-nums; }
 .queue.q-empty { height: 34px; }
 .queue.q-empty .queue-list { display: none; }
+
+/* ---------- 2.0: pestañas agrupadas por cliente ---------- */
+/* Las pestañas no se encogen ni se solapan: ancho máximo con «…» y, si no caben, ▾. */
+.tab { flex: none; max-width: 220px; overflow: hidden; }
+.tab:not(.active):not(:hover):not(.pinned) .tclose { visibility: hidden; }
+.tab .tname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tgbox { display: flex; align-items: center; gap: 2px; flex: none; height: 32px; padding: 0 2px; border-radius: 8px; position: relative; }
+.tgbox::after { content: ""; position: absolute; left: 6px; right: 6px; bottom: -4px; height: 2px; border-radius: 2px; background: var(--gc); opacity: 0.85; }
+.tgbox.folded { flex: none; }
+.tgroup { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 9px; border: 0; border-radius: 7px; font-size: 12px; font-weight: 600; color: var(--gc); background: color-mix(in srgb, var(--gc) 16%, transparent); white-space: nowrap; max-width: 180px; }
+.tgroup .tgname { overflow: hidden; text-overflow: ellipsis; }
+.tgroup:hover { background: color-mix(in srgb, var(--gc) 26%, transparent); }
+.tgroup.has-active.folded { outline: 1px solid var(--gc); }
+.tgcount { min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; display: inline-grid; place-items: center; font-size: 10.5px; color: #fff; background: var(--gc); }
+.mtitle .swatch { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; vertical-align: 1px; }
+
+/* ---------- 2.0: conexión con pasos visibles ---------- */
+.cs-wrap { position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; background: inherit; overflow: auto; padding: 24px; }
+.cs-card { width: min(560px, 100%); }
+.cs-head { display: flex; align-items: center; gap: 10px; }
+.cs-icon { color: var(--accent); display: grid; }
+.cs-icon svg { width: 20px; height: 20px; }
+.cs-title { font-size: 17px; font-weight: 600; color: var(--text); }
+.cs-sub { margin: 4px 0 18px 30px; color: var(--muted); font-size: 12.5px; }
+.cs-list { list-style: none; margin: 0; padding: 0; }
+.cs-step { display: flex; gap: 12px; position: relative; padding-bottom: 16px; }
+.cs-step:not(:last-child)::before { content: ""; position: absolute; left: 11px; top: 26px; bottom: 2px; width: 2px; background: var(--border); }
+.cs-step.ok:not(:last-child)::before { background: color-mix(in srgb, var(--ok) 55%, transparent); }
+.cs-dot { flex: none; width: 24px; height: 24px; border-radius: 50%; border: 2px solid var(--border-strong); display: grid; place-items: center; }
+.cs-step.ok .cs-dot { border-color: var(--ok); color: var(--ok); }
+.cs-step.fail .cs-dot { border-color: var(--danger); color: var(--danger); }
+.cs-step.run .cs-dot { border-color: var(--accent); }
+.cs-step.skip { opacity: 0.55; }
+.cs-name { font-weight: 600; color: var(--text); line-height: 24px; }
+.cs-step.wait .cs-name { color: var(--muted); font-weight: 500; }
+.cs-text { color: var(--text-3); font-size: 12.5px; }
+.cs-step.fail .cs-text { color: var(--danger); white-space: pre-wrap; }
+.cs-hint { color: var(--text-3); font-size: 12px; margin-top: 4px; }
+.cs-actions { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+.cs-actions:empty { display: none; }
+.cs-spin { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--accent); border-right-color: transparent; animation: cs-spin 0.8s linear infinite; display: inline-block; }
+@keyframes cs-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .cs-spin { animation: none; border-right-color: var(--accent); opacity: 0.6; } }
+.cs-diag:empty { display: none; }
+.cs-diag { margin: 6px 0 0 36px; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border); font-size: 12.5px; }
+.cs-diag-head { font-weight: 600; margin-bottom: 6px; display: flex; gap: 8px; align-items: center; }
+.cs-drow { display: grid; grid-template-columns: 16px auto 1fr; gap: 4px 8px; padding: 3px 0; }
+.cs-drow.ok .cs-dmark { color: var(--ok); }
+.cs-drow.fail .cs-dmark { color: var(--danger); }
+.cs-ddetail { color: var(--text-3); }
+.cs-dhint { grid-column: 2 / 4; color: var(--text-3); font-style: italic; }
+.term-tab { position: relative; }
+.btn.ghost { background: transparent; border-color: transparent; color: var(--text-3); }
+.btn.ghost:hover { background: var(--bg-hover); color: var(--text); }
+.cs-actions .btn { display: inline-flex; align-items: center; gap: 6px; }
+
+/* 2.0: arrastrar dentro de Drakode (dndfix.ts) */
+.dnd-ghost { position: fixed; left: 0; top: 0; z-index: 1000; pointer-events: none; padding: 4px 9px; border-radius: 6px; font-size: 12px; background: var(--accent); color: #fff; box-shadow: var(--shadow); white-space: nowrap; }
+body.dnd-active, body.dnd-active * { cursor: grabbing !important; user-select: none; }
+body.dnd-active.dnd-no, body.dnd-active.dnd-no * { cursor: no-drop !important; }
+
+/* ---------- 2.0: ventana pequeña ---------- */
+/* El árbol no se come la ventana: como mucho un 30 % del ancho (antes 41 % a 800 px). */
+@media (max-width: 1100px) { .side-main { width: min(var(--sidebar-w, 290px), 30vw); min-width: 200px; } }
+/* Lo menos importante de la cabecera se esconde antes que las pestañas y los menús. */
+@media (max-width: 1000px) { .tb-where { display: none; } }
+@media (max-width: 820px) { .tb-logo { display: none; } }
+/* Menús y ventanas nunca más altos que la ventana. */
+.menu { max-height: calc(100vh - 16px); overflow-y: auto; }
+.dialog { max-height: calc(100vh - 32px); overflow: auto; }
+
+/* 2.0: ficha con la guía y el acceso del cliente */
+.cc-notes { white-space: pre-wrap; }
+.cc-label { display: block; font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin-bottom: 2px; }
+.cc-access { font-size: 12px; border-top: 1px solid var(--border); padding-top: 6px; }
+
+/* ---------- 2.0: diálogos tipo hoja e inspector lateral ---------- */
+.scrim.sheet { align-items: flex-start; padding-top: 56px; }
+.scrim.sheet > .dialog { animation: sheet-in 0.15s ease-out; box-shadow: 0 18px 48px rgba(0, 0, 0, 0.28), 0 2px 6px rgba(0, 0, 0, 0.12); }
+@keyframes sheet-in { from { transform: translateY(-14px); opacity: 0; } to { transform: none; opacity: 1; } }
+.scrim.side { background: transparent; justify-content: flex-end; align-items: stretch; }
+.scrim.side > .dialog.inspector { width: 360px; max-width: 100vw; max-height: none; height: calc(100vh - 52px); margin: 46px 6px 6px 0; border-radius: 12px; padding: 16px 18px; gap: 12px; animation: insp-in 0.15s ease-out; box-shadow: -12px 0 32px rgba(0, 0, 0, 0.25); }
+.dialog.inspector > h2 { display: none; }
+.dialog.inspector .frow2 { flex-wrap: wrap; }
+.dialog.inspector .field-label[style*="width"] { width: 100% !important; }
+.insp-head { display: flex; align-items: center; gap: 8px; }
+.insp-title { font-size: 12px; color: var(--muted); flex-grow: 1; }
+.insp-saved { color: var(--ok); font-size: 12px; }
+@keyframes insp-in { from { transform: translateX(24px); opacity: 0; } to { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .scrim.sheet > .dialog, .scrim.side > .dialog { animation: none; } }
+.dialog.inspector .btn-cancel { display: none; }
+
+/* ---------- 2.0: Ajustes estilo macOS (buscador e iconos) ---------- */
+.s-search { margin: 0 2px 10px; height: 30px; width: calc(100% - 4px); }
+.s-nav { display: flex; align-items: center; gap: 10px; }
+.s-ic { width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center; background: var(--accent); color: #fff; flex: none; }
+.s-ic svg { width: 13px; height: 13px; }
+
+/* 2.0: árbol con cabeceras fijas (el cliente actual queda arriba al desplazar) */
+.conn-folder.top { position: sticky; top: 0; z-index: 2; background: var(--bg-chrome); }
+.conn-folder.top .meta { font-size: 11px; }
+
+/* 2.0: modo claro según la especificación (marco #F2F3F5, paneles blancos, texto #1E1F22, selección #D5E1FF) */
+:root:not(.dark) {
+  --frame: #f2f3f5; --bg: #ffffff; --bg-chrome: #ffffff; --bg-toolbar: #ffffff; --bg-tabs: #f2f3f5;
+  --text: #1e1f22; --text-2: #2f3136; --accent-soft: #d5e1ff; --bg-active-line: #f2f5fc;
+}
+:root:not(.dark) ::selection { background: #d5e1ff; }

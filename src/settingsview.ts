@@ -9,7 +9,8 @@ import { invalidateProfiles, LogTab } from "./logview";
 import { extra, EXTRAS, settings, update } from "./settings";
 import { refreshChrome } from "./chrome";
 import { ask, confirm, toast } from "./ui";
-import { clear, errMsg, fmtNum, h } from "./util";
+import { I } from "./icons";
+import { clear, errMsg, fmtNum, h, svg } from "./util";
 import { CustomTab, StatusItem } from "./workspace";
 import { KIND_LABEL, PROTO_LABEL } from "./conndialog";
 
@@ -61,10 +62,24 @@ class SettingsTab extends CustomTab {
     this.render();
   }
 
+  /** 2.0: buscador de Ajustes (filtra las opciones de todas las secciones). */
+  private query = "";
+  private searchInput: HTMLInputElement | null = null;
+
   private render() {
     clear(this.nav);
+    if (!this.searchInput) {
+      this.searchInput = h("input.input.s-search", { type: "search", placeholder: "Buscar en Ajustes", "aria-label": "Buscar en Ajustes", spellcheck: false }) as HTMLInputElement;
+      this.searchInput.addEventListener("input", () => {
+        this.query = this.searchInput!.value.trim();
+        this.render();
+        this.searchInput!.focus();
+      });
+    }
+    this.nav.appendChild(this.searchInput);
+    const icons: Record<string, string> = { general: I.theme, editor: I.code, conexiones: I.servers, perfiles: I.log, bitwarden: I.key, avanzado: I.settings, copia: I.backup, pruebas: I.target, acerca: I.info };
     const item = (id: string, label: string) =>
-      this.nav.appendChild(h(`button.conn-item${this.section === id ? ".active" : ""}`, { onclick: () => this.show(id) }, h("span.cn", null, h("span", null, label))));
+      this.nav.appendChild(h(`button.conn-item.s-nav${this.section === id && !this.query ? ".active" : ""}`, { onclick: () => { this.query = ""; if (this.searchInput) this.searchInput.value = ""; this.show(id); } }, h("span.s-ic", null, svg(icons[id] || I.settings)), h("span.cn", null, h("span", null, label))));
     item("general", "General");
     item("editor", "Editor");
     item("conexiones", "Conexiones");
@@ -74,6 +89,17 @@ class SettingsTab extends CustomTab {
     item("copia", "Copia y errores");
     item("pruebas", "Pruebas");
     item("acerca", "Acerca de Drakode");
+    if (this.query) {
+      clear(this.body);
+      this.general();
+      this.editorSection();
+      this.connections();
+      this.advanced();
+      this.backupSection();
+      this.filterRows(this.query);
+      this.group?.renderTabs();
+      return;
+    }
     if (this.section === "perfiles") {
       this.nav.appendChild(h("div.side-section", null, "Perfiles"));
       this.profiles.forEach((p, i) => {
@@ -103,6 +129,35 @@ class SettingsTab extends CustomTab {
     this.group?.renderTabs();
   }
 
+  /** Deja a la vista solo las opciones que contienen lo buscado (y el título de su sección). */
+  private filterRows(q: string) {
+    const norm = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    const want = norm(q);
+    let h2: HTMLElement | null = null;
+    let h3: HTMLElement | null = null;
+    let any = 0;
+    for (const el of Array.from(this.body.children) as HTMLElement[]) {
+      const tag = el.tagName;
+      if (tag === "H2") {
+        h2 = el;
+        h3 = null;
+        el.style.display = "none";
+      } else if (tag === "H3") {
+        h3 = el;
+        el.style.display = "none";
+      } else if (el.classList.contains("srow")) {
+        const ok = norm(el.textContent || "").includes(want);
+        el.style.display = ok ? "" : "none";
+        if (ok) {
+          any++;
+          if (h2) h2.style.display = "";
+          if (h3) h3.style.display = "";
+        }
+      } else el.style.display = "none";
+    }
+    if (!any) this.body.appendChild(h("p.desc", null, `Nada en Ajustes contiene «${q}».`));
+  }
+
   private row(label: string, desc: string, control: HTMLElement) {
     this.body.appendChild(h("div.srow", null, h("div.sl", null, h("b", null, label), desc ? h("span", null, desc) : null), control));
   }
@@ -121,8 +176,9 @@ class SettingsTab extends CustomTab {
 
   private general() {
     this.body.append(h("h2", null, "General"), h("p.desc", null, "Aspecto de Drakode."));
-    this.row("Tema", "Claro, oscuro o el de Windows.", this.select(settings.theme, [["light", "Claro"], ["dark", "Oscuro"], ["system", "Como Windows"]], (v) => update({ theme: v })));
-    this.row("Efecto Mica", "Fondo translúcido de Windows 11 en la barra lateral y la de título. En Windows 10 no hace nada.", this.toggle(settings.mica, (v) => update({ mica: v })));
+    this.row("Tema", "Claro, oscuro o el de Windows.", this.select(settings.theme, [["system", "Automático (como Windows)"], ["light", "Claro"], ["dark", "Oscuro"]], (v) => update({ theme: v })));
+    this.row("Efecto Mica", "Fondo translúcido de Windows 11 en el marco de la ventana. En Windows 10, en máquinas virtuales o sin tarjeta gráfica se queda el color sólido.", this.toggle(settings.mica, (v) => update({ mica: v })));
+    this.row("Terminal acelerado por la tarjeta gráfica", "Dibuja la terminal con la GPU (más fluido con mucha salida). «Automático» lo quita solo en máquinas virtuales y PCs sin tarjeta. Se aplica a las terminales nuevas.", this.select(settings.termGpu || "auto", [["auto", "Automático"], ["on", "Siempre"], ["off", "Nunca"]], (v) => update({ termGpu: v })));
     this.row("Barra lateral", "También con Ctrl+B.", this.toggle(settings.sidebar, (v) => { update({ sidebar: v }); app.sidebar.setVisible(v); }));
     this.row("Mostrar archivos ocultos", "Archivos ocultos y de sistema en el explorador.", this.toggle(settings.showHidden, (v) => { update({ showHidden: v }); app.sidebar.refresh(); }));
     this.row("Seguir el final cada", "Con qué frecuencia se mira si el registro creció.", this.select(settings.logFollowSeconds, [[1, "1 segundo"], [2, "2 segundos"], [5, "5 segundos"], [10, "10 segundos"]], (v) => update({ logFollowSeconds: v })));
@@ -287,6 +343,7 @@ class SettingsTab extends CustomTab {
       this.row("Palabras que se dejan como están", "Separadas por comas (siglas propias de clientes).", keep);
     }
     this.row("Archivos: actualizar solo", "Vuelve a leer las carpetas de los dos paneles mientras se ven.", this.select(settings.sftpAutoRefresh ?? 10, [[0, "No"], [5, "Cada 5 s"], [10, "Cada 10 s"], [30, "Cada 30 s"]], (v) => update({ sftpAutoRefresh: v })));
+    this.row("Cerrar por inactividad", "Si no tocas Drakode en este tiempo, se bloquea Bitwarden y se cierran las sesiones SSH y de escritorio remoto (las pestañas se quedan para reconectar).", this.select(settings.idleMinutes || 0, [[0, "Nunca"], [15, "15 minutos"], [30, "30 minutos"], [60, "1 hora"], [120, "2 horas"], [240, "4 horas"]], (v) => { update({ idleMinutes: v }); import("./idle").then((m) => m.startIdle()); }));
     this.row("Mantener viva la sesión", "Manda un aviso al servidor cada cierto tiempo para que no corte la conexión por inactividad. Cada conexión puede llevar el suyo (al editarla).", this.select(settings.keepAlive, [[0, "No"], [15, "Cada 15 s"], [30, "Cada 30 s"], [60, "Cada minuto"], [120, "Cada 2 minutos"]], (v) => update({ keepAlive: v })));
     this.row("Ratón como PuTTY", "En la terminal, seleccionar copia y el clic derecho pega. El menú queda en Ctrl+clic derecho y en el botón ⋯.", this.toggle(settings.puttyMouse, (v) => update({ puttyMouse: v })));
     this.row("Avisar antes de pegar varias líneas", "Para no lanzar varios comandos sin querer.", this.toggle(settings.confirmPaste, (v) => update({ confirmPaste: v })));
@@ -296,6 +353,7 @@ class SettingsTab extends CustomTab {
     this.row("Escritorio remoto", "En una pestaña de Drakode (se adapta al tamaño, portapapeles, Ctrl+Alt+Supr…) o con el Escritorio remoto de Windows (mstsc).", this.select(settings.rdpMode, [["tab", "En una pestaña"], ["mstsc", "Con mstsc"]], (v) => update({ rdpMode: v })));
     this.row("mstsc en grande", "Cómo sale el Escritorio remoto de Windows: en el monitor donde está Drakode, a pantalla completa o maximizado.", this.select(settings.rdpExternal || "full", [["full", "Pantalla completa"], ["max", "Maximizado"]], (v) => update({ rdpExternal: v })));
     this.row("Si falla el escritorio integrado, abrir mstsc", "Avisa del motivo y abre el Escritorio remoto de Windows por el mismo camino (túnel incluido).", this.toggle(settings.rdpFallback !== false, (v) => update({ rdpFallback: v })));
+    this.row("Escritorio remoto con poco ancho de banda", "Para VPN lentas: sin fondo de escritorio, temas ni animaciones y sin HiDPI; el equipo remoto manda mucho menos. También se puede activar en cada sesión (menú ⋯).", this.toggle(!!settings.rdpLowBandwidth, (v) => update({ rdpLowBandwidth: v })));
     this.row("Escritorio remoto nítido en pantallas HiDPI", "Pide la resolución real de la pantalla y la escala de Windows (125 %, 150 %…). Desactívalo si la conexión es lenta.", this.toggle(settings.rdpHiDpi, (v) => update({ rdpHiDpi: v })));
     this.row("Webs de los equipos", "En una pestaña de Drakode (por el SSH del cliente, cookies separadas por cliente, certificados recordados) o en el navegador de Windows.", this.select(settings.webMode, [["tab", "En una pestaña"], ["browser", "En el navegador"]], (v) => update({ webMode: v })));
     {
@@ -418,6 +476,12 @@ class SettingsTab extends CustomTab {
           h("div", { style: { flexGrow: "1", display: "flex", flexDirection: "column", gap: "2px" } }, h("b", null, "Prueba de conexión"),
             line("Linux", env.linux), line("Windows", env.rdp), line("Web", env.web)),
           h("button.btn.primary", { onclick: () => import("./pruebas").then((m) => m.openTestDialog()) }, "Abrir…"))),
+      // 1.9.1: auditoría completa con nota (editor frente a Notepad++, pestañas, ventana, terminal, portapapeles).
+      h("div.box", null,
+        h("div", { style: { display: "flex", alignItems: "center", gap: "10px" } },
+          h("div", { style: { flexGrow: "1", display: "flex", flexDirection: "column" } }, h("b", null, "Auditoría completa con nota"),
+            h("span", { style: { fontSize: "12px", color: "var(--muted)" } }, "Prueba sola el editor frente a Notepad++, las pestañas, la ventana grande y pequeña, la terminal, copiar y pegar y PowerShell. Deja un informe con nota sobre 100 y lo que falla o falta. No necesita el entorno de pruebas.")),
+          h("button.btn.primary", { onclick: () => import("./auditoria").then((m) => m.abrirAuditoria()) }, "Empezar…"))),
       h("div.box", null,
         h("div", { style: { display: "flex", alignItems: "center", gap: "10px" } },
           h("div", { style: { flexGrow: "1", display: "flex", flexDirection: "column" } }, h("b", null, "Informes anteriores"),

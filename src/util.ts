@@ -16,7 +16,11 @@ export function h<K extends keyof HTMLElementTagNameMap>(tag: K | string, attrs?
       } else if (k === "class") {
         el.className += (el.className ? " " : "") + v;
       } else if (k === "style" && typeof v === "object") {
-        Object.assign(el.style, v);
+        for (const [sk, sv] of Object.entries(v as Record<string, string>)) {
+          // 2.0: también variables CSS («--gc»).
+          if (sk.startsWith("--")) el.style.setProperty(sk, sv);
+          else (el.style as any)[sk] = sv;
+        }
       } else if (k === "html") {
         el.innerHTML = v;
       } else if (k in el && typeof v !== "string") {

@@ -74,7 +74,8 @@ export interface BwStatus {
   minutesLeft: number;
 }
 export interface BwPlannedConn { itemId: string; itemName: string; name: string; group: string; host: string; port: number; user: string; protocol: "ssh" | "rdp" | "web"; kind: string; url: string; notes: string }
-export interface BwImportPlan { conns: BwPlannedConn[]; skipped: { name: string; reason: string }[]; guides: string[] }
+export interface BwAccess { client: string; text: string; entries: { name: string; id: string }[] }
+export interface BwImportPlan { conns: BwPlannedConn[]; skipped: { name: string; reason: string }[]; guides: string[]; access: BwAccess[] }
 export interface BwItemName { client: string; site: string; device: string; user: string; protocol: string; kind: "" | "ssh" | "rdp" | "web" }
 export interface BwHost { scheme: string; host: string; port: number | null }
 export interface BwNoteDevice { title: string; hosts: BwHost[]; entries: string[]; notes: string[]; vpn: boolean }
@@ -211,11 +212,12 @@ export const api = {
   startupMarks: () => invoke<string>("startup_marks"),
   rdpOpen: (host: string, port: number, user: string, name: string, monitor: { x: number; y: number; width: number; height: number } | null = null, full = true) =>
     invoke<void>("rdp_open", { host, port, user, name, monitor, full }),
-  rdpConnect: (connId: string, password: string | null, accept: string | null, opts: { width: number; height: number; scale: number }, frames: import("@tauri-apps/api/core").Channel<ArrayBuffer>) =>
+  rdpConnect: (connId: string, password: string | null, accept: string | null, opts: { width: number; height: number; scale: number; lowBandwidth?: boolean }, frames: import("@tauri-apps/api/core").Channel<ArrayBuffer>) =>
     invoke<number>("rdp_connect", { connId, password, accept, opts, frames }),
   rdpInput: (id: number, events: RdpInput[]) => rawInvoke<void>("rdp_input", { id, events }),
   rdpResize: (id: number, width: number, height: number, scale: number) => invoke<void>("rdp_resize", { id, width, height, scale }),
-  rdpClipboard: (id: number) => invoke<void>("rdp_clipboard", { id }),
+  rdpClipboard: (id: number, force = false) => invoke<void>("rdp_clipboard", { id, force }),
+  clipSeq: () => invoke<number>("clip_seq"),
   rdpRedraw: (id: number) => invoke<void>("rdp_redraw", { id }),
   rdpClose: (id: number, connId: string, forget: boolean) => invoke<void>("rdp_close", { id, connId, forget }),
   rdpCad: (id: number) => invoke<void>("rdp_cad", { id }),
@@ -226,7 +228,7 @@ export const api = {
   webNav: (label: string, action: "back" | "forward" | "reload" | "go", url?: string) => invoke<void>("web_nav", { label, action, url: url ?? null }),
   webClose: (label: string) => invoke<void>("web_close", { label }),
   webDevtools: (label: string) => invoke<void>("web_devtools", { label }),
-  webCertAccept: (label: string, host: string, fingerprint: string) => invoke<void>("web_cert_accept", { label, host, fingerprint }),
+  webCertAccept: (label: string, host: string, fingerprint: string, uri: string | null = null, target: string | null = null) => invoke<void>("web_cert_accept", { label, host, fingerprint, uri, target }),
   webLogin: (label: string, user: string, password: string | null) => invoke<void>("web_login", { label, user, password }),
   webHasLogin: (label: string) => invoke<boolean>("web_has_login", { label }),
   webLoginState: (label: string) => invoke<"form" | "none" | "unknown">("web_login_state", { label }),
@@ -324,6 +326,8 @@ export const api = {
   // Prueba de conexión y pruebas automáticas (1.5.2)
   connTemp: (conn: Conn) => invoke<Conn>("conn_temp", { conn }).then(normConn),
   rdpCheck: (connId: string, password: string, accept: string | null) => invoke<string>("rdp_check", { connId, password, accept }),
+  gpuInfo: () => invoke<{ name: string; basic: boolean }>("gpu_info"),
+  connDiagnose: (id: string) => invoke<{ name: string; ok: boolean; skipped: boolean; ms: number; detail: string; hint: string }[]>("conn_diagnose", { id }),
   testProbe: (host: string, port: number) => invoke<{ ok: boolean; ms: number; error: string }>("test_probe", { host, port }),
   testWebCheck: (url: string, user: string, password: string | null, accept: string | null) =>
     invoke<{ status: number; login: "basic_ok" | "form" | "none"; detail: string; url: string }>("test_web_check", { url, user, password, accept }),
@@ -359,7 +363,8 @@ export const api = {
   bwSync: () => invoke<BwSync>("bw_sync"),
   bwState: () => invoke<BwSync>("bw_state"),
   /** Copia usuario o contraseña al portapapeles (la contraseña se borra a los 30 s). */
-  bwCopy: (connId: string, field: "username" | "password") => invoke<void>("bw_copy", { connId, field }),
+  bwCopy: (connId: string, field: "username" | "password", reveal = false) => invoke<string>("bw_copy", { connId, field, reveal }),
+  bwCopyItem: (itemId: string, field: "username" | "password", reveal = false) => invoke<string>("bw_copy_item", { itemId, field, reveal }),
   /** 1.7: abre otra ventana de Drakode que abrirá `handoff`. */
   windowDetach: (handoff: string, title: string) => invoke<string>("window_detach", { handoff, title }),
   windowHandoff: () => invoke<string | null>("window_handoff"),

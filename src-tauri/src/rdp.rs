@@ -75,7 +75,7 @@ enum Cmd {
         scale: u32,
     },
     /// Texto copiado en este equipo: se ofrece al servidor.
-    LocalClipboard(String),
+    LocalClipboard(String, bool),
     ClipEv(ClipEvent),
     /// Vuelve a mandar la imagen entera (al volver a la pestaña).
     Redraw,
@@ -198,6 +198,10 @@ pub struct RdpOpts {
     pub height: u16,
     /// Escala de Windows en % (100, 125, 150…).
     pub scale: u32,
+    /// 2.0: modo poco ancho de banda (VPN lentas): sin fondo, temas ni
+    /// animaciones ni suavizado de letras; el servidor manda mucho menos.
+    #[serde(default)]
+    pub low_bandwidth: bool,
 }
 
 fn split_user(user: &str) -> (String, Option<String>) {
@@ -207,7 +211,7 @@ fn split_user(user: &str) -> (String, Option<String>) {
     (user.to_string(), None)
 }
 
-fn config(user: &str, password: &str, size: DesktopSize, scale: u32) -> ironrdp_connector::Config {
+fn config(user: &str, password: &str, size: DesktopSize, scale: u32, low: bool) -> ironrdp_connector::Config {
     use ironrdp_pdu::gcc::KeyboardType;
     use ironrdp_pdu::rdp::capability_sets::MajorPlatformType;
     use ironrdp_pdu::rdp::client_info::{PerformanceFlags, TimezoneInfo};
@@ -223,7 +227,7 @@ fn config(user: &str, password: &str, size: DesktopSize, scale: u32) -> ironrdp_
         keyboard_subtype: 0,
         keyboard_layout: 0,
         keyboard_functional_keys_count: 12,
-        connection_type: ironrdp_pdu::gcc::ConnectionType::Lan,
+        connection_type: if low { ironrdp_pdu::gcc::ConnectionType::Modem } else { ironrdp_pdu::gcc::ConnectionType::Lan },
         ime_file_name: String::new(),
         dig_product_id: String::new(),
         desktop_size: size,
@@ -242,7 +246,16 @@ fn config(user: &str, password: &str, size: DesktopSize, scale: u32) -> ironrdp_
         pointer_software_rendering: false,
         multitransport_flags: None,
         support_dyn_vc_gfx_protocol: false,
-        performance_flags: PerformanceFlags::default(),
+        performance_flags: if low {
+            PerformanceFlags::DISABLE_WALLPAPER
+                | PerformanceFlags::DISABLE_FULLWINDOWDRAG
+                | PerformanceFlags::DISABLE_MENUANIMATIONS
+                | PerformanceFlags::DISABLE_THEMING
+                | PerformanceFlags::DISABLE_CURSOR_SHADOW
+                | PerformanceFlags::DISABLE_CURSORSETTINGS
+        } else {
+            PerformanceFlags::default()
+        },
         desktop_scale_factor: if scale > 100 { scale } else { 0 },
         desktop_physical_size: None,
         desktop_orientation: None,
@@ -332,6 +345,13 @@ fn mark_legacy(key: &str) {
     lock(&LEGACY_TLS).get_or_insert_with(Default::default).insert(key.to_string());
 }
 
+/// Escala y modo poco ancho de banda (2.0) con los que se pide el escritorio.
+#[derive(Clone, Copy)]
+struct Look {
+    scale: u32,
+    low: bool,
+}
+
 /// TCP (directo o por el túnel SSH del cliente) y negociación X.224. Devuelve
 /// el conector listo para el TLS.
 async fn begin(
@@ -339,7 +359,7 @@ async fn begin(
     conn: &crate::sftp::Conn,
     secret: &Secret,
     size: DesktopSize,
-    scale: u32,
+    look: Look,
     tx: Option<UnboundedSender<Cmd>>,
 ) -> CmdResult<(tokio::net::TcpStream, ClientConnector, ironrdp_tokio::ShouldUpgrade)> {
     let port = rdp_port(conn);
@@ -355,7 +375,7 @@ async fn begin(
         .map_err(|e| E::code("connect", format!("No se pudo conectar con {}:{port}: {e}", conn.host)))?;
     let client_addr = tcp.local_addr().map_err(|e| E::msg(e.to_string()))?;
 
-    let mut connector = ClientConnector::new(config(&conn.user, secret.as_str(), size, scale), client_addr);
+    let mut connector = ClientConnector::new(config(&conn.user, secret.as_str(), size, look.scale, look.low), client_addr);
     if let Some(tx) = tx {
         let drdynvc = ironrdp_dvc::DrdynvcClient::new().with_dynamic_channel(ironrdp_displaycontrol::client::DisplayControlClient::new(|_| Ok(Vec::new())));
         let cliprdr = CliprdrClient::new(Box::new(ClipBackend { tx }));
@@ -410,7 +430,7 @@ async fn establish(
     secret: &Secret,
     accept: Option<String>,
     size: DesktopSize,
-    scale: u32,
+    look: Look,
     tx: Option<UnboundedSender<Cmd>>,
 ) -> CmdResult<(ironrdp_tokio::TokioFramed<Tls>, ironrdp_connector::ConnectionResult)> {
     let port = rdp_port(conn);
@@ -421,7 +441,7 @@ async fn establish(
     let mut first_err: Option<String> = None;
     let mut done: Option<(Tls, Vec<u8>, ClientConnector, ironrdp_tokio::ShouldUpgrade)> = None;
     if !is_legacy(&host_key) {
-        let (tcp, connector, should_upgrade) = begin(app, conn, secret, size, scale, tx.clone()).await?;
+        let (tcp, connector, should_upgrade) = begin(app, conn, secret, size, look, tx.clone()).await?;
         // Certificado: se acepta si es válido o si su huella es la recordada.
         let seen: Arc<Mutex<Option<String>>> = Arc::default();
         let cb_seen = seen.clone();
@@ -459,7 +479,7 @@ async fn establish(
         None => {
             #[cfg(windows)]
             {
-                let (tcp, connector, should_upgrade) = begin(app, conn, secret, size, scale, tx.clone()).await?;
+                let (tcp, connector, should_upgrade) = begin(app, conn, secret, size, look, tx.clone()).await?;
                 match native_tls(tcp, &conn.host).await {
                     Ok((tls, der)) => {
                         let fp = cert_fingerprint(&der);
@@ -530,7 +550,9 @@ pub async fn rdp_connect(
     };
     let (w, h) = fit(opts.width, opts.height);
     let (tx, rx) = unbounded_channel::<Cmd>();
-    let (framed, result) = establish(&app, &conn, &secret, accept, DesktopSize { width: w, height: h }, opts.scale, Some(tx.clone())).await?;
+    let (framed, result) =
+        establish(&app, &conn, &secret, accept, DesktopSize { width: w, height: h }, Look { scale: opts.scale, low: opts.low_bandwidth }, Some(tx.clone()))
+            .await?;
 
     // Conectado: la contraseña queda en memoria para reconectar.
     lock(&rdps.secrets).insert(conn_id.clone(), secret);
@@ -562,7 +584,7 @@ pub async fn rdp_check(app: AppHandle, rdps: tauri::State<'_, Rdps>, conn_id: St
         Some(p) if !p.is_empty() => Secret::new(p),
         _ => return Err(E::code("need_secret", "Escribe la contraseña")),
     };
-    let (framed, result) = establish(&app, &conn, &secret, accept, DesktopSize { width: 1024, height: 768 }, 100, None).await?;
+    let (framed, result) = establish(&app, &conn, &secret, accept, DesktopSize { width: 1024, height: 768 }, Look { scale: 100, low: false }, None).await?;
     let size = result.desktop_size;
     // Se suelta la conexión: el servidor ve un cierre normal.
     let mut stream = framed.into_inner_no_leftover();
@@ -712,8 +734,10 @@ async fn session(
                         }
                         vec![]
                     }
-                    Cmd::LocalClipboard(text) => {
-                        if text.is_empty() || text == local_text {
+                    Cmd::LocalClipboard(text, force) => {
+                        // 2.0: «force» vuelve a ofrecerlo aunque sea el mismo texto
+                        // (Reiniciar portapapeles, si se quedó pillado).
+                        if text.is_empty() || (text == local_text && !force) {
                             continue;
                         }
                         local_text = text;
@@ -904,9 +928,9 @@ fn set_local_clipboard(text: &str) {
 /// Al entrar en la pestaña: si en este equipo se copió texto nuevo, se ofrece
 /// al servidor (para pegarlo allí con Ctrl+V).
 #[tauri::command]
-pub async fn rdp_clipboard(rdps: tauri::State<'_, Rdps>, id: u32) -> CmdResult<()> {
+pub async fn rdp_clipboard(rdps: tauri::State<'_, Rdps>, id: u32, force: Option<bool>) -> CmdResult<()> {
     let text = tauri::async_runtime::spawn_blocking(|| get_local_clipboard().unwrap_or_default()).await.unwrap_or_default();
-    send(&rdps, id, Cmd::LocalClipboard(text))
+    send(&rdps, id, Cmd::LocalClipboard(text, force.unwrap_or(false)))
 }
 
 #[tauri::command]

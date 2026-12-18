@@ -165,6 +165,13 @@ pub async fn web_open(
     }
     let (a1, l1) = (app.clone(), label.clone());
     b = b.on_navigation(move |u| {
+        // 2.0: enlaces a programas (fortinet://, globalprotect://, msteams:…) los abre
+        // Windows con su programa; dentro de la pestaña no se podían abrir.
+        if !matches!(u.scheme(), "http" | "https" | "about" | "data" | "blob" | "file") {
+            let _ = tauri_plugin_opener::open_url(u.as_str(), None::<&str>);
+            emit(&a1, &l1, "external", u.to_string(), String::new(), true);
+            return false;
+        }
         emit(&a1, &l1, "nav", u.to_string(), String::new(), true);
         true
     });
@@ -198,16 +205,23 @@ pub async fn web_open(
         }
         true
     });
-    // Ventanas nuevas (target=_blank): se abren en la misma pestaña.
-    let (a5, l5) = (app.clone(), label.clone());
-    b = b.on_new_window(move |u, _f| {
-        let (a, l) = (a5.clone(), l5.clone());
-        tauri::async_runtime::spawn(async move {
-            if let Some(w) = a.get_webview(&l) {
-                let _ = w.navigate(u);
-            }
-        });
-        NewWindowResponse::Deny
+    // 2.0: ventanas nuevas (popups de login, formularios con target=_blank,
+    // ventanas rellenadas por script) se abren como ventanitas reales de Drakode
+    // con la MISMA sesión (cookies) y window.opener: antes se abrían con GET en
+    // la misma pestaña y los portales VPN perdían usuario y contraseña.
+    let (a5, l5, d5) = (app.clone(), label.clone(), dl_dir.clone());
+    b = b.on_new_window(move |u, features| match popup(&a5, &l5, &d5, &u, features) {
+        Some(window) => NewWindowResponse::Create { window },
+        None => {
+            // Si no se pudo crear la ventana, como antes: en la misma pestaña.
+            let (a, l) = (a5.clone(), l5.clone());
+            tauri::async_runtime::spawn(async move {
+                if let Some(w) = a.get_webview(&l) {
+                    let _ = w.navigate(u);
+                }
+            });
+            NewWindowResponse::Deny
+        }
     });
 
     let wv = window
@@ -218,6 +232,47 @@ pub async fn web_open(
     #[cfg(not(windows))]
     let _ = &wv;
     Ok(WebOpened { label, url: target.to_string(), client, downloads: dl_dir.to_string_lossy().into_owned() })
+}
+
+/// 2.0: ventanita para un popup de la web (misma sesión que la pestaña).
+fn popup(app: &AppHandle, parent: &str, dl: &Path, url: &Url, features: tauri::webview::NewWindowFeatures) -> Option<tauri::WebviewWindow> {
+    static N: AtomicU32 = AtomicU32::new(0);
+    let label = format!("{parent}-pop-{}", N.fetch_add(1, Ordering::Relaxed) + 1);
+    let has_size = features.size().is_some();
+    let (a1, p1) = (app.clone(), parent.to_string());
+    let d1 = dl.to_path_buf();
+    let mut b = tauri::WebviewWindowBuilder::new(app, &label, WebviewUrl::External(Url::parse("about:blank").expect("url fija")))
+        .window_features(features)
+        .title(url.host_str().unwrap_or("Drakode"))
+        .on_document_title_changed(|w, t| {
+            let _ = w.set_title(&t);
+        })
+        .on_download(move |_w, ev| {
+            match ev {
+                DownloadEvent::Requested { url, destination } => {
+                    let name = destination
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .filter(|n| !n.is_empty())
+                        .or_else(|| url.path_segments().and_then(|mut s| s.next_back().map(str::to_string)).filter(|n| !n.is_empty()))
+                        .unwrap_or_else(|| "descarga".into());
+                    let _ = std::fs::create_dir_all(&d1);
+                    *destination = unique(&d1, &safe_name(&name));
+                }
+                DownloadEvent::Finished { url, path, success } => {
+                    emit(&a1, &p1, "download", path.map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(), url.to_string(), success);
+                }
+                _ => {}
+            }
+            true
+        });
+    if !has_size {
+        b = b.inner_size(960.0, 720.0).center();
+    }
+    let w = b.build().ok()?;
+    #[cfg(windows)]
+    win::setup_popup(app, &w, parent);
+    Some(w)
 }
 
 fn webview(app: &AppHandle, label: &str) -> CmdResult<tauri::Webview> {
@@ -265,6 +320,13 @@ pub async fn web_close(app: AppHandle, webs: tauri::State<'_, Webs>, label: Stri
     if let Some(w) = app.get_webview(&label) {
         let _ = w.close();
     }
+    // 2.0: y las ventanitas que abrió.
+    let prefix = format!("{label}-pop-");
+    for (l, w) in app.webview_windows() {
+        if l.starts_with(&prefix) {
+            let _ = w.close();
+        }
+    }
     Ok(())
 }
 
@@ -275,13 +337,24 @@ pub async fn web_devtools(app: AppHandle, label: String) -> CmdResult<()> {
     Ok(())
 }
 
-/// Acepta el certificado de un equipo y vuelve a cargar la página.
+/// Acepta el certificado de un equipo (equipo:puerto). 2.0: en vez de recargar
+/// la página (que tras el login volvía al formulario: bucle), va a la dirección
+/// que se cortó, en la pestaña o en la ventanita donde ocurrió.
 #[tauri::command]
-pub async fn web_cert_accept(app: AppHandle, label: String, host: String, fingerprint: String) -> CmdResult<()> {
+pub async fn web_cert_accept(app: AppHandle, label: String, host: String, fingerprint: String, uri: Option<String>, target: Option<String>) -> CmdResult<()> {
     let mut m = known();
     m.insert(host, fingerprint);
     crate::store::write_json("known_web.json", &m)?;
-    webview(&app, &label)?.reload().map_err(|e| E::msg(e.to_string()))
+    let w = match target.as_deref().filter(|t| !t.is_empty()).and_then(|t| app.get_webview(t)) {
+        Some(w) => w,
+        None => webview(&app, &label)?,
+    };
+    match uri.as_deref().and_then(|u| Url::parse(u).ok()) {
+        // Solo si era una página (no un recurso suelto): ir a ella.
+        Some(u) if w.url().map(|cur| cur != u).unwrap_or(true) => w.navigate(u),
+        _ => w.reload(),
+    }
+    .map_err(|e| E::msg(e.to_string()))
 }
 
 /// Entra con el usuario guardado del equipo: rellena el formulario y lo envía.
@@ -297,18 +370,20 @@ pub async fn web_login(app: AppHandle, webs: tauri::State<'_, Webs>, label: Stri
         let mut logins = lock(&webs.logins);
         match password {
             Some(p) => {
-                logins.insert(conn, Login { host, user, pass: Secret::new(p), tries: 2 });
+                logins.insert(conn, Login { host, user, pass: Secret::new(p), tries: 1 });
             }
             None => {
                 if !logins.contains_key(&conn) {
                     // 1.5.5: la contraseña de Bitwarden, si la bóveda está desbloqueada.
                     let saved = crate::sftp::conn_by_id(&app, &conn);
                     let pass = saved.as_ref().and_then(crate::secrets::lookup).ok_or_else(|| E::code("need_secret", "Escribe la contraseña"))?;
-                    logins.insert(conn.clone(), Login { host: host.clone(), user: user.clone(), pass, tries: 2 });
+                    logins.insert(conn.clone(), Login { host: host.clone(), user: user.clone(), pass, tries: 1 });
                 }
                 let l = logins.get_mut(&conn).ok_or_else(|| E::code("need_secret", "Escribe la contraseña"))?;
                 l.host = host;
-                l.tries = 2;
+                // 2.0: un solo intento por clic en «Entrar» (antes 2 y en cada
+                // carga de página: en el 2.º paso metía la contraseña en el token).
+                l.tries = 1;
             }
         }
     }
@@ -352,6 +427,8 @@ const set=(e,v)=>{{e.focus();Object.getOwnPropertyDescriptor(HTMLInputElement.pr
 const fill=()=>{{
 const pw=[...document.querySelectorAll('input[type=password]')].find(vis);
 if(!pw)return false;
+const otp=/token|otp|one.?time|passcode|2fa|mfa|verif|c[oó]digo|code|pin/i;
+if(pw.autocomplete==='one-time-code'||otp.test((pw.name||'')+' '+(pw.id||'')+' '+(pw.placeholder||'')+' '+(pw.getAttribute('aria-label')||''))){{clearInterval(window.__drakodeFill);return true;}}
 const scope=pw.form||document;
 let user=null;
 for(const e of scope.querySelectorAll('input:not([type=hidden]):not([type=password]):not([type=checkbox]):not([type=radio]):not([type=submit]):not([type=button])')){{if(vis(e)&&(e.compareDocumentPosition(pw)&Node.DOCUMENT_POSITION_FOLLOWING))user=e;}}
@@ -500,34 +577,53 @@ mod win {
     };
     use windows_core::{Interface, HSTRING, PWSTR};
 
+    /// Certificados autofirmados: se aceptan solos si su huella ya se aceptó
+    /// para ese equipo:puerto; si no, se cancela y se pregunta en la pestaña
+    /// `label` (la ventanita `target` es donde ocurrió; vacía = la pestaña).
+    fn cert_handler(app: &AppHandle, core: &ICoreWebView2, label: &str, target: &str) {
+        // SAFETY: llamadas COM de WebView2 en el hilo de la interfaz, como en `setup`.
+        unsafe {
+            let Ok(c14) = core.cast::<ICoreWebView2_14>() else { return };
+            let (app2, label2, target2) = (app.clone(), label.to_string(), target.to_string());
+            let handler = ServerCertificateErrorDetectedEventHandler::create(Box::new(move |_s, args| {
+                let Some(args) = args else { return Ok(()) };
+                let mut uri = PWSTR::null();
+                args.RequestUri(&mut uri)?;
+                let uri = webview2_com::take_pwstr(uri);
+                let cert = args.ServerCertificate()?;
+                let mut pem = PWSTR::null();
+                cert.ToPemEncoding(&mut pem)?;
+                let fp = pem_fingerprint(&webview2_com::take_pwstr(pem));
+                let host = Url::parse(&uri).map(|u| host_port(&u)).unwrap_or_default();
+                let saved = known().get(&host).cloned();
+                if saved.as_deref() == Some(fp.as_str()) {
+                    args.SetAction(COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_ALWAYS_ALLOW)?;
+                } else {
+                    args.SetAction(COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_CANCEL)?;
+                    emit(&app2, &label2, "cert", host, format!("{fp}|{}|{uri}|{target2}", saved.unwrap_or_default()), false);
+                }
+                Ok(())
+            }));
+            let mut token = 0i64;
+            let _ = c14.add_ServerCertificateErrorDetected(&handler, &mut token);
+        }
+    }
+
+    /// 2.0: la ventanita de un popup también acepta los certificados ya aceptados.
+    pub fn setup_popup(app: &AppHandle, w: &tauri::WebviewWindow, parent: &str) {
+        let (app, parent, me) = (app.clone(), parent.to_string(), w.label().to_string());
+        let _ = w.with_webview(move |pw| unsafe {
+            if let Ok(core) = pw.controller().CoreWebView2() {
+                cert_handler(&app, &core, &parent, &me);
+            }
+        });
+    }
+
     pub fn setup(app: &AppHandle, wv: &tauri::Webview, label: &str, target: Url) {
         let (app, label) = (app.clone(), label.to_string());
         let _ = wv.with_webview(move |pw| unsafe {
             let Ok(core) = pw.controller().CoreWebView2() else { return };
-            if let Ok(c14) = core.cast::<ICoreWebView2_14>() {
-                let (app2, label2) = (app.clone(), label.clone());
-                let handler = ServerCertificateErrorDetectedEventHandler::create(Box::new(move |_s, args| {
-                    let Some(args) = args else { return Ok(()) };
-                    let mut uri = PWSTR::null();
-                    args.RequestUri(&mut uri)?;
-                    let uri = webview2_com::take_pwstr(uri);
-                    let cert = args.ServerCertificate()?;
-                    let mut pem = PWSTR::null();
-                    cert.ToPemEncoding(&mut pem)?;
-                    let fp = pem_fingerprint(&webview2_com::take_pwstr(pem));
-                    let host = Url::parse(&uri).map(|u| host_port(&u)).unwrap_or_default();
-                    let saved = known().get(&host).cloned();
-                    if saved.as_deref() == Some(fp.as_str()) {
-                        args.SetAction(COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_ALWAYS_ALLOW)?;
-                    } else {
-                        args.SetAction(COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_CANCEL)?;
-                        emit(&app2, &label2, "cert", host, format!("{fp}|{}", saved.unwrap_or_default()), false);
-                    }
-                    Ok(())
-                }));
-                let mut token = 0i64;
-                let _ = c14.add_ServerCertificateErrorDetected(&handler, &mut token);
-            }
+            cert_handler(&app, &core, &label, "");
             // 1.6.2: si la página pide pantalla completa (Fullscreen API, p. ej.
             // Windows 365), Tauri pone en pantalla completa TODA la ventana de
             // Drakode y se queda enorme. Se avisa a la interfaz, que devuelve la

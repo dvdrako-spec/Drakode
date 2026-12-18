@@ -167,6 +167,25 @@ export async function quickConnect(spec: string): Promise<boolean> {
   }
 }
 
+/** 2.0: conexión rápida sin guardar por SSH, escritorio remoto o web. */
+export async function quickConnectAs(spec: string, kind: "ssh" | "rdp" | "web"): Promise<boolean> {
+  if (kind === "ssh" && !/^https?:/i.test(spec)) return quickConnect(spec.includes("@") ? spec : `${settings.userByKind?.generic || "root"}@${spec}`);
+  const url = /^https?:/i.test(spec) ? spec : "";
+  const m = /^(?:([^@\s]+)@)?([^:/\s]+)(?::(\d+))?/.exec(spec.replace(/^https?:\/\//i, "")) || [];
+  const host = m[2] || spec;
+  const port = Number(m[3]) || (kind === "rdp" ? 3389 : url.startsWith("http:") ? 80 : 443);
+  try {
+    const c = await api.connTemp({ ...LOCAL_BLANK, id: "", name: host, host, port, user: m[1] || "", protocol: kind, url: kind === "web" ? url || `https://${host}${m[3] ? ":" + m[3] : ""}` : "" });
+    await app.remote.reloadConns();
+    await openConn(c);
+    return true;
+  } catch (e) {
+    toast(errMsg(e), "error");
+    return false;
+  }
+}
+const LOCAL_BLANK: Conn = { id: "", name: "", host: "", port: 22, user: "", auth: "password", keyPath: "", remoteDir: "", kind: "generic", group: "", commands: [], protocol: "ssh", tunnels: [], jump: "", via: "", url: "", notes: "", production: false };
+
 /** Abre las terminales de todas las conexiones SSH de una carpeta, cada una en su panel. */
 export async function openAll(conns: Conn[]) {
   const ssh = conns.filter((c) => proto(c) === "ssh");
@@ -400,7 +419,10 @@ export class ConnPanel implements SidePanel {
       update({ connFolded: [...set] });
       this.render();
     };
-    const el = h("div.node.conn-folder", {
+    // 2.0: el cliente (primer nivel) queda fijado arriba al desplazar, con
+    // cuántos equipos tiene y cuántos están conectados.
+    const on = depth === 0 ? this.all(f).filter((c) => connState(c) === "on").length : 0;
+    const el = h(`div.node.conn-folder${depth === 0 ? ".top" : ""}`, {
       style: { paddingLeft: "6px" },
       title: f.path,
       draggable: shared ? "false" : "true",
@@ -431,7 +453,7 @@ export class ConnPanel implements SidePanel {
       h("span.chev", null, svg(open ? I.chevronDown : I.chevronRight)),
       folderIcon(open),
       h("span.label", null, displayName(f.name)),
-      h("span.meta", null, String(count)),
+      h("span.meta", null, depth === 0 ? `${count} ${count === 1 ? "equipo" : "equipos"}${on ? ` · ${on} conectad${on === 1 ? "o" : "os"}` : ""}` : String(count)),
       h("span.row-actions", null,
         iconButton(I.terminal, "Abrir varias…", null, (e) => { e.stopPropagation(); chooseAndOpen(f.path, this.all(f)); }, "icon-btn")),
     );
@@ -525,9 +547,24 @@ export class ConnPanel implements SidePanel {
     if (c.secretSource === "bitwarden" && c.secretRef) {
       copyItems.push({ label: "Usuario", action: () => import("./bwkey").then((m) => m.copyFromVault(c, "username")) });
       copyItems.push({ label: "Contraseña (se borra a los 30 s)", action: () => import("./bwkey").then((m) => m.copyFromVault(c, "password")) });
+      copyItems.push({ label: "Ver la contraseña (15 s)", action: () => import("./bwkey").then((m) => m.revealPassword(c)) });
       more.push({ label: "Abrir la entrada de Bitwarden", action: () => import("./bwkey").then((m) => m.openItem(c)) });
     } else if (c.user) copyItems.push({ label: "Usuario", action: () => copy(c.user, "Usuario") });
     if (copyItems.length) items.push({ label: "Copiar", items: copyItems });
+    // 2.0: cómo entrar al cliente (【ACCESO】 de su guía CONEXIONES): VPN, token…
+    const client = (c.group || "").split("/")[0].trim();
+    const acc = client ? accessCachedSync(client) : null;
+    if (acc) {
+      const accItems: MenuItem[] = [];
+      if (acc.text) accItems.push({ label: "Copiar la información de acceso", action: () => copy(acc.text, "Información de acceso") });
+      for (const e of acc.entries) {
+        const short = e.name.split(">").pop()?.trim() || e.name;
+        accItems.push({ title: true, label: short });
+        accItems.push({ label: "Copiar usuario", action: () => import("./bwkey").then((m) => m.copyItem(e.id, "username", short)) });
+        accItems.push({ label: "Copiar contraseña (se borra a los 30 s)", action: () => import("./bwkey").then((m) => m.copyItem(e.id, "password", short)) });
+      }
+      if (accItems.length) items.push({ label: `Acceso de ${displayName(client)}`, items: accItems });
+    }
     items.push({ separator: true, label: "" });
 
     if (c.shared) {
@@ -565,7 +602,8 @@ export class ConnPanel implements SidePanel {
 
   private async duplicate(c: Conn) {
     try {
-      const saved = await api.connSave({ ...c, id: "", name: `${c.name} (copia)` });
+      // 2.0: la copia es personal: no la borra volver a cargar Bitwarden.
+      const saved = await api.connSave({ ...c, id: "", name: `${c.name} (copia)`, personal: true, shared: false });
       await app.remote.reloadConns();
       this.selected = saved.id;
       this.render();
@@ -999,7 +1037,8 @@ function showCard(row: HTMLElement, c: Conn) {
   cardEl = h("div.conn-card", { role: "tooltip" },
     h("div.cc-head", null, h(`span.cicon.${p}`, null, svg(dev && dev !== "web" ? deviceSvg(dev) : connIconFor(c))), displayName(c.name)),
     h("div.cc-grid", null, ...rows.flatMap(([k, v]) => [h("span", null, k), h("span", null, v)])),
-    c.notes ? h("div.cc-notes", null, c.notes.slice(0, 240)) : null,
+    c.notes ? h("div.cc-notes", null, h("div.cc-label", null, "Guía"), c.notes.split("\n").slice(0, 6).join("\n").slice(0, 320)) : null,
+    accessLine(c),
   );
   document.body.appendChild(cardEl);
   const r = row.getBoundingClientRect();
@@ -1011,6 +1050,24 @@ function showCard(row: HTMLElement, c: Conn) {
   cardEl.style.left = `${left}px`;
   cardEl.style.top = `${Math.max(8, top)}px`;
 }
+/** 2.0: primera línea de 【ACCESO】 del cliente en la ficha (poco intrusiva). */
+function accessLine(c: Conn): HTMLElement | null {
+  const client = (c.group || "").split("/")[0].trim();
+  const acc = client ? accessCachedSync(client) : null;
+  if (!acc?.text) return null;
+  const first = acc.text.split("\n").find((l) => l.trim()) || "";
+  return h("div.cc-access", null, h("span.cc-label", null, "Acceso"), first.trim(), h("span.muted", null, " · clic derecho › Acceso"));
+}
+
+let accessMod: typeof import("./bwkey") | null = null;
+import("./bwkey").then((m) => {
+  accessMod = m;
+  m.clientAccess("");
+});
+function accessCachedSync(client: string) {
+  return accessMod?.accessCached(client) || null;
+}
+
 document.addEventListener("mousedown", hideCard, true);
 window.addEventListener("blur", hideCard);
 

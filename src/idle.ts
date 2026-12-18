@@ -1,0 +1,48 @@
+// 2.0: cierre por inactividad (Ajustes › Conexiones). Si no se toca Drakode en
+// el tiempo elegido: se bloquea Bitwarden y se cierran las sesiones SSH y de
+// escritorio remoto. Las pestañas se quedan para reconectar con un clic.
+import { api } from "./api";
+import { app } from "./app";
+import { settings } from "./settings";
+import { toast } from "./ui";
+
+let last = Date.now();
+let timer = 0;
+let installed = false;
+
+const touch = () => (last = Date.now());
+
+export function startIdle() {
+  if (!installed) {
+    installed = true;
+    for (const ev of ["mousemove", "mousedown", "keydown", "wheel"]) window.addEventListener(ev, touch, { capture: true, passive: true });
+  }
+  clearInterval(timer);
+  touch();
+  const min = settings.idleMinutes || 0;
+  if (!min) return;
+  timer = window.setInterval(() => {
+    if (Date.now() - last >= min * 60_000) {
+      touch();
+      closeForIdle(min);
+    }
+  }, 30_000);
+}
+
+async function closeForIdle(min: number) {
+  let n = 0;
+  for (const t of app.ws.allTabs()) {
+    const rdp = t as unknown as { type?: string; idleClose?: () => void; phase?: string };
+    if (rdp.type === "rdp" && rdp.phase === "open") {
+      rdp.idleClose?.();
+      n++;
+    }
+  }
+  for (const id of [...app.remote.connected]) {
+    await app.remote.disconnect(id).catch(() => {});
+    n++;
+  }
+  await api.bwLock().catch(() => {});
+  import("./bwkey").then((m) => m.refresh()).catch(() => {});
+  if (n) toast(`Sin actividad ${min} min: se han cerrado ${n} sesiones y se ha bloqueado Bitwarden.`, "info", 60_000);
+}

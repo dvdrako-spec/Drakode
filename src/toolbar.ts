@@ -14,6 +14,7 @@ import { formatDocument, STRUCTURED } from "./lint";
 import { isRunning, outputVisible, RUNNABLE, runActive, stopRun, toggleOutput } from "./runner";
 import { transformMenu } from "./transform";
 import { restoreWindow, toggleMaximizeSafe } from "./winrescue";
+import { autoColor, clientColor, foldAll, isFolded, stripClient, toggleFold } from "./group";
 
 /**
  * 1.6: una sola cabecera (opción A): logo, pestañas, «● usuario@ip:puerto» de
@@ -106,16 +107,28 @@ export function titlebar(): { el: HTMLElement; tabs: HTMLElement; renderWhere: (
   };
 }
 
-/** 1.9: lista de todas las pestañas abiertas (cuando no caben en la barra). */
+/** 1.9: lista de todas las pestañas abiertas (cuando no caben en la barra). 2.0: agrupada por cliente. */
 function tabsMenu(x: number, y: number) {
   const items: MenuItem[] = [];
-  for (const g of app.ws.groups) {
-    if (app.ws.groups.length > 1) items.push({ title: true, label: g === app.ws.groups[0] ? "Izquierda" : "Derecha" });
-    for (const t of g.tabs) {
-      items.push({ label: `${t === app.ws.active ? "● " : ""}${t.pinned ? "📌 " : ""}${t.title()}${t.subtitle() ? " · " + t.subtitle() : ""}`, action: () => app.ws.activate(t) });
+  const all = app.ws.allTabs();
+  const byClient = new Map<string, typeof all>();
+  for (const t of all) {
+    const c = app.ws.clientOf(t);
+    byClient.set(c, [...(byClient.get(c) || []), t]);
+  }
+  for (const [c, tabs] of byClient) {
+    if (items.length) items.push({ separator: true, label: "" });
+    if (c || byClient.size > 1) items.push({ title: true, label: c ? `${c}${isFolded(c) ? " · plegado" : ""}` : "Sin cliente", swatch: c ? clientColor(tabs[0].tabConn()) || autoColor(c) : undefined });
+    for (const t of tabs) {
+      const name = t.tabConn() ? stripClient(displayName(t.title()), c) : t.title();
+      items.push({ label: `${t === app.ws.active ? "● " : ""}${t.pinned ? "📌 " : ""}${name}${t.subtitle() ? " · " + t.subtitle() : ""}`, action: () => {
+        if (c && isFolded(c)) toggleFold(c, app.ws, false);
+        app.ws.activate(t);
+      } });
     }
   }
   if (!items.length) items.push({ label: "No hay pestañas", disabled: true });
+  else items.push({ separator: true, label: "" }, { label: "Plegar todos los grupos", key: "Ctrl+Mayús+G", action: () => foldAll(app.ws, true) });
   contextMenu(x, y, items);
 }
 

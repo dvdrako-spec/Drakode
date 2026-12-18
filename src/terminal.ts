@@ -39,8 +39,10 @@ function theme() {
     ? { background: "#191a1c", foreground: "#bcbec4", cursor: "#ced0d6", cursorAccent: "#191a1c", selectionBackground: "#214283", selectionForeground: "#ffffff", selectionInactiveBackground: "#2b3a55",
       black: "#2b2d30", red: "#f0524f", green: "#5fb865", yellow: "#d6b04a", blue: "#3993d4", magenta: "#a771bf", cyan: "#2aacb8", white: "#bcbec4",
       brightBlack: "#6f737a", brightRed: "#ff6b68", brightGreen: "#6aab73", brightYellow: "#e5c07b", brightBlue: "#56a8f5", brightMagenta: "#c77dbb", brightCyan: "#2fc4cf", brightWhite: "#ffffff" }
-    : { background: "#ffffff", foreground: "#1d1d1f", cursor: "#1d1d1f", selectionBackground: "#9cc3ff", selectionForeground: "#000000", selectionInactiveBackground: "#d3e3fb", black: "#1d1d1f", brightBlack: "#6e6e73",
-      white: "#c7c7cc", brightWhite: "#8e8e93", yellow: "#946200", brightYellow: "#7a5200", green: "#1a7f4b", brightGreen: "#13663b" };
+    // 2.0: modo claro completo (texto #1E1F22, selección #D5E1FF) con los 16 colores legibles sobre blanco.
+    : { background: "#ffffff", foreground: "#1e1f22", cursor: "#1e1f22", cursorAccent: "#ffffff", selectionBackground: "#d5e1ff", selectionForeground: "#1e1f22", selectionInactiveBackground: "#e8eaee",
+      black: "#1e1f22", red: "#c42b1c", green: "#1a7f4b", yellow: "#946200", blue: "#0a5fcc", magenta: "#8a3fa8", cyan: "#0b7285", white: "#6e6e73",
+      brightBlack: "#5f6368", brightRed: "#d93a2b", brightGreen: "#13663b", brightYellow: "#7a5200", brightBlue: "#2f6fe0", brightMagenta: "#a2459c", brightCyan: "#087f8c", brightWhite: "#48484d" };
 }
 
 function stamp(): string {
@@ -84,6 +86,8 @@ export class TerminalTab extends CustomTab {
   /** 1.7: estado de los túneles de la conexión (indicador en la pestaña). */
   private tunnels: TunnelState[] = [];
   private tunTimer = 0;
+  /** 2.0: lista de pasos mientras conecta. */
+  private steps: import("./connsteps").ConnSteps | null = null;
   /** 1.7: grabación para reproducir (asciicast). */
   rec: import("./recorder").Recording | null = null;
 
@@ -91,9 +95,9 @@ export class TerminalTab extends CustomTab {
     super();
     this.n = ++TerminalTab.count;
     this.term = new Terminal({
-      fontFamily: '"JetBrains Mono Variable", "JetBrains Mono", Consolas, monospace',
+      fontFamily: '"JetBrains Mono Variable", "JetBrains Mono", "Cascadia Mono", Consolas, monospace',
       fontSize: 13,
-      lineHeight: 1.2,
+      lineHeight: 1.35,
       cursorBlink: mode !== "tail",
       scrollback: 20000,
       allowProposedApi: true,
@@ -112,6 +116,8 @@ export class TerminalTab extends CustomTab {
     // está en los botones flotantes (Group.addQuick) y en el menú ⋯ de la barra de título.
     this.el = h("div.term-tab", null, this.banner, this.findBar, this.host);
     this.term.open(this.host);
+    // 2.0: dibujar con la tarjeta gráfica si la hay (más fluido con mucha salida).
+    this.useGpu();
     this.term.onData((d) => this.onInput(d));
     this.term.onBinary((d) => this.send(d));
     this.term.onResize(({ cols, rows }) => {
@@ -141,6 +147,32 @@ export class TerminalTab extends CustomTab {
       this.term.options.theme = theme();
       this.hl.palette = palette(isDark());
     });
+  }
+
+  /**
+   * 2.0: terminal acelerado por GPU (WebGL) con respaldo automático: en PCs sin
+   * tarjeta de verdad, máquinas virtuales (adaptador básico) o si WebGL falla o
+   * se pierde, se queda el dibujo normal. Ajustes › General › Terminal acelerado.
+   */
+  private async useGpu() {
+    const mode = settings.termGpu || "auto";
+    if (mode === "off") return;
+    try {
+      if (mode === "auto") {
+        const g = await gpuInfo();
+        if (g.basic) return;
+      }
+      if (!document.createElement("canvas").getContext("webgl2")) return;
+      const { WebglAddon } = await import("@xterm/addon-webgl");
+      const gl = new WebglAddon();
+      gl.onContextLoss(() => {
+        gl.dispose();
+        import("./ui").then((m) => m.noteError("Terminal: se perdió la aceleración gráfica; se sigue sin ella"));
+      });
+      this.term.loadAddon(gl);
+    } catch (e) {
+      import("./ui").then((m) => m.noteError(`Terminal: sin aceleración gráfica (${errMsg(e)})`));
+    }
   }
 
   title() {
@@ -393,16 +425,29 @@ export class TerminalTab extends CustomTab {
 
   async start() {
     this.state = "connecting";
-    this.setBanner(this.mode === "local" ? "Abriendo PowerShell…" : `Conectando con ${this.conn.host}:${this.conn.port}…`);
+    this.setBanner(this.mode === "local" ? "Abriendo PowerShell…" : "");
     if (this.mode !== "local") {
+      // 2.0: pasos visibles mientras conecta (túnel → equipo → autenticación → listo).
+      if (this.mode === "ssh" && !app.remote.connected.has(this.conn.id)) {
+        const { ConnSteps } = await import("./connsteps");
+        this.steps?.dispose();
+        this.steps = new ConnSteps(this.conn, { onRetry: () => this.start() });
+        this.el.appendChild(this.steps.el);
+        this.steps.start();
+      } else this.setBanner(`Conectando con ${this.conn.host}:${this.conn.port}…`);
+      app.remote.lastError.delete(this.conn.id);
       const ok = await app.remote.ensureConnected(this.conn.id);
       if (!ok) {
         this.state = "closed";
         markFailed(this.conn.id, "No se ha conectado");
-        this.setBanner("No se ha conectado. Pulsa Intro aquí o «Reintentar».", "error", ["Reintentar", () => this.start()]);
+        const err = app.remote.lastError.get(this.conn.id);
+        if (this.steps) this.steps.fail(err?.msg || "Cancelado o sin respuesta", err?.code || "");
+        else this.setBanner("No se ha conectado. Pulsa Intro aquí o «Reintentar».", "error", ["Reintentar", () => this.start()]);
         this.group?.renderTabs();
         return;
       }
+      this.steps?.done();
+      this.steps = null;
     }
     try {
       this.fit.fit();
@@ -668,7 +713,7 @@ export class TerminalTab extends CustomTab {
       return false;
     }
     // Atajos de Drakode que la terminal no debe tragarse.
-    if ((e.ctrlKey && e.key === "Tab") || (e.ctrlKey && !e.shiftKey && (e.key === "PageDown" || e.key === "PageUp")) || e.key === "F11" || (e.ctrlKey && e.shiftKey && (k === "w" || k === "t" || k === "d"))) return false;
+    if ((e.ctrlKey && e.key === "Tab") || (e.ctrlKey && !e.shiftKey && (e.key === "PageDown" || e.key === "PageUp")) || e.key === "F11" || (e.ctrlKey && e.shiftKey && (k === "w" || k === "t" || k === "d" || k === "g"))) return false;
     return true;
   }
 
@@ -1032,6 +1077,12 @@ export class TerminalTab extends CustomTab {
   }
 }
 
+let gpuCache: Promise<{ name: string; basic: boolean }> | null = null;
+function gpuInfo() {
+  if (!gpuCache) gpuCache = api.gpuInfo().catch(() => ({ name: "", basic: true }));
+  return gpuCache;
+}
+
 // ----- pantalla completa (F11) -----
 
 let hideTimer = 0;
@@ -1040,27 +1091,58 @@ export function isFull() {
 }
 
 export function setFull(on: boolean) {
+  // 2.0: modo enfoque recordado por pestaña.
+  const cur = app.ws.active as (import("./tabs").Tab & { focusMode?: boolean }) | null;
+  if (cur) cur.focusMode = on;
   if (isFull() === on) return;
   document.body.classList.toggle("term-full", on);
   getCurrentWindow().setFullscreen(on).catch(() => {});
-  const show = () => {
-    document.body.classList.add("show-tabs");
-    clearTimeout(hideTimer);
-    hideTimer = window.setTimeout(() => document.body.classList.remove("show-tabs"), 3000);
-  };
   if (on) {
-    show();
-    document.addEventListener("mousemove", onMove);
-    toast("Pantalla completa: F11 para salir. Ctrl+Tab cambia de pestaña.");
+    document.addEventListener("mousemove", onFullMove);
+    document.addEventListener("keydown", onFullKey, true);
+    toast("Modo enfoque: acerca el ratón arriba para ver las pestañas. Esc o F11 para salir.");
   } else {
-    document.removeEventListener("mousemove", onMove);
+    document.removeEventListener("mousemove", onFullMove);
+    document.removeEventListener("keydown", onFullKey, true);
     document.body.classList.remove("show-tabs");
-  }
-  function onMove(e: MouseEvent) {
-    if (e.clientY < 60) show();
   }
   document.dispatchEvent(new Event("drakode-view-change"));
   setTimeout(() => app.ws.groups.forEach((g) => (g.active as any)?.onResize?.()), 100);
+}
+
+/** 2.0: al cambiar de pestaña, entra o sale del modo enfoque según lo que tenía cada una. */
+export function syncFull(t: import("./tabs").Tab) {
+  const want = !!(t as { focusMode?: boolean }).focusMode && t instanceof TerminalTab;
+  if (want !== isFull()) {
+    setFull(want);
+    if (!want) (t as { focusMode?: boolean }).focusMode = false;
+  }
+}
+
+function showTabs() {
+  document.body.classList.add("show-tabs");
+  clearTimeout(hideTimer);
+}
+function hideTabsSoon() {
+  clearTimeout(hideTimer);
+  hideTimer = window.setTimeout(() => {
+    if (!document.querySelector(".titlebar:hover, .menu")) document.body.classList.remove("show-tabs");
+  }, 600);
+}
+/** Las pestañas aparecen al acercar el ratón al borde de arriba (6 px). */
+function onFullMove(e: MouseEvent) {
+  if (e.clientY <= 6) showTabs();
+  else if (document.body.classList.contains("show-tabs") && e.clientY > 60) hideTabsSoon();
+}
+/** Esc sale (salvo si un programa de pantalla completa como vi, less o mc está usando la terminal). */
+function onFullKey(e: KeyboardEvent) {
+  if (e.key !== "Escape" || e.ctrlKey || e.altKey || e.shiftKey) return;
+  const t = app.ws.active;
+  if (t instanceof TerminalTab && t.term.buffer.active.type === "alternate" && !document.body.classList.contains("show-tabs")) return;
+  if (document.querySelector(".menu, .modal, .qo-scrim, .term-find[style=''] input:focus")) return;
+  e.preventDefault();
+  e.stopPropagation();
+  setFull(false);
 }
 
 export async function openTerminal(connId?: string, group?: import("./workspace").Group) {

@@ -52,64 +52,126 @@ export class Group {
     clear(this.tabbar);
     // Las fijadas van siempre primero.
     this.tabs.sort((a, b) => Number(b.pinned) - Number(a.pinned));
+    // 2.0: pestañas agrupadas por cliente (con 2 o más del mismo cliente). El
+    // grupo lleva el nombre y una raya de su color; clic en el nombre lo pliega.
+    const counts = new Map<string, number>();
     for (const t of this.tabs) {
-      const dirty = t.isDirty();
-      const badge = t.badge();
-      const close = t.pinned
-        ? iconButton(I.pin, "Fijada: clic para desfijar", null, (e) => {
-          e.stopPropagation();
-          this.ws.setPinned(t, false);
-        }, "tclose.pinned")
-        : iconButton(I.x, "Cerrar pestaña", "Ctrl+W", (e) => {
-          e.stopPropagation();
-          this.ws.closeTab(t);
-        }, "tclose");
-      const el = h(`button.tab${t === this.active ? ".active" : ""}${dirty ? ".is-dirty" : ""}${t.pinned ? ".pinned" : ""}`, {
-        style: tabStyle(t),
-        role: "tab",
-        "aria-selected": String(t === this.active),
-        title: t instanceof TextTab ? t.displayPath() : badge ? `${t.title()} · ${badge.tip}` : t.title(),
-        draggable: "true",
-        onclick: () => this.ws.activate(t),
-        onauxclick: (e: MouseEvent) => {
-          if (e.button === 1 && !t.pinned) this.ws.closeTab(t);
-        },
-        oncontextmenu: (e: MouseEvent) => {
-          e.preventDefault();
-          this.ws.tabMenu(t, e.clientX, e.clientY);
-        },
-        ondragstart: (e: DragEvent) => {
-          e.dataTransfer?.setData("text/drakode-tab", String(t.id));
-        },
-        ondragover: (e: DragEvent) => {
-          if (e.dataTransfer?.types.includes("text/drakode-tab")) {
-            e.preventDefault();
-            el.classList.add("drag-over");
-          }
-        },
-        ondragleave: () => el.classList.remove("drag-over"),
-        ondrop: (e: DragEvent) => {
-          el.classList.remove("drag-over");
-          const id = Number(e.dataTransfer?.getData("text/drakode-tab"));
-          if (id) this.ws.moveTabBefore(id, t);
-        },
-      },
-        t.icon()
-          ? h("span.ticon", { style: { color: t.color() } }, svg(t.icon()))
-          : t instanceof TextTab
-            ? fileIcon(t.title())
-            : h("span.ftype", { style: { background: t.color() } }),
-        t.tabConn() ? displayName(t.title()) : t.title(),
-        t.subtitle() ? h("span.tsub", null, t.subtitle()) : null,
-        badge ? h("span.trec", { title: badge.tip, "aria-label": badge.tip }, badge.text) : null,
-        tunnelMark(t),
-        t.live() === null ? null : h(`span.tlive${t.live() ? ".on" : ""}`, { "aria-label": t.live() ? "Conectada" : "Sin conectar" }),
-        dirty ? h("span.dirty", { "aria-label": "Sin guardar" }) : null,
-        close,
-      );
-      this.tabbar.appendChild(el);
+      const c = t.pinned ? "" : this.ws.clientOf(t);
+      if (c) counts.set(c, (counts.get(c) || 0) + 1);
     }
-    this.tabbar.querySelector(".tab.active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    const grouped = (t: Tab) => {
+      const c = t.pinned ? "" : this.ws.clientOf(t);
+      return c && (counts.get(c) || 0) >= 2 ? c : "";
+    };
+    // Las del mismo cliente se juntan donde está la primera.
+    const order: Tab[] = [];
+    const seen = new Set<string>();
+    for (const t of this.tabs) {
+      const c = grouped(t);
+      if (!c) order.push(t);
+      else if (!seen.has(c)) {
+        seen.add(c);
+        order.push(...this.tabs.filter((x) => grouped(x) === c));
+      }
+    }
+    this.tabs = order;
+    let box: HTMLElement | null = null;
+    let boxClient = "";
+    for (const t of this.tabs) {
+      const c = grouped(t);
+      if (c !== boxClient) {
+        box = null;
+        boxClient = c;
+        if (c) {
+          const folded = isFolded(c);
+          const color = clientColor(t.tabConn()) || autoColor(c);
+          const has = this.tabs.some((x) => x === this.active && grouped(x) === c);
+          const head = h(`button.tgroup${folded ? ".folded" : ""}${has ? ".has-active" : ""}`, {
+            style: { "--gc": color },
+            title: `${c} · ${counts.get(c)} pestañas · clic para ${folded ? "desplegar" : "plegar"}`,
+            onclick: () => toggleFold(c, this.ws),
+            oncontextmenu: (e: MouseEvent) => {
+              e.preventDefault();
+              this.ws.groupMenu(c, e.clientX, e.clientY);
+            },
+          }, h("span.tgname", null, c), folded ? h("span.tgcount", null, String(counts.get(c))) : null);
+          box = h(`div.tgbox${folded ? ".folded" : ""}`, { style: { "--gc": color }, role: "group", "aria-label": c }, head);
+          this.tabbar.appendChild(box);
+        }
+      }
+      if (box && box.classList.contains("folded")) continue;
+      (box || this.tabbar).appendChild(this.tabEl(t, !!c));
+    }
+    this.tabbar.querySelector(".tab.active, .tgroup.has-active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+
+  private tabEl(t: Tab, inGroup: boolean): HTMLElement {
+    const dirty = t.isDirty();
+    const badge = t.badge();
+    const close = t.pinned
+      ? iconButton(I.pin, "Fijada: clic para desfijar", null, (e) => {
+        e.stopPropagation();
+        this.ws.setPinned(t, false);
+      }, "tclose.pinned")
+      : iconButton(I.x, "Cerrar pestaña", "Ctrl+W", (e) => {
+        e.stopPropagation();
+        this.ws.closeTab(t);
+      }, "tclose");
+    const full = t.tabConn() ? displayName(t.title()) : t.title();
+    // Dentro del grupo basta con el equipo: el cliente ya sale en el grupo.
+    const name = inGroup ? stripClient(full, this.ws.clientOf(t)) : full;
+    const tip = t instanceof TextTab ? t.displayPath() : `${full}${t.where() ? " · " + t.where() : ""}${badge ? " · " + badge.tip : ""}`;
+    const el = h(`button.tab${t === this.active ? ".active" : ""}${dirty ? ".is-dirty" : ""}${t.pinned ? ".pinned" : ""}`, {
+      style: inGroup ? tagStyle(t) : tabStyle(t),
+      role: "tab",
+      "aria-selected": String(t === this.active),
+      "aria-label": full,
+      title: tip,
+      draggable: "true",
+      onclick: () => this.ws.activate(t),
+      // 2.0: doble clic = modo enfoque (la sesión ocupa toda la ventana).
+      ondblclick: (e: MouseEvent) => {
+        e.stopPropagation();
+        this.ws.activate(t);
+        import("./commands").then((m) => m.toggleF11());
+      },
+      onauxclick: (e: MouseEvent) => {
+        if (e.button === 1 && !t.pinned) this.ws.closeTab(t);
+      },
+      oncontextmenu: (e: MouseEvent) => {
+        e.preventDefault();
+        this.ws.tabMenu(t, e.clientX, e.clientY);
+      },
+      ondragstart: (e: DragEvent) => {
+        e.dataTransfer?.setData("text/drakode-tab", String(t.id));
+      },
+      ondragover: (e: DragEvent) => {
+        if (e.dataTransfer?.types.includes("text/drakode-tab")) {
+          e.preventDefault();
+          el.classList.add("drag-over");
+        }
+      },
+      ondragleave: () => el.classList.remove("drag-over"),
+      ondrop: (e: DragEvent) => {
+        el.classList.remove("drag-over");
+        const id = Number(e.dataTransfer?.getData("text/drakode-tab"));
+        if (id) this.ws.moveTabBefore(id, t);
+      },
+    },
+      t.icon()
+        ? h("span.ticon", { style: { color: t.color() } }, svg(t.icon()))
+        : t instanceof TextTab
+          ? fileIcon(t.title())
+          : h("span.ftype", { style: { background: t.color() } }),
+      h("span.tname", null, name),
+      t.subtitle() ? h("span.tsub", null, t.subtitle()) : null,
+      badge ? h("span.trec", { title: badge.tip, "aria-label": badge.tip }, badge.text) : null,
+      tunnelMark(t),
+      t.live() === null ? null : h(`span.tlive${t.live() ? ".on" : ""}`, { "aria-label": t.live() ? "Conectada" : "Sin conectar" }),
+      dirty ? h("span.dirty", { "aria-label": "Sin guardar" }) : null,
+      close,
+    );
+    return el;
   }
 
   /** Monta el contenido de la pestaña activa. */
@@ -195,7 +257,10 @@ export class Group {
   private addQuick(t: Tab) {
     const acts = t.quick();
     if (!acts.length) return;
-    const bar = h(`div.fab${t instanceof CustomTab && t.type === "rdp" ? ".hide-idle" : ""}`, { role: "toolbar", "aria-label": "Acciones rápidas" });
+    // 2.0: en terminal, escritorio y web los botones van arriba a la derecha y solo
+    // aparecen al acercar el ratón: no tapan la línea donde se escribe.
+    const session = t instanceof CustomTab && (t.type === "rdp" || t.type === "terminal");
+    const bar = h(`div.fab${session ? ".hide-idle.top" : ""}`, { role: "toolbar", "aria-label": "Acciones rápidas" });
     for (const a of acts) {
       const b: HTMLElement = iconButton(a.icon, a.label, a.key || null, () => a.run(b), "fab-btn");
       if (a.pressed !== undefined) b.setAttribute("aria-pressed", String(a.pressed));
@@ -247,6 +312,47 @@ export class Group {
       }
     }
   }
+}
+
+/** 2.0: grupos de pestañas plegados (por nombre de cliente; dura mientras Drakode está abierto). */
+const folded = new Set<string>();
+export function isFolded(client: string) {
+  return folded.has(client);
+}
+export function toggleFold(client: string, ws: Workspace, on = !folded.has(client)) {
+  if (on) folded.add(client);
+  else folded.delete(client);
+  // Si se pliega el grupo de la pestaña activa, se queda activa (el grupo se resalta).
+  ws.groups.forEach((g) => g.renderTabs());
+}
+export function foldAll(ws: Workspace, on: boolean) {
+  for (const t of ws.allTabs()) {
+    const c = ws.clientOf(t);
+    if (c && on) folded.add(c);
+  }
+  if (!on) folded.clear();
+  ws.groups.forEach((g) => g.renderTabs());
+}
+
+/** Quita « - Cliente» del final del nombre («MX-ONE - Cliente Ejemplo» → «MX-ONE»). */
+export function stripClient(name: string, client: string): string {
+  if (!client) return name;
+  const esc = client.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const out = name.replace(new RegExp(`\\s*[-–—·]\\s*${esc}\\s*$`, "i"), "").replace(new RegExp(`^${esc}\\s*[-–—·>]\\s*`, "i"), "");
+  return out.trim() || name;
+}
+
+/** Color estable por cliente cuando no se le eligió uno (para la raya del grupo). */
+const AUTO = ["#3574f0", "#5fb865", "#e5a443", "#c77dbb", "#2aacb8", "#f0524f", "#a771bf", "#d6b04a"];
+export function autoColor(client: string): string {
+  let n = 0;
+  for (const ch of client.toLowerCase()) n = (n * 31 + ch.charCodeAt(0)) >>> 0;
+  return AUTO[n % AUTO.length];
+}
+
+/** Solo el color propio de la pestaña (dentro de un grupo la raya del cliente la pone el grupo). */
+function tagStyle(t: Tab): Record<string, string> | undefined {
+  return t.tagColor ? { boxShadow: `inset 0 -3px 0 ${t.tagColor}` } : undefined;
 }
 
 /** 1.7: raya fina de color del cliente (arriba) y color propio de la pestaña (abajo). */

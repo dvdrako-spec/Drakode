@@ -71,6 +71,12 @@ export interface Settings {
   tabCycleClient?: boolean;
   /** Si falla el escritorio remoto integrado, abrir mstsc solo (1.8). */
   rdpFallback?: boolean;
+  /** 2.0: escritorio remoto con poco ancho de banda (sin fondo, temas ni animaciones). */
+  rdpLowBandwidth?: boolean;
+  /** 2.0: minutos sin tocar Drakode tras los que se bloquea Bitwarden y se cierran las sesiones (0 = nunca). */
+  idleMinutes?: number;
+  /** 2.0: terminal acelerado por la tarjeta gráfica: «auto» (si la hay), siempre o nunca. */
+  termGpu?: "auto" | "on" | "off";
   /** Escritorio remoto a la resolución real de la pantalla (HiDPI). */
   rdpHiDpi: boolean;
   /** 1.5.2: equipos de la prueba de conexión (IP, puerto y usuario; nunca la contraseña). */
@@ -141,7 +147,8 @@ export interface TestEnv {
 }
 
 export const defaults: Settings = {
-  theme: "light",
+  // 2.0: por defecto sigue el tema de Windows (en vivo).
+  theme: "system",
   mica: true,
   fontSize: 13,
   wrap: false,

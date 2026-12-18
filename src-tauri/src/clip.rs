@@ -47,3 +47,23 @@ pub async fn clip_read() -> CmdResult<String> {
     .await
     .map_err(|e| E::msg(e.to_string()))?
 }
+
+/// 2.0: número de cambios del portapapeles de Windows (no lo abre, no molesta
+/// a otros programas). La pestaña de escritorio remoto lo mira cada segundo y
+/// solo cuando cambia lee el texto y se lo pasa al servidor.
+#[tauri::command]
+pub fn clip_seq() -> u32 {
+    #[cfg(windows)]
+    {
+        #[link(name = "user32")]
+        extern "system" {
+            fn GetClipboardSequenceNumber() -> u32;
+        }
+        // SAFETY: función de Win32 sin parámetros ni efectos secundarios.
+        unsafe { GetClipboardSequenceNumber() }
+    }
+    #[cfg(not(windows))]
+    {
+        0
+    }
+}

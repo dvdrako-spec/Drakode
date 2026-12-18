@@ -11,6 +11,11 @@ import { h } from "./util";
 
 /** Tres líneas por versión: lo que más se nota. */
 const NOTES: Record<string, string[]> = {
+  "1.9.1": [
+    "Nueva auditoría completa con nota: Ajustes › Pruebas › «Auditoría completa». Prueba sola el editor frente a Notepad++, las pestañas, la ventana grande y pequeña, la terminal, copiar y pegar y PowerShell.",
+    "Deja un informe con nota sobre 100 y la lista de lo que falla o falta en Documentos\\Drakode\\pruebas.",
+    "No cambia nada más: los arreglos irán en la siguiente versión.",
+  ],
   "1.9.0": [
     "Nuevo aspecto tipo WebStorm: paneles redondeados, nombres en formato título e iconos por tipo de equipo con su estado (verde, rojo, gris). Pasa el ratón por una conexión para ver su ficha.",
     "Archivos (SFTP) renovado: ordenar por columnas, filtro, vista previa, aviso si ya existe, comprimir en el servidor, propiedades y sigue a la carpeta de la terminal.",

@@ -145,6 +145,15 @@ export class RdpTab extends CustomTab {
       { label: "Pantalla completa", key: "F11", action: () => this.fullscreen(false) },
       { label: "Todos los monitores", action: () => this.fullscreen(true) },
       { label: "Reconectar", action: () => this.reconnectNow() },
+      { label: `${this.lowBw ? "✓ " : ""}Poco ancho de banda (reconecta)`, action: () => {
+        this.lowBw = !this.lowBw;
+        this.reconnectNow();
+      } },
+      // 2.0: si copiar/pegar se queda pillado, se vuelve a ofrecer el portapapeles al servidor.
+      { label: "Reiniciar el portapapeles", action: () => {
+        if (this.phase !== "open") return;
+        api.rdpClipboard(this.rdpId, true).then(() => toast("Portapapeles enviado de nuevo al equipo remoto", "info", 2000)).catch((e) => toast(errMsg(e), "error"));
+      } },
     ];
     if (extra("thumbs")) items.push({ label: "Miniaturas de las sesiones", action: () => showThumbnails() });
     items.push({ label: `Detalles: ${this.dw ? `${this.dw} × ${this.dh} · ` : ""}${this.phase === "open" ? "Conectado" : this.phase === "connecting" ? "Conectando…" : "Desconectado"}`, disabled: true, action: () => {} });
@@ -166,13 +175,30 @@ export class RdpTab extends CustomTab {
       api.rdpRedraw(this.rdpId).catch(() => {});
       api.rdpClipboard(this.rdpId).catch(() => {});
     }
+    // 2.0: mientras se ve, si se copia algo en este equipo (aunque el foco no
+    // cambie) se pasa al servidor. Solo mira el contador de Windows (no abre
+    // el portapapeles) y lee el texto cuando cambia.
+    clearInterval(this.clipTimer);
+    api.clipSeq().then((n) => (this.clipSeqSeen = n)).catch(() => {});
+    this.clipTimer = window.setInterval(async () => {
+      if (this.phase !== "open" || document.hidden) return;
+      const n = await api.clipSeq().catch(() => 0);
+      if (n && n !== this.clipSeqSeen) {
+        this.clipSeqSeen = n;
+        api.rdpClipboard(this.rdpId).catch(() => {});
+      }
+    }, 1000);
     setTimeout(() => this.canvas.focus(), 0);
     this.onResize();
   }
   onHide() {
     this.releaseAll();
+    clearInterval(this.clipTimer);
   }
+  private clipTimer = 0;
+  private clipSeqSeen = 0;
   dispose() {
+    clearInterval(this.clipTimer);
     this.userClosed = true;
     clearTimeout(this.reconnectTimer);
     this.ro.disconnect();
@@ -186,12 +212,16 @@ export class RdpTab extends CustomTab {
   // ---------- conexión ----------
 
   /** Tamaño que se pide al servidor: el del hueco de la pestaña, en píxeles reales. */
-  private wanted(): { width: number; height: number; scale: number } {
+  /** 2.0: poco ancho de banda en esta sesión (por defecto, lo de Ajustes). */
+  lowBw = !!settings.rdpLowBandwidth;
+  private wanted(): { width: number; height: number; scale: number; lowBandwidth: boolean } {
     const dpr = settings.rdpHiDpi === false ? 1 : window.devicePixelRatio || 1;
     const r = this.host.getBoundingClientRect();
     const width = Math.max(640, Math.round(r.width * dpr)) & ~1;
     const height = Math.max(480, Math.round(r.height * dpr));
-    return { width, height, scale: settings.rdpHiDpi === false ? 100 : winScale() };
+    // Con poco ancho de banda tampoco se pide la resolución HiDPI (4 veces menos píxeles a 200 %).
+    if (this.lowBw) return { width: Math.round(width / dpr) & ~1, height: Math.round(height / dpr), scale: 100, lowBandwidth: true };
+    return { width, height, scale: settings.rdpHiDpi === false ? 100 : winScale(), lowBandwidth: false };
   }
 
   async connect(password?: string, accept?: string): Promise<void> {
@@ -304,6 +334,20 @@ export class RdpTab extends CustomTab {
         this.setCursor(e);
         break;
     }
+  }
+
+  /** 2.0: cierre por inactividad: corta la sesión y deja la pestaña para reconectar. */
+  idleClose() {
+    if (!this.rdpId || this.phase !== "open") return;
+    this.userClosed = true;
+    const id = this.rdpId;
+    live.delete(id);
+    this.rdpId = 0;
+    this.phase = "closed";
+    api.rdpClose(id, this.conn.id, true).catch(() => {});
+    this.userClosed = false;
+    this.closedOverlay("Sesión cerrada por inactividad. Pulsa Reconectar para volver.");
+    this.paint();
   }
 
   private paint() {

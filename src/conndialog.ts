@@ -296,6 +296,9 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
       try {
         // Sin host (web/credencial) el backend lo exige: se usa la URL o el nombre.
         if (!conn.host) conn.host = conn.url || conn.name;
+        // 2.0: las creadas a mano (y las que no vienen de Bitwarden) son personales:
+        // se conservan al volver a cargar el árbol desde Bitwarden.
+        if (!existing || conn.secretSource !== "bitwarden") conn.personal = true;
         const saved = await api.connSave(conn);
         await rv.reloadConns();
         fin(saved);
@@ -351,12 +354,40 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
           }
         } }, "Borrar") : null,
         h("span.grow"),
-        h("button.btn", { type: "button", onclick: () => fin(null) }, "Cancelar"),
+        h("button.btn.btn-cancel", { type: "button", onclick: () => fin(null) }, "Cancelar"),
         submitBtn),
     );
     syncProto();
     (group as HTMLInputElement).style.width = "100%";
-    const close = modal(d, () => fin(null));
+    // 2.0: editar una conexión abre un inspector a la derecha, encima de la sesión
+    // (no la redimensiona), y cada campo se guarda al salir de él.
+    const inspector = !!existing && !existing.shared && !existing.temporary;
+    let saveQuiet = async () => {};
+    if (inspector) {
+      d.classList.add("inspector");
+      saveQuiet = async () => {
+        const conn = collect();
+        if (!conn.name || (!conn.host && !conn.url)) return;
+        if (!conn.host) conn.host = conn.url || conn.name;
+        try {
+          await api.connSave(conn);
+          await rv.reloadConns();
+          app.sidebar.connsChanged?.();
+          saved.textContent = "Guardado";
+          setTimeout(() => (saved.textContent = ""), 1500);
+        } catch (e) {
+          clear(msg);
+          msg.appendChild(h("div.err", null, errMsg(e)));
+        }
+      };
+      const saved = h("span.insp-saved", { "aria-live": "polite" });
+      d.prepend(h("div.insp-head", null, h("span.insp-title", null, "Se guarda al salir de cada campo"), saved, iconButton(I.x, "Cerrar", "Esc", () => saveQuiet().then(() => fin(collect())), "icon-btn")));
+      d.addEventListener("change", (e) => {
+        if ((e.target as HTMLElement).closest("input[type=password]")) return;
+        saveQuiet();
+      });
+    }
+    const close = modal(d, () => (inspector ? saveQuiet().then(() => fin(collect())) : fin(null)), { side: inspector });
     setTimeout(() => (existing ? name : proto === "web" ? url : host).focus(), 0);
   });
 }

@@ -45,6 +45,11 @@ fn kind_of(protocol: &str) -> &'static str {
     }
 }
 
+fn dash_re() -> &'static Regex {
+    static R: OnceLock<Regex> = OnceLock::new();
+    R.get_or_init(|| Regex::new(r"\s+-\s*|\s*-\s+").unwrap())
+}
+
 /// Entiende el nombre de una entrada. `None` si no sigue el formato
 /// (no lleva `>` o falta el equipo).
 pub fn parse_item_name(name: &str) -> Option<ItemName> {
@@ -55,14 +60,17 @@ pub fn parse_item_name(name: &str) -> Option<ItemName> {
     if left.is_empty() || right.is_empty() {
         return None;
     }
+    // 2.0: espacios repetidos no crean otro cliente («CLIENTE  EJEMPLO» = «CLIENTE EJEMPLO»).
+    let squash = |x: &str| x.split_whitespace().collect::<Vec<_>>().join(" ");
     let (client, site) = match left.split_once('\\') {
-        Some((c, s)) => (c.trim().to_string(), s.trim().trim_matches('\\').to_string()),
-        None => (left.to_string(), String::new()),
+        Some((c, s)) => (squash(c), squash(s.trim_matches('\\'))),
+        None => (squash(left), String::new()),
     };
     if client.is_empty() {
         return None;
     }
-    // Se parte por « - » (con espacios): «MX-ONE» no se rompe.
+    // Se parte por « - » (con espacio a algún lado; también «–» y «—»): «MX-ONE» no se rompe.
+    let right = dash_re().replace_all(&right.replace(['–', '—'], "-"), " - ").into_owned();
     let parts: Vec<&str> = right.split(" - ").map(str::trim).filter(|p| !p.is_empty()).collect();
     let (device, user, protocol) = match parts.len() {
         0 => return None,
@@ -396,6 +404,25 @@ pub struct ImportPlan {
     pub skipped: Vec<Skipped>,
     /// Clientes con guía «CONEXIONES».
     pub guides: Vec<String>,
+    /// 2.0: lo de 【ACCESO】 de cada cliente (cómo entrar: VPN, token…) para la
+    /// ficha y el menú del cliente. Sin contraseñas: solo texto y qué entradas usar.
+    pub access: Vec<ClientAccess>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClientAccess {
+    pub client: String,
+    pub text: String,
+    pub entries: Vec<AccessEntry>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccessEntry {
+    pub name: String,
+    /// Id de la entrada en la bóveda (vacío si no se encontró).
+    pub id: String,
 }
 
 fn default_port(protocol: &str, scheme: &str) -> u16 {
@@ -435,6 +462,35 @@ pub fn plan_import(items: &[VaultItem]) -> ImportPlan {
         if let Some(c) = connections_client(&fix_mojibake(&it.name)) {
             plan.guides.push(c.clone());
             guides.push((c, parse_connections_note(&it.notes)));
+        }
+    }
+    // 2.0: 【ACCESO】 de cada cliente.
+    for (client, secs) in &guides {
+        let mut text: Vec<String> = Vec::new();
+        let mut entries: Vec<AccessEntry> = Vec::new();
+        for sec in secs.iter().filter(|s| s.title.to_uppercase().contains("ACCESO")) {
+            for d in &sec.devices {
+                if !d.title.is_empty() {
+                    text.push(d.title.clone());
+                }
+                for hst in &d.hosts {
+                    let port = hst.port.map(|p| format!(":{p}")).unwrap_or_default();
+                    let scheme = if hst.scheme.is_empty() { String::new() } else { format!("{}://", hst.scheme) };
+                    text.push(format!("  {scheme}{}{port}", hst.host));
+                }
+                text.extend(d.notes.iter().map(|n| format!("  {n}")));
+                for e in &d.entries {
+                    let id = items.iter().find(|it| same(&fix_mojibake(&it.name), e)).map(|it| it.id.clone()).unwrap_or_default();
+                    entries.push(AccessEntry { name: e.clone(), id });
+                }
+                text.push(String::new());
+            }
+        }
+        while text.last().is_some_and(|l| l.is_empty()) {
+            text.pop();
+        }
+        if !text.is_empty() || !entries.is_empty() {
+            plan.access.push(ClientAccess { client: client.clone(), text: text.join("\n"), entries });
         }
     }
     for it in items {
@@ -537,6 +593,9 @@ mod tests {
         // Sin usuario o sin protocolo.
         assert_eq!(parse_item_name(r"CLI\TORRE > MICOLLAB - WEB"), Some(n("CLI", "TORRE", "MICOLLAB", "", "WEB", "web")));
         assert_eq!(parse_item_name(r"CLI\TORRE > MICOLLAB - ADMIN"), Some(n("CLI", "TORRE", "MICOLLAB", "ADMIN", "", "")));
+        // 2.0: guiones largos, guion pegado a un lado y espacios dobles en el cliente.
+        assert_eq!(parse_item_name(r"CLI  EJEMPLO\TORRE > MX-ONE – MXONE_ADMIN – SSH"), Some(n("CLI EJEMPLO", "TORRE", "MX-ONE", "MXONE_ADMIN", "SSH", "ssh")));
+        assert_eq!(parse_item_name(r"CLI\TORRE > MX-ONE -MXONE_ADMIN- SSH"), Some(n("CLI", "TORRE", "MX-ONE", "MXONE_ADMIN", "SSH", "ssh")));
         // Sedes con varios niveles y espacios de más.
         assert_eq!(
             parse_item_name(r"  CLI\NAVARRA\CPD  >  MX-ONE - MXONE_ADMIN - SSH "),

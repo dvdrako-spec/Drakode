@@ -78,3 +78,30 @@ jobs:
           cargo test --lib export_bindings
           git status --porcelain -- ../src/bindings
           test -z "$(git status --porcelain -- ../src/bindings)" || { echo "::error::src/bindings no está al día: ejecuta cargo test en src-tauri y sube los cambios"; exit 1; }
+
+  # 2.0: capturas de la interfaz (claro/oscuro, ventana grande y pequeña) con
+  # un backend falso; falla si la página lanza errores. Se descargan desde la
+  # pestaña «Artifacts» de la ejecución.
+  capturas:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Interfaz
+        run: |
+          npm ci
+          npm run build
+      - name: Navegador
+        run: |
+          npm i --no-save playwright
+          npx playwright install --with-deps chromium
+      - name: Capturas
+        run: node tests/ui/capturas.mjs capturas
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: capturas
+          path: capturas

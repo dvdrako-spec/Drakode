@@ -11,7 +11,7 @@ import { api, BwMiss, BwSync, Conn } from "./api";
 import { app } from "./app";
 import { settings, update } from "./settings";
 import { ask, contextMenu, MenuItem, prompt, toast } from "./ui";
-import { errCode, errMsg } from "./util";
+import { errCode, errMsg, h } from "./util";
 
 let st: BwSync = { unlocked: false, minutesLeft: 0, lastOk: "", offline: false, error: "" };
 let keyEl: HTMLElement | null = null;
@@ -335,6 +335,64 @@ export async function copyFromVault(c: Conn, field: "username" | "password") {
     toast(field === "password" ? "Contraseña copiada: se borra del portapapeles en 30 s" : "Usuario copiado");
   } catch (e) {
     if (errCode(e) === "locked" && (await unlock())) return copyFromVault(c, field);
+    toast(errMsg(e), "error");
+  }
+}
+
+// ---------- 2.0: acceso del cliente (【ACCESO】) y ver la contraseña ----------
+
+let accessCache: import("./api").BwAccess[] | null = null;
+/** Lo de 【ACCESO】 de cada cliente, guardado al cargar el árbol desde Bitwarden. */
+export async function clientAccess(client: string): Promise<import("./api").BwAccess | null> {
+  if (!accessCache) accessCache = (await api.loadStore<import("./api").BwAccess[]>("bw-access").catch(() => null)) || [];
+  const k = client.trim().toLowerCase();
+  return accessCache.find((a) => a.client.trim().toLowerCase() === k) || null;
+}
+export function accessCached(client: string): import("./api").BwAccess | null {
+  const k = client.trim().toLowerCase();
+  return accessCache?.find((a) => a.client.trim().toLowerCase() === k) || null;
+}
+export async function saveAccess(list: import("./api").BwAccess[]) {
+  accessCache = list;
+  await api.saveStore("bw-access", list).catch(() => {});
+}
+
+/** Copia usuario o contraseña de una entrada que no es conexión (p. ej. la VPN del cliente). */
+export async function copyItem(itemId: string, field: "username" | "password", label: string) {
+  if (!itemId) return toast(`No encuentro la entrada «${label}» en la bóveda`, "error");
+  if (!st.unlocked && !(await unlock())) return;
+  try {
+    await api.bwCopyItem(itemId, field);
+    toast(field === "password" ? `Contraseña de ${label} copiada: se borra en 30 s` : `Usuario de ${label} copiado`);
+  } catch (e) {
+    if (errCode(e) === "locked" && (await unlock())) return copyItem(itemId, field, label);
+    toast(errMsg(e), "error");
+  }
+}
+
+/** Enseña la contraseña 15 s (solo al pedirlo con un clic; no se guarda). */
+export async function revealPassword(c: Conn) {
+  if (c.secretSource !== "bitwarden") return toast("Esta conexión no está enlazada a Bitwarden");
+  if (!st.unlocked && !(await unlock())) return;
+  try {
+    const pw = await api.bwCopy(c.id, "password", true);
+    const { modal } = await import("./ui");
+    const field = h("div.fp", { style: { fontSize: "15px", userSelect: "all" } }, pw);
+    const bar = h("div.reveal-bar");
+    let close = () => {};
+    const d = h("div.dialog.small", null,
+      h("h2", null, `Contraseña · ${c.name}`),
+      h("p.muted", null, "Se oculta sola en 15 segundos. No se guarda en ningún sitio."),
+      field, bar,
+      h("div.buttons", null, h("span.grow"),
+        h("button.btn", { onclick: () => { copyFromVault(c, "password"); close(); } }, "Copiar"),
+        h("button.btn.primary", { onclick: () => close() }, "Cerrar")));
+    close = modal(d, () => {});
+    const t = setTimeout(() => close(), 15000);
+    const done = close;
+    close = () => { clearTimeout(t); field.textContent = ""; done(); };
+  } catch (e) {
+    if (errCode(e) === "locked" && (await unlock())) return revealPassword(c);
     toast(errMsg(e), "error");
   }
 }

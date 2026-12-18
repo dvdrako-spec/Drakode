@@ -5,6 +5,38 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ## [Sin publicar]
 
+## [2.0.0] - 2026-12-18
+
+### Añadido
+- Pestañas agrupadas por cliente cuando hay dos o más del mismo: el grupo se pliega con un clic (Ctrl+Mayús+G pliega todos) y dentro solo se ve el equipo. Las pestañas ya no se encogen ni se solapan.
+- Modo enfoque: doble clic en la pestaña o F11. La sesión ocupa toda la ventana; las pestañas aparecen al acercar el ratón arriba y Esc sale. Se recuerda en cada pestaña.
+- Al conectar por SSH se ven los pasos (ruta, equipo, usuario, listo). Si algo falla, dice en qué paso y ofrece Reintentar, Bitwarden o «Ver detalles», un diagnóstico paso a paso (nombre, puerto, respuesta del SSH y equipo intermedio).
+- Ficha del cliente: muestra la guía de la nota CONEXIONES y su apartado 【ACCESO】; clic derecho › Copiar › Acceso del cliente para copiar la información, el usuario y la contraseña de la VPN. «Ver la contraseña» la enseña 15 segundos.
+- Conexión rápida en Ctrl K: escribe usuario@ip, ip:puerto o una dirección web y elige SSH, escritorio remoto o web.
+- Escritorio remoto con poco ancho de banda (en Ajustes o en el menú de la sesión): sin fondo ni animaciones, para VPN lentas.
+- Cierre por inactividad (Ajustes, desactivado de serie): tras los minutos que elijas cierra las sesiones y bloquea Bitwarden.
+- Editar una conexión abre un panel lateral que guarda solo al salir de cada campo. Los demás diálogos bajan desde arriba; Intro acepta y Esc cancela.
+- Ajustes con buscador que filtra las opciones de todas las secciones e iconos en el lateral.
+- Árbol con cabeceras de cliente fijas al desplazarse, que dicen cuántos equipos hay y cuántos están conectados.
+- Terminal acelerado por la tarjeta gráfica; en PCs flojos y máquinas virtuales se usa el modo normal solo (también se puede elegir en Ajustes).
+- Modo claro completo, también en el terminal. El tema «Automático» sigue a Windows en el momento y es el de serie.
+- Capturas automáticas de la interfaz en cada cambio e informe de seguridad (`docs/SEGURIDAD.md`).
+
+### Arreglado
+- La última fila del terminal salía cortada y los botones flotantes tapaban texto.
+- Arrastrar y soltar no funcionaba dentro de Drakode en Windows (Archivos, árbol, pestañas) y fallaba a veces al soltar desde el Explorador.
+- Portapapeles del escritorio remoto: lo copiado pasa al servidor al momento; nuevo «Reiniciar el portapapeles» por si se atasca.
+- Ventana pequeña: el árbol ocupa como mucho un 30 % y la cabecera se adapta; los menús no se salen de la pantalla.
+- Portales VPN web: las ventanas emergentes se abren de verdad, aceptar el certificado ya no devuelve al inicio de sesión y «Entrar» no rellena el campo del token.
+- Las conexiones creadas a mano y las copias ya no se borran al volver a cargar o sustituir el árbol desde Bitwarden.
+- El lector de Bitwarden acepta guiones largos o sin espacio a un lado y no separa un cliente por espacios de más.
+- Mica se desactiva solo en máquinas virtuales (se veía mal).
+
+## [1.9.1] - 2026-12-15
+
+### Añadido
+- Auditoría completa con nota (Ajustes › Pruebas): prueba de verdad unas 80 funciones y deja un informe HTML y CSV con nota sobre 100 por bloques: editor frente a Notepad++ (funciones y atajos), pestañas con muchas abiertas, ventana pequeña/mediana/maximizada/pantalla completa (menús que se esconden), terminal (última línea tapada, cursor, botones flotantes encima del texto, tamaño real que ve PowerShell o el servidor, texto desordenado), copiar y pegar (Windows, editor, terminal, portapapeles ocupado por otro programa, con escritorio remoto y web delante) y PowerShell como administrador en pestaña. Solo mide: no cambia nada.
+
 ## [1.9.0] - 2026-12-10
 
 ### Añadido

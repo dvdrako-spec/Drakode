@@ -702,17 +702,18 @@ fn to_conn(p: &PlannedConn, keep: Option<&Conn>) -> Conn {
     c
 }
 
-/// Guarda el árbol importado. `replace`: borra todas las conexiones que había
-/// (Dany ya tiene copia) y deja solo las de Bitwarden; si no, añade las nuevas
+/// Guarda el árbol importado. `replace`: borra las conexiones que había salvo
+/// las personales (creadas a mano en Drakode, 2.0) y deja las de Bitwarden; si no, añade las nuevas
 /// y actualiza las que ya se importaron antes (por la entrada de la bóveda).
 #[tauri::command]
 pub async fn bw_import_apply(conns: Vec<PlannedConn>, replace: bool) -> CmdResult<usize> {
     let old = crate::sftp::load_conns();
-    let find = |id: &str| old.iter().find(|c| c.secret_source == "bitwarden" && c.secret_ref == id);
+    let find = |id: &str| old.iter().find(|c| c.secret_source == "bitwarden" && !c.personal && c.secret_ref == id);
     let mut out: Vec<Conn> = if replace {
-        Vec::new()
+        // 2.0: las creadas a mano (personales) se conservan siempre.
+        old.iter().filter(|c| c.personal).cloned().collect()
     } else {
-        old.iter().filter(|c| !(c.secret_source == "bitwarden" && conns.iter().any(|p| p.item_id == c.secret_ref))).cloned().collect()
+        old.iter().filter(|c| c.personal || !(c.secret_source == "bitwarden" && conns.iter().any(|p| p.item_id == c.secret_ref))).cloned().collect()
     };
     for p in &conns {
         out.push(to_conn(p, find(&p.item_id)));
@@ -994,8 +995,22 @@ pub async fn bw_state() -> CmdResult<BwSync> {
 /// portapapeles. La contraseña nunca pasa por la interfaz y se borra del
 /// portapapeles a los 30 s (si sigue siendo la misma).
 #[tauri::command]
-pub async fn bw_copy(state: tauri::State<'_, crate::sftp::Sftp>, conn_id: String, field: String) -> CmdResult<()> {
+pub async fn bw_copy(state: tauri::State<'_, crate::sftp::Sftp>, conn_id: String, field: String, reveal: Option<bool>) -> CmdResult<String> {
     let conn = crate::sftp::find_conn_pub(&state, &conn_id).ok_or_else(|| E::msg("Conexión no encontrada"))?;
+    copy_or_reveal(conn, field, reveal.unwrap_or(false)).await
+}
+
+/// 2.0: copiar (o ver) el usuario o la contraseña de una entrada que no es una
+/// conexión, p. ej. la VPN de 【ACCESO】 de un cliente.
+#[tauri::command]
+pub async fn bw_copy_item(item_id: String, field: String, reveal: Option<bool>) -> CmdResult<String> {
+    let conn = Conn { id: format!("item:{item_id}"), secret_source: "bitwarden".into(), secret_ref: item_id, ..Default::default() };
+    copy_or_reveal(conn, field, reveal.unwrap_or(false)).await
+}
+
+/// Copia el campo al portapapeles (la contraseña se borra a los 30 s) o, con
+/// `reveal`, lo devuelve para enseñarlo un momento (lo pide el técnico con un clic).
+async fn copy_or_reveal(conn: Conn, field: String, reveal: bool) -> CmdResult<String> {
     let field = if field == "username" { "username" } else { "password" };
     let value = tokio::task::spawn_blocking(move || {
         let r = fetch_item(&conn).and_then(|j| {
@@ -1010,8 +1025,10 @@ pub async fn bw_copy(state: tauri::State<'_, crate::sftp::Sftp>, conn_id: String
     .await
     .map_err(|e| E::msg(e.to_string()))?
     .map_err(|m| E::code(&m.code, m.message))?;
-    let mut cb = arboard::Clipboard::new().map_err(|e| E::msg(format!("No se pudo usar el portapapeles: {e}")))?;
-    cb.set_text(value.as_str()).map_err(|e| E::msg(format!("No se pudo copiar: {e}")))?;
+    if reveal {
+        return Ok(value.as_str().to_string());
+    }
+    crate::clip::write_text(value.as_str())?;
     if field == "password" {
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_secs(30));
@@ -1023,7 +1040,7 @@ pub async fn bw_copy(state: tauri::State<'_, crate::sftp::Sftp>, conn_id: String
             }
         });
     }
-    Ok(())
+    Ok(String::new())
 }
 
 /// La contraseña de una conexión para escribirla en su terminal (1.7):

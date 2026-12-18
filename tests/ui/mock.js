@@ -1,0 +1,74 @@
+// Backend simulado de Drakode para probar la interfaz en un navegador normal
+// (sin Tauri): las capturas automáticas de la CI lo cargan antes que la app.
+// Datos ficticios; nunca contraseñas.
+(() => {
+  const C = (id, name, host, group, protocol = "ssh", kind = "generic", extra = {}) => ({
+    id, name, host, port: protocol === "rdp" ? 3389 : protocol === "web" ? 443 : 22, user: protocol === "web" ? "" : "admin", auth: "password", keyPath: "", remoteDir: "",
+    kind, group, commands: [], protocol, tunnels: [], jump: "", via: "", url: protocol === "web" ? `https://${host}` : "", notes: "", production: false, ...extra,
+  });
+  const conns = [
+    C("c1", "MX-ONE - Cliente Ejemplo", "10.129.10.10", "Cliente Ejemplo", "ssh", "mxone"),
+    C("c2", "MiCC - Cliente Ejemplo", "10.129.10.20", "Cliente Ejemplo", "rdp", "micc"),
+    C("c3", "OAS1 - Cliente Ejemplo", "10.129.10.31", "Cliente Ejemplo"),
+    C("c4", "Portal Web - Cliente Ejemplo", "10.129.0.50", "Cliente Ejemplo", "web"),
+    C("c5", "MX-ONE - Hospital Norte", "10.40.0.10", "Hospital Norte/Torre", "ssh", "mxone"),
+    C("c6", "InAttend - Hospital Norte", "10.40.0.21", "Hospital Norte/Torre", "rdp"),
+    C("c7", "MiCollab - Hospital Norte", "10.40.0.30", "Hospital Norte/Torre", "web", "micollab"),
+    C("c8", "MX-ONE - Ayto Ejemplo", "172.30.101.10", "Ayto Ejemplo", "ssh", "mxone"),
+    C("c9", "Grabación de llamadas - servidor principal - Ayto Ejemplo", "172.30.101.40", "Ayto Ejemplo", "rdp"),
+    ...Array.from({ length: 14 }, (_, i) => C(`x${i}`, `Servidor ${i + 1}`, `192.168.${i}.10`, ["Logística Sur", "Universidad Ejemplo", "Puerto Ejemplo", "Clínica Ejemplo"][i % 4])),
+  ];
+  const store = { settings: { theme: "dark", welcomeDone: true, restoreTabs: "never", lastVersion: "9.9.9", autoUpdate: false, ...(window.__DRAKODE_SETTINGS__ || {}) } };
+  const callbacks = new Map();
+  let cb = 1;
+  let termN = 1;
+  const listeners = {};
+  window.__DRAKODE_MOCK_TERM__ = true;
+  window.__DRAKODE_DND__ = true;
+  window.__DRAKODE_MOCK__ = { conns, emit: (event, payload) => (listeners[event] || []).forEach((id) => callbacks.get(id)?.({ event, payload, id: 0 })) };
+  const handlers = {
+    load_store: ({ name }) => store[name] ?? null,
+    save_store: ({ name, value }) => { store[name] = value; return null; },
+    conn_list: () => conns,
+    team_load: () => [],
+    app_version: () => "2.0.0",
+    machine_name: () => "PC-PRUEBAS",
+    startup_ms: () => 0,
+    startup_marks: () => [],
+    documents_dir: () => "C:\\Users\\prueba\\Documents",
+    home_dir: () => "C:\\Users\\prueba",
+    app_data_dir: () => "C:\\Users\\prueba\\AppData\\Roaming\\Drakode",
+    set_mica: () => false,
+    gpu_info: () => ({ basic: false, name: "Simulada" }),
+    bw_status: () => ({ installed: true, path: "bw.exe", version: "2026.1", status: "locked", serverUrl: "", userEmail: "", serverChanged: false, warning: "", unlocked: false, minutesLeft: 0 }),
+    bw_state: () => ({ unlocked: false, minutesLeft: 0, lastSync: 0, offline: false }),
+    sftp_connected: () => false,
+    tunnel_states: () => [],
+    list_dir: () => [],
+    history_list: () => [],
+    context_menu_status: () => false,
+    file_assoc_status: () => ({}),
+    profiles_load: () => null,
+    profiles_defaults: () => ({}),
+    sftp_connect: () => ({ home: "/home/admin", tunnels: [] }),
+    term_open: () => ({ id: termN++, log: "" }),
+    term_open_local: () => ({ id: termN++, log: "" }),
+    "plugin:event|listen": ({ event, handler }) => { (listeners[event] ||= []).push(handler); return handler; },
+    "plugin:event|unlisten": () => null,
+    "plugin:event|emit": () => null,
+  };
+  window.__TAURI_INTERNALS__ = {
+    metadata: { currentWindow: { label: "main" }, currentWebview: { windowLabel: "main", label: "main" } },
+    transformCallback: (fn) => { const id = cb++; callbacks.set(id, fn); return id; },
+    unregisterCallback: (id) => callbacks.delete(id),
+    convertFileSrc: (p) => p,
+    invoke: async (cmd, args) => {
+      const f = handlers[cmd];
+      if (f) return f(args || {});
+      if (cmd.startsWith("plugin:window|") || cmd.startsWith("plugin:webview|")) return cmd.endsWith("is_maximized") || cmd.endsWith("is_fullscreen") ? false : null;
+      if (cmd.startsWith("plugin:")) return null;
+      return null;
+    },
+  };
+  window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
+})();
