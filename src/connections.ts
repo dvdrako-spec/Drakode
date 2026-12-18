@@ -254,6 +254,9 @@ export class ConnPanel implements SidePanel {
   private list: HTMLElement;
   private filter: HTMLInputElement;
   private selected = "";
+  /** 2.1: filtro rápido del árbol (no se guarda: al reiniciar se ven todas). */
+  private only: "" | "rdp" | "ssh" | "web" | "mxone" | "on" = "";
+  private onlyBtn!: HTMLElement;
 
   constructor() {
     // 1.6: un solo campo: filtra el árbol y, con «usuario@ip», conecta sin guardar.
@@ -316,14 +319,42 @@ export class ConnPanel implements SidePanel {
     onConnState(() => this.render());
     this.el = h("div.side-pane.conn-pane", null,
       h("div.side-head", null, h("div.side-title", null, "Conexiones"), add),
-      h("div.filter-wrap", null, this.filter, h("span.kbd-hint", { "aria-hidden": "true" }, "Ctrl K")),
+      h("div.filter-wrap", null, this.filter, (this.onlyBtn = iconButton(I.filter, "Mostrar solo…", null, () => {
+        const r = this.onlyBtn.getBoundingClientRect();
+        this.onlyMenu(r.left, r.bottom + 4);
+      }, "icon-btn.only-btn")), h("span.kbd-hint", { "aria-hidden": "true" }, "Ctrl K")),
       this.list);
+  }
+
+  private onlyMenu(x: number, y: number) {
+    const opts: [typeof this.only, string][] = [["", "Todas"], ["on", "Solo las conectadas"], ["rdp", "Solo escritorio remoto (RDP)"], ["ssh", "Solo SSH"], ["mxone", "Solo MX-ONE"], ["web", "Solo web"]];
+    contextMenu(x, y, [
+      { title: true, label: "Mostrar" },
+      ...opts.map(([k, label]) => ({ label: (this.only === k ? "✓ " : "　") + label, action: () => {
+        this.only = k;
+        this.onlyBtn.classList.toggle("on", !!k);
+        const tip = k ? `Filtro: ${label.toLowerCase()}` : "Mostrar solo…";
+        this.onlyBtn.dataset.tip = tip;
+        this.onlyBtn.setAttribute("aria-label", tip);
+        this.render();
+      } })),
+    ]);
+  }
+
+  private passOnly(c: Conn): boolean {
+    switch (this.only) {
+      case "": return true;
+      case "on": return connState(c) === "on";
+      case "mxone": return c.kind === "mxone";
+      case "ssh": return proto(c) === "ssh";
+      default: return proto(c) === this.only;
+    }
   }
 
   /** Conexiones que pasan el filtro. */
   private visible(): Conn[] {
     const q = this.filter.value.trim().toLowerCase();
-    return app.remote.conns.filter((c) => !q || `${c.name} ${c.host} ${c.group} ${c.user} ${c.url} ${c.notes}`.toLowerCase().includes(q));
+    return app.remote.conns.filter((c) => this.passOnly(c) && (!q || `${c.name} ${c.host} ${c.group} ${c.user} ${c.url} ${c.notes}`.toLowerCase().includes(q)));
   }
 
   onShow() {
@@ -361,7 +392,7 @@ export class ConnPanel implements SidePanel {
     const walk = (f: Folder, depth: number, pre: string) => {
       const subs = [...f.folders.values()].sort((a, b) => a.name.localeCompare(b.name, "es"));
       for (const s of subs) {
-        const open = !!q || !folded.has(pre + s.path);
+        const open = !!q || !!this.only || !folded.has(pre + s.path);
         const count = this.all(s).length;
         this.list.appendChild(this.folderRow(s, depth, open, count, pre));
         if (open) walk(s, depth + 1, pre);
@@ -374,7 +405,7 @@ export class ConnPanel implements SidePanel {
     const hasTeam = app.remote.conns.some((c) => c.shared) || !!app.remote.teamError;
     if (hasTeam) {
       const section = (key: string, label: string, tip: string, n: number) => {
-        const open = !!q || !folded.has(key);
+        const open = !!q || !!this.only || !folded.has(key);
         this.list.appendChild(h("div.conn-section", {
           "data-tip": tip,
           onclick: () => {
@@ -483,8 +514,8 @@ export class ConnPanel implements SidePanel {
         this.selected = c.id;
         this.connMenu(c, e.clientX, e.clientY);
       },
-      onmouseenter: () => scheduleCard(el, c),
-      onmouseleave: () => hideCard(),
+      onmouseenter: () => scheduleCard(el, c, (x, y) => this.connMenu(c, x, y)),
+      onmouseleave: () => leaveSoon(),
     },
       indent(depth),
       h("span.chev"),
@@ -551,6 +582,8 @@ export class ConnPanel implements SidePanel {
       more.push({ label: "Abrir la entrada de Bitwarden", action: () => import("./bwkey").then((m) => m.openItem(c)) });
     } else if (c.user) copyItems.push({ label: "Usuario", action: () => copy(c.user, "Usuario") });
     if (copyItems.length) items.push({ label: "Copiar", items: copyItems });
+    // 2.1: credenciales de dentro del escritorio remoto (programas, SQL… de la guía).
+    if (c.inner?.length && accessMod) items.push({ label: "Credenciales de dentro del escritorio", items: accessMod.innerMenu(c) });
     // 2.0: cómo entrar al cliente (【ACCESO】 de su guía CONEXIONES): VPN, token…
     const client = (c.group || "").split("/")[0].trim();
     const acc = client ? accessCachedSync(client) : null;
@@ -1005,15 +1038,42 @@ function hideCard() {
   cardEl = null;
 }
 
-function scheduleCard(row: HTMLElement, c: Conn) {
+/** 2.1: la ficha se queda si el ratón pasa a ella (tiene botones). */
+function leaveSoon() {
+  clearTimeout(cardTimer);
+  cardTimer = window.setTimeout(() => {
+    if (!cardEl?.matches(":hover")) hideCard();
+  }, 220);
+}
+
+function scheduleCard(row: HTMLElement, c: Conn, menu: (x: number, y: number) => void) {
   hideCard();
   cardTimer = window.setTimeout(() => {
     if (!row.isConnected || !row.matches(":hover")) return;
-    showCard(row, c);
+    showCard(row, c, menu);
   }, 550);
 }
 
-function showCard(row: HTMLElement, c: Conn) {
+function cardActions(c: Conn, menu: (x: number, y: number) => void): HTMLElement | null {
+  const p = proto(c);
+  if (p === "cred") return null;
+  const btn = (label: string, fn: (b: HTMLElement) => void, primary = false) => {
+    const b: HTMLElement = h(`button.cc-btn${primary ? ".primary" : ""}`, { onclick: (e: MouseEvent) => { e.stopPropagation(); fn(b); } }, label);
+    return b;
+  };
+  const client = (c.group || "").split("/")[0].trim();
+  const acc = client ? accessCachedSync(client) : null;
+  return h("div.cc-actions", null,
+    btn(connState(c) === "on" ? "Ir a la sesión" : "Conectar", () => { hideCard(); openConn(c); }, true),
+    p === "ssh" ? btn("Archivos", () => { hideCard(); import("./filestab").then((m) => m.openFiles(c.id)); }) : null,
+    acc?.text ? btn("Copiar acceso", () => {
+      writeClip(acc.text).then((ok) => toast(ok ? "Información de acceso copiada" : "No se pudo copiar", ok ? "info" : "error")).catch(() => {});
+    }) : null,
+    h("span.grow"),
+    btn("⋯", (b) => { const r = b.getBoundingClientRect(); hideCard(); menu(r.left, r.bottom + 4); }));
+}
+
+function showCard(row: HTMLElement, c: Conn, menu: (x: number, y: number) => void) {
   const p = proto(c);
   const dev = deviceType(c);
   const via = c.via ? app.remote.conns.find((x) => x.id === c.via) : null;
@@ -1034,11 +1094,12 @@ function showCard(row: HTMLElement, c: Conn) {
   if (c.secretSource === "bitwarden") rows.push(["Contraseña", "Bitwarden"]);
   rows.push(["Última vez", whenText(lastUsed(c.id))]);
   rows.push(["Estado", state === "on" ? "Conectada" : state === "fail" ? `Falló${fail ? ": " + fail : ""}` : "Sin abrir"]);
-  cardEl = h("div.conn-card", { role: "tooltip" },
+  cardEl = h("div.conn-card", { role: "dialog", "aria-label": `Ficha de ${displayName(c.name)}`, onmouseleave: () => leaveSoon() },
     h("div.cc-head", null, h(`span.cicon.${p}`, null, svg(dev && dev !== "web" ? deviceSvg(dev) : connIconFor(c))), displayName(c.name)),
     h("div.cc-grid", null, ...rows.flatMap(([k, v]) => [h("span", null, k), h("span", null, v)])),
     c.notes ? h("div.cc-notes", null, h("div.cc-label", null, "Guía"), c.notes.split("\n").slice(0, 6).join("\n").slice(0, 320)) : null,
     accessLine(c),
+    cardActions(c, menu),
   );
   document.body.appendChild(cardEl);
   const r = row.getBoundingClientRect();
@@ -1055,10 +1116,13 @@ function accessLine(c: Conn): HTMLElement | null {
   const client = (c.group || "").split("/")[0].trim();
   const acc = client ? accessCachedSync(client) : null;
   if (!acc?.text) return null;
-  const first = acc.text.split("\n").find((l) => l.trim()) || "";
-  return h("div.cc-access", null, h("span.cc-label", null, "Acceso"), first.trim(), h("span.muted", null, " · clic derecho › Acceso"));
+  let first = acc.text.split("\n").find((l) => l.trim()) || "";
+  if (settings.demoMode && demoMod) first = demoMod.demoText(first);
+  return h("div.cc-access", null, h("span.cc-label", null, "Acceso"), first.trim());
 }
 
+let demoMod: typeof import("./anon") | null = null;
+import("./anon").then((m) => (demoMod = m));
 let accessMod: typeof import("./bwkey") | null = null;
 import("./bwkey").then((m) => {
   accessMod = m;
@@ -1068,7 +1132,9 @@ function accessCachedSync(client: string) {
   return accessMod?.accessCached(client) || null;
 }
 
-document.addEventListener("mousedown", hideCard, true);
+document.addEventListener("mousedown", (e) => {
+  if (!cardEl?.contains(e.target as Node)) hideCard();
+}, true);
 window.addEventListener("blur", hideCard);
 
 export function connIcon() {

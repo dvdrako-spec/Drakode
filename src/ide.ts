@@ -352,6 +352,11 @@ export async function ideClose(t: TextTab) {
 }
 
 /** Extensiones del IDE para una pestaña (según su lenguaje). */
+/** 2.1: ¿esta pestaña tiene servidor de lenguaje (autocompletar propio)? */
+export function hasLsp(t: TextTab): boolean {
+  return !!LSP_LANG[t.lang.id] && lspOn();
+}
+
 export function ideExt(t: TextTab): Extension {
   const ext: Extension[] = [];
   const lsp = !!LSP_LANG[t.lang.id] && lspOn();

@@ -60,6 +60,8 @@ export abstract class Tab {
   group: Group | null = null;
   pinned = false;
   tagColor = "";
+  /** 2.1: algo nuevo (o un error) en una pestaña que no se está viendo. */
+  activity: "" | "new" | "error" = "";
   /** Para guardar la sesión y reabrir; null si no se puede reabrir. */
   ref(): TabRef | null {
     return null;
@@ -89,6 +91,18 @@ export abstract class Tab {
   /** 1.6: punto verde si la sesión está abierta, gris si no; null = sin punto. */
   live(): boolean | null {
     return null;
+  }
+  /** 2.1: conectándose (el punto late). */
+  connecting(): boolean {
+    return false;
+  }
+  /** 2.1: marca actividad si la pestaña no se está viendo; repinta solo al cambiar. */
+  noteActivity(error: boolean) {
+    if (this.group?.active === this) return;
+    const next = error || this.activity === "error" ? "error" : "new";
+    if (next === this.activity) return;
+    this.activity = next;
+    this.group?.renderTabs();
   }
   /** 1.7: sesión que se puede volver a abrir (terminal, escritorio, web…). */
   sessionRef(): SessionRef | null {

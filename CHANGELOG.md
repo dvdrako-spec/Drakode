@@ -5,6 +5,24 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ## [Sin publicar]
 
+## [2.1.0] - 2026-12-18
+
+### Añadido
+- Logo nuevo en el icono de la app (con tamaños de 24 y 48 px y trazo reforzado en los pequeños), el instalador, la barra, la pantalla de inicio y el README.
+- Pantalla de inicio con logo grande, buscador (Ctrl K), conexiones recientes en tarjetas con su estado y accesos discretos.
+- Terminal: el comando se colorea por partes mientras se escribe (comando, sudo, opciones, comillas, rutas, variables, operadores, números e IP) y las coincidencias de la búsqueda se marcan en la barra de desplazamiento.
+- Clic derecho en la pestaña SSH: «Abrir en Archivos (SFTP)» y «Túneles…», un panel lateral para encender, apagar, crear y guardar túneles a mano. El túnel automático sigue igual.
+- Editor al estilo Notepad++: marcadores, marcar con 8 colores, macros, fin de línea visible, autocompletar palabras, tabulaciones y espacios, Base64, URL, hash MD5/SHA, reemplazar en todas las pestañas, volver a abrir con otra codificación y unos 95 lenguajes con colores. Atajos nuevos que no chocan con los de Drakode: Ctrl+Q, Ctrl+Mayús+L y Ctrl+Mayús+↑/↓. La barra de menús aparece solo con un editor delante.
+- «Preguntar a la IA» en los errores de conexión, la terminal y el editor: copia un texto listo para pegar en ChatGPT o Claude con IP, clientes y usuarios cambiados por otros falsos.
+- Modo demo (Ajustes) con clientes, IP y usuarios ficticios para grabar vídeos.
+- Credenciales de dentro del escritorio remoto («DENTRO DEL RDP:» en la guía de CONEXIONES): no crean una conexión y se copian desde la conexión RDP.
+- Ctrl K busca también por IP; filtro «Mostrar solo» en el árbol (conectadas, RDP, SSH, MX-ONE, web); F1 abre la hoja de atajos.
+- Icono en la bandeja de Windows con las conexiones recientes y desbloquear o bloquear Bitwarden.
+- Aviso discreto si el certificado de una web caduca en menos de 30 días.
+- Pestañas: punto azul con salida nueva, rojo con un error y latiendo mientras conecta. Línea fina arriba con el color del cliente activo.
+- Ficha de conexión con icono grande y botones (Conectar, Archivos, Copiar acceso, más).
+- Archivos: vista en cuadrícula con miniaturas de imágenes, favoritos de Este equipo y permisos en varios archivos a la vez.
+
 ## [2.0.0] - 2026-12-18
 
 ### Añadido

@@ -109,6 +109,18 @@ export class ConnSteps {
     views.delete(this);
   }
 
+  private askAI() {
+    const failed = [...this.steps].find(([, s]) => s.state === "fail");
+    const lines = [...this.steps].map(([id, s]) => `${LABEL[id]}: ${s.state === "ok" ? "bien" : s.state === "fail" ? "FALLA" : s.state === "run" ? "en curso" : "sin hacer"}${s.text ? ` (${s.text})` : ""}`);
+    const diag = this.diag.textContent?.trim();
+    import("./aiprompt").then((m) => m.askAI({
+      what: `Conectar por SSH a un equipo (falla en el paso «${failed ? LABEL[failed[0]] : "?"}»)`,
+      error: failed?.[1].text || "",
+      context: lines.join("\n") + (diag ? `\n\nDiagnóstico de red:\n${diag}` : ""),
+      conn: this.conn,
+    }));
+  }
+
   private hint(id: StepId): string {
     if (id === "host") return "¿Está conectada la VPN del cliente? ¿Es correcta la IP? «Ver detalles» comprueba la red paso a paso.";
     if (id === "auth") return this.conn.secretSource === "bitwarden" ? "Revisa la entrada de Bitwarden de esta conexión (usuario y contraseña) o escríbela a mano al reintentar." : "Revisa el usuario y la contraseña o la clave.";
@@ -139,7 +151,9 @@ export class ConnSteps {
         this.conn.secretSource === "bitwarden" && this.steps.get("auth")?.state === "fail"
           ? h("button.btn.small", { onclick: () => import("./bwkey").then((m) => m.keyMenu(innerWidth / 2 - 150, 120)) }, svg(I.key), "Bitwarden")
           : null,
-        h("button.btn.ghost.small", { onclick: () => this.diagnose() }, "Ver detalles")].filter((x): x is HTMLElement => !!x));
+        h("button.btn.ghost.small", { onclick: () => this.diagnose() }, "Ver detalles"),
+        // 2.1: texto anonimizado para pegar en una IA.
+        h("button.btn.ghost.small", { onclick: () => this.askAI() }, "Preguntar a la IA")].filter((x): x is HTMLElement => !!x));
     }
   }
 

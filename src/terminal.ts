@@ -20,7 +20,7 @@ import { basename, clear, errMsg, h, joinLocal, svg } from "./util";
 import { CustomTab, QuickAction, StatusItem } from "./workspace";
 import type { SessionRef } from "./tabs";
 import { dangerous, stripPrompt } from "./danger";
-import { MORE_RE, OutputHighlighter, palette, splitPrompt } from "./termcolor";
+import { colorCommand, MORE_RE, OutputHighlighter, palette, splitPrompt } from "./termcolor";
 import { markFailed, markOk } from "./connstate";
 import { endTask, setTask } from "./tasks";
 import { displayName } from "./names";
@@ -30,6 +30,8 @@ interface TermEvent { id: number; kind: "data" | "closed"; data: string; code: n
 export type TermMode = "ssh" | "local" | "tail";
 
 const live = new Map<number, TerminalTab>();
+let demo: typeof import("./anon") | null = null;
+import("./anon").then((m) => (demo = m));
 listen<TermEvent>("term", (e) => live.get(e.payload.id)?.onEvent(e.payload));
 
 function theme() {
@@ -58,6 +60,9 @@ export async function sessionLogDir(): Promise<string> {
 }
 
 export const LOCAL_CONN: Conn = { id: "", name: "PowerShell", host: "este equipo", port: 0, user: "", auth: "password", keyPath: "", remoteDir: "", kind: "generic", group: "", commands: [], protocol: "ssh", tunnels: [], jump: "", via: "", url: "", notes: "", production: false };
+
+/** 2.1: salida que marca la pestaña en rojo si no se está viendo. */
+const ERR_RE = /\b(error|failed|fail|denied|refused|fatal|critical|panic|alarm)\b|fall[oó]|denegad/i;
 
 export class TerminalTab extends CustomTab {
   type = "terminal" as const;
@@ -101,6 +106,8 @@ export class TerminalTab extends CustomTab {
       cursorBlink: mode !== "tail",
       scrollback: 20000,
       allowProposedApi: true,
+      // 2.1: marcas de búsqueda en la barra de desplazamiento (decorations del buscador).
+      overviewRulerWidth: 8,
       theme: theme(),
       wordSeparator: " ()[]{}',\"`;|<>",
       rightClickSelectsWord: false,
@@ -188,6 +195,9 @@ export class TerminalTab extends CustomTab {
   live() {
     return this.state === "open";
   }
+  connecting() {
+    return this.state === "connecting";
+  }
   quick(): QuickAction[] {
     const out: QuickAction[] = [];
     if (this.mode === "ssh") out.push({ icon: I.bolt, label: "Comandos guardados", run: (b) => this.cmdsPopover(b) });
@@ -208,9 +218,11 @@ export class TerminalTab extends CustomTab {
       items.push({ label: "Comandos guardados…", action: () => this.cmdsPopover(null) });
       items.push({ label: "Escribir la contraseña (Bitwarden)", key: "Ctrl+Mayús+P", action: () => this.typeSecret() });
       items.push({ label: "Abrir SFTP de esta conexión", key: "Ctrl+E", action: () => import("./filestab").then((m) => m.openFiles(this.conn.id)) });
+      items.push({ label: "Túneles…", action: () => import("./tunnelspanel").then((m) => m.openTunnels(this.conn)) });
     }
     if (this.mode !== "tail") items.push({ label: "Duplicar la sesión", key: "Ctrl+Mayús+D", action: () => this.duplicate() });
     items.push({ label: "Guardar la salida en un archivo…", action: () => this.saveOutput() });
+    items.push({ label: "Preguntar a la IA (selección o últimas líneas)…", action: () => this.askAI() });
     if (this.logFile) items.push({ label: "Abrir el registro de esta sesión", action: () => app.ws.openLocal(this.logFile, { asText: true }) });
     if (this.mode !== "tail") items.push(this.rec
       ? { label: "Parar la grabación y guardarla…", action: () => this.stopRecording() }
@@ -488,7 +500,9 @@ export class TerminalTab extends CustomTab {
       const bin = atob(ev.data);
       const bytes = new Uint8Array(bin.length);
       for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-      const text = this.decoder.decode(bytes, { stream: true });
+      let text = this.decoder.decode(bytes, { stream: true });
+      // 2.1: modo demo: IP, clientes y usuarios conocidos cambiados también en la salida.
+      if (settings.demoMode && demo) text = demo.demoText(text);
       this.rec?.output(text);
       const alt = this.term.buffer.active.type === "alternate";
       if (settings.termHighlight && !alt) {
@@ -498,6 +512,7 @@ export class TerminalTab extends CustomTab {
       } else this.term.write(this.hl.flush() + text);
       if (!alt) this.liveColor();
       this.autoMore(text);
+      if (this.group?.active !== this) this.noteActivity(ERR_RE.test(text));
     } else {
       clearTimeout(this.flushTimer);
       this.term.write(this.hl.flush());
@@ -601,7 +616,7 @@ export class TerminalTab extends CustomTab {
     }));
   }
 
-  /** Al pulsar Intro, el comando de la línea del prompt se pinta en amarillo. */
+  /** El comando de la línea del prompt se colorea por partes (al escribir y al pulsar Intro). */
   private paintCommand() {
     if (!settings.termHighlight || this.mode === "tail") return;
     const b = this.term.buffer.active;
@@ -612,7 +627,8 @@ export class TerminalTab extends CustomTab {
     const sp = splitPrompt(line.translateToString(true));
     if (!sp || !sp.command || /[^\x20-\x7e\u00a0-\u024f]/.test(sp.prompt + sp.command)) return;
     const p = palette(isDark());
-    this.term.write(`\x1b7\x1b[${sp.prompt.length + 1}G\x1b[1;38;2;${p.command}m${sp.command}\x1b[0m\x1b8`);
+    // 2.1: por partes (comando, opciones, rutas, comillas…), no todo amarillo.
+    this.term.write(`\x1b7\x1b[${sp.prompt.length + 1}G${colorCommand(sp.command, p)}\x1b8`);
   }
 
   private onInput(d: string) {
@@ -917,9 +933,29 @@ export class TerminalTab extends CustomTab {
     if (this.mode === "local") items.push(...this.tabMenuExtra());
     if (this.mode !== "tail") items.push({ label: "Duplicar la sesión", key: "Ctrl+Mayús+D", action: () => this.duplicate() });
     items.push({ label: "Guardar la salida en un archivo…", action: () => this.saveOutput() });
+    items.push({ label: "Preguntar a la IA (selección o últimas líneas)…", action: () => this.askAI() });
     if (this.logFile) items.push({ label: "Abrir el registro de esta sesión", action: () => app.ws.openLocal(this.logFile, { asText: true }) });
     items.push({ label: "Limpiar la pantalla", action: () => this.term.clear() });
     contextMenu(x, y, items);
+  }
+
+  /** 2.1: texto anonimizado con lo seleccionado o las últimas 40 líneas, para una IA. */
+  askAI() {
+    const sel = this.term.getSelection();
+    const b = this.term.buffer.active;
+    const lines: string[] = [];
+    for (let y = Math.max(0, b.baseY + b.cursorY - 40); y <= b.baseY + b.cursorY; y++) lines.push(b.getLine(y)?.translateToString(true) || "");
+    const context = sel || lines.join("\n").replace(/\n{3,}/g, "\n\n");
+    import("./aiprompt").then((m) => m.askAI({ what: this.mode === "local" ? "Comandos en PowerShell de Windows" : "Comandos en la terminal SSH", context, conn: this.mode === "ssh" ? this.conn : null }));
+  }
+
+  /** 2.1: arriba del clic derecho de la pestaña SSH: archivos y túneles. */
+  tabMenuTop(): MenuItem[] {
+    if (this.mode !== "ssh") return [];
+    return [
+      { label: "Abrir en Archivos (SFTP)", key: "Ctrl+E", action: () => import("./filestab").then((m) => m.openFiles(this.conn.id)) },
+      { label: this.conn.tunnels?.length ? `Túneles (${this.conn.tunnels.length})…` : "Túneles…", action: () => import("./tunnelspanel").then((m) => m.openTunnels(this.conn)) },
+    ];
   }
 
   /** 1.5.4: en PowerShell, abrir otra como administrador (ventana aparte, con aviso de Windows). */

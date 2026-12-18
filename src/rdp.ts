@@ -12,6 +12,8 @@ import { ask, MenuItem, modal, prompt, toast } from "./ui";
 import { clear, errCode, errMsg, h } from "./util";
 import { CustomTab, QuickAction, StatusItem } from "./workspace";
 import type { SessionRef } from "./tabs";
+let bwMod: typeof import("./bwkey") | null = null;
+import("./bwkey").then((m) => (bwMod = m));
 import { markFailed, markOk } from "./connstate";
 
 interface RdpEvent {
@@ -128,6 +130,9 @@ export class RdpTab extends CustomTab {
   live() {
     return this.phase === "open";
   }
+  connecting() {
+    return this.phase === "connecting";
+  }
   where() {
     return `${this.conn.user ? this.conn.user + "@" : ""}${this.conn.host}${this.conn.port && this.conn.port !== 3389 ? ":" + this.conn.port : ""}${this.conn.via ? " · túnel SSH" : ""}`;
   }
@@ -155,6 +160,8 @@ export class RdpTab extends CustomTab {
         api.rdpClipboard(this.rdpId, true).then(() => toast("Portapapeles enviado de nuevo al equipo remoto", "info", 2000)).catch((e) => toast(errMsg(e), "error"));
       } },
     ];
+    // 2.1: credenciales de dentro del escritorio remoto (de la guía CONEXIONES).
+    if (this.conn.inner?.length && bwMod) items.push({ label: "Credenciales de dentro", items: bwMod.innerMenu(this.conn) });
     if (extra("thumbs")) items.push({ label: "Miniaturas de las sesiones", action: () => showThumbnails() });
     items.push({ label: `Detalles: ${this.dw ? `${this.dw} × ${this.dh} · ` : ""}${this.phase === "open" ? "Conectado" : this.phase === "connecting" ? "Conectando…" : "Desconectado"}`, disabled: true, action: () => {} });
     return items;

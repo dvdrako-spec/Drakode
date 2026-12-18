@@ -1,11 +1,11 @@
+import { logoSvg } from "./logo";
 // Iconos de trazo (los mismos de las maquetas).
 const S = (body: string, size = 16, sw = 1.7) =>
   `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
 
 export const I = {
-  // 1.6: logo de Dany tal cual (baldosa clara, chevron negro y azul).
-  logo: (size = 18, _sw = 0) =>
-    `<svg width="${size}" height="${size}" viewBox="0 0 100 100" aria-hidden="true"><rect x="0.75" y="0.75" width="98.5" height="98.5" rx="22" fill="#F4F5F7" stroke="#808794" stroke-opacity="0.45" stroke-width="1.5"></rect><polygon points="14,50 46,18 58,30 38,50 58,70 46,82" fill="#16181D"></polygon><polygon points="86,50 54,82 42,70 62,50 42,30 54,18" fill="#2D5BB8"></polygon></svg>`,
+  // 2.1: logo nuevo (src/logo.ts).
+  logo: (size = 18, _sw = 0) => logoSvg(size),
   min: `<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M0 5h10" stroke="currentColor"></path></svg>`,
   max: `<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><rect x="0.5" y="0.5" width="9" height="9" fill="none" stroke="currentColor"></rect></svg>`,
   close: `<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M0 0l10 10M10 0L0 10" stroke="currentColor"></path></svg>`,
@@ -43,6 +43,8 @@ export const I = {
   rename: S(`<path d="M4 20h4L19 9l-4-4L4 16z"></path>`),
   trash: S(`<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"></path>`),
   lock: S(`<rect x="5" y="11" width="14" height="9" rx="2"></rect><path d="M8 11V8a4 4 0 0 1 8 0v3"></path>`, 12),
+  grid: S(`<rect x="4" y="4" width="7" height="7" rx="1.5"></rect><rect x="13" y="4" width="7" height="7" rx="1.5"></rect><rect x="4" y="13" width="7" height="7" rx="1.5"></rect><rect x="13" y="13" width="7" height="7" rx="1.5"></rect>`),
+  list: S(`<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"></path>`),
   keyboard: S(`<rect x="2" y="6" width="20" height="12" rx="2"></rect><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"></path>`),
   refresh: S(`<path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6"></path>`),
   openInEditor: S(`<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"></path><path d="M14 3v6h6M9 14l2 2 4-4"></path>`),

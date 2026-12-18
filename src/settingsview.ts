@@ -179,6 +179,11 @@ class SettingsTab extends CustomTab {
     this.row("Tema", "Claro, oscuro o el de Windows.", this.select(settings.theme, [["system", "Automático (como Windows)"], ["light", "Claro"], ["dark", "Oscuro"]], (v) => update({ theme: v })));
     this.row("Efecto Mica", "Fondo translúcido de Windows 11 en el marco de la ventana. En Windows 10, en máquinas virtuales o sin tarjeta gráfica se queda el color sólido.", this.toggle(settings.mica, (v) => update({ mica: v })));
     this.row("Terminal acelerado por la tarjeta gráfica", "Dibuja la terminal con la GPU (más fluido con mucha salida). «Automático» lo quita solo en máquinas virtuales y PCs sin tarjeta. Se aplica a las terminales nuevas.", this.select(settings.termGpu || "auto", [["auto", "Automático"], ["on", "Siempre"], ["off", "Nunca"]], (v) => update({ termGpu: v })));
+    this.row("Modo demo (para vídeos)", "Enseña clientes, IP, equipos y usuarios ficticios en el árbol, las fichas y la salida de la terminal. Las conexiones de verdad siguen funcionando, pero no se pueden editar mientras está activo. Abre las pestañas después de activarlo.", this.toggle(!!settings.demoMode, async (v) => {
+      update({ demoMode: v });
+      document.body.classList.toggle("demo", v);
+      await app.remote.reloadConns();
+    }));
     this.row("Barra lateral", "También con Ctrl+B.", this.toggle(settings.sidebar, (v) => { update({ sidebar: v }); app.sidebar.setVisible(v); }));
     this.row("Mostrar archivos ocultos", "Archivos ocultos y de sistema en el explorador.", this.toggle(settings.showHidden, (v) => { update({ showHidden: v }); app.sidebar.refresh(); }));
     this.row("Seguir el final cada", "Con qué frecuencia se mira si el registro creció.", this.select(settings.logFollowSeconds, [[1, "1 segundo"], [2, "2 segundos"], [5, "5 segundos"], [10, "10 segundos"]], (v) => update({ logFollowSeconds: v })));

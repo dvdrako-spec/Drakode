@@ -30,6 +30,39 @@ interface PaneState {
   sig: string;
 }
 
+function samePath(a: string, b: string): boolean {
+  const n = (x: string) => x.replace(/[\\/]+$/, "").toLowerCase();
+  return !!a && !!b && n(a) === n(b);
+}
+
+const THUMB_RE = /\.(png|jpe?g|gif|bmp|webp|svg|ico)$/i;
+const THUMB_MAX = 1536 * 1024;
+
+/** Carga perezosa: llama a `load` cuando el elemento entra en pantalla, con un máximo a la vez. */
+function lazyLoader(max: number) {
+  const jobs = new Map<Element, () => Promise<void>>();
+  const queue: (() => Promise<void>)[] = [];
+  let running = 0;
+  const pump = () => {
+    while (running < max && queue.length) {
+      const job = queue.shift()!;
+      running++;
+      job().catch(() => {}).finally(() => { running--; pump(); });
+    }
+  };
+  const io = new IntersectionObserver((entries) => {
+    for (const en of entries) {
+      if (!en.isIntersecting) continue;
+      const job = jobs.get(en.target);
+      io.unobserve(en.target);
+      jobs.delete(en.target);
+      if (job) queue.push(job);
+    }
+    pump();
+  }, { rootMargin: "200px" });
+  return { observe(el: Element, load: () => Promise<void>) { jobs.set(el, load); io.observe(el); } };
+}
+
 /** Comillas de shell. */
 function q(s: string): string {
   return `'${s.replace(/'/g, `'\\''`)}'`;
@@ -117,7 +150,9 @@ export class RemoteView {
   onConnChange: () => void = () => {};
 
   async reloadConns() {
-    this.conns = await api.connList().catch(() => this.conns);
+    const list = await api.connList().catch(() => null);
+    // 2.1: en modo demo se enseñan datos ficticios (los de verdad siguen guardados).
+    if (list) this.conns = settings.demoMode ? (await import("./anon")).demoConnsAll(list) : list;
     if (this.current) this.current = this.conns.find((c) => c.id === this.current!.id) || null;
     this.onConnChange();
   }
@@ -508,15 +543,22 @@ export class RemoteView {
   private renderPane(p: PaneState) {
     if (document.activeElement !== p.pathInput) p.pathInput.value = p.path;
     clear(p.list);
+    p.list.classList.toggle("fgrid", !!settings.sftpGrid);
+    p.el.querySelectorAll<HTMLElement>(".pfav").forEach((b) => b.classList.toggle("on", samePath(p.path, b.title)));
     const s = settings.sftpSort;
     const col = (key: "name" | "size" | "modified" | "type", label: string, cls: string) =>
       h(`span.${cls}.sortable${s.key === key ? ".on" : ""}`, { onclick: () => this.sortBy(key), title: `Ordenar por ${label.toLowerCase()}` }, label, s.key === key ? h("i.sort-arrow", null, s.desc ? "▼" : "▲") : null);
-    p.list.appendChild(h("div.fhead", null, col("name", "Nombre", "fname"), col("type", "Tipo", "ft"), col("size", "Tamaño", "fs"), col("modified", "Modificado", "fm")));
+    if (!settings.sftpGrid) p.list.appendChild(h("div.fhead", null, col("name", "Nombre", "fname"), col("type", "Tipo", "ft"), col("size", "Tamaño", "fs"), col("modified", "Modificado", "fm")));
     const parent = this.parent(p);
     if (parent && parent !== p.path) {
       const up = h("div.frow.up", { "data-dir": "1", ondblclick: () => this.go(p, parent) },
         h("span.fn", null, folderIcon(false), h("span", null, "..")), h("span.ft"), h("span.fs"), h("span.fm"));
       this.dropOnFolder(up, p, parent);
+      if (settings.sftpGrid) {
+        up.classList.add("ftile");
+        up.title = "Carpeta de arriba";
+        up.prepend(h("span.fthumb", null, folderIcon(true)));
+      }
       p.list.appendChild(up);
     }
     const rows = this.visible(p);
@@ -545,6 +587,13 @@ export class RemoteView {
         h("span.fm", null, fmtDate(e.modified)),
       );
       if (e.dir) this.dropOnFolder(row, p, e.path);
+      if (settings.sftpGrid) {
+        row.classList.add("ftile");
+        row.title = `${e.name}${e.dir ? "" : " · " + fmtSize(e.size)} · ${fmtDate(e.modified)}`;
+        const thumb = h("span.fthumb", null, e.dir ? folderIcon(false) : fileIcon(e.name));
+        row.prepend(thumb);
+        if (!e.dir && THUMB_RE.test(e.name) && e.size <= THUMB_MAX) this.thumbs.observe(thumb, () => this.loadThumb(p, e, thumb));
+      }
       p.list.appendChild(row);
     }
     if (!rows.length && p.entries.length && p.filter) p.list.appendChild(h("div.side-note", null, `Nada contiene «${p.filter}»`));
@@ -976,6 +1025,27 @@ export class RemoteView {
   private previewTimer = 0;
   private previewFor = "";
 
+  /** 2.1: miniaturas de imágenes en la cuadrícula: solo las visibles, de 3 en 3. */
+  private thumbs = lazyLoader(3);
+  private thumbCache = new Map<string, string>();
+  private async loadThumb(p: PaneState, e: Entry, el: HTMLElement) {
+    const cid = this.connOf(p);
+    const key = `${cid}|${e.path}|${e.modified}`;
+    let url = this.thumbCache.get(key);
+    if (!url) {
+      const ext = THUMB_RE.exec(e.name.toLowerCase())![1];
+      const mime = ext === "svg" ? "image/svg+xml" : ext === "jpg" ? "image/jpeg" : ext === "ico" ? "image/x-icon" : `image/${ext}`;
+      const b64 = await api.filePeek(cid, e.path, THUMB_MAX).catch(() => "");
+      if (!b64) return;
+      url = `data:${mime};base64,${b64}`;
+      if (this.thumbCache.size > 300) this.thumbCache.clear();
+      this.thumbCache.set(key, url);
+    }
+    if (!el.isConnected) return;
+    el.replaceChildren(h("img", { src: url, alt: "", loading: "lazy", decoding: "async" }));
+    el.classList.add("img");
+  }
+
   private schedulePreview() {
     clearTimeout(this.previewTimer);
     if (!settings.sftpPreview) return;
@@ -1150,7 +1220,13 @@ export class RemoteView {
       items.push({ label: "Renombrar", key: "F2", action: () => this.renameSel() });
       items.push({ label: "Eliminar", key: "Supr", action: () => this.deleteSel() });
       items.push({ label: cid ? "Copiar ruta del servidor" : "Copiar ruta", action: () => writeClip(sel.map((x) => x.path).join("\n")) });
-      if (cid) items.push({ label: "Permisos…", action: () => this.chmodDialog(cid, sel, p) });
+      if (cid) items.push({ label: "Permisos", items: [
+        { label: sel.length > 1 ? `Cambiar permisos de ${sel.length} elementos…` : "Cambiar permisos…", action: () => this.chmodDialog(cid, sel, p) },
+        { label: "", separator: true },
+        { label: "Hacer ejecutable (+x)", action: () => this.chmodBits(cid, sel, p, 0o111, true) },
+        { label: "Quitar ejecución (−x)", action: () => this.chmodBits(cid, sel, p, 0o111, false) },
+        { label: "Solo el propietario puede leer (600 / 700)", action: () => this.chmodBits(cid, sel, p, 0o077, false) },
+      ] });
       items.push({ label: "Propiedades", action: () => this.properties(p, e) });
     } else {
       items.push({ label: cid ? "Copiar ruta del servidor" : "Copiar ruta", action: () => writeClip(p.path) });
@@ -1159,6 +1235,22 @@ export class RemoteView {
     items.push({ label: "Nueva carpeta", key: "F7", action: () => this.newFolder() });
     items.push({ label: "Actualizar", key: "Ctrl+R", action: () => this.loadPane(p) });
     contextMenu(x, y, items);
+  }
+
+  /** 2.1: añade o quita bits en varios a la vez, respetando los permisos de cada uno. */
+  private async chmodBits(connId: string, items: Entry[], p: PaneState, bits: number, add: boolean) {
+    let n = 0;
+    for (const it of items) {
+      try {
+        const pr = await api.sftpPerms(connId, it.path);
+        const m = add ? pr.mode | bits : pr.mode & ~bits;
+        if (m !== pr.mode) n += await api.sftpChmod(connId, [it.path], m & 0o7777, false);
+      } catch (e) {
+        toast(`${it.name}: ${errMsg(e)}`, "error");
+      }
+    }
+    toast(n ? `Permisos cambiados en ${n} elemento${n === 1 ? "" : "s"}` : "No había nada que cambiar", "info");
+    this.loadPane(p);
   }
 
   /** Permisos con casillas (chmod), como WinSCP. */
@@ -1329,6 +1421,31 @@ export class RemoteView {
     q.appendChild(list);
   }
 
+  /** 2.1: accesos tipo Finder en «Este equipo» (Inicio, Escritorio, Documentos, Descargas, capturas). */
+  private favs: [string, string][] | null = null;
+  private favsBar(): HTMLElement {
+    const bar = h("div.pfavs", { role: "toolbar", "aria-label": "Carpetas favoritas" });
+    const fill = () => {
+      clear(bar);
+      for (const [label, path] of this.favs || []) {
+        bar.appendChild(h(`button.pfav${samePath(this.local.path, path) ? ".on" : ""}`, { onclick: () => this.go(this.local, path), title: path }, label));
+      }
+    };
+    if (this.favs) fill();
+    else {
+      (async () => {
+        const P = await import("@tauri-apps/api/path");
+        const safe = async (f: () => Promise<string>) => f().catch(() => "");
+        const [home, desk, docs, down] = await Promise.all([safe(api.homeDir), safe(P.desktopDir), safe(P.documentDir), safe(P.downloadDir)]);
+        const list: [string, string][] = [["Inicio", home], ["Escritorio", desk], ["Documentos", docs], ["Descargas", down]];
+        if (docs) list.push(["Capturas", joinLocal(joinLocal(docs, "Drakode"), "capturas")]);
+        this.favs = list.filter(([, p]) => !!p);
+        fill();
+      })().catch(() => {});
+    }
+    return bar;
+  }
+
   // ----- pintar -----
 
   render() {
@@ -1386,7 +1503,7 @@ export class RemoteView {
       this.render();
     }, `icon-btn${settings.sftpFollow ? ".on" : ""}`));
     clear(this.local.el);
-    this.local.el.append(localHead, localPath, this.local.list);
+    this.local.el.append(localHead, localPath, this.leftConn ? "" : this.favsBar(), this.local.list);
     clear(this.remote.el);
     this.remote.el.append(remoteHead, remotePath, this.remote.list);
     const row = h("div.panes-row", null, this.local.el, this.remote.el, settings.sftpPreview ? this.previewEl : null);
@@ -1418,6 +1535,10 @@ export class RemoteView {
       else toast("Elige un archivo o carpeta");
     });
     el.appendChild(h("span.grow"));
+    B(settings.sftpGrid ? I.list : I.grid, settings.sftpGrid ? "Ver en lista" : "Ver en cuadrícula con miniaturas", null, () => {
+      update({ sftpGrid: !settings.sftpGrid });
+      this.render();
+    });
     B(I.panel, settings.sftpPreview ? "Ocultar la vista previa" : "Ver la vista previa", null, () => this.togglePreview(), `tb${settings.sftpPreview ? ".on" : ""}`);
   }
 

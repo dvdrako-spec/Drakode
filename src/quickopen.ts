@@ -13,6 +13,8 @@ interface Item {
   right: string;
   run: (side: boolean) => void;
   dot?: "on" | "off";
+  /** 2.1: IP de la conexión (buscar por IP). */
+  host?: string;
 }
 
 let walkCache: { root: string; files: string[]; at: number } | null = null;
@@ -89,6 +91,7 @@ export async function quickOpen(global = false) {
       meta: `${c.group ? c.group.replace(/\//g, " › ") + " · " : ""}${c.user ? c.user + "@" : ""}${p === "web" ? c.url || c.host : c.host}`,
       right: `${c.shared ? "Equipo · " : ""}${p === "ssh" ? "Terminal" : p === "rdp" ? "Escritorio" : p === "web" ? "Web" : "Credencial"}`,
       dot: p === "ssh" ? (on ? "on" : "off") : undefined,
+      host: c.host,
       run: async () => {
         close();
         if (global) import("./connections").then((m) => m.openConn(c));
@@ -131,7 +134,14 @@ export async function quickOpen(global = false) {
     for (const it of base) {
       const f = fuzzy(q, it.name);
       if (f.score >= 0) scored.push({ it, score: f.score, marks: f.marks });
-      else if (global && q && it.meta.toLowerCase().includes(q.toLowerCase())) scored.push({ it, score: 0, marks: [] });
+      else if (global && q && it.meta.toLowerCase().includes(q.toLowerCase())) {
+        // 2.1: buscar por IP: el equipo con esa IP (o que empieza así) sale el primero, con su cliente.
+        const ipLike = /^\d{1,3}(\.\d{1,3}){1,3}(:\d+)?$/.test(q);
+        const host = it.host || "";
+        if (ipLike && host && (host === q || host.split(":")[0] === q)) scored.push({ it: { ...it, section: "Equipo con esa IP" }, score: 2000, marks: [] });
+        else if (ipLike && host.startsWith(q)) scored.push({ it, score: 500, marks: [] });
+        else scored.push({ it, score: 0, marks: [] });
+      }
     }
     // 2.0: conexión rápida eligiendo SSH, escritorio remoto o web («usuario@ip», «ip[:puerto]» o una dirección web).
     const isUrl = /^https?:\/\/\S+$/i.test(q);
@@ -160,7 +170,7 @@ export async function quickOpen(global = false) {
       }
     }
     // Agrupar por sección conservando el orden de secciones
-    const order = global ? ["Conexión rápida", "Pestañas abiertas", "Conexiones guardadas"] : ["Archivos recientes", ...(root ? [`En ${basename(root)}`] : []), "Conexiones guardadas", "Carpetas"];
+    const order = global ? ["Equipo con esa IP", "Conexión rápida", "Pestañas abiertas", "Conexiones guardadas"] : ["Archivos recientes", ...(root ? [`En ${basename(root)}`] : []), "Conexiones guardadas", "Carpetas"];
     const bySec = new Map<string, typeof scored>();
     for (const s of scored) {
       if (!bySec.has(s.it.section)) bySec.set(s.it.section, []);

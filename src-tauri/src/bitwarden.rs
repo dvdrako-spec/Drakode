@@ -699,6 +699,7 @@ fn to_conn(p: &PlannedConn, keep: Option<&Conn>) -> Conn {
     }
     c.secret_source = "bitwarden".into();
     c.secret_ref = p.item_id.clone();
+    c.inner = p.inner.clone();
     c
 }
 

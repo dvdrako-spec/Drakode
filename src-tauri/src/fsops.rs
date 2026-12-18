@@ -45,7 +45,7 @@ pub fn modified_secs(m: &std::fs::Metadata) -> i64 {
 }
 
 #[tauri::command]
-pub async fn read_text_file(path: String) -> CmdResult<TextDoc> {
+pub async fn read_text_file(path: String, encoding: Option<encoding::Encoding>) -> CmdResult<TextDoc> {
     let meta = std::fs::metadata(&path).map_err(|e| E::io(&path, e))?;
     if meta.is_dir() {
         return Err(E::msg(format!("«{path}» es una carpeta")));
@@ -72,7 +72,10 @@ pub async fn read_text_file(path: String) -> CmdResult<TextDoc> {
             Err(e) => return Err(E::msg(format!("No se pudo descomprimir «{path}»: {e}"))),
         };
     }
-    let d = encoding::decode(&bytes);
+    let d = match encoding {
+        Some(e) => encoding::decode_as(&bytes, e),
+        None => encoding::decode(&bytes),
+    };
     Ok(TextDoc {
         path,
         text: d.text,
@@ -282,7 +285,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("a.ps1").to_string_lossy().to_string();
         write_text_file(p.clone(), "a\nb".into(), Encoding::Utf16Le, Eol::Crlf).await.unwrap();
-        let d = read_text_file(p.clone()).await.unwrap();
+        let d = read_text_file(p.clone(), None).await.unwrap();
         assert_eq!(d.encoding, Encoding::Utf16Le);
         assert_eq!(d.eol, Eol::Crlf);
         assert_eq!(d.text, "a\nb");
@@ -302,7 +305,7 @@ mod tests {
             enc.write_all(line).unwrap();
         }
         std::fs::write(&p, enc.finish().unwrap()).unwrap();
-        let e = read_text_file(p.to_string_lossy().to_string()).await.err().unwrap();
+        let e = read_text_file(p.to_string_lossy().to_string(), None).await.err().unwrap();
         assert_eq!(e.code, "too_big");
     }
 

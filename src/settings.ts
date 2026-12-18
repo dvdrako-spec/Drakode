@@ -53,6 +53,8 @@ export interface Settings {
   termHighlight: boolean;
   /** 1.5.3: mostrar espacios y tabulaciones en el editor. */
   showWhitespace: boolean;
+  /** 2.1: ver el fin de línea (CR LF / LF) al final de cada línea. */
+  showEol?: boolean;
   /** 1.5: pasar solo las páginas «--More--». */
   autoMore: "mxone" | "all" | "off";
   /** 1.5: formatear JSON/YAML/XML/scripts al guardar. */
@@ -75,6 +77,8 @@ export interface Settings {
   rdpLowBandwidth?: boolean;
   /** 2.0: minutos sin tocar Drakode tras los que se bloquea Bitwarden y se cierran las sesiones (0 = nunca). */
   idleMinutes?: number;
+  /** 2.1: modo demo: clientes, IP, equipos y usuarios ficticios (para vídeos). */
+  demoMode?: boolean;
   /** 2.0: terminal acelerado por la tarjeta gráfica: «auto» (si la hay), siempre o nunca. */
   termGpu?: "auto" | "on" | "off";
   /** Escritorio remoto a la resolución real de la pantalla (HiDPI). */
@@ -114,6 +118,8 @@ export interface Settings {
   /** 1.9: archivos (SFTP): orden de las columnas, vista previa y seguir a la terminal. */
   sftpSort: { key: "name" | "size" | "modified" | "type"; desc: boolean };
   sftpPreview: boolean;
+  /** 2.1: archivos en lista o en cuadrícula con miniaturas. */
+  sftpGrid: boolean;
   sftpFollow: boolean;
   /** 1.9: actualizar sola la carpeta del servidor que se ve (segundos; 0 = no). */
   sftpAutoRefresh: number;
@@ -203,6 +209,7 @@ export const defaults: Settings = {
   connLastUsed: {},
   sftpSort: { key: "name", desc: false },
   sftpPreview: true,
+  sftpGrid: false,
   sftpFollow: true,
   sftpAutoRefresh: 10,
 };
@@ -236,6 +243,7 @@ export async function loadSettings() {
     const r = await api.loadStore<Recent[]>("recents");
     if (Array.isArray(r)) recents = r;
   } catch {}
+  document.body.classList.toggle("demo", !!settings.demoMode);
   applyTheme();
 }
 

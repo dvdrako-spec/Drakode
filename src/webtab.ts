@@ -2,6 +2,7 @@
 // cliente si hace falta, con cookies separadas por cliente, certificados
 // autofirmados recordados, descargas y capturas en la carpeta del cliente,
 // aviso si la web deja de responder y entrada con el usuario guardado.
+import { realConn as realConnSync } from "./anon";
 import { listen } from "@tauri-apps/api/event";
 import { api, Conn } from "./api";
 import { app } from "./app";
@@ -44,6 +45,8 @@ document.addEventListener("drakode-overlay", () => live.forEach((t) => t.syncVis
 
 const PING_EVERY = 30_000;
 
+const certChecked = new Set<string>();
+
 export class WebTab extends CustomTab {
   type = "web" as const;
   el: HTMLElement;
@@ -67,7 +70,9 @@ export class WebTab extends CustomTab {
   /** `via`: SSH por el que sale (web de un equipo SSH); sin él, el de la conexión. */
   constructor(public conn: Conn, url?: string, public via?: string) {
     super();
-    this.url = url || conn.url || `https://${conn.host}`;
+    // 2.1: en modo demo la conexión enseñada es ficticia: se abre la dirección de verdad.
+    const rc = realConnSync(conn);
+    this.url = url || rc.url || `https://${rc.host}`;
     this.addr = h("input.input.web-addr", { value: this.url, spellcheck: false, "aria-label": "Dirección" }) as HTMLInputElement;
     this.addr.addEventListener("keydown", (e) => {
       if (e.key === "Enter") this.nav("go", this.addr.value.trim());
@@ -243,6 +248,7 @@ export class WebTab extends CustomTab {
         this.url = e.text;
         if (document.activeElement !== this.addr) this.addr.value = e.text;
         this.dot.style.background = /^https:/.test(e.text) ? "var(--ok)" : "var(--muted)";
+        if (e.kind === "loaded") this.checkCertDays(e.text);
         break;
       case "title":
         this.pageTitle = e.text.trim().slice(0, 60);
@@ -259,6 +265,26 @@ export class WebTab extends CustomTab {
         else toast(`No se pudo descargar ${e.extra}`, "error");
         break;
     }
+  }
+
+  /** 2.1: aviso discreto (una vez por equipo y sesión) si el certificado caduca en menos de 30 días. */
+  private async checkCertDays(url: string) {
+    let key = "";
+    try {
+      const u = new URL(url);
+      if (u.protocol !== "https:") return;
+      key = u.host;
+    } catch {
+      return;
+    }
+    if (certChecked.has(key)) return;
+    certChecked.add(key);
+    const days = await api.webCertDays(url).catch(() => null);
+    if (days === null || days >= 30) return;
+    this.dot.style.background = "var(--warn)";
+    this.dot.title = days < 0 ? "El certificado ha caducado" : `El certificado caduca en ${days} días`;
+    const name = this.conn.name || key;
+    toast(days < 0 ? `El certificado de ${name} caducó hace ${-days} días.` : days === 0 ? `El certificado de ${name} caduca hoy.` : `El certificado de ${name} caduca en ${days} días.`, "info", 7000);
   }
 
   private async askCert(host: string, fp: string, old: string, uri = "", target = "") {

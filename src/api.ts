@@ -171,7 +171,7 @@ export interface FaultReport { groups: FaultGroup[]; linesWithFaults: number; sc
 
 
 export const api = {
-  readText: (path: string) => invoke<TextDoc>("read_text_file", { path }),
+  readText: (path: string, encoding: string | null = null) => invoke<TextDoc>("read_text_file", { path, encoding }),
   clearReadonly: (path: string) => invoke<void>("clear_readonly", { path }),
   writeText: (path: string, text: string, encoding: Encoding, eol: Eol) =>
     invoke<number>("write_text_file", { path, text, encoding, eol }),
@@ -203,6 +203,8 @@ export const api = {
   portableCreate: (dir: string, copyData: boolean) => invoke<string>("portable_create", { dir, copyData }),
   tunnelLocal: (connId: string, host: string, port: number) => invoke<number>("tunnel_local", { connId, host, port }),
   tunnelStates: (connId: string) => invoke<TunnelState[]>("tunnel_states", { connId }),
+  tunnelStart: (connId: string, tunnel: Tunnel) => invoke<TunnelState>("tunnel_start", { connId, tunnel }),
+  tunnelStop: (connId: string, key: string) => invoke<void>("tunnel_stop", { connId, key }),
   sshKeygen: (path: string, passphrase: string, comment: string) =>
     invoke<{ privatePath: string; publicPath: string; public: string }>("ssh_keygen", { path, passphrase, comment }),
   sshPubkey: (path: string) => invoke<string>("ssh_pubkey", { path }),
@@ -229,6 +231,7 @@ export const api = {
   webClose: (label: string) => invoke<void>("web_close", { label }),
   webDevtools: (label: string) => invoke<void>("web_devtools", { label }),
   webCertAccept: (label: string, host: string, fingerprint: string, uri: string | null = null, target: string | null = null) => invoke<void>("web_cert_accept", { label, host, fingerprint, uri, target }),
+  webCertDays: (url: string) => invoke<number | null>("web_cert_days", { url }),
   webLogin: (label: string, user: string, password: string | null) => invoke<void>("web_login", { label, user, password }),
   webHasLogin: (label: string) => invoke<boolean>("web_has_login", { label }),
   webLoginState: (label: string) => invoke<"form" | "none" | "unknown">("web_login_state", { label }),
@@ -254,7 +257,11 @@ export const api = {
 
   importSshConfig: () => invoke<SshHost[]>("import_ssh_config"),
   connList: () => invoke<Conn[]>("conn_list").then((l) => l.map(normConn)),
-  connSave: (conn: Conn) => invoke<Conn>("conn_save", { conn }),
+  connSave: (conn: Conn) => {
+    // 2.1: en modo demo las conexiones enseñadas son ficticias: no se guardan.
+    if (document.body.classList.contains("demo")) return Promise.reject(new Error("En modo demo no se guardan cambios en las conexiones. Quítalo en Ajustes › General."));
+    return invoke<Conn>("conn_save", { conn });
+  },
   teamLoad: (path: string) => invoke<Conn[]>("team_load", { path }).then((l) => l.map(normConn)),
   connQuick: (spec: string) => invoke<Conn>("conn_quick", { spec }).then(normConn),
   importRdm: (path: string) => invoke<RdmImport>("import_rdm", { path }),
@@ -270,7 +277,7 @@ export const api = {
   sftpDisconnect: (id: string) => invoke<void>("sftp_disconnect", { id }),
   sftpConnected: () => invoke<string[]>("sftp_connected"),
   sftpList: (id: string, path: string) => invoke<Entry[]>("sftp_list", { id, path }),
-  sftpReadText: (id: string, path: string) => invoke<TextDoc>("sftp_read_text", { id, path }),
+  sftpReadText: (id: string, path: string, encoding: string | null = null) => invoke<TextDoc>("sftp_read_text", { id, path, encoding }),
   filePeek: (id: string, path: string, max: number) => invoke<string>("file_peek", { id, path, max }),
   sftpWriteText: (id: string, path: string, text: string, encoding: Encoding, eol: Eol) =>
     invoke<number>("sftp_write_text", { id, path, text, encoding, eol }),

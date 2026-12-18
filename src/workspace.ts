@@ -18,7 +18,8 @@ import { foldAll, Group, isFolded, toggleFold } from "./group";
 import { CustomTab, SessionRef, StatusItem, Tab, TAB_COLORS, TabRef, TextTab } from "./tabs";
 import { baseExtensions, langC, langExt, roC, tabC, tabExt, wrapC, wsC } from "./editorext";
 import { whitespaceExt } from "./editmenu";
-import { formatForSave, ideC, ideClose, ideExt } from "./ide";
+import { nppC, nppExt } from "./npp";
+import { formatForSave, hasLsp, ideC, ideClose, ideExt } from "./ide";
 import { renderBreadcrumbs, updateBreadcrumbs } from "./breadcrumbs";
 
 // Lo de siempre se sigue importando de aquí.
@@ -394,7 +395,7 @@ export class Workspace {
   }
 
   /** Cambia el texto de una pestaña desde fuera (recargar, restaurar versión) y lo lleva a su gemela. */
-  private applyChanges(t: TextTab, changes: { from: number; to: number; insert: string }) {
+  applyChanges(t: TextTab, changes: { from: number; to: number; insert: string }) {
     const g = t.group;
     let cs: ChangeSet;
     if (g && g.active === t && g.view) {
@@ -444,6 +445,7 @@ export class Workspace {
         roC.of([EditorState.readOnly.of(t.readonly), EditorView.editable.of(!t.readonly)]),
         tabC.of(tabExt()),
         ideC.of(ideExt(t)),
+        nppC.of(nppExt(t, hasLsp(t))),
       ],
     });
   }
@@ -452,7 +454,7 @@ export class Workspace {
   applySettings() {
     for (const t of this.allTabs()) {
       if (!(t instanceof TextTab)) continue;
-      const effects = [wrapC.reconfigure(settings.wrap ? EditorView.lineWrapping : []), tabC.reconfigure(tabExt()), ideC.reconfigure(ideExt(t)), wsC.reconfigure(whitespaceExt())];
+      const effects = [wrapC.reconfigure(settings.wrap ? EditorView.lineWrapping : []), tabC.reconfigure(tabExt()), ideC.reconfigure(ideExt(t)), wsC.reconfigure(whitespaceExt()), nppC.reconfigure(nppExt(t, hasLsp(t)))];
       const g = t.group;
       if (g && g.active === t && g.view) {
         g.view.dispatch({ effects });
@@ -507,6 +509,7 @@ export class Workspace {
     if (prev instanceof TextTab && g.view) prev.state = g.view.state;
     if (prev instanceof CustomTab) prev.onHide();
     g.active = t;
+    t.activity = "";
     this.focused = g;
     this.groups.forEach((x) => x.el.classList.toggle("focused", x === g));
     g.renderTabs();
@@ -1221,7 +1224,11 @@ export class Workspace {
   }
 
   tabMenu(t: Tab, x: number, y: number) {
+    // 2.1: arriba, lo propio de la sesión (SSH: archivos y túneles).
+    const top = (t as { tabMenuTop?: () => MenuItem[] }).tabMenuTop?.() || [];
     const items: MenuItem[] = [
+      ...top,
+      ...(top.length ? [{ separator: true, label: "" }] : []),
       { label: t.pinned ? "Desfijar" : "Fijar (se recupera al abrir Drakode)", action: () => this.setPinned(t, !t.pinned) },
       ...TAB_COLORS.map(([c, name]) => ({ label: `${t.tagColor === c ? "✓ " : "   "}${c ? "Color: " + name : name}`, swatch: c || undefined, action: () => this.setTagColor(t, c) })),
       { separator: true, label: "" },
@@ -1423,6 +1430,7 @@ export class Workspace {
       items.push({ text: t.eol, tip: "Final de línea: clic para cambiar", onClick: () => {
         if (t.origEol === null) t.origEol = t.eol;
         t.eol = t.eol === "CRLF" ? "LF" : "CRLF";
+        if (settings.showEol) this.applySettings();
         // 1.5.3: queda «sin guardar» solo si es distinto de lo guardado (volver atrás lo limpia).
         t.group?.renderTabs();
         this.changed();
@@ -1485,14 +1493,51 @@ export class Workspace {
         toast(`Se guardará como ${ENCODING_LABEL[enc]}`);
       } });
     }
-    contextMenu(e.clientX, e.clientY - 200, items);
+    // 2.1: volver a leer el archivo con otra codificación (arregla tildes rotas).
+    if (t.source.kind !== "untitled") {
+      items.push({ separator: true, label: "" }, { title: true, label: "Volver a abrir con" });
+      for (const enc of ["utf-8", "windows-1252", "utf-16le", "utf-16be"] as Encoding[]) {
+        items.push({ label: `Volver a abrir con ${ENCODING_LABEL[enc]}`, action: () => this.reopenWith(t, enc) });
+      }
+    }
+    contextMenu(e.clientX, e.clientY - 300, items);
+  }
+
+  /** 2.1: relee el archivo (local o del servidor) forzando una codificación. */
+  async reopenWith(t: TextTab, enc: Encoding) {
+    if (t.isDirty()) {
+      const r = await ask("¿Volver a abrir?", `Tienes cambios sin guardar en «${t.title()}». Si lo vuelves a abrir, se pierden.`, [
+        { label: "Cancelar", value: "no" }, { label: "Volver a abrir", value: "yes", primary: true }], "no");
+      if (r !== "yes") return;
+    }
+    try {
+      const s = t.source;
+      const doc = s.kind === "local" ? await api.readText(s.path, enc) : s.kind === "remote" ? await api.sftpReadText(s.connId, s.path, enc) : null;
+      if (!doc) return;
+      const g = t.group;
+      if (g && g.active === t && g.view) t.state = g.view.state;
+      t.encoding = doc.encoding;
+      t.eol = doc.eol;
+      t.markFormatSaved();
+      this.applyChanges(t, { from: 0, to: t.state.doc.length, insert: doc.text });
+      t.saved = t.state.doc;
+      g?.renderTabs();
+      g?.renderContent();
+      this.changed();
+      toast(`Abierto como ${ENCODING_LABEL[enc]}`);
+    } catch (e) {
+      toast(errMsg(e), "error");
+    }
   }
 
   private languageMenu(t: TextTab, e: MouseEvent) {
-    const items: MenuItem[] = LANGS.filter((l) => l.id !== "log").map((l) => ({
-      label: (l.id === t.lang.id ? "✓ " : "   ") + l.label,
-      action: () => this.setLanguage(t, l),
-    }));
+    const item = (l: Lang): MenuItem => ({ label: (l.id === t.lang.id ? "✓ " : "   ") + l.label, action: () => this.setLanguage(t, l) });
+    // 2.1: los habituales a la vista y el resto (unos 80) en submenús por letra.
+    const common = LANGS.slice(0, LANGS.findIndex((l) => l.id === "batch") + 1).filter((l) => l.id !== "log");
+    const rest = LANGS.filter((l) => !common.includes(l) && l.id !== "log").sort((a, b) => a.label.localeCompare(b.label, "es"));
+    const ranges: [string, RegExp][] = [["A – C", /^[a-c]/i], ["D – J", /^[d-j]/i], ["K – P", /^[k-p]/i], ["Q – Z", /^[q-z]/i]];
+    const more: MenuItem[] = ranges.map(([name, re]) => ({ label: name, items: rest.filter((l) => re.test(l.label)).map(item) }));
+    const items: MenuItem[] = [...common.sort((a, b) => a.label.localeCompare(b.label, "es")).map(item), { separator: true, label: "" }, ...more];
     contextMenu(e.clientX, e.clientY - 420, items);
   }
 }
