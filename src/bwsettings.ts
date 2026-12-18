@@ -234,7 +234,7 @@ async function importPreview(out: HTMLElement) {
 
 async function apply(plan: BwImportPlan, replace: boolean, out: HTMLElement) {
   if (replace) {
-    const ok = await confirm("¿Sustituir todas tus conexiones?", `Se borran las conexiones que tienes ahora y quedan las ${plan.conns.length} de Bitwarden. Haz antes una copia si la necesitas (Ajustes › Conexiones › Exportar).`, "Sustituir", true);
+    const ok = await confirm("¿Sustituir todas tus conexiones?", `Se borran las conexiones que tienes ahora y quedan las ${plan.conns.length} de Bitwarden. Las que has creado tú a mano en Drakode se conservan. Haz antes una copia si la necesitas (Ajustes › Conexiones › Exportar).`, "Sustituir", true);
     if (!ok) return;
   }
   try {

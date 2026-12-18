@@ -99,6 +99,11 @@ pub struct Conn {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(optional, as = "Option<bool>")]
     pub shared: bool,
+    /// 2.0: creada a mano por el técnico: se conserva siempre, también al
+    /// volver a cargar (o sustituir) el árbol desde Bitwarden.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub personal: bool,
     /// 1.7: keepalive propio de esta conexión en segundos (0 = no mandar).
     /// None = el de Ajustes.
     #[serde(default, skip_serializing_if = "Option::is_none")]

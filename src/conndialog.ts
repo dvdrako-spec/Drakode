@@ -296,6 +296,9 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
       try {
         // Sin host (web/credencial) el backend lo exige: se usa la URL o el nombre.
         if (!conn.host) conn.host = conn.url || conn.name;
+        // 2.0: las creadas a mano (y las que no vienen de Bitwarden) son personales:
+        // se conservan al volver a cargar el árbol desde Bitwarden.
+        if (!existing || conn.secretSource !== "bitwarden") conn.personal = true;
         const saved = await api.connSave(conn);
         await rv.reloadConns();
         fin(saved);

@@ -565,7 +565,8 @@ export class ConnPanel implements SidePanel {
 
   private async duplicate(c: Conn) {
     try {
-      const saved = await api.connSave({ ...c, id: "", name: `${c.name} (copia)` });
+      // 2.0: la copia es personal: no la borra volver a cargar Bitwarden.
+      const saved = await api.connSave({ ...c, id: "", name: `${c.name} (copia)`, personal: true, shared: false });
       await app.remote.reloadConns();
       this.selected = saved.id;
       this.render();

@@ -702,17 +702,18 @@ fn to_conn(p: &PlannedConn, keep: Option<&Conn>) -> Conn {
     c
 }
 
-/// Guarda el árbol importado. `replace`: borra todas las conexiones que había
-/// (Dany ya tiene copia) y deja solo las de Bitwarden; si no, añade las nuevas
+/// Guarda el árbol importado. `replace`: borra las conexiones que había salvo
+/// las personales (creadas a mano en Drakode, 2.0) y deja las de Bitwarden; si no, añade las nuevas
 /// y actualiza las que ya se importaron antes (por la entrada de la bóveda).
 #[tauri::command]
 pub async fn bw_import_apply(conns: Vec<PlannedConn>, replace: bool) -> CmdResult<usize> {
     let old = crate::sftp::load_conns();
-    let find = |id: &str| old.iter().find(|c| c.secret_source == "bitwarden" && c.secret_ref == id);
+    let find = |id: &str| old.iter().find(|c| c.secret_source == "bitwarden" && !c.personal && c.secret_ref == id);
     let mut out: Vec<Conn> = if replace {
-        Vec::new()
+        // 2.0: las creadas a mano (personales) se conservan siempre.
+        old.iter().filter(|c| c.personal).cloned().collect()
     } else {
-        old.iter().filter(|c| !(c.secret_source == "bitwarden" && conns.iter().any(|p| p.item_id == c.secret_ref))).cloned().collect()
+        old.iter().filter(|c| c.personal || !(c.secret_source == "bitwarden" && conns.iter().any(|p| p.item_id == c.secret_ref))).cloned().collect()
     };
     for p in &conns {
         out.push(to_conn(p, find(&p.item_id)));

@@ -74,6 +74,11 @@ temporary?: boolean,
  */
 shared?: boolean, 
 /**
+ * 2.0: creada a mano por el técnico: se conserva siempre, también al
+ * volver a cargar (o sustituir) el árbol desde Bitwarden.
+ */
+personal?: boolean, 
+/**
  * 1.7: keepalive propio de esta conexión en segundos (0 = no mandar).
  * None = el de Ajustes.
  */
