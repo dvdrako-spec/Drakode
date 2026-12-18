@@ -136,7 +136,11 @@ async function main() {
   installShortcuts();
   const isMain = getCurrentWindow().label === "main";
   const remoteReady = remote.init().catch(() => {});
-  remote.onConnChange = () => sidebar.connsChanged();
+  remote.onConnChange = () => {
+    sidebar.connsChanged();
+    if (isMain) import("./tray").then((m) => m.trayConnsChanged()).catch(() => {});
+  };
+  if (isMain) remoteReady.then(() => import("./tray").then((m) => m.initTray())).catch(() => {});
   // 1.7: una ventana sacada aparte solo abre la pestaña que se le pasó.
   if (!isMain) {
     document.body.classList.add("detached");

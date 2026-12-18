@@ -27,6 +27,7 @@ mod store;
 mod sync;
 mod term;
 mod tools;
+mod tray;
 mod transfers;
 mod tunnels;
 mod web;
@@ -323,6 +324,10 @@ pub fn run() {
             // Drakode en «Abrir con» de Windows (.txt, .log, .pdf…) sin tener que activarlo.
             std::thread::spawn(localfiles::ensure_file_assoc);
             transfers::spawn_worker(app.handle().clone());
+            // 2.1: icono en la bandeja (recientes, Bitwarden). Si falla, se sigue sin él.
+            if let Err(e) = tray::install(app.handle()) {
+                eprintln!("Sin icono en la bandeja: {e}");
+            }
             // Limpieza de caché y restos de la 1.1, sin retrasar el arranque.
             std::thread::spawn(store::cleanup);
             // La ventana se crea aquí para poder llevar WebView2 a la carpeta
@@ -480,6 +485,7 @@ pub fn run() {
             web::web_devtools,
             web::web_cert_accept,
             web::web_cert_days,
+            tray::tray_set,
             web::web_login,
             web::web_has_login,
             web::web_login_state,
