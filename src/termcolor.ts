@@ -6,11 +6,21 @@
 // (ls --color, vim, top…) o la terminal está en pantalla alternativa, se
 // deja tal cual.
 
-export interface Palette { title: string; label: string; dots: string; ip: string; error: string; command: string; value: string }
+export interface Palette {
+  title: string; label: string; dots: string; ip: string; error: string; command: string; value: string;
+  // 2.1: partes del comando escrito (como fish / zsh-syntax-highlighting).
+  cmd: string; sudo: string; opt: string; str: string; path: string; vars: string; op: string; num: string;
+}
 
 // 1.9: los mismos papeles con los colores de WebStorm (oscuro).
-const DARK: Palette = { title: "86;168;245", label: "122;126;133", dots: "67;69;74", ip: "106;171;115", error: "240;82;79", command: "229;192;123", value: "188;190;196" };
-const LIGHT: Palette = { title: "10;95;204", label: "90;90;96", dots: "176;176;182", ip: "26;127;75", error: "196;48;43", command: "148;98;0", value: "29;29;31" };
+const DARK: Palette = {
+  title: "86;168;245", label: "122;126;133", dots: "67;69;74", ip: "106;171;115", error: "240;82;79", command: "229;192;123", value: "188;190;196",
+  cmd: "95;184;101", sudo: "240;82;79", opt: "86;168;245", str: "229;160;90", path: "199;125;187", vars: "255;121;198", op: "229;192;123", num: "42;172;184",
+};
+const LIGHT: Palette = {
+  title: "10;95;204", label: "90;90;96", dots: "176;176;182", ip: "26;127;75", error: "196;48;43", command: "148;98;0", value: "29;29;31",
+  cmd: "26;127;75", sudo: "196;43;28", opt: "10;95;204", str: "176;84;0", path: "138;63;168", vars: "190;24;93", op: "148;98;0", num: "11;114;133",
+};
 
 export function palette(dark: boolean): Palette {
   return dark ? DARK : LIGHT;
@@ -43,7 +53,7 @@ export function colorLine(line: string, p: Palette): string {
   if (PROMPT_RE.test(line) && /^(PS |[\w.-]+@)/.test(line)) {
     // Prompt con comando ya escrito (p. ej. al pegar varias líneas).
     const m = line.match(PROMPT_RE)!;
-    return `${fg(p.dots)}${m[1]}${RESET}${fg(p.command, true)}${m[2]}${RESET}`;
+    return `${fg(p.dots)}${m[1]}${RESET}${colorCommand(m[2], p)}`;
   }
   const lm = line.match(LABEL_RE);
   if (lm) {
@@ -125,6 +135,59 @@ export class OutputHighlighter {
     this.atLineStart = false;
     return inline(p, this.palette);
   }
+}
+
+const IP_WORD = new RegExp(`^${IPV4_RE.source}$`);
+const ELEVATE = new Set(["sudo", "doas", "su", "pkexec", "runas"]);
+const OPS = /^(\|\||&&|>>|2>&1|2>|&>|[|;&<>])/;
+
+/**
+ * 2.1: colorea el comando por partes sin cambiar su longitud visible:
+ * comando, sudo, opciones, textos entre comillas, rutas, $VARIABLES,
+ * operadores (| > && ;), números e IP.
+ */
+export function colorCommand(cmd: string, p: Palette): string {
+  let out = "";
+  let i = 0;
+  let expectCmd = true;
+  const paint = (rgb: string, t: string, bold = false) => `${fg(rgb, bold)}${t}${RESET}`;
+  while (i < cmd.length) {
+    const rest = cmd.slice(i);
+    const ws = rest.match(/^\s+/);
+    if (ws) { out += ws[0]; i += ws[0].length; continue; }
+    const op = rest.match(OPS);
+    if (op) {
+      out += paint(p.op, op[0], true);
+      i += op[0].length;
+      if (/^(\|\||&&|[|;&])$/.test(op[0])) expectCmd = true;
+      continue;
+    }
+    const q = rest[0];
+    if (q === '"' || q === "'") {
+      const end = rest.indexOf(q, 1);
+      const t = end < 0 ? rest : rest.slice(0, end + 1);
+      out += paint(p.str, t);
+      i += t.length;
+      expectCmd = false;
+      continue;
+    }
+    const w = rest.match(/^[^\s|;&<>"']+/)![0];
+    i += w.length;
+    if (expectCmd && /^\w+=/.test(w)) { out += paint(p.vars, w); continue; }
+    if (expectCmd) {
+      if (ELEVATE.has(w)) { out += paint(p.sudo, w, true); continue; }
+      out += paint(p.cmd, w, true);
+      expectCmd = false;
+      continue;
+    }
+    if (/^--?[\w-]/.test(w)) out += paint(p.opt, w);
+    else if (/^\$/.test(w)) out += paint(p.vars, w);
+    else if (IP_WORD.test(w)) out += paint(p.ip, w, true);
+    else if (/^[~./]|\//.test(w)) out += paint(p.path, w);
+    else if (/^\d+$/.test(w)) out += paint(p.num, w);
+    else out += w;
+  }
+  return out;
 }
 
 /** Prompt + comando de la línea donde está el cursor, si se reconoce. */

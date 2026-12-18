@@ -20,7 +20,7 @@ import { basename, clear, errMsg, h, joinLocal, svg } from "./util";
 import { CustomTab, QuickAction, StatusItem } from "./workspace";
 import type { SessionRef } from "./tabs";
 import { dangerous, stripPrompt } from "./danger";
-import { MORE_RE, OutputHighlighter, palette, splitPrompt } from "./termcolor";
+import { colorCommand, MORE_RE, OutputHighlighter, palette, splitPrompt } from "./termcolor";
 import { markFailed, markOk } from "./connstate";
 import { endTask, setTask } from "./tasks";
 import { displayName } from "./names";
@@ -101,6 +101,8 @@ export class TerminalTab extends CustomTab {
       cursorBlink: mode !== "tail",
       scrollback: 20000,
       allowProposedApi: true,
+      // 2.1: marcas de búsqueda en la barra de desplazamiento (decorations del buscador).
+      overviewRulerWidth: 8,
       theme: theme(),
       wordSeparator: " ()[]{}',\"`;|<>",
       rightClickSelectsWord: false,
@@ -601,7 +603,7 @@ export class TerminalTab extends CustomTab {
     }));
   }
 
-  /** Al pulsar Intro, el comando de la línea del prompt se pinta en amarillo. */
+  /** El comando de la línea del prompt se colorea por partes (al escribir y al pulsar Intro). */
   private paintCommand() {
     if (!settings.termHighlight || this.mode === "tail") return;
     const b = this.term.buffer.active;
@@ -612,7 +614,8 @@ export class TerminalTab extends CustomTab {
     const sp = splitPrompt(line.translateToString(true));
     if (!sp || !sp.command || /[^\x20-\x7e\u00a0-\u024f]/.test(sp.prompt + sp.command)) return;
     const p = palette(isDark());
-    this.term.write(`\x1b7\x1b[${sp.prompt.length + 1}G\x1b[1;38;2;${p.command}m${sp.command}\x1b[0m\x1b8`);
+    // 2.1: por partes (comando, opciones, rutas, comillas…), no todo amarillo.
+    this.term.write(`\x1b7\x1b[${sp.prompt.length + 1}G${colorCommand(sp.command, p)}\x1b8`);
   }
 
   private onInput(d: string) {
