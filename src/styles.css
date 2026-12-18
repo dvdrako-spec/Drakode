@@ -1475,3 +1475,8 @@ body.term-full .main:focus-within { border-color: transparent; }
 .btn.ghost { background: transparent; border-color: transparent; color: var(--text-3); }
 .btn.ghost:hover { background: var(--bg-hover); color: var(--text); }
 .cs-actions .btn { display: inline-flex; align-items: center; gap: 6px; }
+
+/* 2.0: arrastrar dentro de Drakode (dndfix.ts) */
+.dnd-ghost { position: fixed; left: 0; top: 0; z-index: 1000; pointer-events: none; padding: 4px 9px; border-radius: 6px; font-size: 12px; background: var(--accent); color: #fff; box-shadow: var(--shadow); white-space: nowrap; }
+body.dnd-active, body.dnd-active * { cursor: grabbing !important; user-select: none; }
+body.dnd-active.dnd-no, body.dnd-active.dnd-no * { cursor: no-drop !important; }

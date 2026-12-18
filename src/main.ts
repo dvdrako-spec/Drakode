@@ -60,6 +60,8 @@ async function main() {
   api.startupMs().then((ms) => (jsStart = Math.max(0, ms - Math.round(performance.now() - t0)))).catch(() => {});
   await loadSettings();
   initTooltips();
+  // 2.0: arrastrar y soltar entre elementos de Drakode en Windows (WebView2).
+  import("./dndfix").then((m) => m.installDndFix(!!(window as { __DRAKODE_DND__?: boolean }).__DRAKODE_DND__));
 
   const root = document.getElementById("app")!;
   const tb = titlebar();
@@ -150,17 +152,30 @@ async function main() {
     for (const p of e.payload) await openPath(p);
   }).catch(() => {});
 
+  // 2.0: la posición que da Windows al soltar archivos puede venir relativa a la
+  // ventana o a la pantalla según la versión de WebView2: se prueban las dos.
+  let winPos = { x: 0, y: 0 };
+  const elsAt = (pos: { x: number; y: number }): Element[] => {
+    const dpr = window.devicePixelRatio || 1;
+    const out: Element[] = [];
+    const a = document.elementFromPoint(pos.x / dpr, pos.y / dpr);
+    if (a) out.push(a);
+    const b = document.elementFromPoint((pos.x - winPos.x) / dpr, (pos.y - winPos.y) / dpr);
+    if (b && b !== a) out.push(b);
+    return out;
+  };
   // Arrastrar y soltar: encima de una carpeta del servidor se sube por SFTP; en el resto, se abre.
   const uploadTarget = (pos: { x: number; y: number }) => {
-    const dpr = window.devicePixelRatio || 1;
-    const el = document.elementFromPoint(pos.x / dpr, pos.y / dpr);
-    return remote.dropTarget(el) || sidebar.dropTarget(el);
+    for (const el of elsAt(pos)) {
+      const t = remote.dropTarget(el) || sidebar.dropTarget(el);
+      if (t) return t;
+    }
+    return null;
   };
   // 1.8: soltar encima de una terminal SSH sube a la carpeta en la que está.
   const termTarget = (pos: { x: number; y: number }) => {
-    const dpr = window.devicePixelRatio || 1;
-    const el = document.elementFromPoint(pos.x / dpr, pos.y / dpr);
-    if (!el?.closest(".xterm")) return null;
+    const el = elsAt(pos).find((x) => x.closest(".xterm"));
+    if (!el) return null;
     const t = ws.allTabs().find((x) => (x as { type?: string }).type === "terminal" && (x as { el?: HTMLElement }).el?.contains(el)) as import("./terminal").TerminalTab | undefined;
     const dir = t?.dropDir();
     return t && dir ? { t, dir } : null;
@@ -170,8 +185,8 @@ async function main() {
     dropHi?.classList.remove("drop-up");
     dropHi = null;
     if (!pos) return;
-    const dpr = window.devicePixelRatio || 1;
-    const el = document.elementFromPoint(pos.x / dpr, pos.y / dpr);
+    const els = elsAt(pos);
+    const el = els.find((x) => x.closest("[data-dir], .tree, .pane")) || els[0];
     const row = el?.closest("[data-dir]") || el?.closest(".tree, .pane");
     if (row) {
       row.classList.add("drop-up");
@@ -180,6 +195,7 @@ async function main() {
   };
   getCurrentWebview().onDragDropEvent(async (e) => {
     const p = e.payload;
+    if (p.type === "enter") getCurrentWindow().innerPosition().then((q) => (winPos = { x: q.x, y: q.y })).catch(() => {});
     if (p.type === "enter" || p.type === "over") {
       const up = uploadTarget(p.position);
       const tt = up ? null : termTarget(p.position);

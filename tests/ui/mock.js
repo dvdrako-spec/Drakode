@@ -24,6 +24,7 @@
   let termN = 1;
   const listeners = {};
   window.__DRAKODE_MOCK_TERM__ = true;
+  window.__DRAKODE_DND__ = true;
   window.__DRAKODE_MOCK__ = { conns, emit: (event, payload) => (listeners[event] || []).forEach((id) => callbacks.get(id)?.({ event, payload, id: 0 })) };
   const handlers = {
     load_store: ({ name }) => store[name] ?? null,
