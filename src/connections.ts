@@ -254,6 +254,9 @@ export class ConnPanel implements SidePanel {
   private list: HTMLElement;
   private filter: HTMLInputElement;
   private selected = "";
+  /** 2.1: filtro rápido del árbol (no se guarda: al reiniciar se ven todas). */
+  private only: "" | "rdp" | "ssh" | "web" | "mxone" | "on" = "";
+  private onlyBtn!: HTMLElement;
 
   constructor() {
     // 1.6: un solo campo: filtra el árbol y, con «usuario@ip», conecta sin guardar.
@@ -316,14 +319,42 @@ export class ConnPanel implements SidePanel {
     onConnState(() => this.render());
     this.el = h("div.side-pane.conn-pane", null,
       h("div.side-head", null, h("div.side-title", null, "Conexiones"), add),
-      h("div.filter-wrap", null, this.filter, h("span.kbd-hint", { "aria-hidden": "true" }, "Ctrl K")),
+      h("div.filter-wrap", null, this.filter, (this.onlyBtn = iconButton(I.filter, "Mostrar solo…", null, () => {
+        const r = this.onlyBtn.getBoundingClientRect();
+        this.onlyMenu(r.left, r.bottom + 4);
+      }, "icon-btn.only-btn")), h("span.kbd-hint", { "aria-hidden": "true" }, "Ctrl K")),
       this.list);
+  }
+
+  private onlyMenu(x: number, y: number) {
+    const opts: [typeof this.only, string][] = [["", "Todas"], ["on", "Solo las conectadas"], ["rdp", "Solo escritorio remoto (RDP)"], ["ssh", "Solo SSH"], ["mxone", "Solo MX-ONE"], ["web", "Solo web"]];
+    contextMenu(x, y, [
+      { title: true, label: "Mostrar" },
+      ...opts.map(([k, label]) => ({ label: (this.only === k ? "✓ " : "　") + label, action: () => {
+        this.only = k;
+        this.onlyBtn.classList.toggle("on", !!k);
+        const tip = k ? `Filtro: ${label.toLowerCase()}` : "Mostrar solo…";
+        this.onlyBtn.dataset.tip = tip;
+        this.onlyBtn.setAttribute("aria-label", tip);
+        this.render();
+      } })),
+    ]);
+  }
+
+  private passOnly(c: Conn): boolean {
+    switch (this.only) {
+      case "": return true;
+      case "on": return connState(c) === "on";
+      case "mxone": return c.kind === "mxone";
+      case "ssh": return proto(c) === "ssh";
+      default: return proto(c) === this.only;
+    }
   }
 
   /** Conexiones que pasan el filtro. */
   private visible(): Conn[] {
     const q = this.filter.value.trim().toLowerCase();
-    return app.remote.conns.filter((c) => !q || `${c.name} ${c.host} ${c.group} ${c.user} ${c.url} ${c.notes}`.toLowerCase().includes(q));
+    return app.remote.conns.filter((c) => this.passOnly(c) && (!q || `${c.name} ${c.host} ${c.group} ${c.user} ${c.url} ${c.notes}`.toLowerCase().includes(q)));
   }
 
   onShow() {
@@ -361,7 +392,7 @@ export class ConnPanel implements SidePanel {
     const walk = (f: Folder, depth: number, pre: string) => {
       const subs = [...f.folders.values()].sort((a, b) => a.name.localeCompare(b.name, "es"));
       for (const s of subs) {
-        const open = !!q || !folded.has(pre + s.path);
+        const open = !!q || !!this.only || !folded.has(pre + s.path);
         const count = this.all(s).length;
         this.list.appendChild(this.folderRow(s, depth, open, count, pre));
         if (open) walk(s, depth + 1, pre);
@@ -374,7 +405,7 @@ export class ConnPanel implements SidePanel {
     const hasTeam = app.remote.conns.some((c) => c.shared) || !!app.remote.teamError;
     if (hasTeam) {
       const section = (key: string, label: string, tip: string, n: number) => {
-        const open = !!q || !folded.has(key);
+        const open = !!q || !!this.only || !folded.has(key);
         this.list.appendChild(h("div.conn-section", {
           "data-tip": tip,
           onclick: () => {
