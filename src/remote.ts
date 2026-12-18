@@ -1152,7 +1152,13 @@ export class RemoteView {
       items.push({ label: "Renombrar", key: "F2", action: () => this.renameSel() });
       items.push({ label: "Eliminar", key: "Supr", action: () => this.deleteSel() });
       items.push({ label: cid ? "Copiar ruta del servidor" : "Copiar ruta", action: () => writeClip(sel.map((x) => x.path).join("\n")) });
-      if (cid) items.push({ label: "Permisos…", action: () => this.chmodDialog(cid, sel, p) });
+      if (cid) items.push({ label: "Permisos", items: [
+        { label: sel.length > 1 ? `Cambiar permisos de ${sel.length} elementos…` : "Cambiar permisos…", action: () => this.chmodDialog(cid, sel, p) },
+        { label: "", separator: true },
+        { label: "Hacer ejecutable (+x)", action: () => this.chmodBits(cid, sel, p, 0o111, true) },
+        { label: "Quitar ejecución (−x)", action: () => this.chmodBits(cid, sel, p, 0o111, false) },
+        { label: "Solo el propietario puede leer (600 / 700)", action: () => this.chmodBits(cid, sel, p, 0o077, false) },
+      ] });
       items.push({ label: "Propiedades", action: () => this.properties(p, e) });
     } else {
       items.push({ label: cid ? "Copiar ruta del servidor" : "Copiar ruta", action: () => writeClip(p.path) });
@@ -1161,6 +1167,22 @@ export class RemoteView {
     items.push({ label: "Nueva carpeta", key: "F7", action: () => this.newFolder() });
     items.push({ label: "Actualizar", key: "Ctrl+R", action: () => this.loadPane(p) });
     contextMenu(x, y, items);
+  }
+
+  /** 2.1: añade o quita bits en varios a la vez, respetando los permisos de cada uno. */
+  private async chmodBits(connId: string, items: Entry[], p: PaneState, bits: number, add: boolean) {
+    let n = 0;
+    for (const it of items) {
+      try {
+        const pr = await api.sftpPerms(connId, it.path);
+        const m = add ? pr.mode | bits : pr.mode & ~bits;
+        if (m !== pr.mode) n += await api.sftpChmod(connId, [it.path], m & 0o7777, false);
+      } catch (e) {
+        toast(`${it.name}: ${errMsg(e)}`, "error");
+      }
+    }
+    toast(n ? `Permisos cambiados en ${n} elemento${n === 1 ? "" : "s"}` : "No había nada que cambiar", "info");
+    this.loadPane(p);
   }
 
   /** Permisos con casillas (chmod), como WinSCP. */
