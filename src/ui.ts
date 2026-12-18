@@ -139,8 +139,19 @@ new MutationObserver((muts) => {
 }).observe(document.body, { childList: true });
 
 /** Abre un diálogo modal y devuelve una función para cerrarlo. */
-export function modal(content: HTMLElement, onEscape?: () => void): () => void {
-  const scrim = h("div.scrim", null, content);
+export function modal(content: HTMLElement, onEscape?: () => void, opts: { side?: boolean } = {}): () => void {
+  // 2.0: diálogos tipo hoja (bajan desde la barra de arriba) o, con «side», un
+  // inspector de 360 px que entra por la derecha encima de la sesión.
+  const scrim = h(`div.scrim${opts.side ? ".side" : ".sheet"}`, null, content);
+  if (opts.side) {
+    // Clic fuera cierra (como Esc).
+    scrim.addEventListener("mousedown", (e) => {
+      if (e.target === scrim) {
+        if (onEscape) onEscape();
+        else close();
+      }
+    });
+  }
   const close = () => {
     scrim.remove();
     const i = openDialogs.indexOf(scrim);
@@ -155,6 +166,15 @@ export function modal(content: HTMLElement, onEscape?: () => void): () => void {
       e.stopPropagation();
       if (onEscape) onEscape();
       else close();
+    } else if (e.key === "Enter" && !e.shiftKey && !e.ctrlKey && !e.altKey && !opts.side) {
+      // 2.0: Intro acepta (salvo en textos de varias líneas o con un botón enfocado).
+      const t = e.target as HTMLElement;
+      if (t.closest("textarea, button, select, a, [contenteditable]")) return;
+      const primaries = content.querySelectorAll<HTMLButtonElement>(".buttons .btn.primary:not([disabled])");
+      if (primaries.length === 1) {
+        e.preventDefault();
+        primaries[0].click();
+      }
     }
   };
   document.addEventListener("keydown", onKey, true);
