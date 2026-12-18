@@ -30,6 +30,11 @@ interface PaneState {
   sig: string;
 }
 
+function samePath(a: string, b: string): boolean {
+  const n = (x: string) => x.replace(/[\\/]+$/, "").toLowerCase();
+  return !!a && !!b && n(a) === n(b);
+}
+
 const THUMB_RE = /\.(png|jpe?g|gif|bmp|webp|svg|ico)$/i;
 const THUMB_MAX = 1536 * 1024;
 
@@ -539,6 +544,7 @@ export class RemoteView {
     if (document.activeElement !== p.pathInput) p.pathInput.value = p.path;
     clear(p.list);
     p.list.classList.toggle("fgrid", !!settings.sftpGrid);
+    p.el.querySelectorAll<HTMLElement>(".pfav").forEach((b) => b.classList.toggle("on", samePath(p.path, b.title)));
     const s = settings.sftpSort;
     const col = (key: "name" | "size" | "modified" | "type", label: string, cls: string) =>
       h(`span.${cls}.sortable${s.key === key ? ".on" : ""}`, { onclick: () => this.sortBy(key), title: `Ordenar por ${label.toLowerCase()}` }, label, s.key === key ? h("i.sort-arrow", null, s.desc ? "▼" : "▲") : null);
@@ -1415,6 +1421,31 @@ export class RemoteView {
     q.appendChild(list);
   }
 
+  /** 2.1: accesos tipo Finder en «Este equipo» (Inicio, Escritorio, Documentos, Descargas, capturas). */
+  private favs: [string, string][] | null = null;
+  private favsBar(): HTMLElement {
+    const bar = h("div.pfavs", { role: "toolbar", "aria-label": "Carpetas favoritas" });
+    const fill = () => {
+      clear(bar);
+      for (const [label, path] of this.favs || []) {
+        bar.appendChild(h(`button.pfav${samePath(this.local.path, path) ? ".on" : ""}`, { onclick: () => this.go(this.local, path), title: path }, label));
+      }
+    };
+    if (this.favs) fill();
+    else {
+      (async () => {
+        const P = await import("@tauri-apps/api/path");
+        const safe = async (f: () => Promise<string>) => f().catch(() => "");
+        const [home, desk, docs, down] = await Promise.all([safe(api.homeDir), safe(P.desktopDir), safe(P.documentDir), safe(P.downloadDir)]);
+        const list: [string, string][] = [["Inicio", home], ["Escritorio", desk], ["Documentos", docs], ["Descargas", down]];
+        if (docs) list.push(["Capturas", joinLocal(joinLocal(docs, "Drakode"), "capturas")]);
+        this.favs = list.filter(([, p]) => !!p);
+        fill();
+      })().catch(() => {});
+    }
+    return bar;
+  }
+
   // ----- pintar -----
 
   render() {
@@ -1472,7 +1503,7 @@ export class RemoteView {
       this.render();
     }, `icon-btn${settings.sftpFollow ? ".on" : ""}`));
     clear(this.local.el);
-    this.local.el.append(localHead, localPath, this.local.list);
+    this.local.el.append(localHead, localPath, this.leftConn ? "" : this.favsBar(), this.local.list);
     clear(this.remote.el);
     this.remote.el.append(remoteHead, remotePath, this.remote.list);
     const row = h("div.panes-row", null, this.local.el, this.remote.el, settings.sftpPreview ? this.previewEl : null);

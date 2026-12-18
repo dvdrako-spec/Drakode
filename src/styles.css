@@ -1655,3 +1655,9 @@ body.focus-mode .titlebar::before, body.detached .titlebar::before { height: 2px
 .fgrid .fthumb.img { background: var(--bg-hover); }
 .fgrid .fthumb.img img { width: 64px; height: 64px; object-fit: cover; }
 .fgrid .frow.up { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 8px 6px; border-radius: 10px; }
+/* 2.1: favoritos de «Este equipo» (tipo Finder, una fila fina) */
+.pfavs { display: flex; gap: 4px; padding: 4px 8px; overflow-x: auto; scrollbar-width: none; flex: none; border-bottom: 1px solid var(--border); }
+.pfavs:empty { display: none; }
+.pfav { height: 22px; padding: 0 9px; border-radius: 11px; border: 0; background: transparent; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.pfav:hover { background: var(--bg-hover); color: var(--text); }
+.pfav.on { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); }
