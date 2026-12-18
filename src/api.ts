@@ -226,7 +226,7 @@ export const api = {
   webNav: (label: string, action: "back" | "forward" | "reload" | "go", url?: string) => invoke<void>("web_nav", { label, action, url: url ?? null }),
   webClose: (label: string) => invoke<void>("web_close", { label }),
   webDevtools: (label: string) => invoke<void>("web_devtools", { label }),
-  webCertAccept: (label: string, host: string, fingerprint: string) => invoke<void>("web_cert_accept", { label, host, fingerprint }),
+  webCertAccept: (label: string, host: string, fingerprint: string, uri: string | null = null, target: string | null = null) => invoke<void>("web_cert_accept", { label, host, fingerprint, uri, target }),
   webLogin: (label: string, user: string, password: string | null) => invoke<void>("web_login", { label, user, password }),
   webHasLogin: (label: string) => invoke<boolean>("web_has_login", { label }),
   webLoginState: (label: string) => invoke<"form" | "none" | "unknown">("web_login_state", { label }),

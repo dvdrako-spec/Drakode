@@ -15,7 +15,7 @@ import { keepWindowMode } from "./winrescue";
 
 interface WebEvent {
   label: string;
-  kind: "nav" | "title" | "loaded" | "cert" | "download" | "fullscreen";
+  kind: "nav" | "title" | "loaded" | "cert" | "download" | "fullscreen" | "external";
   text: string;
   extra: string;
   ok: boolean;
@@ -249,7 +249,10 @@ export class WebTab extends CustomTab {
         this.group?.renderTabs();
         break;
       case "cert":
-        this.askCert(e.text, ...(e.extra.split("|") as [string, string]));
+        this.askCert(e.text, ...(e.extra.split("|") as [string, string, string, string]));
+        break;
+      case "external":
+        toast(`La web abre un programa de Windows (${e.text.split(":")[0]}): se ha pasado a Windows.`, "info", 6000);
         break;
       case "download":
         if (e.ok) toast(`Descargado en ${e.text}`, "info", 6000);
@@ -258,7 +261,7 @@ export class WebTab extends CustomTab {
     }
   }
 
-  private async askCert(host: string, fp: string, old: string) {
+  private async askCert(host: string, fp: string, old: string, uri = "", target = "") {
     const ok = old
       ? await ask(`¡El certificado de ${host} ha cambiado!`,
         `La web presenta un certificado distinto del que se aceptó la otra vez.\n\nAntes: ${old}\nAhora: ${fp}\n\nPuede ser normal (se renovó o se reinstaló el equipo) o alguien intentando suplantarlo. Acéptalo solo si sabes por qué ha cambiado.`,
@@ -266,7 +269,8 @@ export class WebTab extends CustomTab {
       : await ask(`Certificado de ${host}`,
         `La web usa un certificado propio (autofirmado), lo normal en equipos como el SBC o la consola de MX-ONE.\n\nHuella SHA-256:\n${fp}\n\nSi lo aceptas, Drakode lo recordará para este equipo y avisará si cambia.`,
         [{ label: "Cancelar", value: false }, { label: "Aceptar y recordar", value: true, primary: true }], false);
-    if (ok && this.label) await api.webCertAccept(this.label, host, fp).catch((e) => toast(errMsg(e), "error"));
+    // 2.0: sigue a la página que se cortó (no recarga el login) y en la ventanita donde ocurrió.
+    if (ok && this.label) await api.webCertAccept(this.label, host, fp, uri || null, target || null).catch((e) => toast(errMsg(e), "error"));
   }
 
   private async login() {
