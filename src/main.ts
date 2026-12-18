@@ -19,31 +19,51 @@ import { clear, errMsg, h, svg } from "./util";
 import { TextTab, Workspace } from "./workspace";
 
 function welcome(): HTMLElement {
-  const action = (icon: string, label: string, key: string, fn: () => void, primary = false) =>
-    h(`button.action${primary ? ".primary" : ""}`, { onclick: fn }, svg(icon), h("span", { style: { flexGrow: "1" } }, label), h("span.k", null, key));
+  // 2.1: logo grande, buscador (Ctrl K), recientes en tarjetas y acciones discretas.
+  const action = (icon: string, label: string, key: string, fn: () => void) =>
+    h("button.waction", { onclick: fn, "data-tip": `${label}${key ? " · " + key : ""}`, "aria-label": label }, svg(icon), h("span", null, label));
+  const search = h("button.wsearch", { onclick: () => import("./palette").then((m) => m.openPalette()) },
+    svg(I.search), h("span.grow", null, "Buscar conexión, IP o usuario@ip…"), h("kbd", null, "Ctrl K"));
   return h("main.welcome", null,
-    svg(I.logo(72, 3)),
-    h("div", { style: { display: "flex", flexDirection: "column", alignItems: "center", gap: "6px" } },
-      h("h1", null, "Drakode"),
-      h("p", null, "Abre una conexión del árbol o búscala.")),
-    h("div.actions", null,
-      action(I.search, "Buscar conexión o pestaña…", "Ctrl K", () => import("./palette").then((m) => m.openPalette()), true),
-      action(I.servers, "Árbol de conexiones", "Ctrl B", () => app.sidebar.setView("conns")),
-      action(I.powershell, "Terminal PowerShell", "Ctrl Alt T", async () => (await import("./terminal")).openLocalTerminal(app.sidebar.localRoot() || "")),
-      action(I.folder, "Abrir carpeta…", "Ctrl Mayús O", () => app.sidebar.pickFolder()),
-      action(I.openFile, "Abrir archivo…", "Ctrl O", () => commands.openFile()),
+    h("div.wlogo", null, svg(I.logo(96, 3))),
+    h("h1", null, "Drakode"),
+    search,
+    recentBlock,
+    h("div.wactions", null,
+      action(I.servers, "Conexiones", "Ctrl B", () => app.sidebar.setView("conns")),
+      action(I.powershell, "PowerShell", "Ctrl Alt T", async () => (await import("./terminal")).openLocalTerminal(app.sidebar.localRoot() || "")),
+      action(I.folder, "Abrir carpeta", "Ctrl Mayús O", () => app.sidebar.pickFolder()),
+      action(I.openFile, "Abrir archivo", "Ctrl O", () => commands.openFile()),
+      action(I.keyboard, "Atajos", "F1", () => import("./shortcutsheet").then((m) => m.showShortcuts())),
     ),
     closedBlock,
-    h("p.hint", null, "También puedes arrastrar archivos o carpetas a esta ventana. Ctrl+P abre rápido lo reciente."),
   );
+}
+
+const recentBlock = h("div.wrecent");
+async function renderRecent() {
+  const { lastUsed, whenText } = await import("./connstate");
+  const { connIconFor, openConn, connState } = await import("./connections");
+  clear(recentBlock);
+  const list = app.remote.conns.filter((c) => !c.temporary && lastUsed(c.id)).sort((a, b) => lastUsed(b.id) - lastUsed(a.id)).slice(0, 8);
+  if (!list.length) return;
+  recentBlock.append(h("div.wsec", null, "Recientes"), h("div.wcards", null, ...list.map((c) => {
+    const client = (c.group || "").split("/")[0];
+    const st = connState(c);
+    return h("button.wcard", { onclick: () => openConn(c), title: `${c.name}${c.host ? " · " + c.host : ""}` },
+      h(`span.wicon.${c.protocol || "ssh"}`, null, svg(connIconFor(c)), h(`span.wst.${st}`)),
+      h("span.wname", null, client && c.name.toLowerCase().endsWith(` - ${client.toLowerCase()}`) ? c.name.slice(0, -client.length - 3) : c.name),
+      h("span.wmeta", null, [client, whenText(lastUsed(c.id))].filter(Boolean).join(" · ")));
+  })));
 }
 
 const closedBlock = h("div.closed-list");
 function renderClosed() {
   clear(closedBlock);
   const list = app.ws.closed.slice(0, 5);
+  renderRecent().catch(() => {});
   if (!list.length) return;
-  closedBlock.append(h("div.side-section", null, "Cerrados recientemente"),
+  closedBlock.append(h("div.wsec", null, "Cerrados recientemente"),
     ...list.map((r) => h("button.recent", { onclick: () => app.ws.reopen(r), title: r.path },
       h("span.rname", null, r.title), h("span.rpath", null, r.connName ? `${r.connName} · ${r.path}` : r.path))));
 }
@@ -138,6 +158,7 @@ async function main() {
   const remoteReady = remote.init().catch(() => {});
   remote.onConnChange = () => {
     sidebar.connsChanged();
+    if (ws.isEmpty()) renderRecent().catch(() => {});
     if (isMain) import("./tray").then((m) => m.trayConnsChanged()).catch(() => {});
   };
   if (isMain) remoteReady.then(() => import("./tray").then((m) => m.initTray())).catch(() => {});
