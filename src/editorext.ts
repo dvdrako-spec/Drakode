@@ -13,6 +13,7 @@ import { highlight, Lang } from "./languages";
 import { settings } from "./settings";
 import { foldExt } from "./ide";
 import { editKeys, whitespaceExt, zoomWheel } from "./editmenu";
+import { nppKeys } from "./npp";
 
 // ---------- extensiones del editor ----------
 
@@ -43,6 +44,7 @@ export function baseExtensions(onUpdate: (u: ViewUpdate) => void): Extension[] {
     highlight,
     wsC.of(whitespaceExt()),
     editKeys(),
+    nppKeys(),
     zoomWheel(),
     keymap.of([indentWithTab, ...defaultKeymap.filter((k) => k.key !== "Mod-d" && k.key !== "Mod-Shift-l" && k.key !== "Mod-Alt-\\"), ...historyKeymap, ...foldKeymap]),
     EditorView.updateListener.of(onUpdate),

@@ -171,7 +171,7 @@ export interface FaultReport { groups: FaultGroup[]; linesWithFaults: number; sc
 
 
 export const api = {
-  readText: (path: string) => invoke<TextDoc>("read_text_file", { path }),
+  readText: (path: string, encoding: string | null = null) => invoke<TextDoc>("read_text_file", { path, encoding }),
   clearReadonly: (path: string) => invoke<void>("clear_readonly", { path }),
   writeText: (path: string, text: string, encoding: Encoding, eol: Eol) =>
     invoke<number>("write_text_file", { path, text, encoding, eol }),
@@ -272,7 +272,7 @@ export const api = {
   sftpDisconnect: (id: string) => invoke<void>("sftp_disconnect", { id }),
   sftpConnected: () => invoke<string[]>("sftp_connected"),
   sftpList: (id: string, path: string) => invoke<Entry[]>("sftp_list", { id, path }),
-  sftpReadText: (id: string, path: string) => invoke<TextDoc>("sftp_read_text", { id, path }),
+  sftpReadText: (id: string, path: string, encoding: string | null = null) => invoke<TextDoc>("sftp_read_text", { id, path, encoding }),
   filePeek: (id: string, path: string, max: number) => invoke<string>("file_peek", { id, path, max }),
   sftpWriteText: (id: string, path: string, text: string, encoding: Encoding, eol: Eol) =>
     invoke<number>("sftp_write_text", { id, path, text, encoding, eol }),

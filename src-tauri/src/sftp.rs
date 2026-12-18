@@ -936,7 +936,7 @@ pub struct RemoteDoc {
 }
 
 #[tauri::command]
-pub async fn sftp_read_text(state: tauri::State<'_, Sftp>, id: String, path: String) -> CmdResult<RemoteDoc> {
+pub async fn sftp_read_text(state: tauri::State<'_, Sftp>, id: String, path: String, encoding: Option<encoding::Encoding>) -> CmdResult<RemoteDoc> {
     let l = state.get(&id).await?;
     let meta = l.sftp()?.metadata(path.clone()).await.map_err(|e| sftp_err(&path, e))?;
     let size = meta.size.unwrap_or(0);
@@ -947,7 +947,10 @@ pub async fn sftp_read_text(state: tauri::State<'_, Sftp>, id: String, path: Str
         return Err(E::code("too_big", format!("El archivo pesa {} MB. Ábrelo en el visor de registros.", size / 1024 / 1024)));
     }
     let bytes = read_all(&l, &path).await?;
-    let d = encoding::decode(&bytes);
+    let d = match encoding {
+        Some(e) => encoding::decode_as(&bytes, e),
+        None => encoding::decode(&bytes),
+    };
     let eol = remote_eol(&path, &d.text, d.eol);
     let readonly = meta.permissions.is_some_and(|p| p & 0o222 == 0);
     Ok(RemoteDoc { path, text: d.text, encoding: d.encoding, eol, binary: d.binary, size, modified: meta.mtime.unwrap_or(0) as i64, readonly })

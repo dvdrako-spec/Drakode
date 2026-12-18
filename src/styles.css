@@ -1548,3 +1548,30 @@ body.dnd-active.dnd-no, body.dnd-active.dnd-no * { cursor: no-drop !important; }
 .tp-add-title { font-size: 12px; font-weight: 600; }
 .tp-add-row { display: flex; gap: 6px; }
 .tp-add-row > * { flex: 1; min-width: 0; }
+
+/* 2.1: Notepad++ en el editor: marcadores, colores, fin de línea, macro */
+.cm-bookmark-gutter { width: 14px; cursor: pointer; }
+.cm-bookmark-gutter .cm-gutterElement { display: flex; align-items: center; justify-content: center; }
+.cm-bookmark { display: block; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+.cm-mk { border-radius: 2px; }
+.cm-mk-0 { background: #ffd60a55; }
+.cm-mk-1 { background: #30d15855; }
+.cm-mk-2 { background: #64d2ff55; }
+.cm-mk-3 { background: #ff9f0a55; }
+.cm-mk-4 { background: #ff6b9a55; }
+.cm-mk-5 { background: #bf5af255; }
+.cm-mk-6 { background: #ff453a55; }
+.cm-mk-7 { background: #8e8e9355; }
+.cm-eol { color: var(--gutter); opacity: 0.7; font-size: 0.75em; margin-left: 4px; padding: 0 3px; border-radius: 3px; background: var(--bg-hover); user-select: none; }
+body.macro-rec .statusbar::before, body.macro-rec .tb-where::before { content: "● REC"; color: var(--danger); font-weight: 600; margin-right: 8px; }
+.hash-list { display: flex; flex-direction: column; gap: 6px; }
+.hash-row { display: flex; align-items: center; gap: 8px; }
+.hash-name { width: 64px; font-size: 12px; color: var(--muted); }
+.hash-val { flex-grow: 1; font-family: var(--font-mono); font-size: 11.5px; word-break: break-all; user-select: all; }
+
+/* 2.1: barra de menús solo con editor */
+.tb-menubar { display: none; align-items: center; gap: 0; margin-right: 6px; flex: none; }
+.tb-menubar.show { display: flex; }
+.tb-menu { border: 0; background: transparent; color: var(--text-2); font: inherit; font-size: 12.5px; padding: 4px 8px; border-radius: 6px; cursor: default; }
+.tb-menu:hover { background: var(--bg-hover); color: var(--text); }
+@media (max-width: 1000px) { .tb-menubar { display: none !important; } }

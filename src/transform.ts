@@ -2,10 +2,11 @@
 import { app } from "./app";
 import { contextMenu, toast } from "./ui";
 import { TextTab } from "./workspace";
+import { settings } from "./settings";
 
 type Fn = (lines: string[], text: string) => string;
 /** 1.5.3: estas conversiones cambian solo lo seleccionado (no la línea entera). */
-const EXACT = new Set(["MAYÚSCULAS", "minúsculas", "Primera Letra En Mayúscula"]);
+const EXACT = new Set(["MAYÚSCULAS", "minúsculas", "Primera Letra En Mayúscula", "Codificar en Base64", "Decodificar Base64", "Codificar para URL", "Decodificar URL"]);
 
 const coll = new Intl.Collator("es", { numeric: true, sensitivity: "base" });
 
@@ -20,7 +21,41 @@ const ops: { label: string; fn: Fn }[] = [
   { label: "minúsculas", fn: (_l, t) => t.toLocaleLowerCase("es") },
   { label: "Primera Letra En Mayúscula", fn: (_l, t) => titleCase(t) },
   { label: "CSV a tabla (Markdown)", fn: (_l, t) => csvToTable(t) },
+  // 2.1: como Notepad++ (Editar › Operaciones en blanco y Herramientas).
+  { label: "Tabulaciones a espacios", fn: (l) => l.map((x) => tabsToSpaces(x, settings.tabSize)).join("\n") },
+  { label: "Espacios iniciales a tabulaciones", fn: (l) => l.map((x) => x.replace(/^ +/, (m) => "\t".repeat(Math.floor(m.length / settings.tabSize)) + " ".repeat(m.length % settings.tabSize))).join("\n") },
+  { label: "Codificar en Base64", fn: (_l, t) => b64encode(t) },
+  { label: "Decodificar Base64", fn: (_l, t) => b64decode(t) },
+  { label: "Codificar para URL", fn: (_l, t) => encodeURIComponent(t) },
+  { label: "Decodificar URL", fn: (_l, t) => { try { return decodeURIComponent(t.replace(/\+/g, " ")); } catch { return t; } } },
 ];
+
+/** Tabulaciones a espacios respetando las columnas (como Notepad++). */
+export function tabsToSpaces(line: string, size: number): string {
+  let out = "";
+  for (const ch of line) {
+    if (ch === "\t") out += " ".repeat(size - (out.length % size));
+    else out += ch;
+  }
+  return out;
+}
+
+export function b64encode(t: string): string {
+  const bytes = new TextEncoder().encode(t);
+  let bin = "";
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin);
+}
+
+export function b64decode(t: string): string {
+  try {
+    const bin = atob(t.replace(/\s+/g, ""));
+    return new TextDecoder("utf-8", { fatal: false }).decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)));
+  } catch {
+    toast("No es Base64 válido");
+    return t;
+  }
+}
 
 /** Primera letra en mayúscula respetando siglas (SSH, IP, MX-ONE se quedan igual).
  *  Si todo el texto está en mayúsculas, se convierte entero. */

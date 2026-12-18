@@ -1,6 +1,7 @@
 // Barra de título propia y fila de iconos con tooltip y atajo.
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { app } from "./app";
+import { hasMacro, isRecording, MARK_COLORS } from "./npp";
 import { I } from "./icons";
 import { isDark, settings, update } from "./settings";
 import { contextMenu, iconButton, MenuItem, noticeBadge, noticesPanel, onNotices, popover } from "./ui";
@@ -63,8 +64,28 @@ export function titlebar(): { el: HTMLElement; tabs: HTMLElement; renderWhere: (
     app.toolbar.openMenu(r.right - 300, r.bottom + 4);
   }, "tb-btn");
   const maxBtn = h("button", { "aria-label": "Maximizar", onclick: () => toggleMaximizeSafe() }, svg(I.max));
+  // 2.1: barra de menús (Archivo, Editar, Buscar, Ver…) solo con un editor de texto delante.
+  const menubar = h("nav.tb-menubar", { "aria-label": "Menús" });
+  let menubarOn = false;
+  const renderMenubar = () => {
+    const on = app.ws.active instanceof TextTab;
+    menubar.classList.toggle("show", on);
+    if (on === menubarOn) return;
+    menubarOn = on;
+    clear(menubar);
+    if (!on) return;
+    for (const name of ["Archivo", "Editar", "Buscar", "Ver", "Herramientas"]) {
+      const b: HTMLElement = h("button.tb-menu", { type: "button", role: "menuitem", onclick: () => {
+        const r = b.getBoundingClientRect();
+        const items = app.toolbar.topMenus().find(([n]) => n === name)?.[1] || [];
+        contextMenu(r.left, r.bottom + 2, items);
+      } }, name);
+      menubar.append(b);
+    }
+  };
   const el = h("header.titlebar", { "data-tauri-drag-region": "" },
     h("div.tb-logo", { "data-tauri-drag-region": "", title: "Drakode" }, svg(I.logo(22))),
+    menubar,
     tabs,
     allTabs,
     h("div.tb-drag", { "data-tauri-drag-region": "" }),
@@ -83,6 +104,7 @@ export function titlebar(): { el: HTMLElement; tabs: HTMLElement; renderWhere: (
     if ((e.target as HTMLElement).hasAttribute("data-tauri-drag-region") || (e.target as HTMLElement).classList.contains("tabbar")) toggleMaximizeSafe();
   });
   const renderWhere = () => {
+    renderMenubar();
     clear(where);
     const t = app.ws.active;
     const w = t?.where() || "";
@@ -169,6 +191,16 @@ export class Toolbar {
     this.el = h("div.toolbar", { role: "toolbar", "aria-label": "Herramientas" });
   }
 
+  /** 2.1: menús de arriba para la barra de menús (solo con un editor de texto delante). */
+  topMenus(): [string, MenuItem[]][] {
+    this.render();
+    const get = (name: string) => this.menu.find((m) => m.label === name)?.items || [];
+    const edit = get("Editar");
+    const isFind = (m: MenuItem) => /^(✓ )?(Buscar|Reemplazar|Marcar|Marcadores|Ir a)/.test(m.label);
+    const out: [string, MenuItem[]][] = [["Archivo", get("Archivo")], ["Editar", edit.filter((m) => !isFind(m))], ["Buscar", edit.filter(isFind)], ["Ver", get("Ver")], ["Herramientas", get("Herramientas")]];
+    return out.filter(([, items]) => items.some((i) => !i.separator));
+  }
+
   openMenu(x: number, y: number) {
     this.render();
     contextMenu(x, y, this.menu);
@@ -248,6 +280,28 @@ export class Toolbar {
         }
         if (STRUCTURED.has(text.lang.id)) B(I.format, "Formatear el documento", "Mayús+Alt+F", () => formatDocument(text), undefined, text.readonly);
         B(I.transform, "Convertir texto", null, (b) => transformMenu(...below(b)), undefined, text.readonly);
+        // 2.1: como Notepad++: marcar con colores, marcadores, macros y reemplazar en todas.
+        const v = () => app.ws.view;
+        const npp = (fn: (m: typeof import("./npp"), v: import("@codemirror/view").EditorView) => unknown) => () => { const w = v(); if (w) import("./npp").then((m) => fn(m, w)); };
+        cur.push({ label: "Marcar con color", items: [
+          ...MARK_COLORS.map(([c, name], i) => ({ label: `Marcar con ${name.toLowerCase()}`, swatch: c, action: npp((m, w) => m.markWithStyle(w, i)) })),
+          { separator: true, label: "" },
+          { label: "Quitar todos los colores", action: npp((m, w) => m.clearStyles(w)) },
+        ] });
+        cur.push({ label: "Marcadores", items: [
+          { label: "Poner / quitar marcador", key: "Ctrl+F2", action: npp((m, w) => m.toggleBookmark(w)) },
+          { label: "Siguiente marcador", key: "F2", action: npp((m, w) => m.nextBookmark(w, 1)) },
+          { label: "Marcador anterior", key: "Mayús+F2", action: npp((m, w) => m.nextBookmark(w, -1)) },
+          { label: "Copiar las líneas marcadas", action: npp((m, w) => m.bookmarkedLines(w, "copy")) },
+          { label: "Borrar las líneas marcadas", disabled: text.readonly, action: npp((m, w) => m.bookmarkedLines(w, "delete")) },
+          { label: "Quitar todos los marcadores", key: "Ctrl+Mayús+F2", action: npp((m, w) => m.clearBookmarks(w)) },
+        ] });
+        cur.push({ label: "Macro", items: [
+          { label: isRecording() ? "Parar la grabación de la macro" : "Grabar una macro", key: "Ctrl+Mayús+R", action: () => import("./npp").then((m) => m.toggleRecording()) },
+          { label: "Repetir la macro", key: "Ctrl+Mayús+P", disabled: !hasMacro(), action: npp((m, w) => m.playMacro(w)) },
+          { label: "Repetir la macro varias veces…", disabled: !hasMacro(), action: npp((m, w) => m.playMacroTimes(w)) },
+        ] });
+        if (!text.readonly) M(I.replace, "Reemplazar en las pestañas abiertas…", null, () => import("./npp").then((m) => m.replaceInTabs()));
         M(I.snippet, "Fragmentos y plantillas", "Ctrl+Mayús+I", () => app.sidebar.setView("snippets"));
         if (text.source.kind !== "untitled") {
           M(I.compare, "Comparar archivos…", "Ctrl+D", () => commands.compare());
@@ -261,6 +315,7 @@ export class Toolbar {
     if (text) {
       M(I.wrap, "Ajuste de línea", "Alt+Z", () => commands.toggleWrap(), settings.wrap);
       M(I.eye, "Mostrar espacios y tabulaciones", null, () => commands.toggleWhitespace(), settings.showWhitespace);
+      M(I.eye, "Mostrar el fin de línea (CR LF)", null, () => import("./npp").then((m) => m.toggleEol()), !!settings.showEol);
       if (text.lang.id === "markdown") B(I.eye, "Vista previa de Markdown", "Ctrl+Mayús+V", () => commands.toggleMdPreview(), text.mdMode !== "editor");
       if (STRUCTURED.has(text.lang.id) && (text.lang.id === "json" || text.lang.id === "yaml" || text.lang.id === "xml")) B(I.structure, "Vista de estructura", null, () => app.ws.toggleStructure(text), text.structureOpen);
     }
@@ -280,6 +335,7 @@ export class Toolbar {
     cur = tools;
     M(I.search, "Buscar conexión o pestaña…", "Ctrl+K", () => import("./palette").then((m) => m.openPalette()));
     if (t?.sessionRef()) M(I.split, "Sacar la pestaña a otra ventana", null, () => import("./detach").then((m) => m.detachTab(t)));
+    if (text) M(I.format, "Hash del texto (MD5, SHA-1, SHA-256)…", null, () => { const w = app.ws.view; if (w) import("./npp").then((m) => m.hashDialog(w)); });
     M(I.terminal, "Reproducir una grabación…", null, () => import("./recorder").then((m) => m.pickRecording()));
     M(I.history, "Papelera de conexiones…", null, () => import("./trash").then((m) => m.openTrash()));
     msep();

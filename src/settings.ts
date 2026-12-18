@@ -53,6 +53,8 @@ export interface Settings {
   termHighlight: boolean;
   /** 1.5.3: mostrar espacios y tabulaciones en el editor. */
   showWhitespace: boolean;
+  /** 2.1: ver el fin de línea (CR LF / LF) al final de cada línea. */
+  showEol?: boolean;
   /** 1.5: pasar solo las páginas «--More--». */
   autoMore: "mxone" | "all" | "off";
   /** 1.5: formatear JSON/YAML/XML/scripts al guardar. */

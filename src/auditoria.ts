@@ -514,7 +514,8 @@ function editorChecks(): [string, Check][] {
     const menu = await waitFor(() => /aguja_drakode/.test(document.querySelector("body > .menu")?.textContent || ""), 1500);
     cerrarTodo();
     add({ area: "Buscar", nombre: "Buscar en todas las pestañas abiertas", peso: 2, estado: menu ? "ok" : dlg ? "falla" : "falta", detalle: menu ? "Solo buscar (no reemplazar en todas)" : "", drakode: "Clic derecho › Buscar en las pestañas abiertas…", npp: "Buscar › Buscar en todos los documentos abiertos" });
-    if (menu) add({ area: "Buscar", nombre: "Reemplazar en todas las pestañas abiertas", peso: 1, estado: "falta", detalle: "Solo se puede buscar", npp: "Reemplazar en todos los documentos abiertos" });
+    const repl = menuPrincipal().some((x) => /reemplazar en (las|todas las) pestañas/i.test(x.label));
+    add({ area: "Buscar", nombre: "Reemplazar en todas las pestañas abiertas", peso: 1, estado: repl ? "ok" : "falta", detalle: repl ? "" : "Solo se puede buscar", drakode: "Editar › Reemplazar en las pestañas abiertas…", npp: "Reemplazar en todos los documentos abiertos" });
   });
   c("Buscar en carpeta", async (add) => {
     await app.sidebar.setView("search");
@@ -764,7 +765,9 @@ function editorChecks(): [string, Check][] {
       const extra = !!document.querySelector("body > .menu, body > .scrim, body > .qo-scrim");
       cerrarTodo();
       if (lang !== "text") await preparar("", undefined, "text");
-      add({ area: "Atajos de Notepad++", nombre: `${combo} · ${nombre}`, peso: 1, estado: ok ? "ok" : "falta", detalle: ok ? "" : `En Drakode: ${drakode}${extra ? " (y este atajo abre otra cosa)" : ""}`, drakode, npp: combo });
+      // 2.1: Ctrl+D y Ctrl+J se quedan con su función de Drakode (decisión de Dany): no cuentan.
+      const decidido = combo === "Ctrl+d" || combo === "Ctrl+j";
+      add({ area: "Atajos de Notepad++", nombre: `${combo} · ${nombre}`, peso: decidido ? 0 : 1, estado: ok || decidido ? "ok" : "falta", detalle: ok ? "" : decidido ? `Se queda el de Drakode (decidido). En Drakode: ${drakode}` : `En Drakode: ${drakode}${extra ? " (y este atajo abre otra cosa)" : ""}`, drakode, npp: combo });
     });
   atajo("duplicar línea", "Ctrl+d", "a1\nb2", [1, 1], (d) => d === "a1\na1\nb2", "Mayús+Alt+↓ (Ctrl+D es Comparar)");
   atajo("borrar línea", "Ctrl+Mayús+l", "a1\nb2\nc3", [4, 4], (d) => d === "a1\nc3", "Ctrl+L");

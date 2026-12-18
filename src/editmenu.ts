@@ -9,6 +9,7 @@ import { app } from "./app";
 import { settings } from "./settings";
 import { contextMenu, MenuItem, toast } from "./ui";
 import { TextTab } from "./workspace";
+import { clearStyles, MARK_COLORS, markWithStyle, toggleBookmark, toggleEol } from "./npp";
 
 function ro(v: EditorView) {
   if (v.state.readOnly) {
@@ -181,6 +182,13 @@ export function editorMenu(v: EditorView, x: number, y: number) {
     { label: "minúsculas", key: "Ctrl+U", disabled: readonly, action: run((w) => changeCase(w, false)) },
     { label: "Insertar fecha y hora", key: "Ctrl+Alt+D", disabled: readonly, action: run(insertDateTime) },
     { label: "Convertir texto…", disabled: readonly, action: () => import("./transform").then((m) => m.transformMenu(x, y)) },
+    // 2.1: como Notepad++.
+    { label: "Marcar con color", items: [
+      ...MARK_COLORS.map(([c, name], i) => ({ label: `Marcar con ${name.toLowerCase()}`, swatch: c, action: () => markWithStyle(v, i) })),
+      { separator: true, label: "" },
+      { label: "Quitar todos los colores", action: () => clearStyles(v) },
+    ] },
+    { label: "Poner / quitar marcador", key: "Ctrl+F2", action: run(toggleBookmark) },
     { separator: true, label: "" },
     { label: "Buscar", key: "Ctrl+F", action: () => app.ws.openFind(false) },
     { label: "Reemplazar", key: "Ctrl+H", disabled: readonly, action: () => app.ws.openFind(true) },
@@ -188,6 +196,7 @@ export function editorMenu(v: EditorView, x: number, y: number) {
     { label: "Ir a la línea…", key: "Ctrl+G", action: () => app.ws.askGoToLine() },
     { separator: true, label: "" },
     { label: `${settings.showWhitespace ? "✓ " : ""}Mostrar espacios y tabulaciones`, action: () => import("./commands").then((m) => m.commands.toggleWhitespace()) },
+    { label: `${settings.showEol ? "✓ " : ""}Mostrar el fin de línea (CR LF)`, action: () => toggleEol() },
   ];
   if (text && text.source.kind !== "untitled") {
     items.push({ label: text.source.kind === "remote" ? "Recargar desde el servidor" : "Recargar desde el disco", action: () => app.ws.reloadManual(text) });

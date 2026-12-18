@@ -74,6 +74,28 @@ pub fn decode(bytes: &[u8]) -> Decoded {
     Decoded { text, encoding, eol, binary }
 }
 
+/// 2.1: «Volver a abrir con…»: decodifica con la codificación pedida (para
+/// arreglar tildes rotas cuando la detección automática se equivoca).
+pub fn decode_as(bytes: &[u8], enc: Encoding) -> Decoded {
+    let (text, skip) = match enc {
+        Encoding::Utf8 | Encoding::Utf8Bom => {
+            let b = if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) { &bytes[3..] } else { bytes };
+            (String::from_utf8_lossy(b).into_owned(), 0)
+        }
+        Encoding::Utf16Le => {
+            (encoding_rs::UTF_16LE.decode_without_bom_handling(if bytes.starts_with(&[0xFF, 0xFE]) { &bytes[2..] } else { bytes }).0.into_owned(), 0)
+        }
+        Encoding::Utf16Be => {
+            (encoding_rs::UTF_16BE.decode_without_bom_handling(if bytes.starts_with(&[0xFE, 0xFF]) { &bytes[2..] } else { bytes }).0.into_owned(), 0)
+        }
+        Encoding::Windows1252 => (encoding_rs::WINDOWS_1252.decode(bytes).0.into_owned(), 0),
+    };
+    let _ = skip;
+    let eol = detect_eol(&text);
+    let text = if text.contains('\r') { normalize_newlines(&text) } else { text };
+    Decoded { text, encoding: enc, eol, binary: false }
+}
+
 /// UTF-16 sin BOM: muchos bytes nulos en posiciones alternas.
 fn sniff_utf16_without_bom(bytes: &[u8]) -> Option<Encoding> {
     if bytes.len() < 4 || bytes.len() % 2 != 0 {
@@ -157,6 +179,14 @@ pub fn encode(text: &str, encoding: Encoding, eol: Eol) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn volver_a_abrir_con_otra_codificacion() {
+        // «canción» en Windows-1252 leído a la fuerza como 1252 y como UTF-8.
+        let b = [b'c', b'a', b'n', b'c', b'i', 0xF3, b'n'];
+        assert_eq!(decode_as(&b, Encoding::Windows1252).text, "canción");
+        assert_eq!(decode_as("canción".as_bytes(), Encoding::Utf8).text, "canción");
+    }
 
     #[test]
     fn utf8_crlf_roundtrip() {
