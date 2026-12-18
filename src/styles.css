@@ -1644,3 +1644,14 @@ body.focus-mode .titlebar::before, body.detached .titlebar::before { height: 2px
 .conn-card .grow { flex: 1; }
 .conn-card .cc-head .cicon { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; background: color-mix(in srgb, currentColor 12%, transparent); flex: none; }
 .conn-card .cc-head .cicon svg { width: 18px; height: 18px; }
+/* 2.1: archivos en cuadrícula con miniaturas */
+.fgrid { display: grid !important; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 6px; padding: 8px; align-content: start; }
+.fgrid .frow.ftile { display: flex; flex-direction: column; align-items: center; gap: 6px; height: auto; padding: 8px 6px; border-radius: 10px; text-align: center; }
+.fgrid .frow.ftile .ft, .fgrid .frow.ftile .fs, .fgrid .frow.ftile .fm { display: none; }
+.fgrid .frow.ftile .fn { display: block; width: 100%; font-size: 12px; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fgrid .frow.ftile .fn > .ficon, .fgrid .frow.ftile .fn > .foicon { display: none; }
+.fgrid .fthumb { width: 64px; height: 64px; display: grid; place-items: center; border-radius: 8px; overflow: hidden; }
+.fgrid .fthumb > .ficon, .fgrid .fthumb > .foicon { transform: scale(2.4); }
+.fgrid .fthumb.img { background: var(--bg-hover); }
+.fgrid .fthumb.img img { width: 64px; height: 64px; object-fit: cover; }
+.fgrid .frow.up { display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 8px 6px; border-radius: 10px; }

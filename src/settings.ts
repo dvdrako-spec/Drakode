@@ -118,6 +118,8 @@ export interface Settings {
   /** 1.9: archivos (SFTP): orden de las columnas, vista previa y seguir a la terminal. */
   sftpSort: { key: "name" | "size" | "modified" | "type"; desc: boolean };
   sftpPreview: boolean;
+  /** 2.1: archivos en lista o en cuadrícula con miniaturas. */
+  sftpGrid: boolean;
   sftpFollow: boolean;
   /** 1.9: actualizar sola la carpeta del servidor que se ve (segundos; 0 = no). */
   sftpAutoRefresh: number;
@@ -207,6 +209,7 @@ export const defaults: Settings = {
   connLastUsed: {},
   sftpSort: { key: "name", desc: false },
   sftpPreview: true,
+  sftpGrid: false,
   sftpFollow: true,
   sftpAutoRefresh: 10,
 };

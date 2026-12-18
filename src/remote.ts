@@ -30,6 +30,34 @@ interface PaneState {
   sig: string;
 }
 
+const THUMB_RE = /\.(png|jpe?g|gif|bmp|webp|svg|ico)$/i;
+const THUMB_MAX = 1536 * 1024;
+
+/** Carga perezosa: llama a `load` cuando el elemento entra en pantalla, con un máximo a la vez. */
+function lazyLoader(max: number) {
+  const jobs = new Map<Element, () => Promise<void>>();
+  const queue: (() => Promise<void>)[] = [];
+  let running = 0;
+  const pump = () => {
+    while (running < max && queue.length) {
+      const job = queue.shift()!;
+      running++;
+      job().catch(() => {}).finally(() => { running--; pump(); });
+    }
+  };
+  const io = new IntersectionObserver((entries) => {
+    for (const en of entries) {
+      if (!en.isIntersecting) continue;
+      const job = jobs.get(en.target);
+      io.unobserve(en.target);
+      jobs.delete(en.target);
+      if (job) queue.push(job);
+    }
+    pump();
+  }, { rootMargin: "200px" });
+  return { observe(el: Element, load: () => Promise<void>) { jobs.set(el, load); io.observe(el); } };
+}
+
 /** Comillas de shell. */
 function q(s: string): string {
   return `'${s.replace(/'/g, `'\\''`)}'`;
@@ -510,15 +538,21 @@ export class RemoteView {
   private renderPane(p: PaneState) {
     if (document.activeElement !== p.pathInput) p.pathInput.value = p.path;
     clear(p.list);
+    p.list.classList.toggle("fgrid", !!settings.sftpGrid);
     const s = settings.sftpSort;
     const col = (key: "name" | "size" | "modified" | "type", label: string, cls: string) =>
       h(`span.${cls}.sortable${s.key === key ? ".on" : ""}`, { onclick: () => this.sortBy(key), title: `Ordenar por ${label.toLowerCase()}` }, label, s.key === key ? h("i.sort-arrow", null, s.desc ? "▼" : "▲") : null);
-    p.list.appendChild(h("div.fhead", null, col("name", "Nombre", "fname"), col("type", "Tipo", "ft"), col("size", "Tamaño", "fs"), col("modified", "Modificado", "fm")));
+    if (!settings.sftpGrid) p.list.appendChild(h("div.fhead", null, col("name", "Nombre", "fname"), col("type", "Tipo", "ft"), col("size", "Tamaño", "fs"), col("modified", "Modificado", "fm")));
     const parent = this.parent(p);
     if (parent && parent !== p.path) {
       const up = h("div.frow.up", { "data-dir": "1", ondblclick: () => this.go(p, parent) },
         h("span.fn", null, folderIcon(false), h("span", null, "..")), h("span.ft"), h("span.fs"), h("span.fm"));
       this.dropOnFolder(up, p, parent);
+      if (settings.sftpGrid) {
+        up.classList.add("ftile");
+        up.title = "Carpeta de arriba";
+        up.prepend(h("span.fthumb", null, folderIcon(true)));
+      }
       p.list.appendChild(up);
     }
     const rows = this.visible(p);
@@ -547,6 +581,13 @@ export class RemoteView {
         h("span.fm", null, fmtDate(e.modified)),
       );
       if (e.dir) this.dropOnFolder(row, p, e.path);
+      if (settings.sftpGrid) {
+        row.classList.add("ftile");
+        row.title = `${e.name}${e.dir ? "" : " · " + fmtSize(e.size)} · ${fmtDate(e.modified)}`;
+        const thumb = h("span.fthumb", null, e.dir ? folderIcon(false) : fileIcon(e.name));
+        row.prepend(thumb);
+        if (!e.dir && THUMB_RE.test(e.name) && e.size <= THUMB_MAX) this.thumbs.observe(thumb, () => this.loadThumb(p, e, thumb));
+      }
       p.list.appendChild(row);
     }
     if (!rows.length && p.entries.length && p.filter) p.list.appendChild(h("div.side-note", null, `Nada contiene «${p.filter}»`));
@@ -977,6 +1018,27 @@ export class RemoteView {
 
   private previewTimer = 0;
   private previewFor = "";
+
+  /** 2.1: miniaturas de imágenes en la cuadrícula: solo las visibles, de 3 en 3. */
+  private thumbs = lazyLoader(3);
+  private thumbCache = new Map<string, string>();
+  private async loadThumb(p: PaneState, e: Entry, el: HTMLElement) {
+    const cid = this.connOf(p);
+    const key = `${cid}|${e.path}|${e.modified}`;
+    let url = this.thumbCache.get(key);
+    if (!url) {
+      const ext = THUMB_RE.exec(e.name.toLowerCase())![1];
+      const mime = ext === "svg" ? "image/svg+xml" : ext === "jpg" ? "image/jpeg" : ext === "ico" ? "image/x-icon" : `image/${ext}`;
+      const b64 = await api.filePeek(cid, e.path, THUMB_MAX).catch(() => "");
+      if (!b64) return;
+      url = `data:${mime};base64,${b64}`;
+      if (this.thumbCache.size > 300) this.thumbCache.clear();
+      this.thumbCache.set(key, url);
+    }
+    if (!el.isConnected) return;
+    el.replaceChildren(h("img", { src: url, alt: "", loading: "lazy", decoding: "async" }));
+    el.classList.add("img");
+  }
 
   private schedulePreview() {
     clearTimeout(this.previewTimer);
@@ -1442,6 +1504,10 @@ export class RemoteView {
       else toast("Elige un archivo o carpeta");
     });
     el.appendChild(h("span.grow"));
+    B(settings.sftpGrid ? I.list : I.grid, settings.sftpGrid ? "Ver en lista" : "Ver en cuadrícula con miniaturas", null, () => {
+      update({ sftpGrid: !settings.sftpGrid });
+      this.render();
+    });
     B(I.panel, settings.sftpPreview ? "Ocultar la vista previa" : "Ver la vista previa", null, () => this.togglePreview(), `tb${settings.sftpPreview ? ".on" : ""}`);
   }
 
