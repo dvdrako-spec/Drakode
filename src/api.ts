@@ -203,6 +203,8 @@ export const api = {
   portableCreate: (dir: string, copyData: boolean) => invoke<string>("portable_create", { dir, copyData }),
   tunnelLocal: (connId: string, host: string, port: number) => invoke<number>("tunnel_local", { connId, host, port }),
   tunnelStates: (connId: string) => invoke<TunnelState[]>("tunnel_states", { connId }),
+  tunnelStart: (connId: string, tunnel: Tunnel) => invoke<TunnelState>("tunnel_start", { connId, tunnel }),
+  tunnelStop: (connId: string, key: string) => invoke<void>("tunnel_stop", { connId, key }),
   sshKeygen: (path: string, passphrase: string, comment: string) =>
     invoke<{ privatePath: string; publicPath: string; public: string }>("ssh_keygen", { path, passphrase, comment }),
   sshPubkey: (path: string) => invoke<string>("ssh_pubkey", { path }),

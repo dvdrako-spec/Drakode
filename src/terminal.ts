@@ -210,6 +210,7 @@ export class TerminalTab extends CustomTab {
       items.push({ label: "Comandos guardados…", action: () => this.cmdsPopover(null) });
       items.push({ label: "Escribir la contraseña (Bitwarden)", key: "Ctrl+Mayús+P", action: () => this.typeSecret() });
       items.push({ label: "Abrir SFTP de esta conexión", key: "Ctrl+E", action: () => import("./filestab").then((m) => m.openFiles(this.conn.id)) });
+      items.push({ label: "Túneles…", action: () => import("./tunnelspanel").then((m) => m.openTunnels(this.conn)) });
     }
     if (this.mode !== "tail") items.push({ label: "Duplicar la sesión", key: "Ctrl+Mayús+D", action: () => this.duplicate() });
     items.push({ label: "Guardar la salida en un archivo…", action: () => this.saveOutput() });
@@ -923,6 +924,15 @@ export class TerminalTab extends CustomTab {
     if (this.logFile) items.push({ label: "Abrir el registro de esta sesión", action: () => app.ws.openLocal(this.logFile, { asText: true }) });
     items.push({ label: "Limpiar la pantalla", action: () => this.term.clear() });
     contextMenu(x, y, items);
+  }
+
+  /** 2.1: arriba del clic derecho de la pestaña SSH: archivos y túneles. */
+  tabMenuTop(): MenuItem[] {
+    if (this.mode !== "ssh") return [];
+    return [
+      { label: "Abrir en Archivos (SFTP)", key: "Ctrl+E", action: () => import("./filestab").then((m) => m.openFiles(this.conn.id)) },
+      { label: this.conn.tunnels?.length ? `Túneles (${this.conn.tunnels.length})…` : "Túneles…", action: () => import("./tunnelspanel").then((m) => m.openTunnels(this.conn)) },
+    ];
   }
 
   /** 1.5.4: en PowerShell, abrir otra como administrador (ventana aparte, con aviso de Windows). */

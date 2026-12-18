@@ -371,6 +371,8 @@ pub fn run() {
             search::folder_replace_undo,
             tunnels::tunnel_local,
             tunnels::tunnel_states,
+            tunnels::tunnel_start,
+            tunnels::tunnel_stop,
             tools::ssh_keygen,
             tools::ssh_pubkey,
             tools::rdp_open,

@@ -51,6 +51,9 @@ impl Tunnel {
 #[derive(Serialize, Clone, ts_rs::TS)]
 #[ts(export)]
 pub struct TunnelState {
+    /// 2.1: identifica el túnel para encenderlo o apagarlo desde el panel.
+    #[serde(default)]
+    pub key: String,
     pub label: String,
     pub ok: bool,
     pub error: String,
@@ -97,8 +100,8 @@ pub async fn start_for(app: &AppHandle, live: &Arc<Live>) -> Vec<TunnelState> {
             _ => start_listener(app, &conn_id, &t, false).await,
         };
         let (task, state) = match state {
-            Ok((task, port)) => (task, TunnelState { label: t.describe(), ok: true, error: String::new(), port }),
-            Err(e) => (None, TunnelState { label: t.describe(), ok: false, error: e, port: t.bind_port }),
+            Ok((task, port)) => (task, TunnelState { key: key.clone(), label: t.describe(), ok: true, error: String::new(), port }),
+            Err(e) => (None, TunnelState { key: key.clone(), label: t.describe(), ok: false, error: e, port: t.bind_port }),
         };
         let tun = app.state::<Tunnels>();
         let mut map = lock(&tun.map);
@@ -271,7 +274,7 @@ pub async fn tunnel_local(app: AppHandle, conn_id: String, host: String, port: u
         }
     }
     let (task, p) = start_listener(&app, &conn_id, &t, false).await.map_err(E::msg)?;
-    let state = TunnelState { label: format!("Local: 127.0.0.1:{p} → {host}:{port}"), ok: true, error: String::new(), port: p };
+    let state = TunnelState { key: key.clone(), label: format!("Local: 127.0.0.1:{p} → {host}:{port}"), ok: true, error: String::new(), port: p };
     lock(&app.state::<Tunnels>().map).entry(conn_id).or_default().push(Running { key, task, state });
     Ok(p)
 }
@@ -290,9 +293,51 @@ pub async fn socks_local(app: &AppHandle, conn_id: &str) -> CmdResult<u16> {
     }
     let t = Tunnel { kind: "socks".into(), bind_port: 0, host: String::new(), port: 0, label: "Web".into() };
     let (task, p) = start_listener(app, conn_id, &t, true).await.map_err(E::msg)?;
-    let state = TunnelState { label: format!("SOCKS 127.0.0.1:{p} (web en pestaña)"), ok: true, error: String::new(), port: p };
+    let state = TunnelState { key: key.clone(), label: format!("SOCKS 127.0.0.1:{p} (web en pestaña)"), ok: true, error: String::new(), port: p };
     lock(&app.state::<Tunnels>().map).entry(conn_id.to_string()).or_default().push(Running { key, task, state });
     Ok(p)
+}
+
+/// 2.1: enciende un túnel (guardado o a mano) en una conexión abierta.
+#[tauri::command]
+pub async fn tunnel_start(app: AppHandle, conn_id: String, tunnel: Tunnel) -> CmdResult<TunnelState> {
+    let live = app.state::<Sftp>().get(&conn_id).await?;
+    let key = key_of(&tunnel);
+    tunnel_stop(app.clone(), conn_id.clone(), key.clone()).await?;
+    let r = match tunnel.kind.as_str() {
+        "remote" => start_remote(&live, &tunnel).await,
+        "socks" => start_listener(&app, &conn_id, &tunnel, true).await,
+        _ => start_listener(&app, &conn_id, &tunnel, false).await,
+    };
+    let (task, state) = match r {
+        Ok((task, port)) => (task, TunnelState { key: key.clone(), label: tunnel.describe(), ok: true, error: String::new(), port }),
+        Err(e) => (None, TunnelState { key: key.clone(), label: tunnel.describe(), ok: false, error: e, port: tunnel.bind_port }),
+    };
+    lock(&app.state::<Tunnels>().map).entry(conn_id).or_default().push(Running { key, task, state: state.clone() });
+    Ok(state)
+}
+
+/// 2.1: apaga un túnel (por su `key`). Los remotos se cancelan en el servidor.
+#[tauri::command]
+pub async fn tunnel_stop(app: AppHandle, conn_id: String, key: String) -> CmdResult<()> {
+    let old = {
+        let tun = app.state::<Tunnels>();
+        let mut map = lock(&tun.map);
+        let Some(v) = map.get_mut(&conn_id) else { return Ok(()) };
+        let i = v.iter().position(|r| r.key == key);
+        i.map(|i| v.remove(i))
+    };
+    if let Some(r) = old {
+        if let Some(h) = r.task {
+            h.abort();
+        }
+        if key.starts_with("remote|") {
+            if let Ok(live) = app.state::<Sftp>().get(&conn_id).await {
+                let _ = live.handle.cancel_tcpip_forward("localhost", r.state.port as u32).await;
+            }
+        }
+    }
+    Ok(())
 }
 
 #[tauri::command]

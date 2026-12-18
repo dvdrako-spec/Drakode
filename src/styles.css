@@ -1532,3 +1532,19 @@ body.dnd-active.dnd-no, body.dnd-active.dnd-no * { cursor: no-drop !important; }
 /* 2.1: logo nuevo */
 :root { --logo-ink: #06112B; }
 :root.dark { --logo-ink: #E6E7EA; }
+
+/* 2.1: panel de túneles */
+.tunnels-panel .desc { margin: 0; font-size: 12px; color: var(--muted); }
+.tp-list { display: flex; flex-direction: column; gap: 4px; }
+.tp-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 8px; background: var(--bg-input); }
+.tp-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--border-strong); flex: none; }
+.tp-row.on .tp-dot { background: var(--ok); }
+.tp-row.bad .tp-dot { background: var(--danger); }
+.tp-text { flex-grow: 1; min-width: 0; }
+.tp-name { font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tp-meta { font-size: 11px; color: var(--muted); }
+.tp-row input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--accent); flex: none; }
+.tp-add { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--border); padding-top: 12px; }
+.tp-add-title { font-size: 12px; font-weight: 600; }
+.tp-add-row { display: flex; gap: 6px; }
+.tp-add-row > * { flex: 1; min-width: 0; }

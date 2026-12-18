@@ -1221,7 +1221,11 @@ export class Workspace {
   }
 
   tabMenu(t: Tab, x: number, y: number) {
+    // 2.1: arriba, lo propio de la sesión (SSH: archivos y túneles).
+    const top = (t as { tabMenuTop?: () => MenuItem[] }).tabMenuTop?.() || [];
     const items: MenuItem[] = [
+      ...top,
+      ...(top.length ? [{ separator: true, label: "" }] : []),
       { label: t.pinned ? "Desfijar" : "Fijar (se recupera al abrir Drakode)", action: () => this.setPinned(t, !t.pinned) },
       ...TAB_COLORS.map(([c, name]) => ({ label: `${t.tagColor === c ? "✓ " : "   "}${c ? "Color: " + name : name}`, swatch: c || undefined, action: () => this.setTagColor(t, c) })),
       { separator: true, label: "" },
