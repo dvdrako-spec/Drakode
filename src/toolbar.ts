@@ -107,6 +107,9 @@ export function titlebar(): { el: HTMLElement; tabs: HTMLElement; renderWhere: (
     renderMenubar();
     clear(where);
     const t = app.ws.active;
+    // 2.1: línea fina arriba con el color del cliente de la pestaña activa.
+    const client = t?.tabConn() ? app.ws.clientOf(t) : "";
+    el.style.setProperty("--client-line", client ? clientColor(t!.tabConn()) || autoColor(client) : "transparent");
     const w = t?.where() || "";
     if (!w) return;
     const live = t!.live();

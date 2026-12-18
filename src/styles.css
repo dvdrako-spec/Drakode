@@ -1599,3 +1599,7 @@ body.demo .titlebar .tb-drag { display: flex; align-items: center; }
 .tab .tlive.wait { background: var(--warn); animation: tlive-pulse 1s ease-in-out infinite; }
 @keyframes tlive-pulse { 50% { opacity: .35; transform: scale(.8); } }
 @media (prefers-reduced-motion: reduce) { .tab .tlive.wait { animation: none; } }
+/* 2.1: línea del cliente activo en lo alto de la ventana (2 px, no ocupa sitio) */
+.titlebar { position: relative; }
+.titlebar::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px; background: var(--client-line, transparent); pointer-events: none; transition: background-color .15s ease; z-index: 1; }
+body.focus-mode .titlebar::before, body.detached .titlebar::before { height: 2px; }
