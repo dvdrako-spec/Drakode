@@ -117,7 +117,9 @@ export class RemoteView {
   onConnChange: () => void = () => {};
 
   async reloadConns() {
-    this.conns = await api.connList().catch(() => this.conns);
+    const list = await api.connList().catch(() => null);
+    // 2.1: en modo demo se enseñan datos ficticios (los de verdad siguen guardados).
+    if (list) this.conns = settings.demoMode ? (await import("./anon")).demoConnsAll(list) : list;
     if (this.current) this.current = this.conns.find((c) => c.id === this.current!.id) || null;
     this.onConnChange();
   }

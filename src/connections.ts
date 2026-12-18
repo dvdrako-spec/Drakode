@@ -1055,10 +1055,13 @@ function accessLine(c: Conn): HTMLElement | null {
   const client = (c.group || "").split("/")[0].trim();
   const acc = client ? accessCachedSync(client) : null;
   if (!acc?.text) return null;
-  const first = acc.text.split("\n").find((l) => l.trim()) || "";
+  let first = acc.text.split("\n").find((l) => l.trim()) || "";
+  if (settings.demoMode && demoMod) first = demoMod.demoText(first);
   return h("div.cc-access", null, h("span.cc-label", null, "Acceso"), first.trim(), h("span.muted", null, " · clic derecho › Acceso"));
 }
 
+let demoMod: typeof import("./anon") | null = null;
+import("./anon").then((m) => (demoMod = m));
 let accessMod: typeof import("./bwkey") | null = null;
 import("./bwkey").then((m) => {
   accessMod = m;

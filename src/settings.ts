@@ -77,6 +77,8 @@ export interface Settings {
   rdpLowBandwidth?: boolean;
   /** 2.0: minutos sin tocar Drakode tras los que se bloquea Bitwarden y se cierran las sesiones (0 = nunca). */
   idleMinutes?: number;
+  /** 2.1: modo demo: clientes, IP, equipos y usuarios ficticios (para vídeos). */
+  demoMode?: boolean;
   /** 2.0: terminal acelerado por la tarjeta gráfica: «auto» (si la hay), siempre o nunca. */
   termGpu?: "auto" | "on" | "off";
   /** Escritorio remoto a la resolución real de la pantalla (HiDPI). */
@@ -238,6 +240,7 @@ export async function loadSettings() {
     const r = await api.loadStore<Recent[]>("recents");
     if (Array.isArray(r)) recents = r;
   } catch {}
+  document.body.classList.toggle("demo", !!settings.demoMode);
   applyTheme();
 }
 

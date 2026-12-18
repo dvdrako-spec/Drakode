@@ -32,7 +32,7 @@ const browser = await chromium.launch();
 const errors = [];
 async function page(theme, w, hgt) {
   const ctx = await browser.newContext({ viewport: { width: w, height: hgt }, deviceScaleFactor: 1 });
-  await ctx.addInitScript(`window.__DRAKODE_SETTINGS__ = ${JSON.stringify({ theme })};\n${mock}`);
+  await ctx.addInitScript(`window.__DRAKODE_SETTINGS__ = ${JSON.stringify({ theme, ...JSON.parse(process.env.SETTINGS || "{}") })};\n${mock}`);
   const p = await ctx.newPage();
   p.on("pageerror", (e) => errors.push(`${theme} ${w}x${hgt}: ${e.message}`));
   await p.goto(`http://127.0.0.1:${port}/`);

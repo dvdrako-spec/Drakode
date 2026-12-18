@@ -2,6 +2,7 @@
 // cliente si hace falta, con cookies separadas por cliente, certificados
 // autofirmados recordados, descargas y capturas en la carpeta del cliente,
 // aviso si la web deja de responder y entrada con el usuario guardado.
+import { realConn as realConnSync } from "./anon";
 import { listen } from "@tauri-apps/api/event";
 import { api, Conn } from "./api";
 import { app } from "./app";
@@ -67,7 +68,9 @@ export class WebTab extends CustomTab {
   /** `via`: SSH por el que sale (web de un equipo SSH); sin él, el de la conexión. */
   constructor(public conn: Conn, url?: string, public via?: string) {
     super();
-    this.url = url || conn.url || `https://${conn.host}`;
+    // 2.1: en modo demo la conexión enseñada es ficticia: se abre la dirección de verdad.
+    const rc = realConnSync(conn);
+    this.url = url || rc.url || `https://${rc.host}`;
     this.addr = h("input.input.web-addr", { value: this.url, spellcheck: false, "aria-label": "Dirección" }) as HTMLInputElement;
     this.addr.addEventListener("keydown", (e) => {
       if (e.key === "Enter") this.nav("go", this.addr.value.trim());

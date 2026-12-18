@@ -30,6 +30,8 @@ interface TermEvent { id: number; kind: "data" | "closed"; data: string; code: n
 export type TermMode = "ssh" | "local" | "tail";
 
 const live = new Map<number, TerminalTab>();
+let demo: typeof import("./anon") | null = null;
+import("./anon").then((m) => (demo = m));
 listen<TermEvent>("term", (e) => live.get(e.payload.id)?.onEvent(e.payload));
 
 function theme() {
@@ -214,6 +216,7 @@ export class TerminalTab extends CustomTab {
     }
     if (this.mode !== "tail") items.push({ label: "Duplicar la sesión", key: "Ctrl+Mayús+D", action: () => this.duplicate() });
     items.push({ label: "Guardar la salida en un archivo…", action: () => this.saveOutput() });
+    items.push({ label: "Preguntar a la IA (selección o últimas líneas)…", action: () => this.askAI() });
     if (this.logFile) items.push({ label: "Abrir el registro de esta sesión", action: () => app.ws.openLocal(this.logFile, { asText: true }) });
     if (this.mode !== "tail") items.push(this.rec
       ? { label: "Parar la grabación y guardarla…", action: () => this.stopRecording() }
@@ -491,7 +494,9 @@ export class TerminalTab extends CustomTab {
       const bin = atob(ev.data);
       const bytes = new Uint8Array(bin.length);
       for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-      const text = this.decoder.decode(bytes, { stream: true });
+      let text = this.decoder.decode(bytes, { stream: true });
+      // 2.1: modo demo: IP, clientes y usuarios conocidos cambiados también en la salida.
+      if (settings.demoMode && demo) text = demo.demoText(text);
       this.rec?.output(text);
       const alt = this.term.buffer.active.type === "alternate";
       if (settings.termHighlight && !alt) {
@@ -921,9 +926,20 @@ export class TerminalTab extends CustomTab {
     if (this.mode === "local") items.push(...this.tabMenuExtra());
     if (this.mode !== "tail") items.push({ label: "Duplicar la sesión", key: "Ctrl+Mayús+D", action: () => this.duplicate() });
     items.push({ label: "Guardar la salida en un archivo…", action: () => this.saveOutput() });
+    items.push({ label: "Preguntar a la IA (selección o últimas líneas)…", action: () => this.askAI() });
     if (this.logFile) items.push({ label: "Abrir el registro de esta sesión", action: () => app.ws.openLocal(this.logFile, { asText: true }) });
     items.push({ label: "Limpiar la pantalla", action: () => this.term.clear() });
     contextMenu(x, y, items);
+  }
+
+  /** 2.1: texto anonimizado con lo seleccionado o las últimas 40 líneas, para una IA. */
+  askAI() {
+    const sel = this.term.getSelection();
+    const b = this.term.buffer.active;
+    const lines: string[] = [];
+    for (let y = Math.max(0, b.baseY + b.cursorY - 40); y <= b.baseY + b.cursorY; y++) lines.push(b.getLine(y)?.translateToString(true) || "");
+    const context = sel || lines.join("\n").replace(/\n{3,}/g, "\n\n");
+    import("./aiprompt").then((m) => m.askAI({ what: this.mode === "local" ? "Comandos en PowerShell de Windows" : "Comandos en la terminal SSH", context, conn: this.mode === "ssh" ? this.conn : null }));
   }
 
   /** 2.1: arriba del clic derecho de la pestaña SSH: archivos y túneles. */

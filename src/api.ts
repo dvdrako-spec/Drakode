@@ -256,7 +256,11 @@ export const api = {
 
   importSshConfig: () => invoke<SshHost[]>("import_ssh_config"),
   connList: () => invoke<Conn[]>("conn_list").then((l) => l.map(normConn)),
-  connSave: (conn: Conn) => invoke<Conn>("conn_save", { conn }),
+  connSave: (conn: Conn) => {
+    // 2.1: en modo demo las conexiones enseñadas son ficticias: no se guardan.
+    if (document.body.classList.contains("demo")) return Promise.reject(new Error("En modo demo no se guardan cambios en las conexiones. Quítalo en Ajustes › General."));
+    return invoke<Conn>("conn_save", { conn });
+  },
   teamLoad: (path: string) => invoke<Conn[]>("team_load", { path }).then((l) => l.map(normConn)),
   connQuick: (spec: string) => invoke<Conn>("conn_quick", { spec }).then(normConn),
   importRdm: (path: string) => invoke<RdmImport>("import_rdm", { path }),

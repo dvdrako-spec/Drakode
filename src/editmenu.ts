@@ -189,6 +189,7 @@ export function editorMenu(v: EditorView, x: number, y: number) {
       { label: "Quitar todos los colores", action: () => clearStyles(v) },
     ] },
     { label: "Poner / quitar marcador", key: "Ctrl+F2", action: run(toggleBookmark) },
+    { label: "Preguntar a la IA sobre esto…", action: () => import("./aiprompt").then((m) => m.askAI({ what: `Revisar un texto o archivo (${text?.lang.label || "texto"})`, context: hasSel ? copySel() : v.state.doc.toString().slice(0, 6000) })) },
     { separator: true, label: "" },
     { label: "Buscar", key: "Ctrl+F", action: () => app.ws.openFind(false) },
     { label: "Reemplazar", key: "Ctrl+H", disabled: readonly, action: () => app.ws.openFind(true) },

@@ -1575,3 +1575,11 @@ body.macro-rec .statusbar::before, body.macro-rec .tb-where::before { content: "
 .tb-menu { border: 0; background: transparent; color: var(--text-2); font: inherit; font-size: 12.5px; padding: 4px 8px; border-radius: 6px; cursor: default; }
 .tb-menu:hover { background: var(--bg-hover); color: var(--text); }
 @media (max-width: 1000px) { .tb-menubar { display: none !important; } }
+
+/* 2.1: preguntar a la IA */
+.ai-dialog { width: min(720px, 92vw); }
+.ai-text { width: 100%; min-height: 300px; font-family: var(--font-mono); font-size: 12px; line-height: 1.45; resize: vertical; box-sizing: border-box; }
+
+/* 2.1: modo demo visible */
+body.demo .titlebar .tb-drag::after { content: "MODO DEMO"; font-size: 10.5px; font-weight: 700; letter-spacing: 0.06em; color: var(--warn); background: var(--warn-soft); border-radius: 5px; padding: 2px 7px; margin-left: 8px; }
+body.demo .titlebar .tb-drag { display: flex; align-items: center; }
