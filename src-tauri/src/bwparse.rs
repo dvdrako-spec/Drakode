@@ -45,6 +45,11 @@ fn kind_of(protocol: &str) -> &'static str {
     }
 }
 
+fn dash_re() -> &'static Regex {
+    static R: OnceLock<Regex> = OnceLock::new();
+    R.get_or_init(|| Regex::new(r"\s+-\s*|\s*-\s+").unwrap())
+}
+
 /// Entiende el nombre de una entrada. `None` si no sigue el formato
 /// (no lleva `>` o falta el equipo).
 pub fn parse_item_name(name: &str) -> Option<ItemName> {
@@ -55,14 +60,17 @@ pub fn parse_item_name(name: &str) -> Option<ItemName> {
     if left.is_empty() || right.is_empty() {
         return None;
     }
+    // 2.0: espacios repetidos no crean otro cliente («CLIENTE  EJEMPLO» = «CLIENTE EJEMPLO»).
+    let squash = |x: &str| x.split_whitespace().collect::<Vec<_>>().join(" ");
     let (client, site) = match left.split_once('\\') {
-        Some((c, s)) => (c.trim().to_string(), s.trim().trim_matches('\\').to_string()),
-        None => (left.to_string(), String::new()),
+        Some((c, s)) => (squash(c), squash(s.trim_matches('\\'))),
+        None => (squash(left), String::new()),
     };
     if client.is_empty() {
         return None;
     }
-    // Se parte por « - » (con espacios): «MX-ONE» no se rompe.
+    // Se parte por « - » (con espacio a algún lado; también «–» y «—»): «MX-ONE» no se rompe.
+    let right = dash_re().replace_all(&right.replace(['–', '—'], "-"), " - ").into_owned();
     let parts: Vec<&str> = right.split(" - ").map(str::trim).filter(|p| !p.is_empty()).collect();
     let (device, user, protocol) = match parts.len() {
         0 => return None,
@@ -585,6 +593,9 @@ mod tests {
         // Sin usuario o sin protocolo.
         assert_eq!(parse_item_name(r"CLI\TORRE > MICOLLAB - WEB"), Some(n("CLI", "TORRE", "MICOLLAB", "", "WEB", "web")));
         assert_eq!(parse_item_name(r"CLI\TORRE > MICOLLAB - ADMIN"), Some(n("CLI", "TORRE", "MICOLLAB", "ADMIN", "", "")));
+        // 2.0: guiones largos, guion pegado a un lado y espacios dobles en el cliente.
+        assert_eq!(parse_item_name(r"CLI  EJEMPLO\TORRE > MX-ONE – MXONE_ADMIN – SSH"), Some(n("CLI EJEMPLO", "TORRE", "MX-ONE", "MXONE_ADMIN", "SSH", "ssh")));
+        assert_eq!(parse_item_name(r"CLI\TORRE > MX-ONE -MXONE_ADMIN- SSH"), Some(n("CLI", "TORRE", "MX-ONE", "MXONE_ADMIN", "SSH", "ssh")));
         // Sedes con varios niveles y espacios de más.
         assert_eq!(
             parse_item_name(r"  CLI\NAVARRA\CPD  >  MX-ONE - MXONE_ADMIN - SSH "),
