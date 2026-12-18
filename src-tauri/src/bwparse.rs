@@ -516,7 +516,12 @@ pub fn plan_import(items: &[VaultItem]) -> ImportPlan {
     }
     // 2.1: entradas de «DENTRO DEL RDP:» (por cliente): no crean conexión.
     let inner_of = |client: &str, name: &str| -> Option<String> {
-        guides.iter().filter(|(c, _)| same(c, client)).flat_map(|(_, s)| s.iter().flat_map(|x| x.devices.iter())).find(|d| d.inner.iter().any(|e| same(e, name))).map(|d| d.title.clone())
+        guides
+            .iter()
+            .filter(|(c, _)| same(c, client))
+            .flat_map(|(_, s)| s.iter().flat_map(|x| x.devices.iter()))
+            .find(|d| d.inner.iter().any(|e| same(e, name)))
+            .map(|d| d.title.clone())
     };
     for it in items {
         let name = fix_mojibake(it.name.trim());
@@ -525,7 +530,8 @@ pub fn plan_import(items: &[VaultItem]) -> ImportPlan {
         }
         if let Some(n) = parse_item_name(&name) {
             if let Some(title) = inner_of(&n.client, &name) {
-                plan.skipped.push(Skipped { name: name.clone(), reason: format!("dentro del escritorio remoto de «{title}» (se copia desde esa conexión)") });
+                plan.skipped
+                    .push(Skipped { name: name.clone(), reason: format!("dentro del escritorio remoto de «{title}» (se copia desde esa conexión)") });
                 continue;
             }
         }
@@ -583,7 +589,16 @@ pub fn plan_import(items: &[VaultItem]) -> ImportPlan {
             url,
             notes: notes.join("\n"),
             inner: if n.kind == "rdp" {
-                dev.map(|d| d.inner.iter().map(|e| AccessEntry { name: e.clone(), id: items.iter().find(|x| same(&fix_mojibake(&x.name), e)).map(|x| x.id.clone()).unwrap_or_default() }).collect()).unwrap_or_default()
+                dev.map(|d| {
+                    d.inner
+                        .iter()
+                        .map(|e| AccessEntry {
+                            name: e.clone(),
+                            id: items.iter().find(|x| same(&fix_mojibake(&x.name), e)).map(|x| x.id.clone()).unwrap_or_default(),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
             } else {
                 Vec::new()
             },

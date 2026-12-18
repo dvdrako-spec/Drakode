@@ -11,6 +11,11 @@ import { h } from "./util";
 
 /** Tres líneas por versión: lo que más se nota. */
 const NOTES: Record<string, string[]> = {
+  "2.1.0": [
+    "Logo nuevo, pantalla de inicio con tus recientes y comandos de la terminal coloreados por partes. F1 enseña todos los atajos.",
+    "Editor al estilo Notepad++: marcadores, marcar con colores, macros, fin de línea, hash, Base64 y unos 95 lenguajes con colores.",
+    "Clic derecho en la pestaña SSH: Archivos y Túneles. «Preguntar a la IA» copia el error sin datos del cliente, y hay modo demo para vídeos.",
+  ],
   "1.9.1": [
     "Nueva auditoría completa con nota: Ajustes › Pruebas › «Auditoría completa». Prueba sola el editor frente a Notepad++, las pestañas, la ventana grande y pequeña, la terminal, copiar y pegar y PowerShell.",
     "Deja un informe con nota sobre 100 y la lista de lo que falla o falta en Documentos\\Drakode\\pruebas.",
