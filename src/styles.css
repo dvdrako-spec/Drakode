@@ -1480,3 +1480,13 @@ body.term-full .main:focus-within { border-color: transparent; }
 .dnd-ghost { position: fixed; left: 0; top: 0; z-index: 1000; pointer-events: none; padding: 4px 9px; border-radius: 6px; font-size: 12px; background: var(--accent); color: #fff; box-shadow: var(--shadow); white-space: nowrap; }
 body.dnd-active, body.dnd-active * { cursor: grabbing !important; user-select: none; }
 body.dnd-active.dnd-no, body.dnd-active.dnd-no * { cursor: no-drop !important; }
+
+/* ---------- 2.0: ventana pequeña ---------- */
+/* El árbol no se come la ventana: como mucho un 30 % del ancho (antes 41 % a 800 px). */
+@media (max-width: 1100px) { .side-main { width: min(var(--sidebar-w, 290px), 30vw); min-width: 200px; } }
+/* Lo menos importante de la cabecera se esconde antes que las pestañas y los menús. */
+@media (max-width: 1000px) { .tb-where { display: none; } }
+@media (max-width: 820px) { .tb-logo { display: none; } }
+/* Menús y ventanas nunca más altos que la ventana. */
+.menu { max-height: calc(100vh - 16px); overflow-y: auto; }
+.dialog { max-height: calc(100vh - 32px); overflow: auto; }

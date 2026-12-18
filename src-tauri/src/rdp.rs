@@ -75,7 +75,7 @@ enum Cmd {
         scale: u32,
     },
     /// Texto copiado en este equipo: se ofrece al servidor.
-    LocalClipboard(String),
+    LocalClipboard(String, bool),
     ClipEv(ClipEvent),
     /// Vuelve a mandar la imagen entera (al volver a la pestaña).
     Redraw,
@@ -712,8 +712,10 @@ async fn session(
                         }
                         vec![]
                     }
-                    Cmd::LocalClipboard(text) => {
-                        if text.is_empty() || text == local_text {
+                    Cmd::LocalClipboard(text, force) => {
+                        // 2.0: «force» vuelve a ofrecerlo aunque sea el mismo texto
+                        // (Reiniciar portapapeles, si se quedó pillado).
+                        if text.is_empty() || (text == local_text && !force) {
                             continue;
                         }
                         local_text = text;
@@ -904,9 +906,9 @@ fn set_local_clipboard(text: &str) {
 /// Al entrar en la pestaña: si en este equipo se copió texto nuevo, se ofrece
 /// al servidor (para pegarlo allí con Ctrl+V).
 #[tauri::command]
-pub async fn rdp_clipboard(rdps: tauri::State<'_, Rdps>, id: u32) -> CmdResult<()> {
+pub async fn rdp_clipboard(rdps: tauri::State<'_, Rdps>, id: u32, force: Option<bool>) -> CmdResult<()> {
     let text = tauri::async_runtime::spawn_blocking(|| get_local_clipboard().unwrap_or_default()).await.unwrap_or_default();
-    send(&rdps, id, Cmd::LocalClipboard(text))
+    send(&rdps, id, Cmd::LocalClipboard(text, force.unwrap_or(false)))
 }
 
 #[tauri::command]

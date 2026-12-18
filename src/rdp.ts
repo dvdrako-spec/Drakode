@@ -145,6 +145,11 @@ export class RdpTab extends CustomTab {
       { label: "Pantalla completa", key: "F11", action: () => this.fullscreen(false) },
       { label: "Todos los monitores", action: () => this.fullscreen(true) },
       { label: "Reconectar", action: () => this.reconnectNow() },
+      // 2.0: si copiar/pegar se queda pillado, se vuelve a ofrecer el portapapeles al servidor.
+      { label: "Reiniciar el portapapeles", action: () => {
+        if (this.phase !== "open") return;
+        api.rdpClipboard(this.rdpId, true).then(() => toast("Portapapeles enviado de nuevo al equipo remoto", "info", 2000)).catch((e) => toast(errMsg(e), "error"));
+      } },
     ];
     if (extra("thumbs")) items.push({ label: "Miniaturas de las sesiones", action: () => showThumbnails() });
     items.push({ label: `Detalles: ${this.dw ? `${this.dw} × ${this.dh} · ` : ""}${this.phase === "open" ? "Conectado" : this.phase === "connecting" ? "Conectando…" : "Desconectado"}`, disabled: true, action: () => {} });
@@ -166,13 +171,30 @@ export class RdpTab extends CustomTab {
       api.rdpRedraw(this.rdpId).catch(() => {});
       api.rdpClipboard(this.rdpId).catch(() => {});
     }
+    // 2.0: mientras se ve, si se copia algo en este equipo (aunque el foco no
+    // cambie) se pasa al servidor. Solo mira el contador de Windows (no abre
+    // el portapapeles) y lee el texto cuando cambia.
+    clearInterval(this.clipTimer);
+    api.clipSeq().then((n) => (this.clipSeqSeen = n)).catch(() => {});
+    this.clipTimer = window.setInterval(async () => {
+      if (this.phase !== "open" || document.hidden) return;
+      const n = await api.clipSeq().catch(() => 0);
+      if (n && n !== this.clipSeqSeen) {
+        this.clipSeqSeen = n;
+        api.rdpClipboard(this.rdpId).catch(() => {});
+      }
+    }, 1000);
     setTimeout(() => this.canvas.focus(), 0);
     this.onResize();
   }
   onHide() {
     this.releaseAll();
+    clearInterval(this.clipTimer);
   }
+  private clipTimer = 0;
+  private clipSeqSeen = 0;
   dispose() {
+    clearInterval(this.clipTimer);
     this.userClosed = true;
     clearTimeout(this.reconnectTimer);
     this.ro.disconnect();

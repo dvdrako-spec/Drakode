@@ -298,6 +298,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             set_mica,
             diag::conn_diagnose,
+            clip::clip_seq,
             startup_paths,
             app_version,
             machine_name,
