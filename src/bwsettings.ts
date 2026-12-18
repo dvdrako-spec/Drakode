@@ -239,6 +239,8 @@ async function apply(plan: BwImportPlan, replace: boolean, out: HTMLElement) {
   }
   try {
     const n = await api.bwImportApply(plan.conns, replace);
+    // 2.0: 【ACCESO】 de cada cliente para la ficha y el menú «Acceso del cliente».
+    await import("./bwkey").then((m) => m.saveAccess(plan.access || []));
     await app.remote.reloadConns();
     app.sidebar.connsChanged();
     clear(out);

@@ -396,6 +396,25 @@ pub struct ImportPlan {
     pub skipped: Vec<Skipped>,
     /// Clientes con guía «CONEXIONES».
     pub guides: Vec<String>,
+    /// 2.0: lo de 【ACCESO】 de cada cliente (cómo entrar: VPN, token…) para la
+    /// ficha y el menú del cliente. Sin contraseñas: solo texto y qué entradas usar.
+    pub access: Vec<ClientAccess>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClientAccess {
+    pub client: String,
+    pub text: String,
+    pub entries: Vec<AccessEntry>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccessEntry {
+    pub name: String,
+    /// Id de la entrada en la bóveda (vacío si no se encontró).
+    pub id: String,
 }
 
 fn default_port(protocol: &str, scheme: &str) -> u16 {
@@ -435,6 +454,35 @@ pub fn plan_import(items: &[VaultItem]) -> ImportPlan {
         if let Some(c) = connections_client(&fix_mojibake(&it.name)) {
             plan.guides.push(c.clone());
             guides.push((c, parse_connections_note(&it.notes)));
+        }
+    }
+    // 2.0: 【ACCESO】 de cada cliente.
+    for (client, secs) in &guides {
+        let mut text: Vec<String> = Vec::new();
+        let mut entries: Vec<AccessEntry> = Vec::new();
+        for sec in secs.iter().filter(|s| s.title.to_uppercase().contains("ACCESO")) {
+            for d in &sec.devices {
+                if !d.title.is_empty() {
+                    text.push(d.title.clone());
+                }
+                for hst in &d.hosts {
+                    let port = hst.port.map(|p| format!(":{p}")).unwrap_or_default();
+                    let scheme = if hst.scheme.is_empty() { String::new() } else { format!("{}://", hst.scheme) };
+                    text.push(format!("  {scheme}{}{port}", hst.host));
+                }
+                text.extend(d.notes.iter().map(|n| format!("  {n}")));
+                for e in &d.entries {
+                    let id = items.iter().find(|it| same(&fix_mojibake(&it.name), e)).map(|it| it.id.clone()).unwrap_or_default();
+                    entries.push(AccessEntry { name: e.clone(), id });
+                }
+                text.push(String::new());
+            }
+        }
+        while text.last().is_some_and(|l| l.is_empty()) {
+            text.pop();
+        }
+        if !text.is_empty() || !entries.is_empty() {
+            plan.access.push(ClientAccess { client: client.clone(), text: text.join("\n"), entries });
         }
     }
     for it in items {

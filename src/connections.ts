@@ -525,9 +525,24 @@ export class ConnPanel implements SidePanel {
     if (c.secretSource === "bitwarden" && c.secretRef) {
       copyItems.push({ label: "Usuario", action: () => import("./bwkey").then((m) => m.copyFromVault(c, "username")) });
       copyItems.push({ label: "Contraseña (se borra a los 30 s)", action: () => import("./bwkey").then((m) => m.copyFromVault(c, "password")) });
+      copyItems.push({ label: "Ver la contraseña (15 s)", action: () => import("./bwkey").then((m) => m.revealPassword(c)) });
       more.push({ label: "Abrir la entrada de Bitwarden", action: () => import("./bwkey").then((m) => m.openItem(c)) });
     } else if (c.user) copyItems.push({ label: "Usuario", action: () => copy(c.user, "Usuario") });
     if (copyItems.length) items.push({ label: "Copiar", items: copyItems });
+    // 2.0: cómo entrar al cliente (【ACCESO】 de su guía CONEXIONES): VPN, token…
+    const client = (c.group || "").split("/")[0].trim();
+    const acc = client ? accessCachedSync(client) : null;
+    if (acc) {
+      const accItems: MenuItem[] = [];
+      if (acc.text) accItems.push({ label: "Copiar la información de acceso", action: () => copy(acc.text, "Información de acceso") });
+      for (const e of acc.entries) {
+        const short = e.name.split(">").pop()?.trim() || e.name;
+        accItems.push({ title: true, label: short });
+        accItems.push({ label: "Copiar usuario", action: () => import("./bwkey").then((m) => m.copyItem(e.id, "username", short)) });
+        accItems.push({ label: "Copiar contraseña (se borra a los 30 s)", action: () => import("./bwkey").then((m) => m.copyItem(e.id, "password", short)) });
+      }
+      if (accItems.length) items.push({ label: `Acceso de ${displayName(client)}`, items: accItems });
+    }
     items.push({ separator: true, label: "" });
 
     if (c.shared) {
@@ -1000,7 +1015,8 @@ function showCard(row: HTMLElement, c: Conn) {
   cardEl = h("div.conn-card", { role: "tooltip" },
     h("div.cc-head", null, h(`span.cicon.${p}`, null, svg(dev && dev !== "web" ? deviceSvg(dev) : connIconFor(c))), displayName(c.name)),
     h("div.cc-grid", null, ...rows.flatMap(([k, v]) => [h("span", null, k), h("span", null, v)])),
-    c.notes ? h("div.cc-notes", null, c.notes.slice(0, 240)) : null,
+    c.notes ? h("div.cc-notes", null, h("div.cc-label", null, "Guía"), c.notes.split("\n").slice(0, 6).join("\n").slice(0, 320)) : null,
+    accessLine(c),
   );
   document.body.appendChild(cardEl);
   const r = row.getBoundingClientRect();
@@ -1012,6 +1028,24 @@ function showCard(row: HTMLElement, c: Conn) {
   cardEl.style.left = `${left}px`;
   cardEl.style.top = `${Math.max(8, top)}px`;
 }
+/** 2.0: primera línea de 【ACCESO】 del cliente en la ficha (poco intrusiva). */
+function accessLine(c: Conn): HTMLElement | null {
+  const client = (c.group || "").split("/")[0].trim();
+  const acc = client ? accessCachedSync(client) : null;
+  if (!acc?.text) return null;
+  const first = acc.text.split("\n").find((l) => l.trim()) || "";
+  return h("div.cc-access", null, h("span.cc-label", null, "Acceso"), first.trim(), h("span.muted", null, " · clic derecho › Acceso"));
+}
+
+let accessMod: typeof import("./bwkey") | null = null;
+import("./bwkey").then((m) => {
+  accessMod = m;
+  m.clientAccess("");
+});
+function accessCachedSync(client: string) {
+  return accessMod?.accessCached(client) || null;
+}
+
 document.addEventListener("mousedown", hideCard, true);
 window.addEventListener("blur", hideCard);
 

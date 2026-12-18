@@ -299,6 +299,7 @@ pub fn run() {
             set_mica,
             diag::conn_diagnose,
             clip::clip_seq,
+            bitwarden::bw_copy_item,
             startup_paths,
             app_version,
             machine_name,

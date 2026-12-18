@@ -1490,3 +1490,8 @@ body.dnd-active.dnd-no, body.dnd-active.dnd-no * { cursor: no-drop !important; }
 /* Menús y ventanas nunca más altos que la ventana. */
 .menu { max-height: calc(100vh - 16px); overflow-y: auto; }
 .dialog { max-height: calc(100vh - 32px); overflow: auto; }
+
+/* 2.0: ficha con la guía y el acceso del cliente */
+.cc-notes { white-space: pre-wrap; }
+.cc-label { display: block; font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin-bottom: 2px; }
+.cc-access { font-size: 12px; border-top: 1px solid var(--border); padding-top: 6px; }
