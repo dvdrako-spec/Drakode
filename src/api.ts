@@ -231,6 +231,7 @@ export const api = {
   webClose: (label: string) => invoke<void>("web_close", { label }),
   webDevtools: (label: string) => invoke<void>("web_devtools", { label }),
   webCertAccept: (label: string, host: string, fingerprint: string, uri: string | null = null, target: string | null = null) => invoke<void>("web_cert_accept", { label, host, fingerprint, uri, target }),
+  webCertDays: (url: string) => invoke<number | null>("web_cert_days", { url }),
   webLogin: (label: string, user: string, password: string | null) => invoke<void>("web_login", { label, user, password }),
   webHasLogin: (label: string) => invoke<boolean>("web_has_login", { label }),
   webLoginState: (label: string) => invoke<"form" | "none" | "unknown">("web_login_state", { label }),

@@ -479,6 +479,7 @@ pub fn run() {
             web::web_close,
             web::web_devtools,
             web::web_cert_accept,
+            web::web_cert_days,
             web::web_login,
             web::web_has_login,
             web::web_login_state,

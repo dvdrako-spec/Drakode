@@ -755,3 +755,37 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 }
+
+/// 2.1: días que le quedan al certificado de una web https (para avisar si
+/// caduca en menos de 30). Solo mira la fecha: no valida ni guarda nada.
+/// `None` si no es https, no responde o no se puede leer.
+#[tauri::command]
+pub async fn web_cert_days(url: String) -> CmdResult<Option<i64>> {
+    let Ok(u) = Url::parse(&url) else { return Ok(None) };
+    if u.scheme() != "https" {
+        return Ok(None);
+    }
+    let Some(host) = u.host_str().map(|h| h.trim_matches(['[', ']']).to_string()) else { return Ok(None) };
+    let port = u.port_or_known_default().unwrap_or(443);
+    Ok(cert_days(&host, port).await)
+}
+
+#[cfg(windows)]
+async fn cert_days(host: &str, port: u16) -> Option<i64> {
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+    use tokio_native_tls::native_tls::TlsConnector;
+    use x509_cert::der::Decode as _;
+    let tcp = tokio::time::timeout(Duration::from_secs(5), tokio::net::TcpStream::connect((host, port))).await.ok()?.ok()?;
+    let c = TlsConnector::builder().danger_accept_invalid_certs(true).danger_accept_invalid_hostnames(true).build().ok()?;
+    let s = tokio::time::timeout(Duration::from_secs(5), tokio_native_tls::TlsConnector::from(c).connect(host, tcp)).await.ok()?.ok()?;
+    let der = s.get_ref().peer_certificate().ok()??.to_der().ok()?;
+    let cert = x509_cert::Certificate::from_der(&der).ok()?;
+    let end = cert.tbs_certificate().validity().not_after.to_unix_duration().as_secs() as i64;
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs() as i64;
+    Some((end - now).div_euclid(86_400))
+}
+
+#[cfg(not(windows))]
+async fn cert_days(_host: &str, _port: u16) -> Option<i64> {
+    None
+}
