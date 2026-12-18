@@ -195,7 +195,10 @@ export class Group {
   private addQuick(t: Tab) {
     const acts = t.quick();
     if (!acts.length) return;
-    const bar = h(`div.fab${t instanceof CustomTab && t.type === "rdp" ? ".hide-idle" : ""}`, { role: "toolbar", "aria-label": "Acciones rápidas" });
+    // 2.0: en terminal, escritorio y web los botones van arriba a la derecha y solo
+    // aparecen al acercar el ratón: no tapan la línea donde se escribe.
+    const session = t instanceof CustomTab && (t.type === "rdp" || t.type === "terminal");
+    const bar = h(`div.fab${session ? ".hide-idle.top" : ""}`, { role: "toolbar", "aria-label": "Acciones rápidas" });
     for (const a of acts) {
       const b: HTMLElement = iconButton(a.icon, a.label, a.key || null, () => a.run(b), "fab-btn");
       if (a.pressed !== undefined) b.setAttribute("aria-pressed", String(a.pressed));

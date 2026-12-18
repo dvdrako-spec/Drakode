@@ -666,8 +666,10 @@ body.col-resize, body.col-resize * { cursor: col-resize !important; user-select:
 .term-banner:empty { display: none; }
 .term-banner.error { background: var(--danger-soft); color: var(--danger); }
 .term-banner.info { background: var(--accent-soft); }
-.term-host { flex-grow: 1; min-height: 0; padding: 6px 4px 4px 10px; }
-.term-host .xterm { height: 100%; }
+/* 2.0: el relleno va en .xterm y no en .term-host: con box-sizing border-box el
+   FitAddon contaba el relleno como alto útil y la última fila quedaba cortada. */
+.term-host { flex-grow: 1; min-height: 0; padding: 0; overflow: hidden; }
+.term-host .xterm { height: 100%; padding: 6px 4px 4px 10px; }
 .term-host .xterm-viewport { scrollbar-width: thin; }
 .term-cmds { flex: none; display: flex; align-items: center; gap: 6px; padding: 6px 10px; flex-wrap: wrap; background: var(--bg-tabs); border-top: 1px solid var(--border); color: var(--text); }
 .term-cmds-title { font-size: 11px; font-weight: 600; color: var(--muted); letter-spacing: 0.04em; text-transform: uppercase; margin-right: 4px; }
@@ -1030,10 +1032,12 @@ body.focus-mode .titlebar .toolbar { display: flex !important; }
 .fab:hover, .fab:focus-within { opacity: 1; }
 .fab.hide-idle { opacity: 0; }
 .fab.hide-idle:hover, .fab.hide-idle:focus-within { opacity: 1; }
+/* 2.0: arriba a la derecha; el borde transparente agranda la zona donde aparece. */
+.fab.top { top: 6px; bottom: auto; right: 10px; }
+@media (prefers-reduced-motion: reduce) { .fab { transition: none; } }
 .fab-btn { width: 30px; height: 30px; border: 0; border-radius: 7px; background: transparent; color: var(--text-3); display: grid; place-items: center; }
 .fab-btn:hover { background: var(--bg-hover); color: var(--text); }
 .fab-btn[aria-pressed="true"] { color: var(--accent); }
-.term-tab .term-host { padding-bottom: 4px; }
 /* Pantalla completa: la cabecera (con las pestañas) baja al acercar el ratón arriba. */
 body.term-full header.titlebar { display: flex !important; position: fixed; top: 0; left: 0; right: 0; z-index: 30; transform: translateY(-100%); transition: transform 0.18s ease; box-shadow: var(--shadow); }
 body.term-full.show-tabs header.titlebar { transform: none; }
