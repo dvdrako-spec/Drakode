@@ -1528,3 +1528,7 @@ body.dnd-active.dnd-no, body.dnd-active.dnd-no * { cursor: no-drop !important; }
   --text: #1e1f22; --text-2: #2f3136; --accent-soft: #d5e1ff; --bg-active-line: #f2f5fc;
 }
 :root:not(.dark) ::selection { background: #d5e1ff; }
+
+/* 2.1: logo nuevo */
+:root { --logo-ink: #06112B; }
+:root.dark { --logo-ink: #E6E7EA; }

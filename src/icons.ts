@@ -1,11 +1,11 @@
+import { logoSvg } from "./logo";
 // Iconos de trazo (los mismos de las maquetas).
 const S = (body: string, size = 16, sw = 1.7) =>
   `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
 
 export const I = {
-  // 1.6: logo de Dany tal cual (baldosa clara, chevron negro y azul).
-  logo: (size = 18, _sw = 0) =>
-    `<svg width="${size}" height="${size}" viewBox="0 0 100 100" aria-hidden="true"><rect x="0.75" y="0.75" width="98.5" height="98.5" rx="22" fill="#F4F5F7" stroke="#808794" stroke-opacity="0.45" stroke-width="1.5"></rect><polygon points="14,50 46,18 58,30 38,50 58,70 46,82" fill="#16181D"></polygon><polygon points="86,50 54,82 42,70 62,50 42,30 54,18" fill="#2D5BB8"></polygon></svg>`,
+  // 2.1: logo nuevo (src/logo.ts).
+  logo: (size = 18, _sw = 0) => logoSvg(size),
   min: `<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M0 5h10" stroke="currentColor"></path></svg>`,
   max: `<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><rect x="0.5" y="0.5" width="9" height="9" fill="none" stroke="currentColor"></rect></svg>`,
   close: `<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M0 0l10 10M10 0L0 10" stroke="currentColor"></path></svg>`,
