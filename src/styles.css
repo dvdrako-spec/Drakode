@@ -1593,3 +1593,9 @@ body.demo .titlebar .tb-drag { display: flex; align-items: center; }
 .sheet-sec { break-inside: avoid; margin-bottom: 14px; display: flex; flex-direction: column; gap: 5px; }
 .sheet-sec h3 { margin: 0 0 2px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
 .keysheet .help-row { grid-template-columns: 150px 1fr; }
+/* 2.1: punto de la pestaña: actividad, error y conectando */
+.tab .tlive.act { background: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 30%, transparent); }
+.tab .tlive.err { background: var(--danger); box-shadow: 0 0 0 2px color-mix(in srgb, var(--danger) 30%, transparent); }
+.tab .tlive.wait { background: var(--warn); animation: tlive-pulse 1s ease-in-out infinite; }
+@keyframes tlive-pulse { 50% { opacity: .35; transform: scale(.8); } }
+@media (prefers-reduced-motion: reduce) { .tab .tlive.wait { animation: none; } }

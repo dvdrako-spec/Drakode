@@ -61,6 +61,9 @@ export async function sessionLogDir(): Promise<string> {
 
 export const LOCAL_CONN: Conn = { id: "", name: "PowerShell", host: "este equipo", port: 0, user: "", auth: "password", keyPath: "", remoteDir: "", kind: "generic", group: "", commands: [], protocol: "ssh", tunnels: [], jump: "", via: "", url: "", notes: "", production: false };
 
+/** 2.1: salida que marca la pestaña en rojo si no se está viendo. */
+const ERR_RE = /\b(error|failed|fail|denied|refused|fatal|critical|panic|alarm)\b|fall[oó]|denegad/i;
+
 export class TerminalTab extends CustomTab {
   type = "terminal" as const;
   el: HTMLElement;
@@ -191,6 +194,9 @@ export class TerminalTab extends CustomTab {
   }
   live() {
     return this.state === "open";
+  }
+  connecting() {
+    return this.state === "connecting";
   }
   quick(): QuickAction[] {
     const out: QuickAction[] = [];
@@ -506,6 +512,7 @@ export class TerminalTab extends CustomTab {
       } else this.term.write(this.hl.flush() + text);
       if (!alt) this.liveColor();
       this.autoMore(text);
+      if (this.group?.active !== this) this.noteActivity(ERR_RE.test(text));
     } else {
       clearTimeout(this.flushTimer);
       this.term.write(this.hl.flush());

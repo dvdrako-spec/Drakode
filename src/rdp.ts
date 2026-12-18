@@ -130,6 +130,9 @@ export class RdpTab extends CustomTab {
   live() {
     return this.phase === "open";
   }
+  connecting() {
+    return this.phase === "connecting";
+  }
   where() {
     return `${this.conn.user ? this.conn.user + "@" : ""}${this.conn.host}${this.conn.port && this.conn.port !== 3389 ? ":" + this.conn.port : ""}${this.conn.via ? " · túnel SSH" : ""}`;
   }

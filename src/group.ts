@@ -167,7 +167,7 @@ export class Group {
       t.subtitle() ? h("span.tsub", null, t.subtitle()) : null,
       badge ? h("span.trec", { title: badge.tip, "aria-label": badge.tip }, badge.text) : null,
       tunnelMark(t),
-      t.live() === null ? null : h(`span.tlive${t.live() ? ".on" : ""}`, { "aria-label": t.live() ? "Conectada" : "Sin conectar" }),
+      t.live() === null ? null : h(`span.tlive${t.live() ? ".on" : t.connecting() ? ".wait" : ""}${t.activity === "error" ? ".err" : t.activity === "new" ? ".act" : ""}`, { "aria-label": t.activity === "error" ? "Hay un error nuevo" : t.activity === "new" ? "Hay salida nueva" : t.live() ? "Conectada" : t.connecting() ? "Conectando" : "Sin conectar" }),
       dirty ? h("span.dirty", { "aria-label": "Sin guardar" }) : null,
       close,
     );

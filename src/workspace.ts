@@ -509,6 +509,7 @@ export class Workspace {
     if (prev instanceof TextTab && g.view) prev.state = g.view.state;
     if (prev instanceof CustomTab) prev.onHide();
     g.active = t;
+    t.activity = "";
     this.focused = g;
     this.groups.forEach((x) => x.el.classList.toggle("focused", x === g));
     g.renderTabs();
