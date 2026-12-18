@@ -14,7 +14,7 @@ import { wordCount } from "./markdown";
 import { addRecent, extra, settings } from "./settings";
 import { ask, contextMenu, MenuItem, toast } from "./ui";
 import { basename, clear, debounce, errCode, errMsg, fmtNum, h, isWin } from "./util";
-import { Group } from "./group";
+import { foldAll, Group, isFolded, toggleFold } from "./group";
 import { CustomTab, SessionRef, StatusItem, Tab, TAB_COLORS, TabRef, TextTab } from "./tabs";
 import { baseExtensions, langC, langExt, roC, tabC, tabExt, wrapC, wsC } from "./editorext";
 import { whitespaceExt } from "./editmenu";
@@ -1258,6 +1258,23 @@ export class Workspace {
     const extra = (t as { tabMenuExtra?: () => MenuItem[] }).tabMenuExtra?.() || [];
     if (extra.length) items.push({ separator: true, label: "" }, ...extra);
     contextMenu(x, y, items);
+  }
+
+  /** 2.0: menú del nombre de un grupo de pestañas (cliente). */
+  groupMenu(client: string, x: number, y: number) {
+    {
+      const folded = isFolded(client);
+      const tabs = this.allTabs().filter((t) => this.clientOf(t) === client);
+      contextMenu(x, y, [
+        { title: true, label: `${client} · ${tabs.length} pestañas` },
+        { label: folded ? "Desplegar el grupo" : "Plegar el grupo", action: () => toggleFold(client, this) },
+        { label: "Plegar todos los grupos", key: "Ctrl+Mayús+G", action: () => foldAll(this, true) },
+        { label: "Desplegar todos", action: () => foldAll(this, false) },
+        { separator: true, label: "" },
+        { label: `Reconectar las pestañas de ${client}`, action: () => this.reconnectClient(client) },
+        { label: `Cerrar las pestañas de ${client}`, action: () => tabs.filter((t) => !t.pinned).forEach((t) => this.closeTab(t)) },
+      ]);
+    }
   }
 
   /** 1.7: reconecta de golpe todas las pestañas caídas de un cliente (p. ej. tras volver la VPN). */

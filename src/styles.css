@@ -1417,3 +1417,18 @@ body.term-full .main:focus-within { border-color: transparent; }
 .prop .v { word-break: break-all; font-variant-numeric: tabular-nums; }
 .queue.q-empty { height: 34px; }
 .queue.q-empty .queue-list { display: none; }
+
+/* ---------- 2.0: pestañas agrupadas por cliente ---------- */
+/* Las pestañas no se encogen ni se solapan: ancho máximo con «…» y, si no caben, ▾. */
+.tab { flex: none; max-width: 220px; overflow: hidden; }
+.tab:not(.active):not(:hover):not(.pinned) .tclose { visibility: hidden; }
+.tab .tname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tgbox { display: flex; align-items: center; gap: 2px; flex: none; height: 32px; padding: 0 2px; border-radius: 8px; position: relative; }
+.tgbox::after { content: ""; position: absolute; left: 6px; right: 6px; bottom: -4px; height: 2px; border-radius: 2px; background: var(--gc); opacity: 0.85; }
+.tgbox.folded { flex: none; }
+.tgroup { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 9px; border: 0; border-radius: 7px; font-size: 12px; font-weight: 600; color: var(--gc); background: color-mix(in srgb, var(--gc) 16%, transparent); white-space: nowrap; max-width: 180px; }
+.tgroup .tgname { overflow: hidden; text-overflow: ellipsis; }
+.tgroup:hover { background: color-mix(in srgb, var(--gc) 26%, transparent); }
+.tgroup.has-active.folded { outline: 1px solid var(--gc); }
+.tgcount { min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; display: inline-grid; place-items: center; font-size: 10.5px; color: #fff; background: var(--gc); }
+.mtitle .swatch { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; vertical-align: 1px; }

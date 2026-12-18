@@ -49,6 +49,7 @@
     file_assoc_status: () => ({}),
     profiles_load: () => null,
     profiles_defaults: () => ({}),
+    sftp_connect: () => ({ home: "/home/admin", tunnels: [] }),
     term_open: () => ({ id: termN++, log: "" }),
     term_open_local: () => ({ id: termN++, log: "" }),
     "plugin:event|listen": ({ event, handler }) => { (listeners[event] ||= []).push(handler); return handler; },

@@ -118,6 +118,14 @@ export function toggleFocusMode() {
   setTimeout(() => app.ws.groups.forEach((g) => g.view?.requestMeasure()), 50);
 }
 
+/** 2.0: Ctrl+Mayús+G pliega todos los grupos de pestañas (o los despliega si ya lo estaban). */
+function foldAllTabs() {
+  import("./group").then((m) => {
+    const any = app.ws.allTabs().some((t) => { const c = app.ws.clientOf(t); return c && m.isFolded(c); });
+    m.foldAll(app.ws, !any);
+  });
+}
+
 /** Atajos globales (fase de captura, antes que el editor). */
 export function installShortcuts() {
   window.addEventListener("keydown", (e) => {
@@ -155,6 +163,7 @@ export function installShortcuts() {
       // 1.6: Ctrl+B esconde/enseña el árbol también desde la terminal; Ctrl+Mayús+K busca.
       else if (ctrl && !e.shiftKey && !e.altKey && k === "b") commands.toggleSidebar();
       else if (ctrl && e.shiftKey && k === "k") import("./palette").then((m) => m.openPalette());
+      else if (ctrl && e.shiftKey && k === "g") foldAllTabs();
       else handled = false;
     } else if (ctrl && e.shiftKey && k === "o") app.sidebar.pickFolder();
     else if (ctrl && e.shiftKey && k === "s") app.ws.save(app.ws.active, true);
@@ -184,6 +193,7 @@ export function installShortcuts() {
       else commands.find(false);
     } else if (ctrl && !e.shiftKey && k === "h" && !files) commands.find(true);
     else if (ctrl && !e.shiftKey && k === "g" && !files) app.ws.askGoToLine();
+    else if (ctrl && e.shiftKey && k === "g") foldAllTabs();
     else if (ctrl && !e.shiftKey && !e.altKey && k === "d" && !files) commands.compare();
     else if (ctrl && !e.shiftKey && k === "j" && text) import("./runner").then((m) => m.toggleOutput());
     else if (ctrl && k === "\\") app.ws.toggleSplit();

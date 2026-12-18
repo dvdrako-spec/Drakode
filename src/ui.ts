@@ -274,7 +274,7 @@ function buildMenu(items: MenuItem[], level: number): HTMLElement {
   const list = items.filter((it, i, a) => !(it.separator && (i === 0 || i === a.length - 1 || a[i - 1].separator)));
   for (const it of list) {
     if (it.separator) m.appendChild(h("hr"));
-    else if (it.title) m.appendChild(h("div.mtitle", null, it.label));
+    else if (it.title) m.appendChild(h("div.mtitle", null, it.swatch ? h("span.swatch", { style: { background: it.swatch } }) : null, it.label));
     else {
       const sub = it.items?.length ? it.items : null;
       const b = h("button", {
