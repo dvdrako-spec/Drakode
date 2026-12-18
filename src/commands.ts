@@ -206,6 +206,7 @@ export function installShortcuts() {
     else if (e.altKey && !ctrl && k === "z") commands.toggleWrap();
     else if (ctrl && e.shiftKey && k === "F11") import("./winrescue").then((m) => m.restoreWindow());
     else if (k === "F11") toggleF11();
+    else if (k === "F1" && !ctrl && !e.shiftKey && !e.altKey) import("./shortcutsheet").then((m) => m.showShortcuts());
     else if (k === "F8" && logTab()) logTab().toggleFaults();
     else if (ctrl && k === "F2" && logTab()) logTab().toggleBookmark();
     else if (k === "F2" && !ctrl && logTab()) logTab().nextBookmark(e.shiftKey ? -1 : 1);

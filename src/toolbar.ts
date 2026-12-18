@@ -357,5 +357,6 @@ export class Toolbar {
     menu.push({ label: "Herramientas", items: clean(tools) });
     menu.push({ separator: true, label: "" });
     menu.push({ label: "Ajustes", key: "Ctrl+,", action: () => commands.openSettings() });
+    menu.push({ label: "Atajos de teclado", key: "F1", action: () => import("./shortcutsheet").then((m) => m.showShortcuts()) });
   }
 }
