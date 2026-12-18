@@ -145,6 +145,10 @@ export class RdpTab extends CustomTab {
       { label: "Pantalla completa", key: "F11", action: () => this.fullscreen(false) },
       { label: "Todos los monitores", action: () => this.fullscreen(true) },
       { label: "Reconectar", action: () => this.reconnectNow() },
+      { label: `${this.lowBw ? "✓ " : ""}Poco ancho de banda (reconecta)`, action: () => {
+        this.lowBw = !this.lowBw;
+        this.reconnectNow();
+      } },
       // 2.0: si copiar/pegar se queda pillado, se vuelve a ofrecer el portapapeles al servidor.
       { label: "Reiniciar el portapapeles", action: () => {
         if (this.phase !== "open") return;
@@ -208,12 +212,16 @@ export class RdpTab extends CustomTab {
   // ---------- conexión ----------
 
   /** Tamaño que se pide al servidor: el del hueco de la pestaña, en píxeles reales. */
-  private wanted(): { width: number; height: number; scale: number } {
+  /** 2.0: poco ancho de banda en esta sesión (por defecto, lo de Ajustes). */
+  lowBw = !!settings.rdpLowBandwidth;
+  private wanted(): { width: number; height: number; scale: number; lowBandwidth: boolean } {
     const dpr = settings.rdpHiDpi === false ? 1 : window.devicePixelRatio || 1;
     const r = this.host.getBoundingClientRect();
     const width = Math.max(640, Math.round(r.width * dpr)) & ~1;
     const height = Math.max(480, Math.round(r.height * dpr));
-    return { width, height, scale: settings.rdpHiDpi === false ? 100 : winScale() };
+    // Con poco ancho de banda tampoco se pide la resolución HiDPI (4 veces menos píxeles a 200 %).
+    if (this.lowBw) return { width: Math.round(width / dpr) & ~1, height: Math.round(height / dpr), scale: 100, lowBandwidth: true };
+    return { width, height, scale: settings.rdpHiDpi === false ? 100 : winScale(), lowBandwidth: false };
   }
 
   async connect(password?: string, accept?: string): Promise<void> {
@@ -326,6 +334,20 @@ export class RdpTab extends CustomTab {
         this.setCursor(e);
         break;
     }
+  }
+
+  /** 2.0: cierre por inactividad: corta la sesión y deja la pestaña para reconectar. */
+  idleClose() {
+    if (!this.rdpId || this.phase !== "open") return;
+    this.userClosed = true;
+    const id = this.rdpId;
+    live.delete(id);
+    this.rdpId = 0;
+    this.phase = "closed";
+    api.rdpClose(id, this.conn.id, true).catch(() => {});
+    this.userClosed = false;
+    this.closedOverlay("Sesión cerrada por inactividad. Pulsa Reconectar para volver.");
+    this.paint();
   }
 
   private paint() {

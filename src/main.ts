@@ -60,6 +60,8 @@ async function main() {
   api.startupMs().then((ms) => (jsStart = Math.max(0, ms - Math.round(performance.now() - t0)))).catch(() => {});
   await loadSettings();
   initTooltips();
+  // 2.0: cierre por inactividad.
+  import("./idle").then((m) => m.startIdle());
   // 2.0: arrastrar y soltar entre elementos de Drakode en Windows (WebView2).
   import("./dndfix").then((m) => m.installDndFix(!!(window as { __DRAKODE_DND__?: boolean }).__DRAKODE_DND__));
 

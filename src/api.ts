@@ -212,7 +212,7 @@ export const api = {
   startupMarks: () => invoke<string>("startup_marks"),
   rdpOpen: (host: string, port: number, user: string, name: string, monitor: { x: number; y: number; width: number; height: number } | null = null, full = true) =>
     invoke<void>("rdp_open", { host, port, user, name, monitor, full }),
-  rdpConnect: (connId: string, password: string | null, accept: string | null, opts: { width: number; height: number; scale: number }, frames: import("@tauri-apps/api/core").Channel<ArrayBuffer>) =>
+  rdpConnect: (connId: string, password: string | null, accept: string | null, opts: { width: number; height: number; scale: number; lowBandwidth?: boolean }, frames: import("@tauri-apps/api/core").Channel<ArrayBuffer>) =>
     invoke<number>("rdp_connect", { connId, password, accept, opts, frames }),
   rdpInput: (id: number, events: RdpInput[]) => rawInvoke<void>("rdp_input", { id, events }),
   rdpResize: (id: number, width: number, height: number, scale: number) => invoke<void>("rdp_resize", { id, width, height, scale }),
