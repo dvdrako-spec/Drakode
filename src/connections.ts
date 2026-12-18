@@ -167,6 +167,25 @@ export async function quickConnect(spec: string): Promise<boolean> {
   }
 }
 
+/** 2.0: conexión rápida sin guardar por SSH, escritorio remoto o web. */
+export async function quickConnectAs(spec: string, kind: "ssh" | "rdp" | "web"): Promise<boolean> {
+  if (kind === "ssh" && !/^https?:/i.test(spec)) return quickConnect(spec.includes("@") ? spec : `${settings.userByKind?.generic || "root"}@${spec}`);
+  const url = /^https?:/i.test(spec) ? spec : "";
+  const m = /^(?:([^@\s]+)@)?([^:/\s]+)(?::(\d+))?/.exec(spec.replace(/^https?:\/\//i, "")) || [];
+  const host = m[2] || spec;
+  const port = Number(m[3]) || (kind === "rdp" ? 3389 : url.startsWith("http:") ? 80 : 443);
+  try {
+    const c = await api.connTemp({ ...LOCAL_BLANK, id: "", name: host, host, port, user: m[1] || "", protocol: kind, url: kind === "web" ? url || `https://${host}${m[3] ? ":" + m[3] : ""}` : "" });
+    await app.remote.reloadConns();
+    await openConn(c);
+    return true;
+  } catch (e) {
+    toast(errMsg(e), "error");
+    return false;
+  }
+}
+const LOCAL_BLANK: Conn = { id: "", name: "", host: "", port: 22, user: "", auth: "password", keyPath: "", remoteDir: "", kind: "generic", group: "", commands: [], protocol: "ssh", tunnels: [], jump: "", via: "", url: "", notes: "", production: false };
+
 /** Abre las terminales de todas las conexiones SSH de una carpeta, cada una en su panel. */
 export async function openAll(conns: Conn[]) {
   const ssh = conns.filter((c) => proto(c) === "ssh");
