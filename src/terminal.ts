@@ -39,8 +39,10 @@ function theme() {
     ? { background: "#191a1c", foreground: "#bcbec4", cursor: "#ced0d6", cursorAccent: "#191a1c", selectionBackground: "#214283", selectionForeground: "#ffffff", selectionInactiveBackground: "#2b3a55",
       black: "#2b2d30", red: "#f0524f", green: "#5fb865", yellow: "#d6b04a", blue: "#3993d4", magenta: "#a771bf", cyan: "#2aacb8", white: "#bcbec4",
       brightBlack: "#6f737a", brightRed: "#ff6b68", brightGreen: "#6aab73", brightYellow: "#e5c07b", brightBlue: "#56a8f5", brightMagenta: "#c77dbb", brightCyan: "#2fc4cf", brightWhite: "#ffffff" }
-    : { background: "#ffffff", foreground: "#1d1d1f", cursor: "#1d1d1f", selectionBackground: "#9cc3ff", selectionForeground: "#000000", selectionInactiveBackground: "#d3e3fb", black: "#1d1d1f", brightBlack: "#6e6e73",
-      white: "#c7c7cc", brightWhite: "#8e8e93", yellow: "#946200", brightYellow: "#7a5200", green: "#1a7f4b", brightGreen: "#13663b" };
+    // 2.0: modo claro completo (texto #1E1F22, selección #D5E1FF) con los 16 colores legibles sobre blanco.
+    : { background: "#ffffff", foreground: "#1e1f22", cursor: "#1e1f22", cursorAccent: "#ffffff", selectionBackground: "#d5e1ff", selectionForeground: "#1e1f22", selectionInactiveBackground: "#e8eaee",
+      black: "#1e1f22", red: "#c42b1c", green: "#1a7f4b", yellow: "#946200", blue: "#0a5fcc", magenta: "#8a3fa8", cyan: "#0b7285", white: "#6e6e73",
+      brightBlack: "#5f6368", brightRed: "#d93a2b", brightGreen: "#13663b", brightYellow: "#7a5200", brightBlue: "#2f6fe0", brightMagenta: "#a2459c", brightCyan: "#087f8c", brightWhite: "#48484d" };
 }
 
 function stamp(): string {

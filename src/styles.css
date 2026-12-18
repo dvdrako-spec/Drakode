@@ -1189,7 +1189,7 @@ body.capturing .fab, body.capturing .toast-host, body.capturing .term-banner { v
   --syn-var: #c77dbb;
   --syn-heading: #56a8f5;
 }
-:root:not(.dark) { --sel-row: #d5e1ff; --sel-row-dim: #e8eaee; --frame: #f0f1f3; }
+:root:not(.dark) { --sel-row: #d5e1ff; --sel-row-dim: #e8eaee; --frame: #f2f3f5; }
 :root.mica.dark { --frame: rgba(38, 40, 44, 0.94); --bg-chrome: #191a1c; }
 :root.dark .term-tab { background: #191a1c; }
 
@@ -1521,3 +1521,10 @@ body.dnd-active.dnd-no, body.dnd-active.dnd-no * { cursor: no-drop !important; }
 /* 2.0: árbol con cabeceras fijas (el cliente actual queda arriba al desplazar) */
 .conn-folder.top { position: sticky; top: 0; z-index: 2; background: var(--bg-chrome); }
 .conn-folder.top .meta { font-size: 11px; }
+
+/* 2.0: modo claro según la especificación (marco #F2F3F5, paneles blancos, texto #1E1F22, selección #D5E1FF) */
+:root:not(.dark) {
+  --frame: #f2f3f5; --bg: #ffffff; --bg-chrome: #ffffff; --bg-toolbar: #ffffff; --bg-tabs: #f2f3f5;
+  --text: #1e1f22; --text-2: #2f3136; --accent-soft: #d5e1ff; --bg-active-line: #f2f5fc;
+}
+:root:not(.dark) ::selection { background: #d5e1ff; }
