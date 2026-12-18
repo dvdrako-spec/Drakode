@@ -324,6 +324,7 @@ export const api = {
   // Prueba de conexión y pruebas automáticas (1.5.2)
   connTemp: (conn: Conn) => invoke<Conn>("conn_temp", { conn }).then(normConn),
   rdpCheck: (connId: string, password: string, accept: string | null) => invoke<string>("rdp_check", { connId, password, accept }),
+  connDiagnose: (id: string) => invoke<{ name: string; ok: boolean; skipped: boolean; ms: number; detail: string; hint: string }[]>("conn_diagnose", { id }),
   testProbe: (host: string, port: number) => invoke<{ ok: boolean; ms: number; error: string }>("test_probe", { host, port }),
   testWebCheck: (url: string, user: string, password: string | null, accept: string | null) =>
     invoke<{ status: number; login: "basic_ok" | "form" | "none"; detail: string; url: string }>("test_web_check", { url, user, password, accept }),

@@ -314,12 +314,35 @@ pub struct OpenOpts {
     pub keepalive: u64,
     /// Sesión del bastión ya abierta (salto).
     pub jump: Option<Arc<Live>>,
+    /// 2.0: avisa de cada paso de la conexión (para la lista «túnel → equipo → autenticación → listo»).
+    pub step: Option<StepFn>,
+}
+
+/// (paso, estado, texto): paso = "route" | "host" | "auth" | "ready"; estado = "run" | "ok" | "fail".
+pub type StepFn = Arc<dyn Fn(&str, &str, &str) + Send + Sync>;
+
+#[derive(Clone, Serialize)]
+pub struct ConnStep {
+    pub id: String,
+    pub step: String,
+    pub state: String,
+    pub text: String,
+}
+
+/// 2.0: pasos de la conexión como evento «conn-step» para la interfaz.
+pub fn step_emitter(app: &tauri::AppHandle, id: &str) -> StepFn {
+    use tauri::Emitter;
+    let app = app.clone();
+    let id = id.to_string();
+    Arc::new(move |step: &str, state: &str, text: &str| {
+        let _ = app.emit("conn-step", ConnStep { id: id.clone(), step: step.into(), state: state.into(), text: text.into() });
+    })
 }
 
 /// Abre SSH + subsistema SFTP. `secret` es la contraseña o la frase de paso de la clave.
 #[allow(dead_code)]
 pub async fn open(conn: &Conn, secret: Option<Secret>, accept: Option<String>, need_sftp: bool) -> CmdResult<Live> {
-    open_with(conn, secret, accept, need_sftp, OpenOpts { keepalive: 30, jump: None }).await
+    open_with(conn, secret, accept, need_sftp, OpenOpts { keepalive: 30, ..Default::default() }).await
 }
 
 pub async fn open_with(conn: &Conn, secret: Option<Secret>, accept: Option<String>, need_sftp: bool, opts: OpenOpts) -> CmdResult<Live> {
@@ -329,22 +352,36 @@ pub async fn open_with(conn: &Conn, secret: Option<Secret>, accept: Option<Strin
     let handler = Client { host_key, accept, check: check.clone(), forwards: forwards.clone(), agent_forward: conn.agent_forward };
     let keepalive = conn.keep_alive.map(u64::from).unwrap_or(opts.keepalive);
     let config = Arc::new(ssh_config(keepalive, conn.legacy()));
+    let step = |st: &str, state: &str, text: &str| {
+        if let Some(f) = &opts.step {
+            f(st, state, text);
+        }
+    };
+    if let Some(j) = &opts.jump {
+        step("route", "ok", &format!("Por el bastión {}", j.conn.name));
+    }
+    step("host", "run", &format!("{}:{}", conn.host, conn.port));
     let res = if let Some(j) = &opts.jump {
         // Salto por bastión: un canal direct-tcpip del bastión hasta el equipo final.
-        let ch = j
-            .handle
-            .channel_open_direct_tcpip(conn.host.clone(), conn.port as u32, "127.0.0.1", 0)
-            .await
-            .map_err(|e| E::code("connect", format!("El bastión {} no pudo llegar a {}:{}: {e}", j.conn.name, conn.host, conn.port)))?;
+        let ch = j.handle.channel_open_direct_tcpip(conn.host.clone(), conn.port as u32, "127.0.0.1", 0).await.map_err(|e| {
+            let m = format!("El bastión {} no pudo llegar a {}:{}: {e}", j.conn.name, conn.host, conn.port);
+            step("host", "fail", &m);
+            E::code("connect", m)
+        })?;
         tokio::time::timeout(Duration::from_secs(20), client::connect_stream(config, ch.into_stream(), handler)).await
     } else {
         let addr = (conn.host.as_str(), conn.port);
         tokio::time::timeout(Duration::from_secs(20), client::connect(config, addr, handler)).await
     };
-    let res = res.map_err(|_| E::code("timeout", format!("Sin respuesta de {}:{} en 20 s", conn.host, conn.port)))?;
+    let res = res.map_err(|_| {
+        let m = format!("Sin respuesta de {}:{} en 20 s", conn.host, conn.port);
+        step("host", "fail", &m);
+        E::code("timeout", m)
+    })?;
     let mut handle = match res {
         Ok(h) => h,
         Err(e) => {
+            step("host", "fail", &e.to_string());
             let c = lock(&check).clone();
             if let Some(seen) = c.seen {
                 if c.known.as_deref() != Some(seen.as_str()) {
@@ -367,6 +404,16 @@ pub async fn open_with(conn: &Conn, secret: Option<Secret>, accept: Option<Strin
         }
     };
 
+    step("host", "ok", &format!("{}:{}", conn.host, conn.port));
+    step(
+        "auth",
+        "run",
+        match conn.auth.as_str() {
+            "agent" => "Con el agente SSH",
+            "key" => "Con la clave",
+            _ => "Con usuario y contraseña",
+        },
+    );
     let ok = if conn.auth == "agent" {
         crate::sshx::auth_with_agent(&mut handle, &conn.user).await?
     } else if conn.auth == "key" {
@@ -399,8 +446,10 @@ pub async fn open_with(conn: &Conn, secret: Option<Secret>, accept: Option<Strin
         r.success()
     };
     if !ok {
+        step("auth", "fail", "Usuario, contraseña o clave no aceptados por el servidor");
         return Err(E::code("auth_failed", "Usuario, contraseña o clave no aceptados por el servidor"));
     }
+    step("auth", "ok", &conn.user);
 
     let sftp = open_sftp(&handle).await;
     if sftp.is_none() && need_sftp {
@@ -701,7 +750,7 @@ pub async fn conn_delete(state: tauri::State<'_, Sftp>, id: String) -> CmdResult
 pub async fn sftp_test(state: tauri::State<'_, Sftp>, conn: Conn, secret: Option<Secret>, accept: Option<String>) -> CmdResult<String> {
     let secret = secret.filter(|s| !s.is_empty()).or_else(|| secrets::lookup(&conn));
     let jump = jump_for(&state, &conn).await?;
-    let live = open_with(&conn, secret, accept, false, OpenOpts { keepalive: 30, jump }).await?;
+    let live = open_with(&conn, secret, accept, false, OpenOpts { keepalive: 30, jump, ..Default::default() }).await?;
     let home = match live.sftp() {
         Ok(s) => {
             let h = s.canonicalize(".").await.unwrap_or_else(|_| "/".into());
@@ -758,9 +807,13 @@ pub async fn sftp_connect(
     let remembered = lock(&state.secrets).get(&id).cloned();
     let secret = typed.clone().or(remembered).or_else(|| secrets::lookup(&conn));
     let jump = jump_for(&state, &conn).await?;
-    let live = match open_with(&conn, secret, accept, false, OpenOpts { keepalive: keepalive.unwrap_or(30), jump }).await {
+    let step = step_emitter(&app, &id);
+    let live = match open_with(&conn, secret, accept, false, OpenOpts { keepalive: keepalive.unwrap_or(30), jump, step: Some(step.clone()) }).await {
         Ok(l) => l,
         Err(e) => {
+            if e.code == "need_secret" {
+                step("auth", "fail", &e.message);
+            }
             if e.code == "auth_failed" || e.code == "need_secret" {
                 lock(&state.secrets).remove(&id);
             }
@@ -774,6 +827,7 @@ pub async fn sftp_connect(
     let home = start_dir(&live).await;
     state.live.lock().await.insert(id.clone(), live.clone());
     let tunnels = crate::tunnels::start_for(&app, &live).await;
+    step("ready", "ok", "");
     Ok(Connected { id, home, tunnels })
 }
 

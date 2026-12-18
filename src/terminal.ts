@@ -84,6 +84,8 @@ export class TerminalTab extends CustomTab {
   /** 1.7: estado de los túneles de la conexión (indicador en la pestaña). */
   private tunnels: TunnelState[] = [];
   private tunTimer = 0;
+  /** 2.0: lista de pasos mientras conecta. */
+  private steps: import("./connsteps").ConnSteps | null = null;
   /** 1.7: grabación para reproducir (asciicast). */
   rec: import("./recorder").Recording | null = null;
 
@@ -393,16 +395,29 @@ export class TerminalTab extends CustomTab {
 
   async start() {
     this.state = "connecting";
-    this.setBanner(this.mode === "local" ? "Abriendo PowerShell…" : `Conectando con ${this.conn.host}:${this.conn.port}…`);
+    this.setBanner(this.mode === "local" ? "Abriendo PowerShell…" : "");
     if (this.mode !== "local") {
+      // 2.0: pasos visibles mientras conecta (túnel → equipo → autenticación → listo).
+      if (this.mode === "ssh" && !app.remote.connected.has(this.conn.id)) {
+        const { ConnSteps } = await import("./connsteps");
+        this.steps?.dispose();
+        this.steps = new ConnSteps(this.conn, { onRetry: () => this.start() });
+        this.el.appendChild(this.steps.el);
+        this.steps.start();
+      } else this.setBanner(`Conectando con ${this.conn.host}:${this.conn.port}…`);
+      app.remote.lastError.delete(this.conn.id);
       const ok = await app.remote.ensureConnected(this.conn.id);
       if (!ok) {
         this.state = "closed";
         markFailed(this.conn.id, "No se ha conectado");
-        this.setBanner("No se ha conectado. Pulsa Intro aquí o «Reintentar».", "error", ["Reintentar", () => this.start()]);
+        const err = app.remote.lastError.get(this.conn.id);
+        if (this.steps) this.steps.fail(err?.msg || "Cancelado o sin respuesta", err?.code || "");
+        else this.setBanner("No se ha conectado. Pulsa Intro aquí o «Reintentar».", "error", ["Reintentar", () => this.start()]);
         this.group?.renderTabs();
         return;
       }
+      this.steps?.done();
+      this.steps = null;
     }
     try {
       this.fit.fit();

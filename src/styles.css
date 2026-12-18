@@ -1435,3 +1435,43 @@ body.term-full .main:focus-within { border-color: transparent; }
 .tgroup.has-active.folded { outline: 1px solid var(--gc); }
 .tgcount { min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; display: inline-grid; place-items: center; font-size: 10.5px; color: #fff; background: var(--gc); }
 .mtitle .swatch { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; vertical-align: 1px; }
+
+/* ---------- 2.0: conexión con pasos visibles ---------- */
+.cs-wrap { position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; background: inherit; overflow: auto; padding: 24px; }
+.cs-card { width: min(560px, 100%); }
+.cs-head { display: flex; align-items: center; gap: 10px; }
+.cs-icon { color: var(--accent); display: grid; }
+.cs-icon svg { width: 20px; height: 20px; }
+.cs-title { font-size: 17px; font-weight: 600; color: var(--text); }
+.cs-sub { margin: 4px 0 18px 30px; color: var(--muted); font-size: 12.5px; }
+.cs-list { list-style: none; margin: 0; padding: 0; }
+.cs-step { display: flex; gap: 12px; position: relative; padding-bottom: 16px; }
+.cs-step:not(:last-child)::before { content: ""; position: absolute; left: 11px; top: 26px; bottom: 2px; width: 2px; background: var(--border); }
+.cs-step.ok:not(:last-child)::before { background: color-mix(in srgb, var(--ok) 55%, transparent); }
+.cs-dot { flex: none; width: 24px; height: 24px; border-radius: 50%; border: 2px solid var(--border-strong); display: grid; place-items: center; }
+.cs-step.ok .cs-dot { border-color: var(--ok); color: var(--ok); }
+.cs-step.fail .cs-dot { border-color: var(--danger); color: var(--danger); }
+.cs-step.run .cs-dot { border-color: var(--accent); }
+.cs-step.skip { opacity: 0.55; }
+.cs-name { font-weight: 600; color: var(--text); line-height: 24px; }
+.cs-step.wait .cs-name { color: var(--muted); font-weight: 500; }
+.cs-text { color: var(--text-3); font-size: 12.5px; }
+.cs-step.fail .cs-text { color: var(--danger); white-space: pre-wrap; }
+.cs-hint { color: var(--text-3); font-size: 12px; margin-top: 4px; }
+.cs-actions { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+.cs-actions:empty { display: none; }
+.cs-spin { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--accent); border-right-color: transparent; animation: cs-spin 0.8s linear infinite; display: inline-block; }
+@keyframes cs-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .cs-spin { animation: none; border-right-color: var(--accent); opacity: 0.6; } }
+.cs-diag:empty { display: none; }
+.cs-diag { margin: 6px 0 0 36px; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border); font-size: 12.5px; }
+.cs-diag-head { font-weight: 600; margin-bottom: 6px; display: flex; gap: 8px; align-items: center; }
+.cs-drow { display: grid; grid-template-columns: 16px auto 1fr; gap: 4px 8px; padding: 3px 0; }
+.cs-drow.ok .cs-dmark { color: var(--ok); }
+.cs-drow.fail .cs-dmark { color: var(--danger); }
+.cs-ddetail { color: var(--text-3); }
+.cs-dhint { grid-column: 2 / 4; color: var(--text-3); font-style: italic; }
+.term-tab { position: relative; }
+.btn.ghost { background: transparent; border-color: transparent; color: var(--text-3); }
+.btn.ghost:hover { background: var(--bg-hover); color: var(--text); }
+.cs-actions .btn { display: inline-flex; align-items: center; gap: 6px; }

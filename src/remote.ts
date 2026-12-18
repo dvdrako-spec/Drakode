@@ -172,6 +172,9 @@ export class RemoteView {
     await this.loadPane(this.remote);
   }
 
+  /** 2.0: último error al conectar cada conexión (para la lista de pasos). */
+  lastError = new Map<string, { code: string; msg: string }>();
+
   async ensureConnected(id: string): Promise<boolean> {
     if (this.connected.has(id)) {
       try {
@@ -210,6 +213,7 @@ export class RemoteView {
     } catch (e) {
       const code = errCode(e);
       const msg = errMsg(e);
+      this.lastError.set(id, { code, msg });
       this.setStatus("");
       if (code === "need_jump" && depth < 8) {
         const j = this.conns.find((x) => x.id === msg);

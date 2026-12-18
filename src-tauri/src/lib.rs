@@ -4,6 +4,7 @@ mod backup;
 mod bitwarden;
 mod bwparse;
 mod clip;
+mod diag;
 mod dircmp;
 mod encoding;
 mod error;
@@ -296,6 +297,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             set_mica,
+            diag::conn_diagnose,
             startup_paths,
             app_version,
             machine_name,
