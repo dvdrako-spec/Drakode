@@ -1493,10 +1493,13 @@ export class Workspace {
   }
 
   private languageMenu(t: TextTab, e: MouseEvent) {
-    const items: MenuItem[] = LANGS.filter((l) => l.id !== "log").map((l) => ({
-      label: (l.id === t.lang.id ? "✓ " : "   ") + l.label,
-      action: () => this.setLanguage(t, l),
-    }));
+    const item = (l: Lang): MenuItem => ({ label: (l.id === t.lang.id ? "✓ " : "   ") + l.label, action: () => this.setLanguage(t, l) });
+    // 2.1: los habituales a la vista y el resto (unos 80) en submenús por letra.
+    const common = LANGS.slice(0, LANGS.findIndex((l) => l.id === "batch") + 1).filter((l) => l.id !== "log");
+    const rest = LANGS.filter((l) => !common.includes(l) && l.id !== "log").sort((a, b) => a.label.localeCompare(b.label, "es"));
+    const ranges: [string, RegExp][] = [["A – C", /^[a-c]/i], ["D – J", /^[d-j]/i], ["K – P", /^[k-p]/i], ["Q – Z", /^[q-z]/i]];
+    const more: MenuItem[] = ranges.map(([name, re]) => ({ label: name, items: rest.filter((l) => re.test(l.label)).map(item) }));
+    const items: MenuItem[] = [...common.sort((a, b) => a.label.localeCompare(b.label, "es")).map(item), { separator: true, label: "" }, ...more];
     contextMenu(e.clientX, e.clientY - 420, items);
   }
 }
