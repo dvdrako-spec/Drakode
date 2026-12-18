@@ -551,6 +551,8 @@ export class ConnPanel implements SidePanel {
       more.push({ label: "Abrir la entrada de Bitwarden", action: () => import("./bwkey").then((m) => m.openItem(c)) });
     } else if (c.user) copyItems.push({ label: "Usuario", action: () => copy(c.user, "Usuario") });
     if (copyItems.length) items.push({ label: "Copiar", items: copyItems });
+    // 2.1: credenciales de dentro del escritorio remoto (programas, SQL… de la guía).
+    if (c.inner?.length && accessMod) items.push({ label: "Credenciales de dentro del escritorio", items: accessMod.innerMenu(c) });
     // 2.0: cómo entrar al cliente (【ACCESO】 de su guía CONEXIONES): VPN, token…
     const client = (c.group || "").split("/")[0].trim();
     const acc = client ? accessCachedSync(client) : null;

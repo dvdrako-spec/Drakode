@@ -175,6 +175,12 @@ pub struct NoteDevice {
     pub notes: Vec<String>,
     /// Si el texto habla de VPN (FortiClient, FortiToken…).
     pub vpn: bool,
+    /// 2.1: entradas que van tras «DENTRO DEL RDP:» (programas, SQL, SSH que
+    /// solo se alcanzan desde el escritorio remoto): no crean conexión y
+    /// quedan colgadas de la conexión RDP del bloque.
+    pub inner: Vec<String>,
+    #[serde(skip)]
+    in_inner: bool,
 }
 
 /// Una sección de la guía (`【VOZ】`, `【ACCESO】`…).
@@ -265,7 +271,13 @@ fn strip_bullet(s: &str) -> &str {
 
 /// ¿Es la línea el nombre de una entrada de credenciales?
 fn entry_line(s: &str) -> bool {
-    s.contains('\\') && parse_item_name(s).is_some_and(|n| !n.protocol.is_empty())
+    // 2.1: también sin sede («CLIENTE > EQUIPO - USUARIO - SSH»).
+    s.contains('>') && parse_item_name(s).is_some_and(|n| !n.protocol.is_empty())
+}
+
+fn inner_marker(s: &str) -> bool {
+    let l = s.trim().trim_end_matches(':').trim().to_lowercase();
+    l == "dentro del rdp" || l == "desde el rdp" || l == "dentro del escritorio remoto"
 }
 
 fn push_line(dev: &mut NoteDevice, raw: &str) {
@@ -273,9 +285,14 @@ fn push_line(dev: &mut NoteDevice, raw: &str) {
     if line.is_empty() {
         return;
     }
+    if inner_marker(line) {
+        dev.in_inner = true;
+        return;
+    }
     if entry_line(line) {
-        if !dev.entries.iter().any(|e| e == line) {
-            dev.entries.push(line.to_string());
+        let list = if dev.in_inner { &mut dev.inner } else { &mut dev.entries };
+        if !list.iter().any(|e| e == line) {
+            list.push(line.to_string());
         }
         return;
     }
@@ -297,7 +314,7 @@ fn push_line(dev: &mut NoteDevice, raw: &str) {
 
 fn close_device(sec: &mut NoteSection, dev: &mut NoteDevice) {
     let d = std::mem::take(dev);
-    if !d.title.is_empty() || !d.entries.is_empty() {
+    if !d.title.is_empty() || !d.entries.is_empty() || !d.inner.is_empty() {
         sec.devices.push(d);
     }
 }
@@ -388,6 +405,9 @@ pub struct PlannedConn {
     pub kind: String,
     pub url: String,
     pub notes: String,
+    /// 2.1: credenciales de dentro del escritorio remoto (solo en RDP).
+    #[serde(default)]
+    pub inner: Vec<AccessEntry>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -417,8 +437,9 @@ pub struct ClientAccess {
     pub entries: Vec<AccessEntry>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
+#[ts(export)]
 pub struct AccessEntry {
     pub name: String,
     /// Id de la entrada en la bóveda (vacío si no se encontró).
@@ -493,10 +514,20 @@ pub fn plan_import(items: &[VaultItem]) -> ImportPlan {
             plan.access.push(ClientAccess { client: client.clone(), text: text.join("\n"), entries });
         }
     }
+    // 2.1: entradas de «DENTRO DEL RDP:» (por cliente): no crean conexión.
+    let inner_of = |client: &str, name: &str| -> Option<String> {
+        guides.iter().filter(|(c, _)| same(c, client)).flat_map(|(_, s)| s.iter().flat_map(|x| x.devices.iter())).find(|d| d.inner.iter().any(|e| same(e, name))).map(|d| d.title.clone())
+    };
     for it in items {
         let name = fix_mojibake(it.name.trim());
         if connections_client(&name).is_some() {
             continue;
+        }
+        if let Some(n) = parse_item_name(&name) {
+            if let Some(title) = inner_of(&n.client, &name) {
+                plan.skipped.push(Skipped { name: name.clone(), reason: format!("dentro del escritorio remoto de «{title}» (se copia desde esa conexión)") });
+                continue;
+            }
         }
         let Some(n) = parse_item_name(&name) else {
             continue; // Otras entradas de la bóveda (no siguen el formato): ni se mencionan.
@@ -551,6 +582,11 @@ pub fn plan_import(items: &[VaultItem]) -> ImportPlan {
             kind: kind_for(&n.device).into(),
             url,
             notes: notes.join("\n"),
+            inner: if n.kind == "rdp" {
+                dev.map(|d| d.inner.iter().map(|e| AccessEntry { name: e.clone(), id: items.iter().find(|x| same(&fix_mojibake(&x.name), e)).map(|x| x.id.clone()).unwrap_or_default() }).collect()).unwrap_or_default()
+            } else {
+                Vec::new()
+            },
         });
     }
     // Mismo equipo con varias entradas (usuarios o protocolos): se distinguen en el nombre.
@@ -567,6 +603,25 @@ pub fn plan_import(items: &[VaultItem]) -> ImportPlan {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dentro_del_rdp() {
+        let note = "【SISTEMAS】\nWINDOWS GRABACIÓN 10.1.1.5\nCLI\\TORRE > GRABADOR - ADMIN - RDP\nDENTRO DEL RDP:\nCLI\\TORRE > CONSOLA - SA - SQL\nCLI > LINUX INTERNO - ROOT - SSH\n-----";
+        let secs = parse_connections_note(note);
+        let d = &secs[0].devices[0];
+        assert_eq!(d.entries, vec![r"CLI\TORRE > GRABADOR - ADMIN - RDP".to_string()]);
+        assert_eq!(d.inner.len(), 2);
+        let it = |id: &str, name: &str| VaultItem { id: id.into(), name: name.into(), ..Default::default() };
+        let items = vec![
+            VaultItem { notes: note.into(), ..it("g", r"CLI\CONEXIONES") },
+            it("1", r"CLI\TORRE > GRABADOR - ADMIN - RDP"),
+            it("2", r"CLI\TORRE > CONSOLA - SA - SQL"),
+            it("3", "CLI > LINUX INTERNO - ROOT - SSH"),
+        ];
+        let plan = plan_import(&items);
+        assert_eq!(plan.conns.len(), 1, "la SSH de dentro no crea conexión");
+        assert_eq!(plan.conns[0].inner.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), vec!["2", "3"]);
+    }
 
     fn n(client: &str, site: &str, device: &str, user: &str, protocol: &str, kind: &str) -> ItemName {
         ItemName { client: client.into(), site: site.into(), device: device.into(), user: user.into(), protocol: protocol.into(), kind: kind.into() }

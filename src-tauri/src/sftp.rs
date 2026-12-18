@@ -104,6 +104,11 @@ pub struct Conn {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(optional, as = "Option<bool>")]
     pub personal: bool,
+    /// 2.1: credenciales de dentro del escritorio remoto (programas, SQL…),
+    /// de la guía CONEXIONES («DENTRO DEL RDP:»). Solo nombre e id de la entrada.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<crate::bwparse::AccessEntry>>")]
+    pub inner: Vec<crate::bwparse::AccessEntry>,
     /// 1.7: keepalive propio de esta conexión en segundos (0 = no mandar).
     /// None = el de Ajustes.
     #[serde(default, skip_serializing_if = "Option::is_none")]

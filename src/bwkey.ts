@@ -358,6 +358,18 @@ export async function saveAccess(list: import("./api").BwAccess[]) {
 }
 
 /** Copia usuario o contraseña de una entrada que no es conexión (p. ej. la VPN del cliente). */
+/** 2.1: menú con las credenciales de dentro del escritorio remoto («DENTRO DEL RDP:» de la guía). */
+export function innerMenu(c: Conn): MenuItem[] {
+  const out: MenuItem[] = [];
+  for (const e of c.inner || []) {
+    const short = e.name.split(">").pop()?.trim() || e.name;
+    out.push({ title: true, label: short });
+    out.push({ label: "Copiar usuario", action: () => copyItem(e.id, "username", short) });
+    out.push({ label: "Copiar contraseña (se borra a los 30 s)", action: () => copyItem(e.id, "password", short) });
+  }
+  return out;
+}
+
 export async function copyItem(itemId: string, field: "username" | "password", label: string) {
   if (!itemId) return toast(`No encuentro la entrada «${label}» en la bóveda`, "error");
   if (!st.unlocked && !(await unlock())) return;
