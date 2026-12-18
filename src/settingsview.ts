@@ -9,7 +9,8 @@ import { invalidateProfiles, LogTab } from "./logview";
 import { extra, EXTRAS, settings, update } from "./settings";
 import { refreshChrome } from "./chrome";
 import { ask, confirm, toast } from "./ui";
-import { clear, errMsg, fmtNum, h } from "./util";
+import { I } from "./icons";
+import { clear, errMsg, fmtNum, h, svg } from "./util";
 import { CustomTab, StatusItem } from "./workspace";
 import { KIND_LABEL, PROTO_LABEL } from "./conndialog";
 
@@ -61,10 +62,24 @@ class SettingsTab extends CustomTab {
     this.render();
   }
 
+  /** 2.0: buscador de Ajustes (filtra las opciones de todas las secciones). */
+  private query = "";
+  private searchInput: HTMLInputElement | null = null;
+
   private render() {
     clear(this.nav);
+    if (!this.searchInput) {
+      this.searchInput = h("input.input.s-search", { type: "search", placeholder: "Buscar en Ajustes", "aria-label": "Buscar en Ajustes", spellcheck: false }) as HTMLInputElement;
+      this.searchInput.addEventListener("input", () => {
+        this.query = this.searchInput!.value.trim();
+        this.render();
+        this.searchInput!.focus();
+      });
+    }
+    this.nav.appendChild(this.searchInput);
+    const icons: Record<string, string> = { general: I.theme, editor: I.code, conexiones: I.servers, perfiles: I.log, bitwarden: I.key, avanzado: I.settings, copia: I.backup, pruebas: I.target, acerca: I.info };
     const item = (id: string, label: string) =>
-      this.nav.appendChild(h(`button.conn-item${this.section === id ? ".active" : ""}`, { onclick: () => this.show(id) }, h("span.cn", null, h("span", null, label))));
+      this.nav.appendChild(h(`button.conn-item.s-nav${this.section === id && !this.query ? ".active" : ""}`, { onclick: () => { this.query = ""; if (this.searchInput) this.searchInput.value = ""; this.show(id); } }, h("span.s-ic", null, svg(icons[id] || I.settings)), h("span.cn", null, h("span", null, label))));
     item("general", "General");
     item("editor", "Editor");
     item("conexiones", "Conexiones");
@@ -74,6 +89,17 @@ class SettingsTab extends CustomTab {
     item("copia", "Copia y errores");
     item("pruebas", "Pruebas");
     item("acerca", "Acerca de Drakode");
+    if (this.query) {
+      clear(this.body);
+      this.general();
+      this.editorSection();
+      this.connections();
+      this.advanced();
+      this.backupSection();
+      this.filterRows(this.query);
+      this.group?.renderTabs();
+      return;
+    }
     if (this.section === "perfiles") {
       this.nav.appendChild(h("div.side-section", null, "Perfiles"));
       this.profiles.forEach((p, i) => {
@@ -101,6 +127,35 @@ class SettingsTab extends CustomTab {
     else if (this.section === "bitwarden") import("./bwsettings").then((m) => m.bitwardenSection(this.body, (l, d, c) => this.row(l, d, c)));
     else this.about();
     this.group?.renderTabs();
+  }
+
+  /** Deja a la vista solo las opciones que contienen lo buscado (y el título de su sección). */
+  private filterRows(q: string) {
+    const norm = (t: string) => t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    const want = norm(q);
+    let h2: HTMLElement | null = null;
+    let h3: HTMLElement | null = null;
+    let any = 0;
+    for (const el of Array.from(this.body.children) as HTMLElement[]) {
+      const tag = el.tagName;
+      if (tag === "H2") {
+        h2 = el;
+        h3 = null;
+        el.style.display = "none";
+      } else if (tag === "H3") {
+        h3 = el;
+        el.style.display = "none";
+      } else if (el.classList.contains("srow")) {
+        const ok = norm(el.textContent || "").includes(want);
+        el.style.display = ok ? "" : "none";
+        if (ok) {
+          any++;
+          if (h2) h2.style.display = "";
+          if (h3) h3.style.display = "";
+        }
+      } else el.style.display = "none";
+    }
+    if (!any) this.body.appendChild(h("p.desc", null, `Nada en Ajustes contiene «${q}».`));
   }
 
   private row(label: string, desc: string, control: HTMLElement) {
