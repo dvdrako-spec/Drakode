@@ -517,6 +517,8 @@ export class Workspace {
     }
     this.hideWelcome();
     this.changed();
+    // 2.0: modo enfoque recordado por pestaña.
+    if ((t as { focusMode?: boolean }).focusMode || document.body.classList.contains("term-full")) import("./terminal").then((m) => m.syncFull(t));
   }
 
   async openLocal(path: string, opts: { asText?: boolean; group?: Group } = {}): Promise<Tab | null> {

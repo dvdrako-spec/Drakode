@@ -677,9 +677,12 @@ body.col-resize, body.col-resize * { cursor: col-resize !important; user-select:
 .files-tab { flex-grow: 1; min-height: 0; display: flex; flex-direction: column; }
 
 /* Pantalla completa de la terminal (F11) */
-body.term-full .titlebar, body.term-full .toolbar, body.term-full .sidebar, body.term-full .statusbar, body.term-full .term-bar { display: none !important; }
-body.term-full .tabbar { position: absolute; left: 0; right: 0; top: 0; z-index: 20; transform: translateY(-100%); transition: transform 0.18s ease; box-shadow: var(--shadow); }
-body.term-full.show-tabs .tabbar { transform: none; }
+body.term-full .toolbar, body.term-full .sidebar, body.term-full .statusbar, body.term-full .term-bar { display: none !important; }
+/* 2.0: modo enfoque. La cabecera (con las pestañas) se esconde arriba y baja,
+   superpuesta, al acercar el ratón al borde; la sesión no se redimensiona. */
+body.term-full .titlebar { position: fixed; left: 0; right: 0; top: 0; z-index: 40; transform: translateY(-100%); transition: transform 0.15s ease; box-shadow: var(--shadow); }
+body.term-full.show-tabs .titlebar { transform: none; }
+@media (prefers-reduced-motion: reduce) { body.term-full .titlebar { transition: none; } }
 body.term-full .group { position: relative; }
 
 /* Modo concentración */

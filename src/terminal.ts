@@ -1040,27 +1040,58 @@ export function isFull() {
 }
 
 export function setFull(on: boolean) {
+  // 2.0: modo enfoque recordado por pestaña.
+  const cur = app.ws.active as (import("./tabs").Tab & { focusMode?: boolean }) | null;
+  if (cur) cur.focusMode = on;
   if (isFull() === on) return;
   document.body.classList.toggle("term-full", on);
   getCurrentWindow().setFullscreen(on).catch(() => {});
-  const show = () => {
-    document.body.classList.add("show-tabs");
-    clearTimeout(hideTimer);
-    hideTimer = window.setTimeout(() => document.body.classList.remove("show-tabs"), 3000);
-  };
   if (on) {
-    show();
-    document.addEventListener("mousemove", onMove);
-    toast("Pantalla completa: F11 para salir. Ctrl+Tab cambia de pestaña.");
+    document.addEventListener("mousemove", onFullMove);
+    document.addEventListener("keydown", onFullKey, true);
+    toast("Modo enfoque: acerca el ratón arriba para ver las pestañas. Esc o F11 para salir.");
   } else {
-    document.removeEventListener("mousemove", onMove);
+    document.removeEventListener("mousemove", onFullMove);
+    document.removeEventListener("keydown", onFullKey, true);
     document.body.classList.remove("show-tabs");
-  }
-  function onMove(e: MouseEvent) {
-    if (e.clientY < 60) show();
   }
   document.dispatchEvent(new Event("drakode-view-change"));
   setTimeout(() => app.ws.groups.forEach((g) => (g.active as any)?.onResize?.()), 100);
+}
+
+/** 2.0: al cambiar de pestaña, entra o sale del modo enfoque según lo que tenía cada una. */
+export function syncFull(t: import("./tabs").Tab) {
+  const want = !!(t as { focusMode?: boolean }).focusMode && t instanceof TerminalTab;
+  if (want !== isFull()) {
+    setFull(want);
+    if (!want) (t as { focusMode?: boolean }).focusMode = false;
+  }
+}
+
+function showTabs() {
+  document.body.classList.add("show-tabs");
+  clearTimeout(hideTimer);
+}
+function hideTabsSoon() {
+  clearTimeout(hideTimer);
+  hideTimer = window.setTimeout(() => {
+    if (!document.querySelector(".titlebar:hover, .menu")) document.body.classList.remove("show-tabs");
+  }, 600);
+}
+/** Las pestañas aparecen al acercar el ratón al borde de arriba (6 px). */
+function onFullMove(e: MouseEvent) {
+  if (e.clientY <= 6) showTabs();
+  else if (document.body.classList.contains("show-tabs") && e.clientY > 60) hideTabsSoon();
+}
+/** Esc sale (salvo si un programa de pantalla completa como vi, less o mc está usando la terminal). */
+function onFullKey(e: KeyboardEvent) {
+  if (e.key !== "Escape" || e.ctrlKey || e.altKey || e.shiftKey) return;
+  const t = app.ws.active;
+  if (t instanceof TerminalTab && t.term.buffer.active.type === "alternate" && !document.body.classList.contains("show-tabs")) return;
+  if (document.querySelector(".menu, .modal, .qo-scrim, .term-find[style=''] input:focus")) return;
+  e.preventDefault();
+  e.stopPropagation();
+  setFull(false);
 }
 
 export async function openTerminal(connId?: string, group?: import("./workspace").Group) {
