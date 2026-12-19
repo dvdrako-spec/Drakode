@@ -115,6 +115,15 @@ export class RdpTab extends CustomTab {
   connKindOf() {
     return "rdp" as const;
   }
+  preview() {
+    if (!this.canvas.width || !this.canvas.height) return null;
+    const c = document.createElement("canvas");
+    c.className = "tpeek-img";
+    c.width = 280;
+    c.height = Math.round((280 * this.canvas.height) / this.canvas.width);
+    c.getContext("2d")!.drawImage(this.canvas, 0, 0, c.width, c.height);
+    return c;
+  }
   sessionRef(): SessionRef | null {
     return this.conn.temporary ? null : { type: "rdp", connId: this.conn.id, title: this.title() };
   }
