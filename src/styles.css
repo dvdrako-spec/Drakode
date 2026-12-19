@@ -1601,8 +1601,6 @@ body.demo .titlebar .tb-drag { display: flex; align-items: center; }
 @media (prefers-reduced-motion: reduce) { .tab .tlive.wait { animation: none; } }
 /* 2.1: línea del cliente activo en lo alto de la ventana (2 px, no ocupa sitio) */
 .titlebar { position: relative; }
-.titlebar::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px; background: var(--client-line, transparent); pointer-events: none; transition: background-color .15s ease; z-index: 1; }
-body.focus-mode .titlebar::before, body.detached .titlebar::before { height: 2px; }
 /* 2.1: pantalla de inicio */
 .welcome { gap: 18px; overflow: auto; padding: 40px 24px; justify-content: flex-start; padding-top: max(40px, 12vh); }
 .welcome .wlogo { width: 96px; height: 96px; }
@@ -1685,3 +1683,7 @@ body.focus-mode .titlebar::before, body.detached .titlebar::before { height: 2px
 .ktile.k-vpn { --kc: #f2717f; }
 :root:not(.dark) .ktile.k-ssh { --kc: #6fd6b2; }
 .ktile.tun::after { content: ""; position: absolute; right: -3px; bottom: -3px; width: 7px; height: 7px; border-radius: 50%; background: #f49a63; border: 1.5px solid var(--bg-chrome); }
+/* 2.2: borde del color del cliente en el panel y la pestaña activa (v7-3B) */
+:root.has-client .main { border-color: var(--client-line) !important; transition: border-color .15s ease; }
+:root.has-client .tab.active { outline: 1.5px solid var(--client-line); outline-offset: -1.5px; }
+body.term-full.has-client .main, :root.has-client body.term-full .main { border: 0; }
