@@ -88,6 +88,10 @@ export abstract class Tab {
   icon(): string {
     return "";
   }
+  /** 2.2: tipo de conexión de la pestaña (baldosa de color); null = icono normal. */
+  connKindOf(): import("./conntype").ConnKind | null {
+    return null;
+  }
   /** 1.6: punto verde si la sesión está abierta, gris si no; null = sin punto. */
   live(): boolean | null {
     return null;

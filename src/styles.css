@@ -1670,3 +1670,18 @@ body.focus-mode .titlebar::before, body.detached .titlebar::before { height: 2px
 .ex-place { display: flex; align-items: center; gap: 8px; height: 26px; padding: 0 8px; border-radius: 6px; border: 0; background: transparent; color: var(--text); font-size: 13px; text-align: left; }
 .ex-place:hover { background: var(--bg-hover); }
 .ex-place svg { width: 15px; height: 15px; color: var(--muted); }
+/* 2.2: iconos por tipo de conexión (baldosa de color, símbolo oscuro) */
+.ktile { --kc: #8fe3c7; width: 18px; height: 18px; flex: none; border-radius: 5px; display: inline-grid; place-items: center; background: var(--kc); color: #10141b; position: relative; }
+.ktile svg { width: 13px; height: 13px; }
+.ktile.lg { width: 30px; height: 30px; border-radius: 8px; }
+.ktile.lg svg { width: 20px; height: 20px; }
+.ktile.xl { width: 40px; height: 40px; border-radius: 10px; }
+.ktile.xl svg { width: 26px; height: 26px; }
+.ktile.k-ssh { --kc: #8fe3c7; }
+.ktile.k-rdp { --kc: #5bbcf5; }
+.ktile.k-web { --kc: #d9a8f7; }
+.ktile.k-sftp { --kc: #f2c14e; }
+.ktile.k-tunnel { --kc: #f49a63; }
+.ktile.k-vpn { --kc: #f2717f; }
+:root:not(.dark) .ktile.k-ssh { --kc: #6fd6b2; }
+.ktile.tun::after { content: ""; position: absolute; right: -3px; bottom: -3px; width: 7px; height: 7px; border-radius: 50%; background: #f49a63; border: 1.5px solid var(--bg-chrome); }

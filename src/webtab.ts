@@ -117,6 +117,9 @@ export class WebTab extends CustomTab {
   icon() {
     return I.web;
   }
+  connKindOf() {
+    return "web" as const;
+  }
   sessionRef(): SessionRef | null {
     return this.conn.temporary ? null : { type: "web", connId: this.conn.id, url: this.addr.value || this.url, via: this.via, title: this.title() };
   }

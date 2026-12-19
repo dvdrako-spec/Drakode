@@ -1,5 +1,6 @@
 // Grupo: una columna de pestañas del editor (el editor dividido tiene dos).
 import { EditorState } from "@codemirror/state";
+import { kindTile } from "./conntype";
 import { EditorView } from "@codemirror/view";
 import { FindPanel } from "./find";
 import { renderStructure, STRUCTURED } from "./lint";
@@ -158,7 +159,9 @@ export class Group {
         if (id) this.ws.moveTabBefore(id, t);
       },
     },
-      t.icon()
+      t.connKindOf()
+        ? kindTile(t.connKindOf()!)
+        : t.icon()
         ? h("span.ticon", { style: { color: t.color() } }, svg(t.icon()))
         : t instanceof TextTab
           ? fileIcon(t.title())

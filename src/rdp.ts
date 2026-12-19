@@ -112,6 +112,9 @@ export class RdpTab extends CustomTab {
   icon() {
     return I.rdp;
   }
+  connKindOf() {
+    return "rdp" as const;
+  }
   sessionRef(): SessionRef | null {
     return this.conn.temporary ? null : { type: "rdp", connId: this.conn.id, title: this.title() };
   }

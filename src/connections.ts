@@ -11,13 +11,21 @@ import { ask, confirm, contextMenu, iconButton, MenuItem, modal, prompt, toast }
 import { TAB_COLORS } from "./tabs";
 import { basename, clear, errMsg, h, joinLocal, svg } from "./util";
 import { displayName } from "./names";
-import { deviceSvg, deviceType, DEVICE_LABEL, folderIcon } from "./fileicon";
+import { deviceType, DEVICE_LABEL, folderIcon } from "./fileicon";
 import { failReason, lastUsed, markUsed, onConnState, whenText } from "./connstate";
 import { writeClip } from "./clip";
+import { connKind, connTile, KIND_LABEL } from "./conntype";
 
 const QUICK_FOLDER = "Conexiones rápidas (sin guardar)";
 
 interface Folder { name: string; path: string; folders: Map<string, Folder>; conns: Conn[] }
+
+/** 2.2: baldosa del tipo, con un punto si va por túnel. */
+function tileWithTun(c: Conn): HTMLElement {
+  const t = connTile(c);
+  if (c.tunnels?.length || c.via) t.classList.add("tun");
+  return t;
+}
 
 function proto(c: Conn) {
   return c.protocol || "ssh";
@@ -211,7 +219,7 @@ export async function chooseAndOpen(folder: string, conns: Conn[]) {
   const last = new Set(settings.openSets?.[folder] || usable.map((c) => c.id));
   const boxes = usable.map((c) => {
     const cb = h("input", { type: "checkbox", checked: last.has(c.id) }) as HTMLInputElement;
-    return { c, cb, row: h("label.pick-row", null, cb, h(`span.cicon.${proto(c)}`, null, svg(connIconFor(c))), h("span.grow", null, c.name), h("span.meta", null, proto(c) === "web" ? (c.url || c.host).replace(/^https?:\/\//, "") : c.host)) };
+    return { c, cb, row: h("label.pick-row", null, cb, connTile(c), h("span.grow", null, c.name), h("span.meta", null, proto(c) === "web" ? (c.url || c.host).replace(/^https?:\/\//, "") : c.host)) };
   });
   const count = h("span.muted");
   const sync = () => (count.textContent = `${boxes.filter((b) => b.cb.checked).length} de ${boxes.length}`);
@@ -494,7 +502,6 @@ export class ConnPanel implements SidePanel {
   private row(c: Conn, depth: number): HTMLElement {
     const p = proto(c);
     const meta = p === "cred" ? c.user : p === "web" ? (c.url || c.host).replace(/^https?:\/\//, "") : c.host;
-    const dev = deviceType(c);
     const state = connState(c);
     const el = h(`div.node.conn-row${this.selected === c.id ? ".selected" : ""}`, {
       style: { paddingLeft: "6px" },
@@ -519,7 +526,7 @@ export class ConnPanel implements SidePanel {
     },
       indent(depth),
       h("span.chev"),
-      h(`span.cicon.${p}${c.tunnels?.length || c.via ? ".tun" : ""}`, null, svg(dev && dev !== "web" ? deviceSvg(dev) : connIconFor(c))),
+      tileWithTun(c),
       h("span.label", null, c.production ? h("b.prod-tag", { "data-tip": "Equipo en producción: se confirman los comandos peligrosos" }, "PROD") : null, displayName(c.name)),
       meta ? h("span.cmeta", null, meta) : null,
       p === "cred" ? null : h(`span.cstate.${state}`, { "aria-label": STATE_LABEL[state] }),
@@ -904,7 +911,7 @@ function importScreen(file: string, total: number, fresh: Conn[], dups: [Conn, C
       resolve(v);
     };
     const row = (c: Conn, note: string) => h("div.pick-row", null,
-      h(`span.cicon.${proto(c)}`, null, svg(connIconFor(c))),
+      connTile(c),
       h("span.grow", null, c.name, c.group ? h("span.muted", null, `  ·  ${c.group.split("/").join(" › ")}`) : null),
       h("span.meta", null, note));
     const where = (c: Conn) => (proto(c) === "web" ? (c.url || c.host).replace(/^https?:\/\//, "") : c.host);
@@ -1081,7 +1088,7 @@ function showCard(row: HTMLElement, c: Conn, menu: (x: number, y: number) => voi
   const fail = failReason(c.id);
   const addr = p === "web" ? c.url || c.host : `${c.host}${c.port ? ":" + c.port : ""}`;
   const rows: [string, string | HTMLElement][] = [
-    ["Tipo", `${typeLabel(c)}${dev && DEVICE_LABEL[dev] && dev !== "web" ? " · " + DEVICE_LABEL[dev] : ""}`],
+    ["Tipo", `${KIND_LABEL[connKind(c)]}${dev && DEVICE_LABEL[dev] && !["web", "linux", "windows"].includes(dev) ? " · " + DEVICE_LABEL[dev] : ""}`],
     ["Dirección", h("span.mono", null, addr)],
   ];
   if (c.user) rows.push(["Usuario", h("span.mono", null, c.user)]);
@@ -1095,7 +1102,7 @@ function showCard(row: HTMLElement, c: Conn, menu: (x: number, y: number) => voi
   rows.push(["Última vez", whenText(lastUsed(c.id))]);
   rows.push(["Estado", state === "on" ? "Conectada" : state === "fail" ? `Falló${fail ? ": " + fail : ""}` : "Sin abrir"]);
   cardEl = h("div.conn-card", { role: "dialog", "aria-label": `Ficha de ${displayName(c.name)}`, onmouseleave: () => leaveSoon() },
-    h("div.cc-head", null, h(`span.cicon.${p}`, null, svg(dev && dev !== "web" ? deviceSvg(dev) : connIconFor(c))), displayName(c.name)),
+    h("div.cc-head", null, connTile(c, "lg"), displayName(c.name)),
     h("div.cc-grid", null, ...rows.flatMap(([k, v]) => [h("span", null, k), h("span", null, v)])),
     c.notes ? h("div.cc-notes", null, h("div.cc-label", null, "Guía"), c.notes.split("\n").slice(0, 6).join("\n").slice(0, 320)) : null,
     accessLine(c),
