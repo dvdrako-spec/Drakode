@@ -582,7 +582,11 @@ pub async fn rdp_check(app: AppHandle, rdps: tauri::State<'_, Rdps>, conn_id: St
     let conn = crate::sftp::conn_by_id(&app, &conn_id).ok_or_else(|| E::msg("La conexión ya no existe"))?;
     let secret: Secret = match password {
         Some(p) if !p.is_empty() => Secret::new(p),
-        _ => return Err(E::code("need_secret", "Escribe la contraseña")),
+        // 2.2: «Comprobar todos» no manda contraseña: se pide al gestor (Bitwarden).
+        _ => match crate::secrets::lookup(&conn) {
+            Some(s) => s,
+            None => return Err(E::code("need_secret", "Escribe la contraseña")),
+        },
     };
     let (framed, result) = establish(&app, &conn, &secret, accept, DesktopSize { width: 1024, height: 768 }, Look { scale: 100, low: false }, None).await?;
     let size = result.desktop_size;

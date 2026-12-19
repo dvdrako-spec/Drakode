@@ -55,6 +55,7 @@ export const I = {
   plus: S(`<path d="M12 5v14M5 12h14"></path>`),
   pc: S(`<rect x="3" y="4" width="18" height="12" rx="2"></rect><path d="M8 20h8M12 16v4"></path>`),
   log: S(`<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"></path><path d="M14 3v6h6M8 13h8M8 17h5"></path>`),
+  check: S(`<path d="M5 12.5l4.5 4.5L19 7.5"></path>`),
   copy: S(`<rect x="8" y="8" width="12" height="12" rx="2"></rect><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"></path>`),
   note: S(`<path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"></path><path d="M14 3v6h6M9 15h6"></path>`),
   key: S(`<circle cx="8" cy="15" r="4"></circle><path d="M10.8 12.2L20 3M16 7l3 3"></path>`),

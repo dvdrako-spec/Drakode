@@ -466,7 +466,12 @@ export class ConnPanel implements SidePanel {
       title: f.path,
       draggable: shared ? "false" : "true",
       ondragstart: (e: DragEvent) => { if (!shared) e.dataTransfer?.setData("text/drakode-folder", f.path); },
-      onclick: toggle,
+      // 2.2: clic en el nombre del cliente = su página; doble clic o la flecha pliegan.
+      onclick: (e: MouseEvent) => {
+        const onName = depth === 0 && !!(e.target as HTMLElement).closest(".label");
+        if (onName && e.detail === 1) import("./clientpage").then((m) => m.openClientPage(f.name));
+        else if (!onName || e.detail === 2) toggle();
+      },
       oncontextmenu: (e: MouseEvent) => {
         e.preventDefault();
         this.folderMenu(f, e.clientX, e.clientY, shared);
@@ -659,6 +664,10 @@ export class ConnPanel implements SidePanel {
     if (f) {
       const all = this.all(f);
       items.push({ title: true, label: shared ? `${f.path} · equipo (solo lectura)` : f.path });
+      if (!f.path.includes("/")) {
+        items.push({ label: "Página del cliente", action: () => import("./clientpage").then((m) => m.openClientPage(f.name)) });
+        items.push({ label: "Comprobar todos los equipos", action: () => import("./clientpage").then((m) => { m.openClientPage(f.name); (app.ws.find(`client:${f.name}`) as InstanceType<typeof m.ClientTab> | undefined)?.checkAll(); }) });
+      }
       items.push({ label: `Abrir todas (${all.filter((c) => proto(c) !== "cred").length})`, action: () => openList(all) });
       items.push({ label: "Abrir varias…", action: () => chooseAndOpen(f.path, all) });
       items.push({ label: "Copia de configuración de todas", action: () => import("./backupcfg").then((m) => m.configBackupAll(all)) });
