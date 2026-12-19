@@ -11,13 +11,21 @@ import { ask, confirm, contextMenu, iconButton, MenuItem, modal, prompt, toast }
 import { TAB_COLORS } from "./tabs";
 import { basename, clear, errMsg, h, joinLocal, svg } from "./util";
 import { displayName } from "./names";
-import { deviceSvg, deviceType, DEVICE_LABEL, folderIcon } from "./fileicon";
+import { deviceType, DEVICE_LABEL, folderIcon } from "./fileicon";
 import { failReason, lastUsed, markUsed, onConnState, whenText } from "./connstate";
 import { writeClip } from "./clip";
+import { connKind, connTile, KIND_LABEL } from "./conntype";
 
 const QUICK_FOLDER = "Conexiones rápidas (sin guardar)";
 
 interface Folder { name: string; path: string; folders: Map<string, Folder>; conns: Conn[] }
+
+/** 2.2: baldosa del tipo, con un punto si va por túnel. */
+function tileWithTun(c: Conn): HTMLElement {
+  const t = connTile(c);
+  if (c.tunnels?.length || c.via) t.classList.add("tun");
+  return t;
+}
 
 function proto(c: Conn) {
   return c.protocol || "ssh";
@@ -112,6 +120,24 @@ export async function openConn(c: Conn, external = false) {
   } catch (e) {
     toast(errMsg(e), "error");
   }
+}
+
+/**
+ * 2.2: la web de gestión de un equipo SSH (su propia IP por https, o la URL de
+ * la conexión), por el mismo camino que su SSH: si salta por el SSH del
+ * cliente, por ese túnel; si no, por el SSH del propio equipo.
+ */
+export function mgmtWebItem(c: Conn): MenuItem {
+  const addr = c.url || `https://${c.host}`;
+  const jump = c.jump ? app.remote.conns.find((x) => x.id === c.jump) : undefined;
+  return {
+    label: `Abrir la web de gestión (${addr.replace(/^https?:\/\//, "")}${jump ? " · por " + displayName(jump.name) : ""})`,
+    // En modo demo se enseña la dirección ficticia pero se abre la de verdad.
+    action: () => import("./anon").then((m) => {
+      const rc = m.realConn(c);
+      openWebVia(c, rc.url || `https://${rc.host}`);
+    }),
+  };
 }
 
 /**
@@ -211,7 +237,7 @@ export async function chooseAndOpen(folder: string, conns: Conn[]) {
   const last = new Set(settings.openSets?.[folder] || usable.map((c) => c.id));
   const boxes = usable.map((c) => {
     const cb = h("input", { type: "checkbox", checked: last.has(c.id) }) as HTMLInputElement;
-    return { c, cb, row: h("label.pick-row", null, cb, h(`span.cicon.${proto(c)}`, null, svg(connIconFor(c))), h("span.grow", null, c.name), h("span.meta", null, proto(c) === "web" ? (c.url || c.host).replace(/^https?:\/\//, "") : c.host)) };
+    return { c, cb, row: h("label.pick-row", null, cb, connTile(c), h("span.grow", null, c.name), h("span.meta", null, proto(c) === "web" ? (c.url || c.host).replace(/^https?:\/\//, "") : c.host)) };
   });
   const count = h("span.muted");
   const sync = () => (count.textContent = `${boxes.filter((b) => b.cb.checked).length} de ${boxes.length}`);
@@ -458,7 +484,12 @@ export class ConnPanel implements SidePanel {
       title: f.path,
       draggable: shared ? "false" : "true",
       ondragstart: (e: DragEvent) => { if (!shared) e.dataTransfer?.setData("text/drakode-folder", f.path); },
-      onclick: toggle,
+      // 2.2: clic en el nombre del cliente = su página; doble clic o la flecha pliegan.
+      onclick: (e: MouseEvent) => {
+        const onName = depth === 0 && !!(e.target as HTMLElement).closest(".label");
+        if (onName && e.detail === 1) import("./clientpage").then((m) => m.openClientPage(f.name));
+        else if (!onName || e.detail === 2) toggle();
+      },
       oncontextmenu: (e: MouseEvent) => {
         e.preventDefault();
         this.folderMenu(f, e.clientX, e.clientY, shared);
@@ -494,7 +525,6 @@ export class ConnPanel implements SidePanel {
   private row(c: Conn, depth: number): HTMLElement {
     const p = proto(c);
     const meta = p === "cred" ? c.user : p === "web" ? (c.url || c.host).replace(/^https?:\/\//, "") : c.host;
-    const dev = deviceType(c);
     const state = connState(c);
     const el = h(`div.node.conn-row${this.selected === c.id ? ".selected" : ""}`, {
       style: { paddingLeft: "6px" },
@@ -519,7 +549,7 @@ export class ConnPanel implements SidePanel {
     },
       indent(depth),
       h("span.chev"),
-      h(`span.cicon.${p}${c.tunnels?.length || c.via ? ".tun" : ""}`, null, svg(dev && dev !== "web" ? deviceSvg(dev) : connIconFor(c))),
+      tileWithTun(c),
       h("span.label", null, c.production ? h("b.prod-tag", { "data-tip": "Equipo en producción: se confirman los comandos peligrosos" }, "PROD") : null, displayName(c.name)),
       meta ? h("span.cmeta", null, meta) : null,
       p === "cred" ? null : h(`span.cstate.${state}`, { "aria-label": STATE_LABEL[state] }),
@@ -539,6 +569,7 @@ export class ConnPanel implements SidePanel {
       items.push(
         { label: "Abrir terminal", key: "Intro", action: () => import("./terminal").then((m) => m.openTerminal(c.id)) },
         { label: "Abrir archivos (SFTP)", key: "Ctrl+E", action: () => import("./filestab").then((m) => m.openFiles(c.id)) },
+        mgmtWebItem(c),
       );
       openMore.push(
         { label: "Carpeta del servidor en el explorador", action: async () => {
@@ -552,7 +583,6 @@ export class ConnPanel implements SidePanel {
           if (path) (await import("./terminal")).openTail(c.id, path);
         } },
       );
-      if (c.url) openMore.push({ label: `La web del equipo (${c.url.replace(/^https?:\/\//, "")})`, action: () => openWebVia(c, c.url) });
       openMore.push({ label: "Una web por esta conexión…", action: () => openWebVia(c) });
       more.push({ label: "Copia de configuración", action: () => import("./backupcfg").then((m) => m.configBackup(c)) });
       if (on && c.tunnels?.length) {
@@ -652,6 +682,10 @@ export class ConnPanel implements SidePanel {
     if (f) {
       const all = this.all(f);
       items.push({ title: true, label: shared ? `${f.path} · equipo (solo lectura)` : f.path });
+      if (!f.path.includes("/")) {
+        items.push({ label: "Página del cliente", action: () => import("./clientpage").then((m) => m.openClientPage(f.name)) });
+        items.push({ label: "Comprobar todos los equipos", action: () => import("./clientpage").then((m) => { m.openClientPage(f.name); (app.ws.find(`client:${f.name}`) as InstanceType<typeof m.ClientTab> | undefined)?.checkAll(); }) });
+      }
       items.push({ label: `Abrir todas (${all.filter((c) => proto(c) !== "cred").length})`, action: () => openList(all) });
       items.push({ label: "Abrir varias…", action: () => chooseAndOpen(f.path, all) });
       items.push({ label: "Copia de configuración de todas", action: () => import("./backupcfg").then((m) => m.configBackupAll(all)) });
@@ -904,7 +938,7 @@ function importScreen(file: string, total: number, fresh: Conn[], dups: [Conn, C
       resolve(v);
     };
     const row = (c: Conn, note: string) => h("div.pick-row", null,
-      h(`span.cicon.${proto(c)}`, null, svg(connIconFor(c))),
+      connTile(c),
       h("span.grow", null, c.name, c.group ? h("span.muted", null, `  ·  ${c.group.split("/").join(" › ")}`) : null),
       h("span.meta", null, note));
     const where = (c: Conn) => (proto(c) === "web" ? (c.url || c.host).replace(/^https?:\/\//, "") : c.host);
@@ -1081,7 +1115,7 @@ function showCard(row: HTMLElement, c: Conn, menu: (x: number, y: number) => voi
   const fail = failReason(c.id);
   const addr = p === "web" ? c.url || c.host : `${c.host}${c.port ? ":" + c.port : ""}`;
   const rows: [string, string | HTMLElement][] = [
-    ["Tipo", `${typeLabel(c)}${dev && DEVICE_LABEL[dev] && dev !== "web" ? " · " + DEVICE_LABEL[dev] : ""}`],
+    ["Tipo", `${KIND_LABEL[connKind(c)]}${dev && DEVICE_LABEL[dev] && !["web", "linux", "windows"].includes(dev) ? " · " + DEVICE_LABEL[dev] : ""}`],
     ["Dirección", h("span.mono", null, addr)],
   ];
   if (c.user) rows.push(["Usuario", h("span.mono", null, c.user)]);
@@ -1095,7 +1129,7 @@ function showCard(row: HTMLElement, c: Conn, menu: (x: number, y: number) => voi
   rows.push(["Última vez", whenText(lastUsed(c.id))]);
   rows.push(["Estado", state === "on" ? "Conectada" : state === "fail" ? `Falló${fail ? ": " + fail : ""}` : "Sin abrir"]);
   cardEl = h("div.conn-card", { role: "dialog", "aria-label": `Ficha de ${displayName(c.name)}`, onmouseleave: () => leaveSoon() },
-    h("div.cc-head", null, h(`span.cicon.${p}`, null, svg(dev && dev !== "web" ? deviceSvg(dev) : connIconFor(c))), displayName(c.name)),
+    h("div.cc-head", null, connTile(c, "lg"), displayName(c.name)),
     h("div.cc-grid", null, ...rows.flatMap(([k, v]) => [h("span", null, k), h("span", null, v)])),
     c.notes ? h("div.cc-notes", null, h("div.cc-label", null, "Guía"), c.notes.split("\n").slice(0, 6).join("\n").slice(0, 320)) : null,
     accessLine(c),

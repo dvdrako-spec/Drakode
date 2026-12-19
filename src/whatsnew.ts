@@ -11,6 +11,11 @@ import { h } from "./util";
 
 /** Tres líneas por versión: lo que más se nota. */
 const NOTES: Record<string, string[]> = {
+  "2.2.0": [
+    "Página de cada cliente en su propia pestaña (clic en el nombre del cliente en el árbol): equipos, VPN, guía y «Comprobar todos».",
+    "Iconos de color por tipo de conexión, borde del color del cliente y pestañas con miniatura, progreso de SFTP y «Deshacer» al cerrar.",
+    "Explorador de archivos arreglado, informe de intervención al terminar con un cliente y «Abrir la web de gestión» en el clic derecho.",
+  ],
   "2.1.0": [
     "Logo nuevo, pantalla de inicio con tus recientes y comandos de la terminal coloreados por partes. F1 enseña todos los atajos.",
     "Editor al estilo Notepad++: marcadores, marcar con colores, macros, fin de línea, hash, Base64 y unos 95 lenguajes con colores.",

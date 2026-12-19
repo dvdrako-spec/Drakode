@@ -43,7 +43,8 @@ function welcome(): HTMLElement {
 const recentBlock = h("div.wrecent");
 async function renderRecent() {
   const { lastUsed, whenText } = await import("./connstate");
-  const { connIconFor, openConn, connState } = await import("./connections");
+  const { openConn, connState } = await import("./connections");
+  const { connTile } = await import("./conntype");
   clear(recentBlock);
   const list = app.remote.conns.filter((c) => !c.temporary && lastUsed(c.id)).sort((a, b) => lastUsed(b.id) - lastUsed(a.id)).slice(0, 8);
   if (!list.length) return;
@@ -51,7 +52,7 @@ async function renderRecent() {
     const client = (c.group || "").split("/")[0];
     const st = connState(c);
     return h("button.wcard", { onclick: () => openConn(c), title: `${c.name}${c.host ? " · " + c.host : ""}` },
-      h(`span.wicon.${c.protocol || "ssh"}`, null, svg(connIconFor(c)), h(`span.wst.${st}`)),
+      h("span.wicon", null, connTile(c, "lg"), h(`span.wst.${st}`)),
       h("span.wname", null, client && c.name.toLowerCase().endsWith(` - ${client.toLowerCase()}`) ? c.name.slice(0, -client.length - 3) : c.name),
       h("span.wmeta", null, [client, whenText(lastUsed(c.id))].filter(Boolean).join(" · ")));
   })));

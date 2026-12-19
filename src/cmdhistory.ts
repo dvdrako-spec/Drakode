@@ -128,3 +128,9 @@ export async function openHistory(c: Conn, use: (cmd: string, run: boolean) => v
   render();
   input.focus();
 }
+
+/** 2.2: comandos del cliente escritos desde `at` (más nuevos primero). */
+export async function since(client: string, at: number): Promise<CmdEntry[]> {
+  const d = await load();
+  return (d[client] || []).filter((e) => e.at >= at);
+}

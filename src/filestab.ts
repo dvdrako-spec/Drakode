@@ -15,6 +15,12 @@ export class FilesTab extends CustomTab {
     const c = app.remote.current;
     return c ? `Archivos · ${c.name}` : "Archivos remotos";
   }
+  connKindOf() {
+    return "sftp" as const;
+  }
+  showsTransfers() {
+    return true;
+  }
   color() {
     return "#2f6870";
   }

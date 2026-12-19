@@ -88,6 +88,18 @@ export abstract class Tab {
   icon(): string {
     return "";
   }
+  /** 2.2: tipo de conexión de la pestaña (baldosa de color); null = icono normal. */
+  connKindOf(): import("./conntype").ConnKind | null {
+    return null;
+  }
+  /** 2.2: miniatura al pasar el ratón por la pestaña cuando está de fondo; null = sin miniatura. */
+  preview(): HTMLElement | null {
+    return null;
+  }
+  /** 2.2: la pestaña enseña el progreso de las transferencias SFTP (línea fina abajo). */
+  showsTransfers(): boolean {
+    return false;
+  }
   /** 1.6: punto verde si la sesión está abierta, gris si no; null = sin punto. */
   live(): boolean | null {
     return null;
@@ -142,6 +154,12 @@ export class TextTab extends Tab {
   saved!: Text;
   encoding: Encoding = "utf-8";
   eol: Eol = isWin ? "CRLF" : "LF";
+  preview() {
+    const doc = this.state.doc;
+    const lines: string[] = [];
+    for (let n = 1; n <= Math.min(doc.lines, 14); n++) lines.push(doc.line(n).text.slice(0, 90));
+    return lines.join("").trim() ? previewText(lines.join("\n")) : null;
+  }
   lang: Lang = byId("text");
   mdMode: "editor" | "split" | "preview" = "editor";
   readonly = false;
@@ -225,4 +243,12 @@ export abstract class CustomTab extends Tab {
     return true;
   }
   dispose() {}
+}
+
+/** 2.2: texto en monoespaciada para la miniatura de una pestaña. */
+export function previewText(text: string): HTMLElement {
+  const pre = document.createElement("pre");
+  pre.className = "tpeek-text";
+  pre.textContent = text;
+  return pre;
 }

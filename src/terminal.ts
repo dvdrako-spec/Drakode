@@ -19,6 +19,7 @@ import { ask, confirm, contextMenu, iconButton, MenuItem, prompt, toast } from "
 import { basename, clear, errMsg, h, joinLocal, svg } from "./util";
 import { CustomTab, QuickAction, StatusItem } from "./workspace";
 import type { SessionRef } from "./tabs";
+import { previewText } from "./tabs";
 import { dangerous, stripPrompt } from "./danger";
 import { colorCommand, MORE_RE, OutputHighlighter, palette, splitPrompt } from "./termcolor";
 import { markFailed, markOk } from "./connstate";
@@ -191,6 +192,22 @@ export class TerminalTab extends CustomTab {
   }
   icon() {
     return this.mode === "local" ? I.powershell : I.terminal;
+  }
+  showsTransfers() {
+    return this.mode === "ssh" && app.remote.current?.id === this.conn.id;
+  }
+  connKindOf() {
+    return this.mode === "ssh" ? ("ssh" as const) : null;
+  }
+  preview() {
+    const b = this.term.buffer.active;
+    const out: string[] = [];
+    for (let y = b.baseY + this.term.rows - 1; y >= 0 && out.length < 14; y--) {
+      const l = b.getLine(y)?.translateToString(true) ?? "";
+      if (l.trim() || out.length) out.unshift(l.slice(0, 90));
+    }
+    while (out.length && !out[0].trim()) out.shift();
+    return out.length ? previewText(out.join("\n")) : null;
   }
   live() {
     return this.state === "open";
@@ -955,6 +972,7 @@ export class TerminalTab extends CustomTab {
     return [
       { label: "Abrir en Archivos (SFTP)", key: "Ctrl+E", action: () => import("./filestab").then((m) => m.openFiles(this.conn.id)) },
       { label: this.conn.tunnels?.length ? `Túneles (${this.conn.tunnels.length})…` : "Túneles…", action: () => import("./tunnelspanel").then((m) => m.openTunnels(this.conn)) },
+      { label: "Abrir la web de gestión", action: () => import("./connections").then((m) => m.mgmtWebItem(this.conn).action?.()) },
     ];
   }
 

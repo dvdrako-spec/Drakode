@@ -9,6 +9,7 @@ import { addRecent, extra, recents, removeRecent, settings, update } from "./set
 import { confirm, contextMenu, iconButton, MenuItem, prompt, toast } from "./ui";
 import { basename, clear, dirname, errMsg, fmtSize, h, joinLocal, joinRemote, remoteParent, svg } from "./util";
 import { looksLikeLog } from "./workspace";
+import { commands } from "./commands";
 import { fileIcon, folderIcon } from "./fileicon";
 
 type Root =
@@ -295,7 +296,9 @@ export class Sidebar {
     clear(this.sub);
     const r = this.root;
     if (r.kind === "none") {
-      this.head.appendChild(h("div.side-title", null, "Recientes"));
+      this.head.appendChild(h("div.side-title", null, "Explorador"));
+      this.head.appendChild(iconButton(I.openFile, "Abrir archivo…", "Ctrl+O", () => commands.openFile(), "icon-btn"));
+      this.head.appendChild(iconButton(I.folder, "Abrir carpeta…", "Ctrl+Mayús+O", () => this.pickFolder(), "icon-btn"));
       this.filterInput.style.display = "none";
       this.renderRecents();
       return;
@@ -310,6 +313,8 @@ export class Sidebar {
       this.filterInput.style.display = "";
       this.filterInput.focus();
     }, "icon-btn.hov"));
+    // 2.1.1: abrir otra carpeta sin cerrar antes esta.
+    this.head.appendChild(iconButton(I.folder, "Abrir otra carpeta…", "Ctrl+Mayús+O", () => this.pickFolder(), "icon-btn.hov"));
     // 1.5.4: cerrar la carpeta entera a la vista (antes solo en el clic derecho).
     this.head.appendChild(iconButton(I.x, "Cerrar carpeta", null, () => this.close(), "icon-btn"));
     if (r.kind === "remote") {
@@ -326,13 +331,38 @@ export class Sidebar {
     this.renderTree();
   }
 
+  /** 2.1.1: lugares del PC (como la barra lateral del Finder). */
+  private places: [string, string, string][] | null = null;
+
+  private renderPlaces() {
+    const box = h("div.ex-places");
+    const fill = () => {
+      for (const [label, icon, path] of this.places || []) {
+        box.appendChild(h("button.ex-place", { title: path, onclick: () => this.openLocalFolder(path) }, svg(icon), h("span", null, label)));
+      }
+    };
+    if (this.places) fill();
+    else (async () => {
+      const P = await import("@tauri-apps/api/path");
+      const safe = async (f: () => Promise<string>) => f().catch(() => "");
+      const [home, desk, docs, down] = await Promise.all([safe(api.homeDir), safe(P.desktopDir), safe(P.documentDir), safe(P.downloadDir)]);
+      this.places = ([["Escritorio", I.folder, desk], ["Documentos", I.folder, docs], ["Descargas", I.folder, down], ["Carpeta personal", I.folder, home]] as [string, string, string][]).filter(([, , p]) => !!p);
+      fill();
+    })().catch(() => {});
+    return box;
+  }
+
   private renderRecents() {
     clear(this.tree);
     const items = recents.filter((r) => r.kind === "folder" || r.kind === "remote-folder").slice(0, 12);
     const files = recents.filter((r) => r.kind === "file" || r.kind === "remote").slice(0, 8);
-    if (!items.length && !files.length) {
-      this.tree.appendChild(h("div.side-note", null, "Aquí aparecerán las carpetas y archivos que abras."));
-    }
+    // 2.1.1: acciones grandes y lugares, también sin nada reciente.
+    this.tree.appendChild(h("div.ex-actions", null,
+      h("button.ex-big", { onclick: () => this.pickFolder() }, svg(I.folder), h("span", null, "Abrir carpeta…")),
+      h("button.ex-big", { onclick: () => commands.openFile() }, svg(I.openFile), h("span", null, "Abrir archivo…"))));
+    this.tree.appendChild(h("div.side-section", null, "Lugares"));
+    this.tree.appendChild(this.renderPlaces());
+    if (items.length) this.tree.appendChild(h("div.side-section", null, "Carpetas recientes"));
     const mk = (r: (typeof recents)[number]) => {
       const name = basename(r.path) || r.path;
       const where = r.connName ? `${r.connName} · ${remoteParent(r.path)}` : dirname(r.path);
@@ -347,7 +377,7 @@ export class Sidebar {
     };
     items.forEach((r) => this.tree.appendChild(mk(r)));
     if (files.length) {
-      this.tree.appendChild(h("div.side-section", null, "Archivos"));
+      this.tree.appendChild(h("div.side-section", null, "Archivos recientes"));
       files.forEach((r) => this.tree.appendChild(mk(r)));
     }
   }
@@ -400,8 +430,9 @@ export class Sidebar {
       "data-path": e.path,
       "data-dir": e.dir ? "1" : undefined,
       draggable: !remote ? "true" : undefined,
-      onclick: () => this.activateNode(n),
-      ondblclick: () => this.activateNode(n, true),
+      // 2.1.1: el doble clic se mira en el propio clic (detail = 2): el primer clic
+      // repinta la lista y el «dblclick» del navegador ya no llegaba a la fila nueva.
+      onclick: (ev: MouseEvent) => this.activateNode(n, ev.detail >= 2),
       oncontextmenu: (ev: MouseEvent) => {
         ev.preventDefault();
         this.selected = e.path;
@@ -420,6 +451,7 @@ export class Sidebar {
   private async activateNode(n: Node, dbl = false) {
     this.selected = n.entry.path;
     if (n.entry.dir) {
+      // Doble clic en carpeta: el primer clic ya la abrió; el segundo no la vuelve a cerrar.
       if (dbl) return;
       if (n.open) n.open = false;
       else await this.expand(n, false);

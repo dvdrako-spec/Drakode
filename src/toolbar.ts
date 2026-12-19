@@ -109,7 +109,10 @@ export function titlebar(): { el: HTMLElement; tabs: HTMLElement; renderWhere: (
     const t = app.ws.active;
     // 2.1: línea fina arriba con el color del cliente de la pestaña activa.
     const client = t?.tabConn() ? app.ws.clientOf(t) : "";
-    el.style.setProperty("--client-line", client ? clientColor(t!.tabConn()) || autoColor(client) : "transparent");
+    // 2.2 (maqueta v7-3B): borde del panel y de la pestaña activa con el color del cliente.
+    const root = document.documentElement;
+    root.style.setProperty("--client-line", client ? clientColor(t!.tabConn()) || autoColor(client) : "transparent");
+    root.classList.toggle("has-client", !!client);
     const w = t?.where() || "";
     if (!w) return;
     const live = t!.live();

@@ -1,5 +1,6 @@
 // Abrir rápido (Ctrl+P, maqueta 11): archivos recientes, de la carpeta abierta, conexiones y carpetas.
 import { displayName } from "./names";
+import { ConnKind, connKind, kindTile } from "./conntype";
 import { api } from "./api";
 import { app } from "./app";
 import { recents } from "./settings";
@@ -15,6 +16,8 @@ interface Item {
   dot?: "on" | "off";
   /** 2.1: IP de la conexión (buscar por IP). */
   host?: string;
+  /** 2.2: baldosa del tipo de conexión. */
+  tile?: ConnKind;
 }
 
 let walkCache: { root: string; files: string[]; at: number } | null = null;
@@ -58,6 +61,7 @@ export async function quickOpen(global = false) {
         meta: [((t as any).conn?.group || "").replace(/\//g, " › "), t.subtitle(), w, t instanceof TextTab ? t.displayPath() : ""].filter(Boolean).join(" · "),
         right: t === app.ws.active ? "Activa" : "",
         dot: t.live() === null ? undefined : t.live() ? "on" : "off",
+        tile: t.connKindOf() || undefined,
         run: () => {
           close();
           app.ws.activate(t);
@@ -92,6 +96,7 @@ export async function quickOpen(global = false) {
       right: `${c.shared ? "Equipo · " : ""}${p === "ssh" ? "Terminal" : p === "rdp" ? "Escritorio" : p === "web" ? "Web" : "Credencial"}`,
       dot: p === "ssh" ? (on ? "on" : "off") : undefined,
       host: c.host,
+      tile: connKind(c),
       run: async () => {
         close();
         if (global) import("./connections").then((m) => m.openConn(c));
@@ -196,6 +201,7 @@ export async function quickOpen(global = false) {
           },
           onclick: (e: MouseEvent) => s.it.run(e.ctrlKey),
         },
+          s.it.tile ? kindTile(s.it.tile) : null,
           s.it.dot ? h(`span.dot${s.it.dot === "on" ? ".on" : ""}`) : null,
           h("span.qn", null, marked(s.it.name, s.marks)),
           h("span.qm", null, s.it.meta),

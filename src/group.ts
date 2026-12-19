@@ -1,5 +1,7 @@
 // Grupo: una columna de pestañas del editor (el editor dividido tiene dos).
 import { EditorState } from "@codemirror/state";
+import { kindTile } from "./conntype";
+import { transferFrac } from "./transferprog";
 import { EditorView } from "@codemirror/view";
 import { FindPanel } from "./find";
 import { renderStructure, STRUCTURED } from "./lint";
@@ -129,6 +131,10 @@ export class Group {
       title: tip,
       draggable: "true",
       onclick: () => this.ws.activate(t),
+      // 2.2: miniatura al pasar el ratón por una pestaña de fondo.
+      onmouseenter: () => schedulePeek(el, t, this.active),
+      onmouseleave: hidePeek,
+      onmousedown: hidePeek,
       // 2.0: doble clic = modo enfoque (la sesión ocupa toda la ventana).
       ondblclick: (e: MouseEvent) => {
         e.stopPropagation();
@@ -158,7 +164,9 @@ export class Group {
         if (id) this.ws.moveTabBefore(id, t);
       },
     },
-      t.icon()
+      t.connKindOf()
+        ? kindTile(t.connKindOf()!)
+        : t.icon()
         ? h("span.ticon", { style: { color: t.color() } }, svg(t.icon()))
         : t instanceof TextTab
           ? fileIcon(t.title())
@@ -167,6 +175,7 @@ export class Group {
       t.subtitle() ? h("span.tsub", null, t.subtitle()) : null,
       badge ? h("span.trec", { title: badge.tip, "aria-label": badge.tip }, badge.text) : null,
       tunnelMark(t),
+      t.showsTransfers() ? h("span.tprog", { style: { "--prog": String(transferFrac ?? 0) }, hidden: transferFrac === null }) : null,
       t.live() === null ? null : h(`span.tlive${t.live() ? ".on" : t.connecting() ? ".wait" : ""}${t.activity === "error" ? ".err" : t.activity === "new" ? ".act" : ""}`, { "aria-label": t.activity === "error" ? "Hay un error nuevo" : t.activity === "new" ? "Hay salida nueva" : t.live() ? "Conectada" : t.connecting() ? "Conectando" : "Sin conectar" }),
       dirty ? h("span.dirty", { "aria-label": "Sin guardar" }) : null,
       close,
@@ -376,4 +385,31 @@ function tunnelMark(t: Tab): HTMLElement | null {
   const info = t.tunnelInfo();
   if (!info) return null;
   return h(`span.ttun${info.ok ? "" : ".down"}`, { title: info.tip, "aria-label": info.tip }, svg(I.tunnel));
+}
+
+// 2.2: miniatura de una pestaña de fondo (últimas líneas de la terminal, imagen
+// del escritorio remoto, dirección de la web o comienzo del archivo). No se
+// enseña si debajo hay una web: su navegador nativo la taparía.
+let peekTimer = 0;
+let peekEl: HTMLElement | null = null;
+function schedulePeek(tabEl: HTMLElement, t: Tab, active: Tab | null) {
+  hidePeek();
+  if (t === active || active?.connKindOf() === "web") return;
+  peekTimer = window.setTimeout(() => {
+    // La barra se repinta a menudo (punto de actividad): se busca la pestaña bajo el ratón.
+    const cur = tabEl.isConnected ? tabEl : document.querySelector<HTMLElement>(".tab:hover");
+    if (!cur?.matches(":hover") || cur.getAttribute("aria-label") !== tabEl.getAttribute("aria-label")) return;
+    const body = t.preview();
+    if (!body) return;
+    const r = cur.getBoundingClientRect();
+    peekEl = h("div.tpeek", { role: "tooltip" }, h("div.tpeek-title", null, t.title()), body);
+    peekEl.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - 316))}px`;
+    peekEl.style.top = `${r.bottom + 6}px`;
+    document.body.appendChild(peekEl);
+  }, 550);
+}
+function hidePeek() {
+  clearTimeout(peekTimer);
+  peekEl?.remove();
+  peekEl = null;
 }

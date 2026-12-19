@@ -23,6 +23,7 @@ import { formatForSave, hasLsp, ideC, ideClose, ideExt } from "./ide";
 import { renderBreadcrumbs, updateBreadcrumbs } from "./breadcrumbs";
 
 // Lo de siempre se sigue importando de aquí.
+import { noteClose, noteOpen, openReport, type Visit } from "./intervention";
 export * from "./tabs";
 export { Group } from "./group";
 
@@ -121,7 +122,14 @@ export class Workspace {
     sp.classList.add("dragging");
     document.body.classList.add("col-resize");
     const move = (ev: MouseEvent) => {
-      const na = Math.max(min, Math.min(a + b - min, a + ev.clientX - x0));
+      let na = Math.max(min, Math.min(a + b - min, a + ev.clientX - x0));
+      // 2.2: imán en 25 / 50 / 75 % (Alt para mover libre).
+      if (!ev.altKey) {
+        const r = na / (a + b);
+        const snap = [0.25, 0.5, 0.75].find((x) => Math.abs(r - x) < 0.025);
+        if (snap) na = Math.max(min, Math.min(a + b - min, (a + b) * snap));
+        sp.classList.toggle("snapped", !!snap);
+      }
       this.groups[i].el.style.flex = `${na} 1 0px`;
       this.groups[i + 1].el.style.flex = `${a + b - na} 1 0px`;
       this.groups.forEach((g) => g.view?.requestMeasure());
@@ -129,7 +137,7 @@ export class Workspace {
     const up = () => {
       window.removeEventListener("mousemove", move);
       window.removeEventListener("mouseup", up);
-      sp.classList.remove("dragging");
+      sp.classList.remove("dragging", "snapped");
       document.body.classList.remove("col-resize");
       this.groups.forEach((g) => (g.active as any)?.onResize?.());
     };
@@ -494,6 +502,8 @@ export class Workspace {
 
   addTab(t: Tab, g: Group = this.focused) {
     t.group = g;
+    const conn = t.tabConn();
+    if (conn) noteOpen(conn);
     const i = g.active ? g.tabs.indexOf(g.active) + 1 : g.tabs.length;
     g.tabs.splice(i, 0, t);
     this.activate(t);
@@ -993,6 +1003,9 @@ export class Workspace {
       if (r === "save" && !(await this.save(t))) return false;
     }
     if (!force && t instanceof CustomTab && !(await t.beforeClose())) return false;
+    // 2.2: «Deshacer» durante 5 s (sesiones y archivos), salvo al cerrar varias a la vez.
+    const undoSession = t.sessionRef();
+    const undoRef = undoSession ? null : t.ref();
     const g = t.group!;
     const i = g.tabs.indexOf(t);
     if (i < 0) return true;
@@ -1020,15 +1033,44 @@ export class Workspace {
     }
     if (this.isEmpty()) this.showWelcome();
     this.changed();
+    // 2.2: última pestaña del cliente cerrada → borrador de informe.
+    const conn = t.tabConn();
+    // Con «force» (sacar a otra ventana, pruebas, sustituir) no hay avisos.
+    const quiet = force;
+    const ended = conn ? noteClose(conn, this.allTabs().map((x) => x.tabConn()).filter((c): c is NonNullable<typeof c> => !!c)) : null;
+    const visit = quiet ? null : ended;
+    const report: [string, () => void] | null = visit ? ["Informe", () => openReport(visit)] : null;
+    if (visit && this.bulkClosing) this.bulkVisits.push(visit);
+    if (!quiet && !this.bulkClosing && (undoSession || undoRef)) {
+      const undo: [string, () => void] = ["Deshacer", async () => {
+        if (undoSession) (await import("./detach")).openRef(undoSession).catch((e) => toast(errMsg(e), "error"));
+        else if (undoRef) {
+          this.closed = this.closed.filter((x) => !(x.path === undoRef.path && x.kind === undoRef.kind));
+          await this.reopen(undoRef);
+        }
+      }];
+      toast(visit ? `Cerrada «${t.title()}» · fin de la sesión con ${visit.client}` : `Cerrada «${t.title()}»`, "info", visit ? 9000 : 5000, report ? [undo, report] : undo);
+    } else if (report && !this.bulkClosing) {
+      toast(`Fin de la sesión con ${visit!.client}`, "info", 9000, report);
+    }
     return true;
   }
 
+  private bulkClosing = false;
+  private bulkVisits: Visit[] = [];
+
   async closeAll(except?: Tab, includePinned = false): Promise<boolean> {
-    for (const t of [...this.allTabs()]) {
-      if (t === except || (t.pinned && !includePinned)) continue;
-      if (!(await this.closeTab(t))) return false;
+    this.bulkClosing = true;
+    try {
+      for (const t of [...this.allTabs()]) {
+        if (t === except || (t.pinned && !includePinned)) continue;
+        if (!(await this.closeTab(t))) return false;
+      }
+      return true;
+    } finally {
+      this.bulkClosing = false;
+      for (const v of this.bulkVisits.splice(0)) toast(`Fin de la sesión con ${v.client}`, "info", 9000, ["Informe", () => openReport(v)]);
     }
-    return true;
   }
 
   /** Para cerrar la ventana: pregunta por los archivos sin guardar. */

@@ -117,6 +117,17 @@ export class WebTab extends CustomTab {
   icon() {
     return I.web;
   }
+  connKindOf() {
+    return "web" as const;
+  }
+  preview() {
+    const d = document.createElement("div");
+    d.className = "tpeek-web";
+    const u = document.createElement("div");
+    u.textContent = this.addr.value || this.url;
+    d.append(u);
+    return d;
+  }
   sessionRef(): SessionRef | null {
     return this.conn.temporary ? null : { type: "web", connId: this.conn.id, url: this.addr.value || this.url, via: this.via, title: this.title() };
   }
