@@ -121,7 +121,14 @@ export class Workspace {
     sp.classList.add("dragging");
     document.body.classList.add("col-resize");
     const move = (ev: MouseEvent) => {
-      const na = Math.max(min, Math.min(a + b - min, a + ev.clientX - x0));
+      let na = Math.max(min, Math.min(a + b - min, a + ev.clientX - x0));
+      // 2.2: imán en 25 / 50 / 75 % (Alt para mover libre).
+      if (!ev.altKey) {
+        const r = na / (a + b);
+        const snap = [0.25, 0.5, 0.75].find((x) => Math.abs(r - x) < 0.025);
+        if (snap) na = Math.max(min, Math.min(a + b - min, (a + b) * snap));
+        sp.classList.toggle("snapped", !!snap);
+      }
       this.groups[i].el.style.flex = `${na} 1 0px`;
       this.groups[i + 1].el.style.flex = `${a + b - na} 1 0px`;
       this.groups.forEach((g) => g.view?.requestMeasure());
@@ -129,7 +136,7 @@ export class Workspace {
     const up = () => {
       window.removeEventListener("mousemove", move);
       window.removeEventListener("mouseup", up);
-      sp.classList.remove("dragging");
+      sp.classList.remove("dragging", "snapped");
       document.body.classList.remove("col-resize");
       this.groups.forEach((g) => (g.active as any)?.onResize?.());
     };
@@ -993,6 +1000,9 @@ export class Workspace {
       if (r === "save" && !(await this.save(t))) return false;
     }
     if (!force && t instanceof CustomTab && !(await t.beforeClose())) return false;
+    // 2.2: «Deshacer» durante 5 s (sesiones y archivos), salvo al cerrar varias a la vez.
+    const undoSession = t.sessionRef();
+    const undoRef = undoSession ? null : t.ref();
     const g = t.group!;
     const i = g.tabs.indexOf(t);
     if (i < 0) return true;
@@ -1020,15 +1030,31 @@ export class Workspace {
     }
     if (this.isEmpty()) this.showWelcome();
     this.changed();
+    if (!this.bulkClosing && (undoSession || undoRef)) {
+      toast(`Cerrada «${t.title()}»`, "info", 5000, ["Deshacer", async () => {
+        if (undoSession) (await import("./detach")).openRef(undoSession).catch((e) => toast(errMsg(e), "error"));
+        else if (undoRef) {
+          this.closed = this.closed.filter((x) => !(x.path === undoRef.path && x.kind === undoRef.kind));
+          await this.reopen(undoRef);
+        }
+      }]);
+    }
     return true;
   }
 
+  private bulkClosing = false;
+
   async closeAll(except?: Tab, includePinned = false): Promise<boolean> {
-    for (const t of [...this.allTabs()]) {
-      if (t === except || (t.pinned && !includePinned)) continue;
-      if (!(await this.closeTab(t))) return false;
+    this.bulkClosing = true;
+    try {
+      for (const t of [...this.allTabs()]) {
+        if (t === except || (t.pinned && !includePinned)) continue;
+        if (!(await this.closeTab(t))) return false;
+      }
+      return true;
+    } finally {
+      this.bulkClosing = false;
     }
-    return true;
   }
 
   /** Para cerrar la ventana: pregunta por los archivos sin guardar. */

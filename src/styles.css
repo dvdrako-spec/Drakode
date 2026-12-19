@@ -1736,3 +1736,4 @@ body.term-full.has-client .main, :root.has-client body.term-full .main { border:
 .cp-guide b { font-size: 13px; }
 .cp-guide pre { margin: 2px 0 0; white-space: pre-wrap; font-family: var(--font-mono, monospace); font-size: 11.5px; color: var(--accent); }
 .cp-head .grow { flex: 1; }
+.splitter.snapped::after { left: 2px; width: 5px; background: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent); }
