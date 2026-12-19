@@ -1661,3 +1661,12 @@ body.focus-mode .titlebar::before, body.detached .titlebar::before { height: 2px
 .pfav { height: 22px; padding: 0 9px; border-radius: 11px; border: 0; background: transparent; color: var(--muted); font-size: 12px; white-space: nowrap; }
 .pfav:hover { background: var(--bg-hover); color: var(--text); }
 .pfav.on { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); }
+/* 2.2: explorador local sin carpeta abierta (estilo Finder) */
+.ex-actions { display: flex; flex-direction: column; gap: 6px; padding: 4px 10px 10px; }
+.ex-big { display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 12px; border-radius: 9px; border: 1px solid var(--border); background: var(--bg-chrome); color: var(--text); font-size: 13px; text-align: left; }
+.ex-big:hover { border-color: var(--accent); }
+.ex-big svg { width: 16px; height: 16px; color: var(--accent); }
+.ex-places { display: flex; flex-direction: column; padding: 0 6px 6px; }
+.ex-place { display: flex; align-items: center; gap: 8px; height: 26px; padding: 0 8px; border-radius: 6px; border: 0; background: transparent; color: var(--text); font-size: 13px; text-align: left; }
+.ex-place:hover { background: var(--bg-hover); }
+.ex-place svg { width: 15px; height: 15px; color: var(--muted); }
