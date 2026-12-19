@@ -5,6 +5,24 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ## [Sin publicar]
 
+## [2.2.0] - 2026-12-19
+
+### Añadido
+- Página del cliente en su propia pestaña (clic en el nombre del cliente en el árbol o clic derecho › Página del cliente): equipos en tarjetas con su estado, datos de la VPN para copiar, guía de CONEXIONES y actividad reciente.
+- «Comprobar todos los equipos» de un cliente: prueba el puerto y, si la conexión está enlazada con Bitwarden, el usuario y la contraseña, y enseña la lista en verde o rojo.
+- Iconos de color por tipo de conexión (SSH·Linux, escritorio remoto·Windows, web, Archivos, túnel, VPN) en el árbol, las pestañas, Ctrl K, la ficha y el inicio.
+- Borde del color del cliente en el panel de la sesión y en la pestaña activa (sustituye a la línea fina de arriba).
+- Pestañas: miniatura al pasar el ratón por una pestaña de fondo, progreso de las transferencias de Archivos en la propia pestaña y «Deshacer» durante 5 segundos al cerrar.
+- El divisor entre los dos lados se queda en 25, 50 o 75 % al acercarlo (Alt para moverlo libre).
+- Borrador de informe de intervención al cerrar la última sesión de un cliente: cliente, fecha, horas, equipos y comandos escritos, para retocar, copiar o guardar en .txt.
+- Clic derecho en un equipo SSH (árbol o pestaña) › «Abrir la web de gestión», por el mismo camino que su SSH.
+
+### Cambiado
+- Icono de Windows en baldosa clara (#F4F5F7) con el logo original, para que se distinga en la barra de tareas.
+
+### Corregido
+- Explorador de archivos del PC: el doble clic abre carpetas y archivos (antes la lista se repintaba con el primer clic). Sin carpeta abierta hay botones Abrir carpeta y Abrir archivo y accesos a Escritorio, Documentos y Descargas.
+
 ## [2.1.0] - 2026-12-18
 
 ### Añadido
