@@ -59,7 +59,7 @@ ironrdp-tls = { version = "0.3", features = ["rustls-ring"] }
 arboard = { version = "3", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
-winreg = "0.55"
+winreg = "0.56"
 # Reenvío del agente SSH a Pageant (el mismo que usa russh).
 pageant = "0.2"
 # Web en pestaña: certificados autofirmados y captura (los mismos que usa Tauri).
