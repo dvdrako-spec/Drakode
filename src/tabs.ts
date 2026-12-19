@@ -92,6 +92,10 @@ export abstract class Tab {
   connKindOf(): import("./conntype").ConnKind | null {
     return null;
   }
+  /** 2.2: la pestaña enseña el progreso de las transferencias SFTP (línea fina abajo). */
+  showsTransfers(): boolean {
+    return false;
+  }
   /** 1.6: punto verde si la sesión está abierta, gris si no; null = sin punto. */
   live(): boolean | null {
     return null;

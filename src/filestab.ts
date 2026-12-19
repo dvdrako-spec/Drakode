@@ -18,6 +18,9 @@ export class FilesTab extends CustomTab {
   connKindOf() {
     return "sftp" as const;
   }
+  showsTransfers() {
+    return true;
+  }
   color() {
     return "#2f6870";
   }

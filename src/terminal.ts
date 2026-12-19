@@ -192,6 +192,9 @@ export class TerminalTab extends CustomTab {
   icon() {
     return this.mode === "local" ? I.powershell : I.terminal;
   }
+  showsTransfers() {
+    return this.mode === "ssh" && app.remote.current?.id === this.conn.id;
+  }
   connKindOf() {
     return this.mode === "ssh" ? ("ssh" as const) : null;
   }

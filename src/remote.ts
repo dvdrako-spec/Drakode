@@ -1,5 +1,6 @@
 // Archivos remotos: conexiones SFTP, dos paneles tipo WinSCP y cola de transferencias.
 import { writeClip } from "./clip";
+import { setTransferFrac } from "./transferprog";
 import { listen } from "@tauri-apps/api/event";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { api, Conn, emptyConn, Entry, Progress, SshHost, TransferReq } from "./api";
@@ -1364,7 +1365,11 @@ export class RemoteView {
         progress: total ? done / total : null,
         cancel: () => act.forEach((t) => api.transferCancel(t.id).catch(() => {})),
       });
-    } else endTask("transfers");
+      setTransferFrac(total ? done / total : 0);
+    } else {
+      endTask("transfers");
+      setTransferFrac(null);
+    }
     if (p.state === "done") {
       // refresca el panel de destino
       if (p.direction === "up" && this.current) this.loadPane(this.remote);
