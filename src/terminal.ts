@@ -972,6 +972,7 @@ export class TerminalTab extends CustomTab {
     return [
       { label: "Abrir en Archivos (SFTP)", key: "Ctrl+E", action: () => import("./filestab").then((m) => m.openFiles(this.conn.id)) },
       { label: this.conn.tunnels?.length ? `Túneles (${this.conn.tunnels.length})…` : "Túneles…", action: () => import("./tunnelspanel").then((m) => m.openTunnels(this.conn)) },
+      { label: "Abrir la web de gestión", action: () => import("./connections").then((m) => m.mgmtWebItem(this.conn).action?.()) },
     ];
   }
 

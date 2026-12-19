@@ -123,6 +123,24 @@ export async function openConn(c: Conn, external = false) {
 }
 
 /**
+ * 2.2: la web de gestión de un equipo SSH (su propia IP por https, o la URL de
+ * la conexión), por el mismo camino que su SSH: si salta por el SSH del
+ * cliente, por ese túnel; si no, por el SSH del propio equipo.
+ */
+export function mgmtWebItem(c: Conn): MenuItem {
+  const addr = c.url || `https://${c.host}`;
+  const jump = c.jump ? app.remote.conns.find((x) => x.id === c.jump) : undefined;
+  return {
+    label: `Abrir la web de gestión (${addr.replace(/^https?:\/\//, "")}${jump ? " · por " + displayName(jump.name) : ""})`,
+    // En modo demo se enseña la dirección ficticia pero se abre la de verdad.
+    action: () => import("./anon").then((m) => {
+      const rc = m.realConn(c);
+      openWebVia(c, rc.url || `https://${rc.host}`);
+    }),
+  };
+}
+
+/**
  * Abre en el navegador una web que solo se ve desde la red del cliente (p. ej.
  * la del SBC), por un túnel SSH: Drakode abre un puerto en 127.0.0.1, lo lleva
  * por la conexión y cambia la dirección. `address` vacía: se pregunta (se
@@ -551,6 +569,7 @@ export class ConnPanel implements SidePanel {
       items.push(
         { label: "Abrir terminal", key: "Intro", action: () => import("./terminal").then((m) => m.openTerminal(c.id)) },
         { label: "Abrir archivos (SFTP)", key: "Ctrl+E", action: () => import("./filestab").then((m) => m.openFiles(c.id)) },
+        mgmtWebItem(c),
       );
       openMore.push(
         { label: "Carpeta del servidor en el explorador", action: async () => {
@@ -564,7 +583,6 @@ export class ConnPanel implements SidePanel {
           if (path) (await import("./terminal")).openTail(c.id, path);
         } },
       );
-      if (c.url) openMore.push({ label: `La web del equipo (${c.url.replace(/^https?:\/\//, "")})`, action: () => openWebVia(c, c.url) });
       openMore.push({ label: "Una web por esta conexión…", action: () => openWebVia(c) });
       more.push({ label: "Copia de configuración", action: () => import("./backupcfg").then((m) => m.configBackup(c)) });
       if (on && c.tunnels?.length) {
