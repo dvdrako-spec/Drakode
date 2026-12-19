@@ -85,14 +85,16 @@ export function clearNotices() {
 }
 
 /** Aviso tipo globo abajo a la derecha: se va solo y queda en la campana. */
-export function toast(msg: string, kind: "info" | "error" = "info", ms = 3500, action?: [string, () => void]) {
+export function toast(msg: string, kind: "info" | "error" = "info", ms = 3500, action?: [string, () => void] | [string, () => void][]) {
+  // 2.2: uno o varios botones.
+  const actions: [string, () => void][] = !action ? [] : Array.isArray(action[0]) ? (action as [string, () => void][]) : [action as [string, () => void]];
   if (kind === "error") noteError(msg);
   if (!toastHost) {
     toastHost = h("div.toast-host");
     document.body.appendChild(toastHost);
   }
   // Los avisos cortos de confirmación («copiado») no se guardan.
-  const keep = kind === "error" || msg.length > 40 || !!action;
+  const keep = kind === "error" || msg.length > 40 || actions.length > 0;
   if (keep) {
     notices.unshift({ msg, kind, at: Date.now() });
     if (notices.length > 100) notices.pop();
@@ -107,8 +109,8 @@ export function toast(msg: string, kind: "info" | "error" = "info", ms = 3500, a
     setTimeout(() => t.remove(), 220);
   };
   // 1.7: aviso con un botón (p. ej. «Restaurar» o «Reproducir»).
-  const t = h(`div.toast${kind === "error" ? ".error" : ""}${action ? ".with-action" : ""}`, { role: kind === "error" ? "alert" : "status" }, h("span", null, msg),
-    action ? h("button.btn.small", { onclick: () => { t.remove(); action[1](); } }, action[0]) : null,
+  const t = h(`div.toast${kind === "error" ? ".error" : ""}${actions.length ? ".with-action" : ""}`, { role: kind === "error" ? "alert" : "status" }, h("span", null, msg),
+    ...actions.map(([label, fn]) => h("button.btn.small", { onclick: () => { t.remove(); fn(); } }, label)),
     h("button.t-x", { "aria-label": "Cerrar aviso", onclick: out }, svg(I.x)));
   toastHost.appendChild(t);
   let timer = setTimeout(out, kind === "error" ? Math.max(ms, 6000) : ms);

@@ -23,6 +23,7 @@ import { formatForSave, hasLsp, ideC, ideClose, ideExt } from "./ide";
 import { renderBreadcrumbs, updateBreadcrumbs } from "./breadcrumbs";
 
 // Lo de siempre se sigue importando de aquí.
+import { noteClose, noteOpen, openReport, type Visit } from "./intervention";
 export * from "./tabs";
 export { Group } from "./group";
 
@@ -501,6 +502,8 @@ export class Workspace {
 
   addTab(t: Tab, g: Group = this.focused) {
     t.group = g;
+    const conn = t.tabConn();
+    if (conn) noteOpen(conn);
     const i = g.active ? g.tabs.indexOf(g.active) + 1 : g.tabs.length;
     g.tabs.splice(i, 0, t);
     this.activate(t);
@@ -1030,19 +1033,31 @@ export class Workspace {
     }
     if (this.isEmpty()) this.showWelcome();
     this.changed();
-    if (!this.bulkClosing && (undoSession || undoRef)) {
-      toast(`Cerrada «${t.title()}»`, "info", 5000, ["Deshacer", async () => {
+    // 2.2: última pestaña del cliente cerrada → borrador de informe.
+    const conn = t.tabConn();
+    // Con «force» (sacar a otra ventana, pruebas, sustituir) no hay avisos.
+    const quiet = force;
+    const ended = conn ? noteClose(conn, this.allTabs().map((x) => x.tabConn()).filter((c): c is NonNullable<typeof c> => !!c)) : null;
+    const visit = quiet ? null : ended;
+    const report: [string, () => void] | null = visit ? ["Informe", () => openReport(visit)] : null;
+    if (visit && this.bulkClosing) this.bulkVisits.push(visit);
+    if (!quiet && !this.bulkClosing && (undoSession || undoRef)) {
+      const undo: [string, () => void] = ["Deshacer", async () => {
         if (undoSession) (await import("./detach")).openRef(undoSession).catch((e) => toast(errMsg(e), "error"));
         else if (undoRef) {
           this.closed = this.closed.filter((x) => !(x.path === undoRef.path && x.kind === undoRef.kind));
           await this.reopen(undoRef);
         }
-      }]);
+      }];
+      toast(visit ? `Cerrada «${t.title()}» · fin de la sesión con ${visit.client}` : `Cerrada «${t.title()}»`, "info", visit ? 9000 : 5000, report ? [undo, report] : undo);
+    } else if (report && !this.bulkClosing) {
+      toast(`Fin de la sesión con ${visit!.client}`, "info", 9000, report);
     }
     return true;
   }
 
   private bulkClosing = false;
+  private bulkVisits: Visit[] = [];
 
   async closeAll(except?: Tab, includePinned = false): Promise<boolean> {
     this.bulkClosing = true;
@@ -1054,6 +1069,7 @@ export class Workspace {
       return true;
     } finally {
       this.bulkClosing = false;
+      for (const v of this.bulkVisits.splice(0)) toast(`Fin de la sesión con ${v.client}`, "info", 9000, ["Informe", () => openReport(v)]);
     }
   }
 

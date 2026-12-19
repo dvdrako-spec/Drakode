@@ -1752,3 +1752,7 @@ body.term-full.has-client .main, :root.has-client body.term-full .main { border:
 .tpeek-text { margin: 0; font: 10px/1.35 var(--font-mono); color: var(--text); white-space: pre; overflow: hidden; }
 .tpeek-img { display: block; width: 100%; height: auto; border-radius: 6px; }
 .tpeek-web div { font-size: 12px; color: var(--text); word-break: break-all; }
+/* 2.2: informe de intervención */
+.dialog.ir { width: min(720px, 92vw); }
+.ir-text { width: 100%; height: min(52vh, 460px); resize: vertical; font: 12px/1.5 var(--font-mono); padding: 10px;
+  background: var(--bg-input); color: var(--text); border: 1px solid var(--border); border-radius: 8px; }
