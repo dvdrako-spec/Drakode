@@ -762,6 +762,20 @@ fn protocol_problem(n: &ItemName) -> String {
     format!("acaba en «{}» y tiene que acabar en el protocolo: SSH, RDP o WEB", n.user)
 }
 
+/// Dirección de un equipo de la guía. 2.3: si el bloque trae varias («… 10.0.0.8
+/// (HYPER-V)», «… 10.0.0.6 (GRABADOR)»), la de la línea que nombra a este equipo.
+fn guide_host(d: &NoteDevice, n: &ItemName) -> Option<HostRef> {
+    if d.hosts.len() > 1 {
+        let words = |s: &str| format!(" {} ", s.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" "));
+        let device = words(&n.device);
+        let named: Vec<HostRef> = d.notes.iter().filter(|l| words(l).contains(&device)).flat_map(|l| hosts_in(l)).collect();
+        if let Some(h) = pick_host(&named, &n.kind) {
+            return Some(h);
+        }
+    }
+    pick_host(&d.hosts, &n.kind)
+}
+
 /// 2.3: ¿es un protocolo mal tecleado («SHS», «RPD», «WEBS»)?
 fn protocol_typo(word: &str) -> bool {
     let w = word.to_uppercase();
@@ -912,7 +926,7 @@ pub fn plan_import(items: &[VaultItem], collection: &str) -> ImportPlan {
         let dev = all.find(|(_, d)| d.entries.iter().any(|e| entry_key(e) == key)).map(|(_, d)| d).or_else(|| own.find(|d| same(&d.title, &n.device)));
         if let Some(d) = dev {
             if found.is_none() {
-                found = pick_host(&d.hosts, &n.kind);
+                found = guide_host(d, &n);
             }
             if d.vpn {
                 notes.push("Necesita VPN.".into());
@@ -1369,6 +1383,16 @@ DEMO LANMEDIA\\TORRE > PORTAL WEB - ADMIN - WEB
         assert_eq!(p.access[0].client, "CLIENTE Ñ");
         let m: Vec<_> = p.merged.iter().map(|m| (m.folder.as_str(), m.variants.len())).collect();
         assert_eq!(m, [("CLIENTE Ñ", 2), ("CLIENTE Ñ/TORRE", 1)]);
+    }
+
+    #[test]
+    fn guia_con_varias_ip_en_un_equipo() {
+        let e = |id: &str, name: &str, notes: &str| VaultItem { id: id.into(), name: name.into(), notes: notes.into(), ..Default::default() };
+        let guide = "【VOZ】\nGRABADOR\nConexion por RDP a la IP 10.0.0.8 (SERVER HYPER-V)\nConexion por RDP a la IP 10.0.0.6 (SERVER GRABADOR)\n\nCLI > GRABADOR - ADMIN - RDP\nCLI > GRABADOR PROGRAMA - ADMIN - .EXE\n";
+        let items = [e("g", "CLI\\CONEXIONES", guide), e("1", "CLI > GRABADOR - ADMIN - RDP", ""), e("2", "CLI > GRABADOR PROGRAMA - ADMIN - .EXE", "")];
+        let plan = plan_import(&items, "CLIENTES");
+        assert_eq!(plan.conns[0].host, "10.0.0.6");
+        assert_eq!(plan.conns[0].inner.len(), 1);
     }
 
     #[test]

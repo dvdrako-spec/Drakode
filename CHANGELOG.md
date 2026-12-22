@@ -16,6 +16,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 ### Corregido
 - Bitwarden: las entradas «- HTTP» sin esquema abren por http (puerto 80), las webs conservan la ruta (`/login`) y, con varias direcciones, se usa la que va con el protocolo.
 - Bitwarden: si la entrada no tiene dirección en la URI ni en la guía, se usa la de su propia nota (también si viene en HTML de Remote Desktop Manager o lleva otras IP, como la de NTP); se entienden URI como «SSH:10.1.1.1» y las entradas «- RDP» que llevan a un portal web se abren como web.
+- Bitwarden: si la guía da varias IP para un equipo, se usa la de la línea que lo nombra.
 - Bitwarden: se entienden nombres con «>» en vez de guiones, sin «>» pero con sus cuatro partes, o con el usuario y el protocolo al revés.
 - Bitwarden: la nota de la guía CONEXIONES se actualiza al volver a cargar, salvo que la hayas cambiado a mano.
 
