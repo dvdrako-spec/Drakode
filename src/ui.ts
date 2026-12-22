@@ -132,7 +132,7 @@ export function isDialogOpen() {
   return openDialogs.length > 0 || !!document.querySelector(OVERLAYS);
 }
 
-const OVERLAYS = "body > .menu, body > .qo-scrim, body > .scrim, body > .find-float, body > .popover";
+const OVERLAYS = "body > .menu, body > .qo-scrim, body > .scrim, body > .find-float, body > .popover, body > .conn-card.pinned";
 
 // Cualquier menú o ventana que se añada o quite del body avisa a las webs.
 new MutationObserver((muts) => {

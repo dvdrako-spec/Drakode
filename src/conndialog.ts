@@ -2,10 +2,14 @@
 // túneles, bastión, «pasar por el SSH del cliente» y generar clave.
 import { writeClip } from "./clip";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
-import { api, Conn, connLegacy, normConn, Protocol, Tunnel } from "./api";
+import { api, BwEntry, Conn, connLegacy, normConn, Protocol, Tunnel } from "./api";
 import { app } from "./app";
 import { I } from "./icons";
 import { settings } from "./settings";
+import { bwState, unlock } from "./bwkey";
+import { pickEntry, vaultEntries } from "./connedit";
+import { isBwName, parsePasted } from "./connparse";
+import { norm } from "./connsearch";
 import { confirm, iconButton, modal, prompt, toast } from "./ui";
 import { basename, clear, errCode, errMsg, h, joinLocal, svg } from "./util";
 
@@ -24,6 +28,11 @@ export function folderPaths(conns: Conn[]): string[] {
 
 export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): Promise<Conn | null> {
   const rv = app.remote;
+  // En el modo demo la lista enseña datos ficticios: guardarlos pisaría los de verdad.
+  if (existing && settings.demoMode) {
+    toast("En el modo demo no se pueden editar conexiones (los datos que ves son ficticios). Quítalo en Ajustes.");
+    return Promise.resolve(null);
+  }
   const c: Conn = existing ? normConn({ ...existing }) : normConn({ ...preset });
   if (!existing && c.protocol === "rdp" && !preset?.port) c.port = 3389;
   return new Promise((resolve) => {
@@ -42,7 +51,7 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
 
     let proto: Protocol = c.protocol;
     const name = inp(c.name);
-    const group = inp(c.group || "", false, "text", "Opcional: CLIENTE/MX-ONE");
+    const group = inp(c.group || "", false, "text", "Cliente o Cliente/Sede");
     group.setAttribute("list", "drakode-groups");
     const groupList = h("datalist", { id: "drakode-groups" }, ...folderPaths(rv.conns).map((g) => h("option", { value: g })));
     const host = inp(c.host, true);
@@ -90,6 +99,7 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
 
     // ----- autenticación -----
     let auth = c.auth;
+    let ready = false;
     const authPw = h("button", { type: "button", role: "radio" }, "Contraseña");
     const authKey = h("button", { type: "button", role: "radio" }, "Clave SSH");
     const authAgent = h("button", { type: "button", role: "radio", "data-tip": "Usa las claves del agente de OpenSSH de Windows (ssh-add) o de Pageant, sin escribir nada" }, "Agente SSH");
@@ -115,7 +125,6 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
       authKey.setAttribute("aria-checked", String(auth === "key"));
       authAgent.setAttribute("aria-checked", String(auth === "agent"));
       keyRow.style.display = auth === "key" ? "flex" : "none";
-      secret.closest("label")?.toggleAttribute("hidden", auth === "agent");
       agentInfo.hidden = auth !== "agent";
       if (auth === "agent") {
         agentInfo.textContent = "Buscando el agente…";
@@ -123,6 +132,7 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
           .catch((e) => (agentInfo.textContent = errMsg(e)));
       }
       secretLabel.textContent = auth === "key" ? "Frase de paso de la clave (si tiene)" : "Contraseña";
+      if (ready) renderLink();
     };
     authPw.onclick = () => { auth = "password"; syncAuth(); };
     authKey.onclick = () => { auth = "key"; syncAuth(); };
@@ -179,14 +189,191 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
     renderTunnels();
     const addTunnel = h("button.btn.small", { type: "button", onclick: () => { tunnels.push({ kind: "local", bindPort: 0, host: "127.0.0.1", port: 0, label: "" }); renderTunnels(); } }, "Añadir túnel");
 
+    // ----- 2.3: contraseña desde Bitwarden -----
+    let ref = c.secretSource === "bitwarden" ? c.secretRef || "" : "";
+    let refName = "";
+    const link = h("div.bw-link");
+    const setLink = (e: BwEntry | null) => {
+      ref = e?.id || "";
+      refName = e?.name || "";
+      if (e) {
+        if (!user.value.trim() || user.dataset.auto) {
+          user.value = e.user;
+          user.dataset.auto = "1";
+        }
+        if (e.host && !host.value.trim()) host.value = e.host;
+        if (e.port && e.host === host.value) port.value = String(e.port);
+        if (e.url && !url.value.trim() && proto === "web") url.value = e.url;
+      }
+      renderLink();
+      checkPort();
+      // En el inspector cada cambio se guarda solo.
+      if (existing) d.dispatchEvent(new Event("change"));
+    };
+    const choose = async () => {
+      const e = await pickEntry([group.value.split("/")[0], name.value].join(" ").trim() || host.value.trim());
+      if (e) setLink(e);
+    };
+    const renderLink = () => {
+      clear(link);
+      secretField.hidden = !!ref || proto !== "ssh" || auth === "agent";
+      if (proto === "cred" || (proto === "ssh" && auth !== "password")) return;
+      const small = (label: string, fn: () => void) => h("button.btn.small", { type: "button", onclick: fn }, label);
+      if (ref) link.append(h("span.fstate.ok", null, "Contraseña de Bitwarden"), h("span.bw-name", { title: refName }, refName), small("Cambiar…", choose), small("Quitar", () => setLink(null)));
+      else link.append(h("span.muted", null, proto === "ssh" ? "O que la ponga Bitwarden:" : "La contraseña se pide al conectar, o la pone Bitwarden:"), small("Elegir entrada…", choose));
+    };
+    if (ref && bwState().unlocked) vaultEntries().then((l) => {
+      const e = l.find((x) => x.id === ref);
+      if (e && existing) {
+        refName = e.name;
+        renderLink();
+      } else if (e) setLink(e);
+    }).catch(() => {});
+
+    // ----- 2.3: ¿el cliente ya existe? -----
+    const groupState = h("span.fstate");
+    /** La carpeta que ya hay con ese nombre (sin mirar mayúsculas, tildes ni espacios). */
+    const sameFolder = (path: string) => {
+      const flat = (x: string) => norm(x).replace(/\s+/g, " ").replace(/\s*\/\s*/g, "/").trim();
+      return folderPaths(rv.conns.filter((x) => !x.shared)).find((g) => flat(g) === flat(path));
+    };
+    const syncGroup = () => {
+      const g = group.value.trim();
+      const top = g.split("/")[0].trim();
+      groupState.textContent = !g ? "" : sameFolder(g) || sameFolder(top) ? "ya existe" : "cliente nuevo";
+      groupState.className = `fstate${groupState.textContent === "ya existe" ? ".ok" : ""}`.replace(".", " ");
+    };
+    group.addEventListener("input", syncGroup);
+    group.addEventListener("change", () => {
+      const g = sameFolder(group.value);
+      if (g) group.value = g;
+      syncGroup();
+    });
+
+    // ----- 2.3: ¿responde el puerto? (solo mira si está abierto) -----
+    const portState = h("span.fstate");
+    let portTimer = 0;
+    let portSeq = 0;
+    const checkPort = () => {
+      clearTimeout(portTimer);
+      const seq = ++portSeq;
+      portState.textContent = "";
+      const target = host.value.trim();
+      const n = parseInt(port.value, 10);
+      // Por túnel o bastión no se llega directamente: no se puede saber desde aquí.
+      if (existing || !target || !n || (proto !== "ssh" && proto !== "rdp") || (proto === "ssh" ? jump.value : via.value)) return;
+      if (!/^(\d{1,3}\.){3}\d{1,3}$|[a-z]/i.test(target)) return;
+      portTimer = window.setTimeout(async () => {
+        portState.className = "fstate";
+        portState.textContent = "comprobando…";
+        const r = await api.testProbe(target, n).catch(() => null);
+        if (seq !== portSeq || done) return;
+        portState.className = `fstate ${r?.ok ? "ok" : "warn"}`;
+        portState.textContent = r?.ok ? `responde en ${n}` : `no responde en ${n}: ¿VPN o IP?`;
+      }, 700);
+    };
+    for (const x of [host, port]) x.addEventListener("input", checkPort);
+    for (const x of [jump, via]) x.addEventListener("change", checkPort);
+    user.addEventListener("input", () => delete user.dataset.auto);
+
+    // ----- 2.3: un solo campo para pegar -----
+    const smart = inp("", true, "text", "Pega aquí la IP, usuario@ip, una web o el nombre de la entrada de Bitwarden");
+    smart.classList.add("smart");
+    smart.setAttribute("aria-label", "Pegar los datos de la conexión");
+    const smartMsg = h("div.smart-msg");
+    let smartSeq = 0;
+    const readSmart = async (text: string) => {
+      const seq = ++smartSeq;
+      clear(smartMsg);
+      const t = text.trim();
+      if (!t) return;
+      if (isBwName(t)) {
+        const r = await api.bwParseName(t).catch(() => null);
+        if (seq !== smartSeq || done || !r?.item) return;
+        const it = r.item;
+        const path = [it.client, it.site].filter(Boolean).join("/");
+        group.value = sameFolder(path) || [sameFolder(it.client) || it.client, it.site].filter(Boolean).join("/");
+        name.value = it.device;
+        user.value = it.user;
+        user.dataset.auto = "1";
+        if (it.kind) proto = it.kind;
+        syncGroup();
+        syncProto();
+        const entry = async () => {
+          const flat = (x: string) => norm(x).replace(/\s+/g, " ").trim();
+          const list = await vaultEntries().catch(() => [] as BwEntry[]);
+          if (seq !== smartSeq || done) return;
+          const e = list.find((x) => flat(x.name) === flat(t));
+          clear(smartMsg);
+          if (e) setLink(e);
+          smartMsg.append(e ? h("span.fstate.ok", null, `Encontrada en Bitwarden${e.host ? "" : ", pero sin IP: escríbela abajo"}`) : h("span.fstate.warn", null, "No encuentro esa entrada en Bitwarden: revisa la IP y elige la entrada a mano"));
+        };
+        if (bwState().unlocked) {
+          smartMsg.append(h("span.muted", null, "Buscando la entrada en Bitwarden…"));
+          await entry();
+        } else {
+          smartMsg.append(h("span.muted", null, "Desbloquea Bitwarden y traigo la IP y la contraseña. "), h("button.btn.small", { type: "button", onclick: async () => { if (await unlock()) await entry(); } }, "Desbloquear…"));
+        }
+        return;
+      }
+      const p = parsePasted(t);
+      if (!p) return;
+      if (p.protocol) proto = p.protocol;
+      if (p.host) host.value = p.host;
+      if (p.url) url.value = p.url;
+      if (p.port) port.value = String(p.port);
+      if (p.user) {
+        user.value = p.user;
+        delete user.dataset.auto;
+      }
+      syncProto();
+      checkPort();
+      // Con la IP y la bóveda abierta: si solo hay una entrada de ese equipo, se propone.
+      if (!ref && p.host && bwState().unlocked) {
+        const list = await vaultEntries().catch(() => [] as BwEntry[]);
+        if (seq !== smartSeq || done || ref) return;
+        const same = list.filter((e) => e.host === p.host);
+        if (same.length === 1) smartMsg.append(h("span.muted", null, `En Bitwarden: ${same[0].name} `), h("button.btn.small", { type: "button", onclick: () => {
+          clear(smartMsg);
+          setLink(same[0]);
+          if (!name.value.trim() || !group.value.trim()) fromName(same[0].name);
+        } }, "Usarla"));
+      }
+    };
+    /** Cliente y equipo a partir del nombre de la entrada, solo en lo que esté vacío. */
+    const fromName = async (n: string) => {
+      const r = await api.bwParseName(n).catch(() => null);
+      if (!r?.item || done) return;
+      if (!name.value.trim()) name.value = r.item.device;
+      if (!group.value.trim()) {
+        const path = [r.item.client, r.item.site].filter(Boolean).join("/");
+        group.value = sameFolder(path) || path;
+        syncGroup();
+      }
+    };
+    let smartTimer = 0;
+    smart.addEventListener("input", () => {
+      clearTimeout(smartTimer);
+      smartTimer = window.setTimeout(() => readSmart(smart.value), 250);
+    });
+    // Varias líneas pegadas («IP: … Usuario: …»): un campo de una línea las juntaría.
+    smart.addEventListener("paste", (e) => {
+      const t = e.clipboardData?.getData("text") || "";
+      if (!t.includes("\n")) return;
+      e.preventDefault();
+      const p = parsePasted(t);
+      smart.value = p ? p.url || `${p.user ? p.user + "@" : ""}${p.host}${p.port ? ":" + p.port : ""}` : "";
+      readSmart(t);
+    });
+
     // ----- tipo de conexión -----
     const protoBtns = (Object.keys(PROTO_LABEL) as Protocol[]).map((p) => h("button", { type: "button", role: "radio", onclick: () => { proto = p; syncProto(); } }, PROTO_LABEL[p]));
+    const secretField = field(secretLabel, secret);
     const sshOnly = h("div.fsec", null,
       h("div.field-label", null, h("span", null, "Autenticación"),
         h("div.segmented.full", { role: "radiogroup", "aria-label": "Autenticación" }, authPw, authKey, authAgent)),
       keyRow,
       agentInfo,
-      field(secretLabel, secret),
       row(field("Carpeta remota inicial", remoteDir), field("Tipo de equipo", kind, "190px")),
       legacyRow,
       prodRow,
@@ -199,11 +386,14 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
     );
     syncAuth();
     syncChain();
+    syncGroup();
     const viaRow = field("Pasar por el SSH del cliente (túnel automático)", via);
     const urlLabel = h("span", null, "Dirección");
     const urlRow = field(urlLabel, url);
-    const hostRow = row(field("Servidor (IP o nombre)", host), field("Puerto", port, "90px"));
+    const hostRow = row(field(h("span", null, "IP o nombre del equipo ", portState), host), field("Puerto", port, "90px"));
     const userRow = field("Usuario", user);
+    // La web de gestión de un equipo SSH es de lo avanzado; en las web es LA dirección.
+    const moreUrl = h("div");
     const note = h("div.side-note", { style: { padding: "0" } });
     const syncProto = () => {
       protoBtns.forEach((b, i) => b.setAttribute("aria-checked", String((Object.keys(PROTO_LABEL) as Protocol[])[i] === proto)));
@@ -212,16 +402,20 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
       urlRow.style.display = proto === "web" || proto === "ssh" ? "" : "none";
       urlLabel.textContent = proto === "ssh" ? "Web del equipo (opcional: se abre por el túnel de esta conexión)" : "Dirección";
       url.placeholder = proto === "ssh" ? "https://127.0.0.1:443 o la del SBC, p. ej. https://10.0.0.5" : "https://10.0.0.5:8443";
+      if (proto === "ssh") moreUrl.append(urlRow);
+      else userRow.before(urlRow);
       viaRow.style.display = proto === "rdp" || proto === "web" ? "" : "none";
+      renderLink();
+      connectBtn.style.display = existing || proto === "cred" ? "none" : "";
       testBtn.style.display = proto === "ssh" ? "" : "none";
       if (proto === "rdp" && (port.value === "22" || !port.value)) port.value = "3389";
       if (proto === "ssh" && port.value === "3389") port.value = "22";
       note.textContent = proto === "ssh"
-        ? "Drakode guarda el nombre, la IP, el puerto y el usuario. La contraseña se pide al conectar y no se guarda en disco."
-        : proto === "rdp" ? "Se abre en una pestaña de Drakode (o con mstsc, según los ajustes). La contraseña se pide al conectar y no se guarda en disco."
-        : proto === "web" ? "Se abre en tu navegador. Si pasa por el SSH del cliente, Drakode abre el túnel y cambia la dirección."
+        ? "La contraseña nunca se guarda en Drakode."
+        : proto === "rdp" ? "Se abre en una pestaña de Drakode (o con mstsc, según los ajustes). La contraseña nunca se guarda en Drakode."
+        : proto === "web" ? "Si pasa por el SSH del cliente, Drakode abre el túnel y cambia la dirección."
         : "Guarda un usuario y una nota para tenerlos a mano (copiar con clic derecho). Nunca la contraseña.";
-      submitBtn.textContent = existing ? "Guardar" : proto === "ssh" ? "Guardar y conectar" : "Guardar";
+      submitBtn.classList.toggle("primary", !!existing || proto === "cred");
     };
 
     const collect = (): Conn => ({
@@ -246,6 +440,10 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
       production: proto === "ssh" && prod.checked,
       agentForward: proto === "ssh" && fwd.checked,
       keepAlive: ka.value === "" ? undefined : Number(ka.value),
+      secretSource: ref ? "bitwarden" : c.secretSource === "bitwarden" ? "" : c.secretSource,
+      secretRef: ref,
+      // Enlazada (o desenlazada) a mano: no se pierde al volver a cargar el árbol.
+      personal: c.personal || ref !== (c.secretSource === "bitwarden" ? c.secretRef || "" : "") || undefined,
     });
 
     const msg = h("div");
@@ -278,7 +476,7 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
       }
     };
 
-    const submit = async () => {
+    const submit = async (andConnect = false) => {
       const conn = collect();
       const needHost = proto === "ssh" || proto === "rdp";
       if ((needHost && !conn.host) || (proto === "web" && !conn.url) || !conn.name) {
@@ -301,8 +499,13 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
         if (!existing || conn.secretSource !== "bitwarden") conn.personal = true;
         const saved = await api.connSave(conn);
         await rv.reloadConns();
+        app.sidebar.connsChanged();
         fin(saved);
-        if (!existing && proto === "ssh") await rv.connect(saved.id, secret.value || undefined);
+        if (!andConnect) return;
+        const typed = proto === "ssh" && !ref ? secret.value : "";
+        if (typed && !(await rv.connect(saved.id, typed))) return;
+        const now = rv.conns.find((x) => x.id === saved.id) || saved;
+        await import("./connections").then((m) => m.openConn(now));
       } catch (e) {
         clear(msg);
         msg.appendChild(h("div.err", null, errMsg(e)));
@@ -325,20 +528,26 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
     } }, "Importar de .ssh\\config");
 
     const testBtn = h("button.btn", { type: "button", onclick: test }, "Probar");
-    const submitBtn = h("button.btn.primary", { type: "submit" }, "Guardar");
-    const d = h("form.dialog.conn-dialog", { role: "dialog", "aria-label": "Conexión", onsubmit: (e: Event) => { e.preventDefault(); submit(); } },
+    const submitBtn = h("button.btn", { type: existing ? "submit" : "button", onclick: existing ? undefined : () => submit() }, "Guardar");
+    const connectBtn = h("button.btn.primary", { type: "submit" }, "Guardar y conectar");
+    const more = h("details.conn-more", null,
+      h("summary", null, "Más opciones ", h("span.muted", null, "túneles, bastión, clave SSH, nota…")),
+      h("div.fsec", null, viaRow, moreUrl, sshOnly, field("Nota", notes))) as HTMLDetailsElement;
+    // Al editar, se abre si hay algo puesto dentro.
+    more.open = !!existing && !!(c.via || c.jump || c.tunnels.length || c.auth !== "password" || c.notes || c.commands.length || (proto === "ssh" && c.url));
+    const d = h("form.dialog.conn-dialog", { role: "dialog", "aria-label": "Conexión", onsubmit: (e: Event) => { e.preventDefault(); submit(!existing && proto !== "cred"); } },
       h("div.head", null,
         h("span.badge-ic", null, svg(I.servers)),
         h("h2", null, existing ? "Editar conexión" : "Nueva conexión"),
         importLink),
+      existing ? null : h("div.smart-wrap", null, smart, smartMsg),
+      row(field(h("span", null, "Cliente ", groupState), h("span", null, group, groupList)), field("Equipo", name)),
       h("div.segmented.full", { role: "radiogroup", "aria-label": "Tipo de conexión" }, ...protoBtns),
-      row(field("Nombre", name), field("Carpeta", h("span", null, group, groupList), "200px")),
       hostRow,
-      urlRow,
       userRow,
-      viaRow,
-      sshOnly,
-      field("Nota", notes),
+      secretField,
+      link,
+      more,
       note,
       msg,
       h("div.buttons", null,
@@ -355,9 +564,12 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
         } }, "Borrar") : null,
         h("span.grow"),
         h("button.btn.btn-cancel", { type: "button", onclick: () => fin(null) }, "Cancelar"),
-        submitBtn),
+        submitBtn,
+        connectBtn),
     );
+    ready = true;
     syncProto();
+    checkPort();
     (group as HTMLInputElement).style.width = "100%";
     // 2.0: editar una conexión abre un inspector a la derecha, encima de la sesión
     // (no la redimensiona), y cada campo se guarda al salir de él.
@@ -388,7 +600,7 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
       });
     }
     const close = modal(d, () => (inspector ? saveQuiet().then(() => fin(collect())) : fin(null)), { side: inspector });
-    setTimeout(() => (existing ? name : proto === "web" ? url : host).focus(), 0);
+    setTimeout(() => (existing ? name : preset?.host ? user : smart).focus(), 0);
   });
 }
 

@@ -76,6 +76,8 @@ export interface BwStatus {
 export interface BwPlannedConn { itemId: string; itemName: string; name: string; group: string; host: string; port: number; user: string; protocol: "ssh" | "rdp" | "web"; kind: string; url: string; notes: string }
 export interface BwAccess { client: string; text: string; entries: { name: string; id: string }[] }
 export interface BwImportPlan { conns: BwPlannedConn[]; skipped: { name: string; reason: string }[]; guides: string[]; access: BwAccess[] }
+/** 2.3: entrada de la bóveda para elegirla de una lista (sin contraseña). */
+export interface BwEntry { id: string; name: string; user: string; host: string; port: number; url: string }
 export interface BwItemName { client: string; site: string; device: string; user: string; protocol: string; kind: "" | "ssh" | "rdp" | "web" }
 export interface BwHost { scheme: string; host: string; port: number | null }
 export interface BwNoteDevice { title: string; hosts: BwHost[]; entries: string[]; notes: string[]; vpn: boolean }
@@ -375,6 +377,7 @@ export const api = {
   /** 1.7: abre otra ventana de Drakode que abrirá `handoff`. */
   windowDetach: (handoff: string, title: string) => invoke<string>("window_detach", { handoff, title }),
   windowHandoff: () => invoke<string | null>("window_handoff"),
+  bwEntries: () => invoke<BwEntry[]>("bw_entries"),
   bwCheck: (ids: string[]) => invoke<BwCheck[]>("bw_check", { ids }),
   /** Escribe la contraseña de la conexión en la terminal (no pasa por aquí). */
   termTypeSecret: (id: number, connId: string, enter: boolean) => invoke<void>("term_type_secret", { id, connId, enter }),

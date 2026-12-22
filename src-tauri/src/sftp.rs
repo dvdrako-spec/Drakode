@@ -114,9 +114,38 @@ pub struct Conn {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub keep_alive: Option<u32>,
+    /// 2.3: datos corregidos a mano en una conexión de Bitwarden (`host`, `port`,
+    /// `user`, `url`) con lo que decía la bóveda al corregirlos. Al volver a
+    /// cargar el árbol se respetan mientras la bóveda siga diciendo lo mismo.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    #[ts(optional, as = "Option<std::collections::HashMap<String, String>>")]
+    pub edited: std::collections::BTreeMap<String, String>,
 }
 
 impl Conn {
+    /// 2.3: apunta en `edited` lo que se ha cambiado a mano respecto a `old`
+    /// (solo en conexiones que vienen de Bitwarden y con la misma entrada).
+    pub fn track_edits(&mut self, old: &Conn) {
+        self.edited = old.edited.clone();
+        if self.personal || self.secret_source != "bitwarden" || old.secret_ref != self.secret_ref {
+            self.edited.clear();
+            return;
+        }
+        for (field, was, now) in [
+            ("host", old.host.clone(), self.host.clone()),
+            ("port", old.port.to_string(), self.port.to_string()),
+            ("user", old.user.clone(), self.user.clone()),
+            ("url", old.url.clone(), self.url.clone()),
+        ] {
+            let vault = self.edited.get(field).cloned().unwrap_or(was);
+            if now == vault {
+                self.edited.remove(field);
+            } else {
+                self.edited.insert(field.into(), vault);
+            }
+        }
+    }
+
     /// Si se aceptan algoritmos antiguos. Si la conexión no lo dice (guardada
     /// con la 1.2 o antes), solo las MX-ONE, que en versiones viejas no tienen
     /// otra cosa; así ninguna conexión que ya funcionaba deja de hacerlo, y el
@@ -736,6 +765,7 @@ pub async fn conn_save(state: tauri::State<'_, Sftp>, mut conn: Conn) -> CmdResu
         conn.id = new_id();
         all.push(conn.clone());
     } else if let Some(c) = all.iter_mut().find(|c| c.id == conn.id) {
+        conn.track_edits(c);
         *c = conn.clone();
     } else {
         all.push(conn.clone());

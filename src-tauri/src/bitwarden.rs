@@ -642,15 +642,14 @@ pub async fn bw_lock() -> CmdResult<()> {
 }
 
 /// Lee las entradas de la bóveda (sin contraseñas) y prepara el árbol.
-#[tauri::command]
-pub async fn bw_import_plan() -> CmdResult<ImportPlan> {
+/// Las entradas de la bóveda sin contraseñas (solo lectura).
+async fn vault_items() -> CmdResult<Vec<VaultItem>> {
     let (key, bw) = session().ok_or_else(|| E::code("bw_locked", "Desbloquea Bitwarden primero"))?;
     let env = [("BW_SESSION", key.as_str())];
-    let _ = run_bw_env(&bw, &["sync"], &env).await;
-    let out = run_bw_env(&bw, &["list", "items"], &env).await?;
+    let out = zeroize::Zeroizing::new(run_bw_env(&bw, &["list", "items"], &env).await?);
     let start = out.find('[').ok_or_else(|| E::msg("Bitwarden no devolvió la lista de entradas"))?;
     let all: serde_json::Value = serde_json::from_str(&out[start..])?;
-    let items: Vec<VaultItem> = all
+    Ok(all
         .as_array()
         .map(|a| {
             a.iter()
@@ -674,9 +673,21 @@ pub async fn bw_import_plan() -> CmdResult<ImportPlan> {
                 })
                 .collect()
         })
-        .unwrap_or_default();
-    drop(all);
-    Ok(bwparse::plan_import(&items))
+        .unwrap_or_default())
+}
+
+#[tauri::command]
+pub async fn bw_import_plan() -> CmdResult<ImportPlan> {
+    let (key, bw) = session().ok_or_else(|| E::code("bw_locked", "Desbloquea Bitwarden primero"))?;
+    let _ = run_bw_env(&bw, &["sync"], &[("BW_SESSION", key.as_str())]).await;
+    Ok(bwparse::plan_import(&vault_items().await?))
+}
+
+/// 2.3: las entradas de la bóveda para enlazar una conexión a mano o rellenarla
+/// al pegar el nombre de una entrada. Sin contraseñas.
+#[tauri::command]
+pub async fn bw_entries() -> CmdResult<Vec<bwparse::VaultEntry>> {
+    Ok(bwparse::entries(&vault_items().await?))
 }
 
 fn to_conn(p: &PlannedConn, keep: Option<&Conn>) -> Conn {
@@ -689,11 +700,23 @@ fn to_conn(p: &PlannedConn, keep: Option<&Conn>) -> Conn {
     }
     c.name = p.name.clone();
     c.group = p.group.clone();
-    c.host = p.host.clone();
-    c.port = p.port;
-    c.user = p.user.clone();
     c.protocol = p.protocol.clone();
-    c.url = p.url.clone();
+    // 2.3: una IP o un usuario corregidos a mano se respetan mientras la bóveda
+    // siga diciendo lo mismo que entonces; si la entrada cambia, manda la bóveda.
+    let now = [("host", p.host.clone()), ("port", p.port.to_string()), ("user", p.user.clone()), ("url", p.url.clone())];
+    c.edited.retain(|f, vault| now.iter().any(|(k, v)| k == f && v == vault));
+    if !c.edited.contains_key("host") {
+        c.host = p.host.clone();
+    }
+    if !c.edited.contains_key("port") {
+        c.port = p.port;
+    }
+    if !c.edited.contains_key("user") {
+        c.user = p.user.clone();
+    }
+    if !c.edited.contains_key("url") {
+        c.url = p.url.clone();
+    }
     if c.notes.is_empty() || keep.is_none() {
         c.notes = p.notes.clone();
     }
@@ -716,11 +739,15 @@ pub async fn bw_import_apply(conns: Vec<PlannedConn>, replace: bool) -> CmdResul
     } else {
         old.iter().filter(|c| c.personal || !(c.secret_source == "bitwarden" && conns.iter().any(|p| p.item_id == c.secret_ref))).cloned().collect()
     };
-    for p in &conns {
+    // 2.3: si una conexión creada a mano ya usa esa entrada, no se duplica.
+    let mine = |p: &PlannedConn| old.iter().any(|c| c.personal && c.secret_source == "bitwarden" && c.secret_ref == p.item_id && c.protocol == p.protocol);
+    let mut n = 0;
+    for p in conns.iter().filter(|p| !mine(p)) {
         out.push(to_conn(p, find(&p.item_id)));
+        n += 1;
     }
     crate::sftp::save_conns(&out)?;
-    Ok(conns.len())
+    Ok(n)
 }
 
 /// 1.6 (revisión de seguridad): los ids de Bitwarden son UUID. Cualquier otra
@@ -1161,5 +1188,42 @@ mod tests {
         let _ = find_bw(r"C:\no\existe\bw.exe");
         std::env::set_var("DRAKODE_PRUEBA_X", "C:\\X");
         assert_eq!(expand_env(r"%DRAKODE_PRUEBA_X%\npm;%NO_EXISTE_Y%"), r"C:\X\npm;%NO_EXISTE_Y%");
+    }
+
+    /// 2.3: lo corregido a mano se respeta al volver a cargar el árbol, hasta
+    /// que la bóveda cambie ese dato.
+    #[test]
+    fn respeta_lo_corregido_a_mano() {
+        let plan = |host: &str| PlannedConn {
+            item_id: "e1".into(),
+            item_name: "x".into(),
+            name: "MX-ONE".into(),
+            group: "CLI".into(),
+            host: host.into(),
+            port: 22,
+            user: "admin".into(),
+            protocol: "ssh".into(),
+            kind: "mxone".into(),
+            url: String::new(),
+            notes: String::new(),
+            inner: vec![],
+        };
+        let first = to_conn(&plan("10.0.0.1"), None);
+        let mut fixed = first.clone();
+        fixed.host = "10.0.0.9".into();
+        fixed.track_edits(&first);
+        assert_eq!(fixed.edited.get("host").map(String::as_str), Some("10.0.0.1"));
+        // La bóveda sigue igual: manda lo corregido, y lo demás se actualiza.
+        let again = to_conn(&plan("10.0.0.1"), Some(&fixed));
+        assert_eq!((again.host.as_str(), again.user.as_str()), ("10.0.0.9", "admin"));
+        // La bóveda cambia: manda la bóveda y se olvida la corrección.
+        let newer = to_conn(&plan("10.0.0.50"), Some(&again));
+        assert_eq!(newer.host, "10.0.0.50");
+        assert!(newer.edited.is_empty());
+        // Volver al valor de la bóveda también la olvida.
+        let mut back = fixed.clone();
+        back.host = "10.0.0.1".into();
+        back.track_edits(&fixed);
+        assert!(back.edited.is_empty());
     }
 }

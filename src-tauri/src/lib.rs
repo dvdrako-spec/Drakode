@@ -521,6 +521,7 @@ pub fn run() {
             bitwarden::bw_sync,
             bitwarden::bw_state,
             bitwarden::bw_copy,
+            bitwarden::bw_entries,
             bitwarden::bw_check,
             term::term_type_secret,
             windows::window_detach,

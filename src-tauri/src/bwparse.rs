@@ -446,6 +446,53 @@ pub struct AccessEntry {
     pub id: String,
 }
 
+/// 2.3: una entrada de la bóveda para elegirla de una lista. Nunca la contraseña.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VaultEntry {
+    pub id: String,
+    pub name: String,
+    pub user: String,
+    /// IP o nombre del equipo: de la entrada o de la guía del cliente; vacío si no consta.
+    pub host: String,
+    /// 0 si no consta.
+    pub port: u16,
+    pub url: String,
+}
+
+/// Las entradas con nombre, completadas con la IP que da la guía «CONEXIONES».
+pub fn entries(items: &[VaultItem]) -> Vec<VaultEntry> {
+    let plan = plan_import(items);
+    let mut out: Vec<VaultEntry> = items
+        .iter()
+        .filter(|i| !i.name.trim().is_empty() && connections_client(&fix_mojibake(&i.name)).is_none())
+        .map(|i| {
+            if let Some(p) = plan.conns.iter().find(|p| p.item_id == i.id) {
+                return VaultEntry {
+                    id: i.id.clone(),
+                    name: fix_mojibake(&i.name),
+                    user: p.user.clone(),
+                    host: p.host.clone(),
+                    port: p.port,
+                    url: p.url.clone(),
+                };
+            }
+            let uri = i.uris.iter().find_map(|u| parse_uri(u).map(|h| (u, h)));
+            let web = uri.as_ref().filter(|(_, h)| h.scheme.starts_with("http")).map(|(u, _)| (*u).clone()).unwrap_or_default();
+            VaultEntry {
+                id: i.id.clone(),
+                name: fix_mojibake(&i.name),
+                user: i.username.clone(),
+                host: uri.as_ref().map(|(_, h)| h.host.clone()).unwrap_or_default(),
+                port: uri.as_ref().and_then(|(_, h)| h.port).unwrap_or(0),
+                url: web,
+            }
+        })
+        .collect();
+    out.sort_by_key(|e| e.name.to_lowercase());
+    out
+}
+
 fn default_port(protocol: &str, scheme: &str) -> u16 {
     match (protocol, scheme) {
         ("web", "http") => 80,
@@ -921,5 +968,18 @@ DEMO LANMEDIA\\TORRE > PORTAL WEB - ADMIN - WEB
         let items = vec![item("1", r"C\S > MX-ONE - MXONE_ADMIN - SSH", "a", "10.0.0.1"), item("2", r"C\S > MX-ONE - ROOT - SSH", "root", "10.0.0.1")];
         let p = plan_import(&items);
         assert_eq!(p.conns.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["MX-ONE · a SSH", "MX-ONE · root SSH"]);
+    }
+
+    /// 2.3: lista para enlazar a mano: con IP de la entrada o de la guía, sin la guía misma.
+    #[test]
+    fn lista_de_entradas() {
+        let v = entries(&[
+            item("1", r"CLI\TORRE > MX-ONE - admin - SSH", "admin", "ssh://10.1.1.1"),
+            item("2", "Router viejo", "root", "https://10.1.1.2:8443/login"),
+            VaultItem { notes: "x".into(), ..item("3", r"CLI\CONEXIONES", "", "") },
+        ]);
+        assert_eq!(v.len(), 2);
+        assert_eq!((v[0].host.as_str(), v[0].port), ("10.1.1.1", 22));
+        assert_eq!((v[1].host.as_str(), v[1].port, v[1].url.as_str()), ("10.1.1.2", 8443, "https://10.1.1.2:8443/login"));
     }
 }

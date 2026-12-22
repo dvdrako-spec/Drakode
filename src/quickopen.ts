@@ -1,11 +1,17 @@
 // Abrir rápido (Ctrl+P, maqueta 11): archivos recientes, de la carpeta abierta, conexiones y carpetas.
 import { displayName } from "./names";
+import { clientOf, searchConns } from "./connsearch";
+import type { Conn } from "./api";
+import { autoColor, clientColor, stripClient } from "./group";
+import { I } from "./icons";
+import { writeClip } from "./clip";
 import { ConnKind, connKind, kindTile } from "./conntype";
 import { api } from "./api";
 import { app } from "./app";
 import { recents } from "./settings";
 import { TextTab } from "./tabs";
-import { basename, clear, dirname, fmtAgo, fuzzy, h, marked, remoteParent } from "./util";
+import { toast } from "./ui";
+import { basename, clear, dirname, fmtAgo, fuzzy, h, marked, remoteParent, svg } from "./util";
 
 interface Item {
   section: string;
@@ -18,6 +24,10 @@ interface Item {
   host?: string;
   /** 2.2: baldosa del tipo de conexión. */
   tile?: ConnKind;
+  /** 2.3: la conexión (copiar IP, ver ficha). */
+  conn?: Conn;
+  /** 2.3: icono de una acción («Añadir…»). */
+  icon?: string;
 }
 
 let walkCache: { root: string; files: string[]; at: number } | null = null;
@@ -28,13 +38,13 @@ let walkCache: { root: string; files: string[]; at: number } | null = null;
  * «usuario@ip» para conectar sin guardar.
  */
 export async function quickOpen(global = false) {
-  const ph = global ? "Buscar pestaña o conexión (o usuario@ip)" : "Buscar archivo, carpeta o conexión";
+  const ph = global ? "Buscar equipo y cliente: mxone de…  (o usuario@ip)" : "Buscar archivo, carpeta o conexión";
   const input = h("input", { placeholder: ph, "aria-label": ph, spellcheck: false }) as HTMLInputElement;
   const list = h("div.ql", { role: "listbox" });
   const box = h("div.qo", { role: "dialog", "aria-label": global ? "Búsqueda global" : "Abrir rápido" },
     h("div.qi", null, input, h("span.k", null, global ? "Ctrl K" : "Ctrl P")),
     list,
-    h("div.qf", null, h("span", null, h("b", null, "↑ ↓"), " moverse"), h("span", null, h("b", null, "Intro"), " abrir"), h("span", null, h("b", null, "Ctrl Intro"), " abrir al lado"), h("span", null, h("b", null, "Esc"), " cerrar")),
+    h("div.qf", null, h("span", null, h("b", null, "↑ ↓"), " moverse"), h("span", null, h("b", null, "Intro"), " abrir"), h("span", null, h("b", null, global ? "Ctrl C" : "Ctrl Intro"), global ? " copiar IP" : " abrir al lado"), global ? h("span", null, h("b", null, "→"), " ver ficha") : null, h("span", null, h("b", null, "Esc"), " cerrar")),
   );
   const scrim = h("div.qo-scrim", null, box);
   const close = () => {
@@ -85,10 +95,10 @@ export async function quickOpen(global = false) {
       },
     });
   }
-  for (const c of app.remote.conns) {
+  const connItem = (c: Conn): Item => {
     const on = app.remote.connected.has(c.id);
     const p = c.protocol || "ssh";
-    base.push({
+    return {
       section: "Conexiones guardadas",
       name: displayName(c.name),
       // El cliente y la sede también cuentan al buscar (se buscan en «meta» abajo).
@@ -97,13 +107,50 @@ export async function quickOpen(global = false) {
       dot: p === "ssh" ? (on ? "on" : "off") : undefined,
       host: c.host,
       tile: connKind(c),
+      conn: c,
       run: async () => {
         close();
         if (global) import("./connections").then((m) => m.openConn(c));
         else import("./terminal").then((m) => m.openTerminal(c.id));
       },
-    });
-  }
+    };
+  };
+  for (const c of app.remote.conns) base.push(connItem(c));
+
+  /**
+   * 2.3: «mxone de lanmedia»: la conexión, lo demás de ese cliente y su página.
+   * Si el cliente no tiene ese equipo, lo dice y ofrece añadirlo.
+   */
+  const byClient = (q: string): { items: Item[]; note: string; color: string } | null => {
+    const r = searchConns(app.remote.conns, q);
+    if (!r.hits.length && !r.client) return null;
+    const cl = displayName(r.client);
+    const inClient = (c: Conn, section: string): Item => {
+      const it = connItem(c);
+      return { ...it, section, name: stripClient(it.name, displayName(clientOf(c))), meta: [section === "Otros clientes" || !r.client ? displayName(clientOf(c)) : "", (c.group || "").split("/").slice(1).map((x) => displayName(x)).join(" › "), c.user].filter(Boolean).join(" · "), right: c.protocol === "web" ? (c.url || c.host).replace(/^https?:\/\//, "") : c.host };
+    };
+    const page: Item = { section: `Lo demás de ${cl}`, name: `Página de ${cl}`, meta: "Todos sus equipos, IP y usuarios", right: "", icon: I.list, run: () => { close(); import("./clientpage").then((m) => m.openClientPage(r.client)); } };
+    const items: Item[] = [];
+    if (!r.hits.length) {
+      const what = displayName(r.missing.join(" ").toUpperCase());
+      for (const c of r.rest) items.push(inClient(c, `Lo que hay de ${cl}`));
+      items.push({ ...page, section: `Lo que hay de ${cl}` });
+      if (what) {
+        items.push({ section: "¿Falta?", name: `Añadir ${what} a ${cl}`, meta: "", right: "", icon: I.plus, run: () => { close(); app.remote.editConnection(undefined, { name: what, group: r.client }); } });
+        items.push({ section: "¿Falta?", name: "Buscarlo en Bitwarden", meta: "", right: "", icon: I.key, run: async () => {
+          close();
+          const e = await (await import("./connedit")).pickEntry(q.replace(/\s+(de|del|en)\s+/gi, " "));
+          if (e) app.remote.editConnection(undefined, { group: r.client, secretSource: "bitwarden", secretRef: e.id });
+        } });
+      }
+      return { items, note: what ? `${cl} no tiene ningún ${what} guardado` : "", color: "" };
+    }
+    if (!r.client) return { items: r.hits.map((c) => inClient(c, "Conexiones guardadas")), note: "", color: "" };
+    const mine = r.hits.filter((c) => clientOf(c) === r.client);
+    items.push(...mine.map((c) => inClient(c, cl)), ...r.rest.map((c) => inClient(c, `Lo demás de ${cl}`)), page);
+    items.push(...r.hits.filter((c) => clientOf(c) !== r.client).map((c) => inClient(c, "Otros clientes")));
+    return { items, note: "", color: clientColor(r.hits[0]) || autoColor(r.client) };
+  };
   for (const r of (global ? [] : recents).filter((r) => r.kind === "folder" || r.kind === "remote-folder").slice(0, 10)) {
     base.push({
       section: "Carpetas",
@@ -136,7 +183,10 @@ export async function quickOpen(global = false) {
   const render = () => {
     const q = input.value.trim();
     const scored: { it: Item; score: number; marks: number[] }[] = [];
+    // Las direcciones y «usuario@ip» siguen su camino de siempre (abajo).
+    const found = global && q && !/[@/\\]|^[\d.:]+$/.test(q) ? byClient(q) : null;
     for (const it of base) {
+      if (found && it.conn) continue;
       const f = fuzzy(q, it.name);
       if (f.score >= 0) scored.push({ it, score: f.score, marks: f.marks });
       else if (global && q && it.meta.toLowerCase().includes(q.toLowerCase())) {
@@ -158,6 +208,7 @@ export async function quickOpen(global = false) {
         (await import("./connections")).quickConnectAs(q, kind);
       } }, score: 999 - i, marks: [] }));
     }
+    found?.items.forEach((it, i) => scored.push({ it, score: -i, marks: [] }));
     if (q && root && !global) {
       const seen = new Set(base.map((b) => b.meta + b.name));
       for (const p of folderFiles) {
@@ -175,7 +226,7 @@ export async function quickOpen(global = false) {
       }
     }
     // Agrupar por sección conservando el orden de secciones
-    const order = global ? ["Equipo con esa IP", "Conexión rápida", "Pestañas abiertas", "Conexiones guardadas"] : ["Archivos recientes", ...(root ? [`En ${basename(root)}`] : []), "Conexiones guardadas", "Carpetas"];
+    const order = found ? [...new Set([...(found.color || found.note ? [] : ["Pestañas abiertas"]), ...found.items.map((i) => i.section), "Conexión rápida", "Pestañas abiertas"])] : global ? ["Equipo con esa IP", "Conexión rápida", "Pestañas abiertas", "Conexiones guardadas"] : ["Archivos recientes", ...(root ? [`En ${basename(root)}`] : []), "Conexiones guardadas", "Carpetas"];
     const bySec = new Map<string, typeof scored>();
     for (const s of scored) {
       if (!bySec.has(s.it.section)) bySec.set(s.it.section, []);
@@ -183,15 +234,17 @@ export async function quickOpen(global = false) {
     }
     clear(list);
     items = [];
+    if (found?.note) list.appendChild(h("div.qnote", null, found.note));
     for (const sec of order) {
       const arr = bySec.get(sec);
       if (!arr || !arr.length) continue;
       if (q) arr.sort((a, b) => b.score - a.score);
-      list.appendChild(h("div.qsec", null, sec));
-      for (const s of arr.slice(0, q ? 12 : 6)) {
+      const first = !!found?.color && !items.length;
+      list.appendChild(h("div.qsec", null, first ? h("i.qdot", { style: { background: found!.color } }) : null, sec));
+      for (const s of arr.slice(0, found ? 40 : q ? 12 : 6)) {
         const idx = items.length;
         items.push(s.it);
-        list.appendChild(h(`button.qrow${idx === active ? ".active" : ""}`, {
+        list.appendChild(h(`button.qrow${idx === active ? ".active" : ""}${found?.color && !idx ? ".best" : ""}${s.it.icon ? ".act" : ""}`, {
           role: "option",
           onmousemove: () => {
             if (active !== idx) {
@@ -201,7 +254,8 @@ export async function quickOpen(global = false) {
           },
           onclick: (e: MouseEvent) => s.it.run(e.ctrlKey),
         },
-          s.it.tile ? kindTile(s.it.tile) : null,
+          s.it.tile ? kindTile(s.it.tile, found?.color && !idx ? "lg" : "") : null,
+          s.it.icon ? h("span.qic", null, svg(s.it.icon)) : null,
           s.it.dot ? h(`span.dot${s.it.dot === "on" ? ".on" : ""}`) : null,
           h("span.qn", null, marked(s.it.name, s.marks)),
           h("span.qm", null, s.it.meta),
@@ -229,6 +283,14 @@ export async function quickOpen(global = false) {
       highlightActive();
     } else if (e.key === "Enter") {
       items[active]?.run(e.ctrlKey);
+    } else if (global && e.key === "ArrowRight" && input.selectionStart === input.value.length && items[active]?.conn) {
+      const c = items[active].conn!;
+      close();
+      import("./conncard").then((m) => m.openCard(c));
+    } else if (global && e.ctrlKey && e.key.toLowerCase() === "c" && input.selectionStart === input.selectionEnd && items[active]?.conn) {
+      const c = items[active].conn!;
+      const web = c.protocol === "web";
+      writeClip(web ? c.url || c.host : c.host).then((ok) => toast(ok ? `${web ? "Dirección" : "IP"} de ${displayName(c.name)} copiada` : "No se pudo copiar", ok ? "info" : "error")).catch(() => {});
     } else return;
     e.preventDefault();
     e.stopPropagation();

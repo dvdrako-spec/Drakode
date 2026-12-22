@@ -11,10 +11,11 @@ import { ask, confirm, contextMenu, iconButton, MenuItem, modal, prompt, toast }
 import { TAB_COLORS } from "./tabs";
 import { basename, clear, errMsg, h, joinLocal, svg } from "./util";
 import { displayName } from "./names";
-import { deviceType, DEVICE_LABEL, folderIcon } from "./fileicon";
-import { failReason, lastUsed, markUsed, onConnState, whenText } from "./connstate";
+import { folderIcon } from "./fileicon";
+import { failReason, lastUsed, markUsed, onConnState } from "./connstate";
 import { writeClip } from "./clip";
-import { connKind, connTile, KIND_LABEL } from "./conntype";
+import { connTile } from "./conntype";
+import { hideCard, leaveSoon, pinSoon, scheduleCard } from "./conncard";
 
 const QUICK_FOLDER = "Conexiones rápidas (sin guardar)";
 
@@ -275,6 +276,12 @@ export async function openList(list: Conn[], sideBySide = false) {
   for (const c of rest) await openConn(c);
 }
 
+let panel: ConnPanel | null = null;
+/** 2.3: el menú de clic derecho de una conexión, desde fuera del árbol. */
+export function connMenuFor(c: Conn, x: number, y: number) {
+  (panel ||= new ConnPanel()).connMenu(c, x, y);
+}
+
 export class ConnPanel implements SidePanel {
   el: HTMLElement;
   private list: HTMLElement;
@@ -285,6 +292,7 @@ export class ConnPanel implements SidePanel {
   private onlyBtn!: HTMLElement;
 
   constructor() {
+    panel = this;
     // 1.6: un solo campo: filtra el árbol y, con «usuario@ip», conecta sin guardar.
     this.filter = h("input.side-filter", { placeholder: "Filtrar o usuario@ip", "aria-label": "Filtrar conexiones o conexión rápida", spellcheck: false }) as HTMLInputElement;
     this.filter.addEventListener("input", () => this.render());
@@ -530,13 +538,18 @@ export class ConnPanel implements SidePanel {
       style: { paddingLeft: "6px" },
       draggable: c.shared ? "false" : "true",
       tabindex: "-1",
-      onclick: () => {
+      onclick: (e: MouseEvent) => {
         el.focus({ preventScroll: true });
         this.selected = c.id;
         this.list.querySelectorAll(".conn-row.selected").forEach((x) => x.classList.remove("selected"));
         el.classList.add("selected");
+        // 2.3: un clic fija la ficha; el doble clic conecta (y no la enseña).
+        if (e.detail < 2) pinSoon(el, c, (x, y) => this.connMenu(c, x, y));
       },
-      ondblclick: () => openConn(c),
+      ondblclick: () => {
+        hideCard();
+        openConn(c);
+      },
       ondragstart: (e: DragEvent) => e.dataTransfer?.setData("text/drakode-conn", c.id),
       oncontextmenu: (e: MouseEvent) => {
         e.preventDefault();
@@ -557,7 +570,7 @@ export class ConnPanel implements SidePanel {
     return el;
   }
 
-  private connMenu(c: Conn, x: number, y: number) {
+  connMenu(c: Conn, x: number, y: number) {
     const p = proto(c);
     const on = app.remote.connected.has(c.id);
     const copy = (text: string, what: string) => writeClip(text).then((ok) => toast(ok ? `${what} copiado` : "No se pudo copiar", ok ? "info" : "error")).catch(() => {});
@@ -1061,102 +1074,6 @@ export function connState(c: Conn): ConnStateKind {
   return "idle";
 }
 
-// ---------- ficha al pasar el ratón ----------
-
-let cardTimer: number | undefined;
-let cardEl: HTMLElement | null = null;
-
-function hideCard() {
-  clearTimeout(cardTimer);
-  cardEl?.remove();
-  cardEl = null;
-}
-
-/** 2.1: la ficha se queda si el ratón pasa a ella (tiene botones). */
-function leaveSoon() {
-  clearTimeout(cardTimer);
-  cardTimer = window.setTimeout(() => {
-    if (!cardEl?.matches(":hover")) hideCard();
-  }, 220);
-}
-
-function scheduleCard(row: HTMLElement, c: Conn, menu: (x: number, y: number) => void) {
-  hideCard();
-  cardTimer = window.setTimeout(() => {
-    if (!row.isConnected || !row.matches(":hover")) return;
-    showCard(row, c, menu);
-  }, 550);
-}
-
-function cardActions(c: Conn, menu: (x: number, y: number) => void): HTMLElement | null {
-  const p = proto(c);
-  if (p === "cred") return null;
-  const btn = (label: string, fn: (b: HTMLElement) => void, primary = false) => {
-    const b: HTMLElement = h(`button.cc-btn${primary ? ".primary" : ""}`, { onclick: (e: MouseEvent) => { e.stopPropagation(); fn(b); } }, label);
-    return b;
-  };
-  const client = (c.group || "").split("/")[0].trim();
-  const acc = client ? accessCachedSync(client) : null;
-  return h("div.cc-actions", null,
-    btn(connState(c) === "on" ? "Ir a la sesión" : "Conectar", () => { hideCard(); openConn(c); }, true),
-    p === "ssh" ? btn("Archivos", () => { hideCard(); import("./filestab").then((m) => m.openFiles(c.id)); }) : null,
-    acc?.text ? btn("Copiar acceso", () => {
-      writeClip(acc.text).then((ok) => toast(ok ? "Información de acceso copiada" : "No se pudo copiar", ok ? "info" : "error")).catch(() => {});
-    }) : null,
-    h("span.grow"),
-    btn("⋯", (b) => { const r = b.getBoundingClientRect(); hideCard(); menu(r.left, r.bottom + 4); }));
-}
-
-function showCard(row: HTMLElement, c: Conn, menu: (x: number, y: number) => void) {
-  const p = proto(c);
-  const dev = deviceType(c);
-  const via = c.via ? app.remote.conns.find((x) => x.id === c.via) : null;
-  const state = connState(c);
-  const fail = failReason(c.id);
-  const addr = p === "web" ? c.url || c.host : `${c.host}${c.port ? ":" + c.port : ""}`;
-  const rows: [string, string | HTMLElement][] = [
-    ["Tipo", `${KIND_LABEL[connKind(c)]}${dev && DEVICE_LABEL[dev] && !["web", "linux", "windows"].includes(dev) ? " · " + DEVICE_LABEL[dev] : ""}`],
-    ["Dirección", h("span.mono", null, addr)],
-  ];
-  if (c.user) rows.push(["Usuario", h("span.mono", null, c.user)]);
-  if (via) rows.push(["Pasa por", displayName(via.name)]);
-  else if (c.jump) {
-    const j = app.remote.conns.find((x) => x.id === c.jump);
-    if (j) rows.push(["Bastión", displayName(j.name)]);
-  }
-  if (c.tunnels?.length) rows.push(["Túneles", `${c.tunnels.length}`]);
-  if (c.secretSource === "bitwarden") rows.push(["Contraseña", "Bitwarden"]);
-  rows.push(["Última vez", whenText(lastUsed(c.id))]);
-  rows.push(["Estado", state === "on" ? "Conectada" : state === "fail" ? `Falló${fail ? ": " + fail : ""}` : "Sin abrir"]);
-  cardEl = h("div.conn-card", { role: "dialog", "aria-label": `Ficha de ${displayName(c.name)}`, onmouseleave: () => leaveSoon() },
-    h("div.cc-head", null, connTile(c, "lg"), displayName(c.name)),
-    h("div.cc-grid", null, ...rows.flatMap(([k, v]) => [h("span", null, k), h("span", null, v)])),
-    c.notes ? h("div.cc-notes", null, h("div.cc-label", null, "Guía"), c.notes.split("\n").slice(0, 6).join("\n").slice(0, 320)) : null,
-    accessLine(c),
-    cardActions(c, menu),
-  );
-  document.body.appendChild(cardEl);
-  const r = row.getBoundingClientRect();
-  const cr = cardEl.getBoundingClientRect();
-  let left = r.right + 8;
-  if (left + cr.width > window.innerWidth - 8) left = Math.max(8, r.left - cr.width - 8);
-  let top = r.top - 6;
-  if (top + cr.height > window.innerHeight - 8) top = window.innerHeight - cr.height - 8;
-  cardEl.style.left = `${left}px`;
-  cardEl.style.top = `${Math.max(8, top)}px`;
-}
-/** 2.0: primera línea de 【ACCESO】 del cliente en la ficha (poco intrusiva). */
-function accessLine(c: Conn): HTMLElement | null {
-  const client = (c.group || "").split("/")[0].trim();
-  const acc = client ? accessCachedSync(client) : null;
-  if (!acc?.text) return null;
-  let first = acc.text.split("\n").find((l) => l.trim()) || "";
-  if (settings.demoMode && demoMod) first = demoMod.demoText(first);
-  return h("div.cc-access", null, h("span.cc-label", null, "Acceso"), first.trim());
-}
-
-let demoMod: typeof import("./anon") | null = null;
-import("./anon").then((m) => (demoMod = m));
 let accessMod: typeof import("./bwkey") | null = null;
 import("./bwkey").then((m) => {
   accessMod = m;
@@ -1165,11 +1082,6 @@ import("./bwkey").then((m) => {
 function accessCachedSync(client: string) {
   return accessMod?.accessCached(client) || null;
 }
-
-document.addEventListener("mousedown", (e) => {
-  if (!cardEl?.contains(e.target as Node)) hideCard();
-}, true);
-window.addEventListener("blur", hideCard);
 
 export function connIcon() {
   return svg(I.servers);
