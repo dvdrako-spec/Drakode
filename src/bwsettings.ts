@@ -247,7 +247,7 @@ async function importPreview(out: HTMLElement) {
   }
   if (normal.length) {
     out.append(fold(`No son conexiones · ${normal.length}`, false,
-      h("div.muted", null, "VPN, SQL, programas y credenciales de dentro de un escritorio remoto: están bien así."),
+      h("div.muted", null, "VPN, SQL, programas y webs de dentro de un servidor. Los tienes en la página de cada cliente, con usuario, contraseña y nota."),
       ...normal.map((s) => skippedRow(s, false))));
   }
 }

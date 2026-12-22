@@ -15,6 +15,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 - Ficha de la conexión con un clic: copiar la IP, el usuario y la contraseña, verla 15 segundos y corregir la IP o el usuario ahí mismo. El doble clic sigue conectando.
 - Página del cliente en «Lista»: dirección, usuario, contraseña y estado de todos los equipos, para corregirlos en la propia fila, con lo que falta en ámbar.
 - Bitwarden: al cargar conexiones, la lista «No se cargan» enseña las entradas mal escritas, dice qué corregir en cada una, las abre en la web de la bóveda y se puede copiar. Lo que es normal que no se cargue (VPN, SQL, programas) va aparte.
+- Página del cliente: todas sus VPN en «Acceso VPN» y, en «Otros usuarios y contraseñas», los programas, SQL y webs de dentro de sus servidores, con botones para copiar el usuario y la contraseña y leer la nota de Bitwarden. En el escritorio remoto de ese servidor, también en su ficha y con clic derecho.
 
 ### Cambiado
 - El marco de la ventana toma el color del cliente con el que se trabaja y los botones principales dejan de ser azules.
@@ -28,6 +29,8 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 ### Corregido
 - Modo demo: también cambia las IP con color y el nombre del equipo en la línea de comandos, y se aplica a las terminales ya abiertas.
 - Bitwarden: las entradas «- HTTP» sin esquema abren por http (puerto 80), las webs conservan la ruta (`/login`) y, con varias direcciones, se usa la que va con el protocolo.
+- Bitwarden: si la entrada no tiene dirección en la URI ni en la guía, se usa la de su propia nota (también si viene en HTML de Remote Desktop Manager o lleva otras IP, como la de NTP); se entienden URI como «SSH:10.1.1.1» y las entradas «- RDP» que llevan a un portal web se abren como web.
+- Bitwarden: se entienden nombres con «>» en vez de guiones, sin «>» pero con sus cuatro partes, o con el usuario y el protocolo al revés.
 - Bitwarden: la nota de la guía CONEXIONES se actualiza al volver a cargar, salvo que la hayas cambiado a mano.
 
 ## [2.2.0] - 2026-12-19

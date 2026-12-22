@@ -371,6 +371,7 @@ export function innerMenu(c: Conn): MenuItem[] {
     out.push({ title: true, label: short });
     out.push({ label: "Copiar usuario", action: () => copyItem(e.id, "username", short) });
     out.push({ label: "Copiar contraseña (se borra a los 30 s)", action: () => copyItem(e.id, "password", short) });
+    if (e.note) out.push({ label: "Ver la nota", action: () => import("./clientcreds").then((m) => m.showNote(e)) });
   }
   return out;
 }
