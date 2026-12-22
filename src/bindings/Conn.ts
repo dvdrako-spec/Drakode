@@ -85,6 +85,11 @@ personal?: boolean,
  */
 inner?: Array<AccessEntry>, 
 /**
+ * 2.3: la nota tal como vino de la guía CONEXIONES, para saber al volver a
+ * cargar si el técnico la ha cambiado.
+ */
+guideNotes?: string, 
+/**
  * 1.7: keepalive propio de esta conexión en segundos (0 = no mandar).
  * None = el de Ajustes.
  */

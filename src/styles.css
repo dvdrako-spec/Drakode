@@ -997,6 +997,11 @@ body.focus-mode .titlebar .toolbar { display: flex !important; }
 .bw-tree { display: flex; flex-direction: column; gap: 10px; margin: 10px 0 24px; font-size: 12.5px; }
 .bw-sec { border: 1px solid var(--border); border-radius: 10px; padding: 8px 12px; display: flex; flex-direction: column; gap: 8px; }
 .bw-sec-title { font-weight: 700; color: var(--accent); }
+details.bw-sec:not([open]) { gap: 0; }
+summary.bw-sec-title { cursor: pointer; }
+.bw-skip { align-items: flex-start; gap: 4px 12px; flex-wrap: wrap; }
+.bw-skip .grow { flex: 1 1 240px; min-width: 0; }
+.bw-skip .btn { flex: none; }
 .bw-dev { padding-left: 10px; border-left: 2px solid var(--border-strong); display: flex; flex-direction: column; gap: 2px; }
 .bw-dev-title { font-weight: 600; display: flex; align-items: center; gap: 8px; }
 .bw-tag { font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 4px; background: var(--warn-soft); color: var(--warn); }

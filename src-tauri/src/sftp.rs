@@ -109,6 +109,11 @@ pub struct Conn {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<crate::bwparse::AccessEntry>>")]
     pub inner: Vec<crate::bwparse::AccessEntry>,
+    /// 2.3: la nota tal como vino de la guía CONEXIONES, para saber al volver a
+    /// cargar si el técnico la ha cambiado.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[ts(optional, as = "Option<String>")]
+    pub guide_notes: String,
     /// 1.7: keepalive propio de esta conexión en segundos (0 = no mandar).
     /// None = el de Ajustes.
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -641,42 +641,102 @@ pub async fn bw_lock() -> CmdResult<()> {
     Ok(())
 }
 
+/// 2.3: colección de Bitwarden con las conexiones de los clientes.
+const COLLECTION: &str = "CLIENTES";
+
+/// Las colecciones de clientes (id y nombre) de `bw list collections`:
+/// «CLIENTES» y las que cuelgan de ella («CLIENTES/NORTE»), sin mirar mayúsculas.
+fn client_collections(all: &serde_json::Value) -> Vec<(String, String)> {
+    let want = bwparse::folder_key(COLLECTION);
+    let s = |v: &serde_json::Value, k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or_default().to_string();
+    all.as_array()
+        .map(|a| {
+            a.iter()
+                .map(|v| (s(v, "id"), s(v, "name")))
+                .filter(|(id, name)| valid_item_id(id) && name.split('/').any(|p| bwparse::folder_key(p) == want))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Lo que Drakode usa de las entradas de `bw list items`, sin contraseñas. Con
+/// `cols`, solo las que están en alguna de esas colecciones.
+fn items_from(all: &serde_json::Value, cols: &[(String, String)]) -> Vec<VaultItem> {
+    let s = |x: Option<&serde_json::Value>| x.and_then(|x| x.as_str()).unwrap_or_default().to_string();
+    let inside = |v: &&serde_json::Value| {
+        cols.is_empty()
+            || v.get("collectionIds")
+                .and_then(|c| c.as_array())
+                .is_some_and(|c| c.iter().filter_map(|x| x.as_str()).any(|id| cols.iter().any(|(want, _)| want == id)))
+    };
+    let Some(all) = all.as_array() else { return Vec::new() };
+    all.iter()
+        .filter(inside)
+        .map(|v| {
+            let name = s(v.get("name"));
+            let login = v.get("login");
+            let is_guide = bwparse::connections_client(&bwparse::fix_mojibake(&name)).is_some();
+            VaultItem {
+                id: s(v.get("id")),
+                username: s(login.and_then(|l| l.get("username"))),
+                uris: login
+                    .and_then(|l| l.get("uris"))
+                    .and_then(|u| u.as_array())
+                    .map(|u| u.iter().map(|x| s(x.get("uri"))).filter(|x| !x.is_empty()).collect())
+                    .unwrap_or_default(),
+                // Solo la nota de la guía; las demás no se leen.
+                notes: if is_guide { s(v.get("notes")) } else { String::new() },
+                name,
+            }
+        })
+        .collect()
+}
+
+/// La lista JSON que devuelve `bw list …` (puede llevar avisos delante).
+fn json_list(out: &str) -> CmdResult<serde_json::Value> {
+    let start = out.find('[').ok_or_else(|| E::msg("Bitwarden no devolvió la lista"))?;
+    Ok(serde_json::from_str(&out[start..])?)
+}
+
+/// Entradas leídas de la bóveda y de dónde salen.
+struct VaultRead {
+    items: Vec<VaultItem>,
+    /// Colección (o colecciones) de clientes; vacío: la bóveda entera.
+    collection: String,
+    warning: String,
+}
+
+/// 2.3: lee las entradas, sin contraseñas: solo la colección CLIENTES o, si la
+/// cuenta no la tiene (p. ej. una personal), la bóveda entera. No sincroniza.
+async fn read_vault() -> CmdResult<VaultRead> {
+    let (key, bw) = session().ok_or_else(|| E::code("bw_locked", "Desbloquea Bitwarden primero"))?;
+    let env = [("BW_SESSION", key.as_str())];
+    let listed = run_bw_env(&bw, &["list", "collections"], &env).await.and_then(|o| json_list(&o));
+    let (cols, warning) = match listed {
+        Ok(v) => (client_collections(&v), String::new()),
+        Err(e) => (Vec::new(), format!("No se pudieron leer las colecciones ({}): se ha leído la bóveda entera.", e.message)),
+    };
+    // Con una sola colección, `bw` ya no saca nada más de la bóveda.
+    let mut args = vec!["list", "items"];
+    if let [(id, _)] = cols.as_slice() {
+        args.extend(["--collectionid", id.as_str()]);
+    }
+    let all = json_list(&run_bw_env(&bw, &args, &env).await?)?;
+    let items = items_from(&all, &cols);
+    if let serde_json::Value::Array(a) = all {
+        a.into_iter().for_each(wipe);
+    }
+    let collection = cols.iter().map(|(_, n)| n.as_str()).collect::<Vec<_>>().join(", ");
+    Ok(VaultRead { items, collection, warning })
+}
+
 /// Lee las entradas de la bóveda (sin contraseñas) y prepara el árbol.
 #[tauri::command]
 pub async fn bw_import_plan() -> CmdResult<ImportPlan> {
     let (key, bw) = session().ok_or_else(|| E::code("bw_locked", "Desbloquea Bitwarden primero"))?;
-    let env = [("BW_SESSION", key.as_str())];
-    let _ = run_bw_env(&bw, &["sync"], &env).await;
-    let out = run_bw_env(&bw, &["list", "items"], &env).await?;
-    let start = out.find('[').ok_or_else(|| E::msg("Bitwarden no devolvió la lista de entradas"))?;
-    let all: serde_json::Value = serde_json::from_str(&out[start..])?;
-    let items: Vec<VaultItem> = all
-        .as_array()
-        .map(|a| {
-            a.iter()
-                .map(|v| {
-                    let s = |x: Option<&serde_json::Value>| x.and_then(|x| x.as_str()).unwrap_or_default().to_string();
-                    let name = s(v.get("name"));
-                    let login = v.get("login");
-                    let is_guide = bwparse::connections_client(&bwparse::fix_mojibake(&name)).is_some();
-                    VaultItem {
-                        id: s(v.get("id")),
-                        username: s(login.and_then(|l| l.get("username"))),
-                        uris: login
-                            .and_then(|l| l.get("uris"))
-                            .and_then(|u| u.as_array())
-                            .map(|u| u.iter().map(|x| s(x.get("uri"))).filter(|x| !x.is_empty()).collect())
-                            .unwrap_or_default(),
-                        // Solo la nota de la guía; las demás no se leen.
-                        notes: if is_guide { s(v.get("notes")) } else { String::new() },
-                        name,
-                    }
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    drop(all);
-    Ok(bwparse::plan_import(&items))
+    let _ = run_bw_env(&bw, &["sync"], &[("BW_SESSION", key.as_str())]).await;
+    let v = read_vault().await?;
+    Ok(ImportPlan { warning: v.warning, ..bwparse::plan_import(&v.items, &v.collection) })
 }
 
 fn to_conn(p: &PlannedConn, keep: Option<&Conn>) -> Conn {
@@ -694,8 +754,11 @@ fn to_conn(p: &PlannedConn, keep: Option<&Conn>) -> Conn {
     c.user = p.user.clone();
     c.protocol = p.protocol.clone();
     c.url = p.url.clone();
-    if c.notes.is_empty() || keep.is_none() {
+    // 2.3: la guía se actualiza al volver a cargar, salvo que el técnico haya
+    // cambiado la nota a mano.
+    if c.notes.is_empty() || c.notes == c.guide_notes {
         c.notes = p.notes.clone();
+        c.guide_notes = p.notes.clone();
     }
     c.secret_source = "bitwarden".into();
     c.secret_ref = p.item_id.clone();
@@ -716,6 +779,11 @@ pub async fn bw_import_apply(conns: Vec<PlannedConn>, replace: bool) -> CmdResul
     } else {
         old.iter().filter(|c| c.personal || !(c.secret_source == "bitwarden" && conns.iter().any(|p| p.item_id == c.secret_ref))).cloned().collect()
     };
+    // 2.3: las que se quedan van a la misma carpeta de cliente que las cargadas.
+    let groups: Vec<String> = conns.iter().map(|p| p.group.clone()).collect();
+    for c in &mut out {
+        c.group = bwparse::adopt_folders(&c.group, &groups);
+    }
     for p in &conns {
         out.push(to_conn(p, find(&p.item_id)));
     }
@@ -1106,6 +1174,42 @@ mod tests {
         assert!(!valid_item_id("0f8fad5b-d9cb-469f-a165-70867728950"));
         assert!(!valid_item_id("0f8fad5b d9cb-469f-a165-70867728950e"));
         assert!(!valid_item_id(""));
+    }
+
+    #[test]
+    fn notas_al_volver_a_cargar() {
+        let plan = |notes: &str| -> PlannedConn {
+            serde_json::from_value(serde_json::json!({"itemId": "x", "itemName": "", "name": "", "group": "", "host": "", "port": 22, "user": "",
+                "protocol": "ssh", "kind": "generic", "url": "", "notes": notes}))
+            .unwrap()
+        };
+        let first = to_conn(&plan("IP vieja"), None);
+        assert_eq!(to_conn(&plan("IP nueva"), Some(&first)).notes, "IP nueva");
+        let mine = Conn { notes: "Mi nota".into(), ..first };
+        assert_eq!(to_conn(&plan("IP nueva"), Some(&mine)).notes, "Mi nota");
+    }
+
+    #[test]
+    fn solo_la_coleccion_de_clientes() {
+        const A: &str = "0f8fad5b-d9cb-469f-a165-70867728950e";
+        const B: &str = "1f8fad5b-d9cb-469f-a165-70867728950e";
+        const C: &str = "2f8fad5b-d9cb-469f-a165-70867728950e";
+        let cols = client_collections(&serde_json::json!([
+            {"id": A, "name": "Clientes"}, {"id": B, "name": "CLIENTES/NORTE"}, {"id": C, "name": "EX CLIENTES"}
+        ]));
+        assert_eq!(cols.iter().map(|c| c.0.as_str()).collect::<Vec<_>>(), [A, B]);
+        let all = serde_json::json!([
+            {"id": "1", "name": "uno", "collectionIds": [A], "login": {"username": "u", "password": "x", "uris": [{"uri": "10.0.0.1"}]}},
+            {"id": "2", "name": "dos", "collectionIds": [C, B], "login": null},
+            {"id": "3", "name": "tres", "collectionIds": [C]},
+            {"id": "4", "name": "personal"}
+        ]);
+        let ids = |c: &[(String, String)]| items_from(&all, c).into_iter().map(|i| i.id).collect::<Vec<_>>();
+        assert_eq!(ids(&cols), ["1", "2"]);
+        // Sin esa colección (cuenta personal): toda la bóveda.
+        assert!(client_collections(&serde_json::json!([])).is_empty());
+        assert_eq!(ids(&[]), ["1", "2", "3", "4"]);
+        assert_eq!(json_list("aviso\n[]").unwrap(), serde_json::json!([]));
     }
 
     #[test]

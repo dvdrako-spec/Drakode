@@ -5,6 +5,17 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ## [Sin publicar]
 
+### Añadido
+- Bitwarden: al cargar conexiones, la lista «No se cargan» enseña las entradas mal escritas, dice qué corregir en cada una, las abre en la web de la bóveda y se puede copiar. Lo que es normal que no se cargue (VPN, SQL, programas) va aparte.
+
+### Cambiado
+- Bitwarden: Drakode carga solo la colección CLIENTES. Si la cuenta no la tiene (p. ej. una personal), lee la bóveda entera como antes.
+- Bitwarden: las carpetas de un mismo cliente o sede que solo cambian en mayúsculas o espacios se juntan en una, también las de las conexiones que ya tenías.
+
+### Corregido
+- Bitwarden: las entradas «- HTTP» sin esquema abren por http (puerto 80), las webs conservan la ruta (`/login`) y, con varias direcciones, se usa la que va con el protocolo.
+- Bitwarden: la nota de la guía CONEXIONES se actualiza al volver a cargar, salvo que la hayas cambiado a mano.
+
 ## [2.2.0] - 2026-12-19
 
 ### Añadido
