@@ -1518,6 +1518,10 @@ export class RemoteView {
       const actions = h("span.qactions");
       if (t.state === "running" || t.state === "queued") actions.append(iconButton(I.pause, "Pausar", null, () => api.transferPause(t.id).catch((e) => toast(errMsg(e), "error")), "icon-btn"));
       if (t.state === "paused") actions.append(iconButton(I.resume, "Reanudar (sigue donde se quedó)", null, () => api.transferResume(t.id).catch((e) => toast(errMsg(e), "error")), "icon-btn"));
+      // 2.3.1: el servidor no deja sustituirlo de golpe (otro dueño, carpeta sin permiso…).
+      if (t.state === "error" && t.canOverwrite) actions.append(h("button.btn.small", { onclick: async () => {
+        if (await confirm(`¿Escribir encima de ${t.name}?`, `${t.message}\n\nAntes se guarda en este equipo una copia de lo que hay ahora. Si se corta la conexión, el archivo del servidor puede quedar a medias.`, "Escribir encima", true)) api.transferResume(t.id, true).catch((e) => toast(errMsg(e), "error"));
+      } }, "Escribir encima…"));
       if (t.state === "error") actions.append(iconButton(I.retry, "Reintentar (sigue donde se quedó)", null, () => api.transferResume(t.id).catch((e) => toast(errMsg(e), "error")), "icon-btn"));
       if (t.state === "running" || t.state === "queued" || t.state === "paused" || t.state === "error") actions.append(iconButton(I.x, "Cancelar", null, () => api.transferCancel(t.id), "icon-btn"));
       // 2.3: la que está en marcha se ve de lejos, en el color del cliente.

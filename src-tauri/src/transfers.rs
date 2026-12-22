@@ -3,19 +3,21 @@
 //! - Cada elemento se puede pausar, reanudar o cancelar. Al reanudar (o al
 //!   reintentar tras un corte) se sigue donde se quedó: los archivos que ya
 //!   están completos se saltan y el que estaba a medias continúa desde su
-//!   tamaño actual (en el servidor, o en el «.drakode-part» local).
+//!   tamaño actual (un «.drakode-part» en el destino).
 //! - La interfaz recibe eventos «transfer» con el estado de cada elemento.
 
 use crate::error::{lock, CmdResult, E};
 use crate::fsops::local_name;
+use crate::safesave;
 use crate::sftp::{self, Live, Sftp};
+use russh_sftp::client::SftpSession;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager};
-use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeek, AsyncSeekExt, AsyncWriteExt};
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::Notify;
 
@@ -45,6 +47,11 @@ pub struct JobReq {
     #[serde(default)]
     #[ts(optional, as = "Option<String>")]
     pub to_conn: String,
+    /// 2.3.1: escribir encima lo que no admite un cambio seguro, con una copia
+    /// antes. Solo cuando la persona lo pide tras el aviso.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub overwrite: bool,
     /// Lo que ya se copió en intentos anteriores de esta misma petición.
     #[serde(skip)]
     #[ts(skip)]
@@ -125,6 +132,9 @@ pub struct Progress {
     #[ts(type = "number")]
     pub speed: u64,
     pub message: String,
+    /// Falló porque el servidor no permite sustituirlo de forma segura: se
+    /// puede reintentar escribiendo encima.
+    pub can_overwrite: bool,
 }
 
 impl Progress {
@@ -161,6 +171,7 @@ impl Progress {
             files_total: 0,
             speed: 0,
             message: String::new(),
+            can_overwrite: false,
         }
     }
 }
@@ -252,12 +263,14 @@ pub async fn transfer_pause(app: AppHandle, id: u64) -> CmdResult<()> {
 
 /// Reanuda un elemento pausado, o reintenta uno que falló (sigue donde se quedó).
 #[tauri::command]
-pub async fn transfer_resume(app: AppHandle, id: u64) -> CmdResult<()> {
+pub async fn transfer_resume(app: AppHandle, id: u64, overwrite: Option<bool>) -> CmdResult<()> {
     let t = app.state::<Arc<Transfers>>();
     let Some((mut req, mut p)) = lock(&t.parked).remove(&id) else {
         return Err(E::msg("Esa transferencia ya no se puede reanudar"));
     };
     req.resume = true;
+    req.overwrite |= overwrite.unwrap_or(false);
+    p.can_overwrite = false;
     p.state = "queued".into();
     p.message.clear();
     p.speed = 0;
@@ -320,6 +333,7 @@ async fn run_job(app: &AppHandle, t: &Transfers, job: Job) {
         }
         Err(e) => {
             p.state = "error".into();
+            p.can_overwrite = e.code == "unsafe_replace";
             p.message = e.message;
             // Se puede reintentar: seguirá donde se quedó.
             lock(&t.parked).insert(job.id, (job.req.clone(), p.clone()));
@@ -382,8 +396,7 @@ fn local_tree(root: &Path, remote_root: &str) -> std::io::Result<Plan<PathBuf, S
 }
 
 /// Crea en el servidor la carpeta y las que falten por encima (como mkdir -p).
-pub async fn mkdir_p(l: &Live, dir: &str) -> CmdResult<()> {
-    let s = l.sftp()?;
+async fn mkdir_p(s: &SftpSession, dir: &str) -> CmdResult<()> {
     if dir.is_empty() || s.try_exists(dir.to_string()).await.unwrap_or(false) {
         return Ok(());
     }
@@ -406,7 +419,7 @@ pub async fn mkdir_p(l: &Live, dir: &str) -> CmdResult<()> {
 
 pub async fn run_transfer(l: &Live, req: &JobReq, p: &mut Progress, hooks: &Hooks<'_>) -> CmdResult<()> {
     if req.direction == "up" {
-        upload(l, req, p, hooks).await
+        upload(l.sftp()?, &l.conn.name, req, p, hooks).await
     } else {
         download(l, req, p, hooks).await
     }
@@ -438,8 +451,90 @@ impl Meter {
     }
 }
 
-async fn upload(l: &Live, req: &JobReq, p: &mut Progress, hooks: &Hooks<'_>) -> CmdResult<()> {
-    use russh_sftp::protocol::OpenFlags;
+/// Dónde va un archivo que se sube.
+struct Dest<'a> {
+    s: &'a SftpSession,
+    /// Nombre de la conexión (para la carpeta de las copias).
+    conn: &'a str,
+    dst: &'a str,
+}
+
+/// Escribe un archivo en el servidor. Mientras sube se llama
+/// «X.drakode-part»; solo entero ocupa el sitio de «X», de golpe (2.3.1: antes
+/// se escribía encima y un corte lo dejaba a medias). Devuelve lo leído.
+#[allow(clippy::too_many_arguments)]
+async fn put<R: AsyncRead + AsyncSeek + Unpin>(
+    mut fin: R,
+    src: &str,
+    to: Dest<'_>,
+    size: u64,
+    req: &JobReq,
+    p: &mut Progress,
+    meter: &mut Meter,
+    hooks: &Hooks<'_>,
+) -> CmdResult<u64> {
+    let Dest { s, conn, dst } = to;
+    let far = |e: &dyn std::fmt::Display| E::msg(format!("«{dst}»: {e}"));
+    let near = |e: std::io::Error| E::msg(format!("«{src}»: {e}"));
+    let (real, orig) = safesave::resolve(s, dst).await?;
+    let direct = req.overwrite && orig.is_some();
+    let part = if direct { real.clone() } else { format!("{real}.drakode-part") };
+    let mut offset = 0u64;
+    let mut copy = None;
+    if direct {
+        let dir = crate::store::backups_dir().join("servidor").join(crate::term::safe(conn));
+        copy = Some(safesave::keep_copy(s, &real, &dir).await?.0);
+    } else if req.resume && lock(&req.progress).is_partial(dst, size) {
+        if let Ok(m) = s.metadata(part.clone()).await {
+            offset = resume_at(m.size.unwrap_or(0), size);
+        }
+    }
+    lock(&req.progress).partial = Some((dst.to_string(), size));
+    let sent = async {
+        let mut fout = safesave::open_part(s, dst, &part, orig.is_some(), offset).await?;
+        if offset > 0 {
+            fin.seek(std::io::SeekFrom::Start(offset)).await.map_err(near)?;
+            fout.seek(std::io::SeekFrom::Start(offset)).await.map_err(|e| far(&e))?;
+            p.done += offset;
+        }
+        let mut sent = offset;
+        let mut buf = vec![0u8; CHUNK];
+        loop {
+            let n = fin.read(&mut buf).await.map_err(near)?;
+            if n == 0 {
+                break;
+            }
+            fout.write_all(&buf[..n]).await.map_err(|e| far(&e))?;
+            sent += n as u64;
+            // Escribiendo encima no se para a mitad: quedaría a medias.
+            let quiet = Hooks { emit: hooks.emit, ctl: &|| None };
+            if let Err(e) = meter.add(n, p, if direct { &quiet } else { hooks }) {
+                let _ = fout.shutdown().await;
+                return Err(e);
+            }
+        }
+        fout.shutdown().await.map_err(|e| far(&e))?;
+        let got = s.metadata(part.clone()).await.map_err(|e| far(&e))?.size.unwrap_or(0);
+        if got != sent {
+            return Err(E::msg(format!("«{dst}» llegó con {got} bytes de {sent}")));
+        }
+        Ok(sent)
+    };
+    let r = match (sent.await, &copy) {
+        (Err(e), Some(c)) => {
+            return Err(E::msg(format!("{} El archivo puede haber quedado a medias; la versión anterior está en «{}»", e.message, c.display())))
+        }
+        (Ok(n), None) => safesave::publish(s, dst, &part, n, &real, orig.as_ref()).await.map(|_| n),
+        (r, _) => r,
+    };
+    // En pausa o tras un corte se deja, para seguir donde se quedó.
+    if r.as_ref().is_err_and(|e| e.code == "cancelled" || e.code == "unsafe_replace") {
+        let _ = s.remove_file(part).await;
+    }
+    r
+}
+
+async fn upload(s: &SftpSession, conn: &str, req: &JobReq, p: &mut Progress, hooks: &Hooks<'_>) -> CmdResult<()> {
     let local = Path::new(&req.local);
     let meta = std::fs::metadata(local).map_err(|e| E::io(&req.local, e))?;
     let (dirs, files) = if req.exact {
@@ -458,7 +553,7 @@ async fn upload(l: &Live, req: &JobReq, p: &mut Progress, hooks: &Hooks<'_>) -> 
     p.done = 0;
     p.files_done = 0;
     for d in dirs {
-        mkdir_p(l, &d).await?;
+        mkdir_p(s, &d).await?;
     }
     let mut meter = Meter::new();
     for (src, dst, size) in files {
@@ -469,40 +564,8 @@ async fn upload(l: &Live, req: &JobReq, p: &mut Progress, hooks: &Hooks<'_>) -> 
             p.files_done += 1;
             continue;
         }
-        let mut offset = 0u64;
-        if req.resume && lock(&req.progress).is_partial(&dst, size) {
-            if let Ok(m) = l.sftp()?.metadata(dst.clone()).await {
-                offset = resume_at(m.size.unwrap_or(0), size);
-            }
-        }
-        lock(&req.progress).partial = Some((dst.clone(), size));
-        let mut fin = tokio::fs::File::open(&src).await.map_err(|e| E::io(&src.to_string_lossy(), e))?;
-        let flags = if offset > 0 { OpenFlags::CREATE | OpenFlags::WRITE } else { OpenFlags::CREATE | OpenFlags::TRUNCATE | OpenFlags::WRITE };
-        let mut fout = l.sftp()?.open_with_flags(dst.clone(), flags).await.map_err(|e| E::msg(format!("«{dst}»: {e}")))?;
-        if offset > 0 {
-            fin.seek(std::io::SeekFrom::Start(offset)).await?;
-            fout.seek(std::io::SeekFrom::Start(offset)).await.map_err(|e| E::msg(format!("«{dst}»: {e}")))?;
-            p.done += offset;
-        }
-        let mut sent = offset;
-        let mut buf = vec![0u8; CHUNK];
-        loop {
-            let n = fin.read(&mut buf).await?;
-            if n == 0 {
-                break;
-            }
-            fout.write_all(&buf[..n]).await.map_err(|e| E::msg(format!("«{dst}»: {e}")))?;
-            sent += n as u64;
-            if let Err(e) = meter.add(n, p, hooks) {
-                let _ = fout.shutdown().await;
-                return Err(e);
-            }
-        }
-        fout.shutdown().await.map_err(|e| E::msg(format!("«{dst}»: {e}")))?;
-        let got = sftp::remote_size(l, &dst).await?;
-        if got != sent {
-            return Err(E::msg(format!("«{dst}» llegó con {got} bytes de {sent}")));
-        }
+        let fin = tokio::fs::File::open(&src).await.map_err(|e| E::io(&src.to_string_lossy(), e))?;
+        put(fin, &src.to_string_lossy(), Dest { s, conn, dst: &dst }, size, req, p, &mut meter, hooks).await?;
         lock(&req.progress).finish(dst);
         p.files_done += 1;
     }
@@ -513,7 +576,6 @@ async fn upload(l: &Live, req: &JobReq, p: &mut Progress, hooks: &Hooks<'_>) -> 
 /// por trozos, sin pasar por el disco de este equipo. Al reanudar se saltan
 /// los archivos que ya están enteros y el que estaba a medias sigue.
 async fn server_to_server(from: &Live, to: &Live, req: &JobReq, p: &mut Progress, hooks: &Hooks<'_>) -> CmdResult<()> {
-    use russh_sftp::protocol::OpenFlags;
     let src_root = req.remote.clone();
     let meta = from.sftp()?.metadata(src_root.clone()).await.map_err(|e| E::msg(format!("«{src_root}»: {e}")))?;
     let target = sftp::join(&req.local, &name_of(&src_root));
@@ -544,7 +606,7 @@ async fn server_to_server(from: &Live, to: &Live, req: &JobReq, p: &mut Progress
     p.done = 0;
     p.files_done = 0;
     for d in dirs {
-        mkdir_p(to, &d).await?;
+        mkdir_p(to.sftp()?, &d).await?;
     }
     let mut meter = Meter::new();
     for (src, dst, size) in files {
@@ -555,34 +617,10 @@ async fn server_to_server(from: &Live, to: &Live, req: &JobReq, p: &mut Progress
             p.files_done += 1;
             continue;
         }
-        let mut offset = 0u64;
-        if req.resume && lock(&req.progress).is_partial(&dst, size) {
-            if let Ok(m) = to.sftp()?.metadata(dst.clone()).await {
-                offset = resume_at(m.size.unwrap_or(0), size);
-            }
-        }
-        lock(&req.progress).partial = Some((dst.clone(), size));
-        let mut fin = from.sftp()?.open(src.clone()).await.map_err(|e| E::msg(format!("«{src}»: {e}")))?;
-        let flags = if offset > 0 { OpenFlags::CREATE | OpenFlags::WRITE } else { OpenFlags::CREATE | OpenFlags::TRUNCATE | OpenFlags::WRITE };
-        let mut fout = to.sftp()?.open_with_flags(dst.clone(), flags).await.map_err(|e| E::msg(format!("«{dst}»: {e}")))?;
-        if offset > 0 {
-            fin.seek(std::io::SeekFrom::Start(offset)).await.map_err(|e| E::msg(format!("«{src}»: {e}")))?;
-            fout.seek(std::io::SeekFrom::Start(offset)).await.map_err(|e| E::msg(format!("«{dst}»: {e}")))?;
-            p.done += offset;
-        }
-        let mut buf = vec![0u8; CHUNK];
-        loop {
-            let n = fin.read(&mut buf).await.map_err(|e| E::msg(format!("«{src}»: {e}")))?;
-            if n == 0 {
-                break;
-            }
-            fout.write_all(&buf[..n]).await.map_err(|e| E::msg(format!("«{dst}»: {e}")))?;
-            if let Err(e) = meter.add(n, p, hooks) {
-                let _ = fout.shutdown().await;
-                return Err(e);
-            }
-        }
-        fout.shutdown().await.map_err(|e| E::msg(format!("«{dst}»: {e}")))?;
+        let fin = from.sftp()?.open(src.clone()).await.map_err(|e| E::msg(format!("«{src}»: {e}")))?;
+        let to = Dest { s: to.sftp()?, conn: &to.conn.name, dst: &dst };
+        let sent = put(fin, &src, to, size, req, p, &mut meter, hooks).await?;
+        sftp::check_whole(from.sftp()?, &src, sent, size).await?;
         lock(&req.progress).finish(dst);
         p.files_done += 1;
     }
@@ -716,5 +754,42 @@ mod tests {
         std::os::unix::fs::symlink("/no/existe", d.path().join("roto")).unwrap();
         let (dirs, files) = local_tree(d.path(), "/r").unwrap();
         assert_eq!((dirs.len(), files.len()), (2, 1));
+    }
+
+    /// 2.3.1: una subida cortada no toca el archivo que había.
+    #[tokio::test]
+    async fn cut_uploads_leave_the_original() {
+        use crate::safesave::fake::{connect, disk, Fault};
+        let t = tempfile::tempdir().unwrap();
+        let f = t.path().join("a.conf");
+        std::fs::write(&f, "contenido nuevo").unwrap();
+        let hooks = Hooks { emit: &|_| {}, ctl: &|| None };
+        for (fault, code, left) in [
+            (Fault::CutOnWrite, "error", 1),
+            (Fault::DiskFull, "error", 1),
+            (Fault::ReadOnlyDir, "unsafe_replace", 0),
+            (Fault::NoPosixRename, "unsafe_replace", 0),
+            (Fault::LostBeforeRename, "unconfirmed", 1),
+        ] {
+            let d = disk(&[("/r/a.conf", "original")], fault);
+            let mut req =
+                JobReq { direction: "up".into(), local: f.to_string_lossy().to_string(), remote: "/r/a.conf".into(), exact: true, ..Default::default() };
+            // La carpeta existe: el servidor simulado solo sabe de archivos.
+            lock(&d).files.insert("/r".into(), crate::safesave::fake::Node { data: vec![], mode: 0o755, uid: 1000 });
+            let e = upload(&connect(&d).await, "x", &req, &mut Progress::for_test(), &hooks).await.unwrap_err();
+            assert_eq!(e.code, code, "{fault:?}: {e}");
+            let see = || {
+                let g = lock(&d);
+                (g.files["/r/a.conf"].data.clone(), g.files.keys().filter(|k| k.ends_with(".drakode-part")).count())
+            };
+            assert_eq!(see(), (b"original".to_vec(), left), "{fault:?}");
+            assert!(lock(&d).truncated.iter().all(|p| p != "/r/a.conf"), "{fault:?}");
+            // Al reintentar llega entero y no queda nada provisional.
+            lock(&d).fault = Fault::None;
+            req.resume = true;
+            upload(&connect(&d).await, "x", &req, &mut Progress::for_test(), &hooks).await.unwrap();
+            assert_eq!(see(), (b"contenido nuevo".to_vec(), 0), "{fault:?}");
+            assert_eq!(lock(&d).files["/r/a.conf"].mode, 0o640);
+        }
     }
 }

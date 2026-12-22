@@ -10,7 +10,8 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 - Guardar en el servidor tampoco. Si el servidor no permite hacerlo de forma segura (archivo de otro usuario, carpeta sin permiso, equipos antiguos), avisa y deja elegir: guardar aquí una copia o escribir encima, haciendo antes una copia de lo que había. Si se corta justo al guardar, dice «sin confirmar» y lo comprueba al volver a conectar.
 - Sincronizar: lo que sobra se borra al final, solo si todas las copias han llegado bien y las dos carpetas siguen como en la comparación. Si algo no se puede leer, no se borra nada. La ventana dice cuántos hay en cola, copiados, fallidos, omitidos y borrados.
 - Copia de configuración: ningún archivo a medias se queda con su nombre, y la carpeta termina en «INCOMPLETA» hasta que todo ha llegado. `manifiesto.json` dice qué ha pasado con cada archivo, se distingue «no existe» de «sin permiso» y el límite de tamaño cuenta lo que llega de verdad.
-- Subir y bajar archivos: se comprueba que han llegado enteros antes de darlos por terminados.
+- Subir archivos (y copiar de un servidor a otro): mientras suben se llaman `.drakode-part` y solo sustituyen al que había cuando han llegado enteros. Si el servidor no permite sustituirlo así, la cola ofrece «Escribir encima» con copia previa.
+- Bajar archivos: se comprueba que han llegado enteros antes de darlos por terminados.
 
 ## [2.3.0] - 2026-12-22
 

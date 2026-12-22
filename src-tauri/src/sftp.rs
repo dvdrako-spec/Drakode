@@ -1613,8 +1613,15 @@ mod tests {
         assert_eq!(read_all(&l, &conf).await.unwrap(), b"version nueva!");
         let copy = crate::safesave::overwrite(s, &conf, b"otra", src.path()).await.unwrap();
         assert_eq!(std::fs::read(copy).unwrap(), b"version nueva!");
+        // Subir ahí tampoco lo toca; si se pide, escribe encima.
+        std::fs::write(&f, "subida").unwrap();
+        let mut up = JobReq { direction: "up".into(), local: f.to_string_lossy().to_string(), remote: root.clone(), ..Default::default() };
+        assert_eq!(run_transfer(&l, &up, &mut p, &hooks).await.unwrap_err().code, "unsafe_replace");
+        assert_eq!(read_all(&l, &conf).await.unwrap(), b"otra");
+        up.overwrite = true;
+        run_transfer(&l, &up, &mut p, &hooks).await.unwrap();
+        assert_eq!(read_all(&l, &conf).await.unwrap(), b"subida");
         exec(&l, &format!("chmod 755 '{root}'"), EXEC_TIMEOUT).await.unwrap();
-        assert_eq!(read_all(&l, &join(&root, "conf.txt")).await.unwrap(), b"otra");
         // A través de un enlace: cambia el archivo y el enlace sigue ahí. Y uno nuevo.
         exec(&l, &format!("ln -s conf.txt '{root}/enlace.txt'"), EXEC_TIMEOUT).await.unwrap();
         crate::safesave::save(s, "prueba", &join(&root, "enlace.txt"), b"por el enlace").await.unwrap();
@@ -1671,9 +1678,14 @@ mod tests {
             files_total: 0,
             speed: 0,
             message: String::new(),
+            can_overwrite: false,
         };
         let e = run_transfer(&l, &req, &mut p, &Hooks { emit: &quiet, ctl: &pause_once }).await.unwrap_err();
         assert_eq!(e.code, "paused");
+        // A medias se llama de otra forma: con su nombre aún no hay nada.
+        let half = join(&rdir, "paquete/sub/big.bin");
+        assert!(!l.sftp().unwrap().try_exists(half.clone()).await.unwrap());
+        assert!(l.sftp().unwrap().try_exists(format!("{half}.drakode-part")).await.unwrap());
         req.resume = true;
         run_transfer(&l, &req, &mut p, &Hooks { emit: &quiet, ctl: &|| None }).await.unwrap();
         assert_eq!(p.files_done, 2);

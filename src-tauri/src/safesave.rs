@@ -13,7 +13,7 @@
 use crate::error::{lock, CmdResult, E};
 use crate::sftp::{join, new_id, parent};
 use russh_sftp::client::error::Error as SftpError;
-use russh_sftp::client::fs::Metadata;
+use russh_sftp::client::fs::{File, Metadata};
 use russh_sftp::client::SftpSession;
 use russh_sftp::protocol::{OpenFlags, StatusCode};
 use std::collections::HashMap;
@@ -62,7 +62,7 @@ async fn clean_left(s: &SftpSession, conn: &str) {
 }
 
 /// El archivo de verdad (siguiendo un enlace) y sus datos; None si es nuevo.
-async fn resolve(s: &SftpSession, path: &str) -> CmdResult<(String, Option<Metadata>)> {
+pub async fn resolve(s: &SftpSession, path: &str) -> CmdResult<(String, Option<Metadata>)> {
     let m = match s.symlink_metadata(path).await {
         Ok(m) => m,
         Err(e) if is_missing(&e) => return Ok((path.to_string(), None)),
@@ -114,34 +114,61 @@ pub async fn save(s: &SftpSession, conn: &str, path: &str, bytes: &[u8]) -> CmdR
         let why = format!("el servidor no deja crear un temporal en su carpeta ({e})");
         return Err(if orig.is_some() { not_safe(path, why) } else { intact(path, why) });
     }
-    if let Err(e) = prepare(s, path, &tmp, bytes.len() as u64, orig.as_ref()).await {
-        drop_tmp(s, conn, &tmp).await;
-        return Err(e);
+    let done = publish(s, path, &tmp, bytes.len() as u64, &real, orig.as_ref()).await;
+    match &done {
+        Err(e) if e.code == "unconfirmed" => lock(&LEFT).get_or_insert_default().entry(conn.into()).or_default().push(tmp),
+        Err(_) => drop_tmp(s, conn, &tmp).await,
+        Ok(()) => {}
     }
-    let moved = match &orig {
-        Some(_) => s.posix_rename(tmp.clone(), real.clone()).await,
+    done
+}
+
+/// Cambia el archivo `real` (con los datos `orig`; None si es nuevo) por el
+/// temporal `tmp`, que tiene que ocupar `len`. Si falla no borra el temporal.
+pub async fn publish(s: &SftpSession, path: &str, tmp: &str, len: u64, real: &str, orig: Option<&Metadata>) -> CmdResult<()> {
+    prepare(s, path, tmp, len, orig).await?;
+    let moved = match orig {
+        Some(_) => s.posix_rename(tmp, real).await,
         // El renombrado normal no pisa un archivo que haya aparecido entre medias.
-        None => s.rename(tmp.clone(), real.clone()).await.map(|_| true),
+        None => s.rename(tmp, real).await.map(|_| true),
     };
-    match moved {
-        Ok(true) => Ok(()),
+    let why = match moved {
+        Ok(true) => return Ok(()),
         Err(e) if !answered(&e) => {
-            lock(&LEFT).get_or_insert_default().entry(conn.into()).or_default().push(tmp);
-            Err(E::code("unconfirmed", format!("Resultado sin confirmar: se cortó la conexión justo al guardar «{path}» y no se sabe si el cambio llegó a hacerse. No hay archivos a medias.")))
+            return Err(E::code(
+                "unconfirmed",
+                format!(
+                "Resultado sin confirmar: se cortó la conexión justo al guardar «{path}» y no se sabe si el cambio llegó a hacerse. No hay archivos a medias."
+            ),
+            ))
         }
-        other => {
-            drop_tmp(s, conn, &tmp).await;
-            let why = match other {
-                Err(e) => format!("el servidor no deja sustituirlo ({e})"),
-                _ => "el servidor no permite sustituir un archivo de golpe".into(),
-            };
-            if orig.is_some() {
-                return Err(not_safe(path, why));
-            }
-            let there = s.try_exists(real).await.unwrap_or(false);
-            Err(intact(path, if there { "ya existe: apareció mientras se guardaba".into() } else { why }))
-        }
+        Err(e) => format!("el servidor no deja sustituirlo ({e})"),
+        Ok(false) => "el servidor no permite sustituir un archivo de golpe".into(),
+    };
+    if orig.is_some() {
+        return Err(not_safe(path, why));
     }
+    let there = s.try_exists(real).await.unwrap_or(false);
+    Err(intact(path, if there { "ya existe: apareció mientras se guardaba".into() } else { why }))
+}
+
+/// Abre el archivo provisional de una subida, junto al de verdad. `offset`: se
+/// sigue uno que ya estaba a medias.
+pub async fn open_part(s: &SftpSession, path: &str, part: &str, replaces: bool, offset: u64) -> CmdResult<File> {
+    let mut attrs = Metadata::empty();
+    if replaces {
+        // Solo para el dueño hasta que se le ponen los permisos del original.
+        attrs.permissions = Some(0o600);
+    }
+    let flags = OpenFlags::CREATE | OpenFlags::WRITE | if offset > 0 { OpenFlags::empty() } else { OpenFlags::TRUNCATE };
+    s.open_with_flags_and_attributes(part, flags, attrs).await.map_err(|e| {
+        let why = format!("el servidor no deja crear un archivo en su carpeta ({e})");
+        if replaces && answered(&e) {
+            not_safe(path, why)
+        } else {
+            intact(path, why)
+        }
+    })
 }
 
 /// Comprueba el temporal y le pone el dueño y los permisos del original.
@@ -194,10 +221,8 @@ async fn put_and_check(s: &SftpSession, path: &str, bytes: &[u8]) -> Result<(), 
     Ok(())
 }
 
-/// Escribe encima del archivo del servidor, solo cuando la persona lo ha
-/// elegido tras `unsafe_replace`. Antes baja una copia a `dir` y sin ella no
-/// empieza. Devuelve dónde está la copia.
-pub async fn overwrite(s: &SftpSession, path: &str, bytes: &[u8], dir: &Path) -> CmdResult<PathBuf> {
+/// Baja a `dir` una copia entera de lo que hay ahora, antes de escribir encima.
+pub async fn keep_copy(s: &SftpSession, path: &str, dir: &Path) -> CmdResult<(PathBuf, Vec<u8>)> {
     let size = s.metadata(path).await.map_err(|e| intact(path, format!("no se puede comprobar cómo está ({e})")))?.size.unwrap_or(0);
     if size > MAX_BACKUP {
         return Err(intact(path, format!("ocupa {} MB, demasiado para hacer antes una copia", size / 1024 / 1024)));
@@ -211,6 +236,14 @@ pub async fn overwrite(s: &SftpSession, path: &str, bytes: &[u8], dir: &Path) ->
     std::fs::create_dir_all(dir)
         .and_then(|_| crate::fsops::write_atomic(&copy, &old))
         .map_err(|e| intact(path, format!("no se pudo hacer antes una copia en este equipo ({e})")))?;
+    Ok((copy, old))
+}
+
+/// Escribe encima del archivo del servidor, solo cuando la persona lo ha
+/// elegido tras `unsafe_replace`. Antes baja una copia a `dir` y sin ella no
+/// empieza. Devuelve dónde está la copia.
+pub async fn overwrite(s: &SftpSession, path: &str, bytes: &[u8], dir: &Path) -> CmdResult<PathBuf> {
+    let (copy, old) = keep_copy(s, path, dir).await?;
     let Err(e) = put_and_check(s, path, bytes).await else { return Ok(copy) };
     let state = if put_and_check(s, path, &old).await.is_ok() { "Se ha vuelto a dejar como estaba" } else { "Puede haber quedado a medias" };
     Err(E::msg(format!("Falló al escribir «{path}» ({e}). {state}. La versión anterior está en «{}»", copy.display())))
@@ -241,7 +274,7 @@ pub async fn create_empty(s: &SftpSession, path: &str) -> CmdResult<()> {
 #[cfg(test)]
 pub mod fake {
     use super::*;
-    use russh_sftp::protocol::{Attrs, Data, File, FileAttributes, Handle, Name, Packet, SftpHandle, SftpString, Status, Version};
+    use russh_sftp::protocol::{Attrs, Data, File as Named, FileAttributes, Handle, Name, Packet, SftpHandle, SftpString, Status, Version};
     use std::collections::BTreeMap;
     use std::sync::Arc;
 
@@ -423,7 +456,7 @@ pub mod fake {
             lock(&self.0).files.remove(&text(&p)).map(|_| ok(id)).ok_or(StatusCode::NoSuchFile)
         }
         async fn realpath(&mut self, id: u32, p: SftpString) -> Result<Name, StatusCode> {
-            Ok(Name { id, files: vec![File::dummy(self.real(&text(&p)))] })
+            Ok(Name { id, files: vec![Named::dummy(self.real(&text(&p)))] })
         }
         async fn rename(&mut self, id: u32, a: SftpString, b: SftpString) -> Result<Status, StatusCode> {
             if lock(&self.0).files.contains_key(&text(&b)) {

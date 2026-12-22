@@ -304,7 +304,7 @@ export const api = {
   transferEnqueue: (items: TransferReq[]) => invoke<number[]>("transfer_enqueue", { items }),
   transferCancel: (id: number) => invoke<void>("transfer_cancel", { id }),
   transferPause: (id: number) => invoke<void>("transfer_pause", { id }),
-  transferResume: (id: number) => invoke<void>("transfer_resume", { id }),
+  transferResume: (id: number, overwrite = false) => invoke<void>("transfer_resume", { id, overwrite }),
 
   historyAdd: (key: string, display: string, text: string, kind: string, label?: string) =>
     invoke<Version | null>("history_add", { key, display, text, kind, label }),
