@@ -142,50 +142,149 @@ fn local_name_for(name: &str, windows: bool) -> String {
     s
 }
 
-/// Escribe a un temporal en la misma carpeta y lo renombra, para no dejar
-/// archivos a medias si algo falla.
+/// Error al guardar con su explicación (`E::io` la enseña tal cual).
+fn refuse(kind: std::io::ErrorKind, why: impl std::fmt::Display) -> std::io::Error {
+    std::io::Error::new(kind, format!("no se ha guardado: {why}. El archivo original sigue como estaba"))
+}
+
+/// Guarda sin tocar nunca el original a medias: prepara el contenido en un
+/// temporal de la misma carpeta y lo cambia por el original de golpe. Si algo
+/// de eso no se puede, falla y el original se queda como estaba (2.3.1: antes
+/// se escribía encima).
+///
+/// Enlaces: uno simbólico a un archivo normal se admite y se cambia el archivo
+/// al que apunta. Los rotos y lo que no es un archivo normal se rechazan.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let dir = path.parent().unwrap_or(Path::new("."));
-    let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-    // Nombre propio en cada guardado: dos a la vez no se mezclan.
-    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let tmp = dir.join(format!(".{name}.{}-{n}.drakode-tmp", std::process::id()));
-    // 1.5.3: un archivo de solo lectura no se toca (antes quedaba un temporal
-    // de solo lectura huérfano que no se podía borrar).
-    let orig = std::fs::metadata(path).ok();
-    if orig.as_ref().is_some_and(|m| m.permissions().readonly()) {
-        return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "el archivo es de solo lectura"));
-    }
-    // Un enlace se escribe a través de él; renombrar encima lo sustituiría.
-    let link = std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink());
-    if link {
-        return std::fs::write(path, bytes);
-    }
-    let mut f = match std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp) {
-        Ok(f) => f,
-        // Sin sitio: escribir encima dejaría el original a medias.
-        Err(e) if e.kind() == std::io::ErrorKind::StorageFull => return Err(e),
-        // La carpeta no deja crear archivos, pero quizá sí escribir en este.
-        Err(_) => return std::fs::write(path, bytes),
+    write_atomic_with(path, |f| std::io::Write::write_all(f, bytes), replace_file)
+}
+
+fn write_atomic_with(
+    path: &Path,
+    fill: impl FnOnce(&mut std::fs::File) -> std::io::Result<()>,
+    replace: impl Fn(&Path, &Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    use std::io::ErrorKind;
+    let (path, orig) = match std::fs::symlink_metadata(path) {
+        // Solo «no existe» es un archivo nuevo; con otro error no se sabe qué hay.
+        Err(e) if e.kind() == ErrorKind::NotFound => (path.to_path_buf(), None),
+        Err(e) => return Err(refuse(e.kind(), format!("no se puede comprobar el archivo ({e})"))),
+        Ok(m) if m.file_type().is_symlink() => {
+            let real = std::fs::canonicalize(path).map_err(|e| refuse(e.kind(), format!("es un enlace y no se puede seguir ({e})")))?;
+            let m = std::fs::metadata(&real).map_err(|e| refuse(e.kind(), format!("es un enlace y no se puede leer su destino ({e})")))?;
+            (real, Some(m))
+        }
+        Ok(m) => (path.to_path_buf(), Some(m)),
     };
-    // Si falla aquí (disco lleno, red caída) el original sigue intacto.
-    let wrote = std::io::Write::write_all(&mut f, bytes).and_then(|_| f.sync_all());
+    if let Some(m) = &orig {
+        if !m.is_file() {
+            return Err(refuse(ErrorKind::InvalidInput, "no es un archivo normal"));
+        }
+        if m.permissions().readonly() {
+            return Err(refuse(ErrorKind::PermissionDenied, "el archivo es de solo lectura"));
+        }
+    }
+    let (tmp, mut f) = create_tmp(&path).map_err(|e| refuse(e.kind(), format!("no se puede preparar una copia temporal en su carpeta ({e})")))?;
+    let ready = fill(&mut f).and_then(|_| f.sync_all()).and_then(|_| orig.as_ref().map_or(Ok(()), |m| copy_owner_and_mode(&tmp, m)));
     drop(f);
-    if let Err(e) = wrote {
+    if let Err(e) = ready {
         let _ = std::fs::remove_file(&tmp);
-        return Err(e);
+        return Err(refuse(e.kind(), e));
     }
-    // Conserva los permisos del original si existía.
-    if let Some(m) = orig {
-        let _ = std::fs::set_permissions(&tmp, m.permissions());
+    let done = if orig.is_some() { replace(&tmp, &path) } else { std::fs::rename(&tmp, &path) };
+    done.map_err(|e| {
+        // Si el original no está en su sitio, el temporal es lo único que queda.
+        if orig.is_some() && !path.exists() {
+            return std::io::Error::new(e.kind(), format!("el guardado se quedó a medias ({e}). Lo que escribiste está entero en «{}»", tmp.display()));
+        }
+        let _ = std::fs::remove_file(&tmp);
+        let busy = cfg!(windows) && matches!(e.raw_os_error(), Some(5 | 32 | 33 | 1175 | 1224));
+        refuse(e.kind(), if busy { format!("otro programa lo tiene abierto o no hay permiso para cambiarlo ({e})") } else { e.to_string() })
+    })
+}
+
+/// Temporal exclusivo junto al original, con un nombre que no se confunde con él.
+fn create_tmp(path: &Path) -> std::io::Result<(PathBuf, std::fs::File)> {
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    let name: String = path.file_name().map(|n| n.to_string_lossy().chars().take(60).collect()).unwrap_or_default();
+    loop {
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let tmp = dir.join(format!(".{name}.{}-{n}.drakode-tmp", std::process::id()));
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp) {
+            Ok(f) => return Ok((tmp, f)),
+            // Quedó de un cierre brusco: se prueba con el siguiente nombre.
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
     }
-    match std::fs::rename(&tmp, path) {
-        Ok(()) => Ok(()),
-        Err(_) => {
-            // En algunas unidades de red el renombrado falla: escritura directa.
-            let _ = std::fs::remove_file(&tmp);
-            std::fs::write(path, bytes)
+}
+
+/// Dueño y permisos del original. En Windows no hace falta: los conserva
+/// `ReplaceFileW` al cambiar un archivo por otro.
+#[cfg(unix)]
+fn copy_owner_and_mode(tmp: &Path, orig: &std::fs::Metadata) -> std::io::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let m = std::fs::metadata(tmp)?;
+    if (m.uid(), m.gid()) != (orig.uid(), orig.gid()) {
+        std::os::unix::fs::chown(tmp, Some(orig.uid()), Some(orig.gid()))?;
+    }
+    std::fs::set_permissions(tmp, orig.permissions())
+}
+
+#[cfg(not(unix))]
+fn copy_owner_and_mode(_tmp: &Path, _orig: &std::fs::Metadata) -> std::io::Result<()> {
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn replace_file(tmp: &Path, path: &Path) -> std::io::Result<()> {
+    std::fs::rename(tmp, path)
+}
+
+/// `ReplaceFileW` conserva permisos (ACL), atributos y fecha de creación del
+/// original, que un renombrado perdería.
+#[cfg(windows)]
+fn replace_file(tmp: &Path, path: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn ReplaceFileW(
+            replaced: *const u16,
+            replacement: *const u16,
+            backup: *const u16,
+            flags: u32,
+            exclude: *mut std::ffi::c_void,
+            reserved: *mut std::ffi::c_void,
+        ) -> i32;
+    }
+    let wide = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<u16>>();
+    // Con copia del original: sin ella, un fallo a mitad podría dejarnos sin él.
+    let bak = tmp.with_extension("drakode-antes");
+    let (wp, wt, wb) = (wide(path), wide(tmp), wide(&bak));
+    let mut tries = 0;
+    loop {
+        // SAFETY: tres rutas acabadas en 0 que viven durante la llamada; los dos últimos parámetros son reservados.
+        let ok = unsafe { ReplaceFileW(wp.as_ptr(), wt.as_ptr(), wb.as_ptr(), 0, std::ptr::null_mut(), std::ptr::null_mut()) };
+        if ok != 0 {
+            let _ = std::fs::remove_file(&bak);
+            return Ok(());
+        }
+        let e = std::io::Error::last_os_error();
+        // A mitad del cambio: el original está en la copia; se devuelve a su sitio.
+        if !path.exists() && bak.exists() {
+            let _ = std::fs::rename(&bak, path);
+            return Err(e);
+        }
+        match e.raw_os_error() {
+            // El antivirus o el indexador lo sueltan enseguida.
+            Some(5 | 32 | 33 | 1175 | 1224) if tries < 5 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(40));
+            }
+            // La unidad (algunas de red) no conoce ReplaceFile: el renombrado
+            // también cambia el archivo de golpe.
+            Some(1 | 50 | 120) => return std::fs::rename(tmp, path),
+            _ => return Err(e),
         }
     }
 }
@@ -254,10 +353,12 @@ pub async fn stat_path(path: String) -> CmdResult<Stat> {
 
 #[tauri::command]
 pub async fn create_file(path: String) -> CmdResult<()> {
-    if Path::new(&path).exists() {
-        return Err(E::msg(format!("Ya existe «{path}»")));
+    // `create_new` no toca el que hubiera, ni aunque aparezca justo ahora.
+    match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+        Ok(_) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(E::msg(format!("Ya existe «{path}»"))),
+        Err(e) => Err(E::io(&path, e)),
     }
-    std::fs::write(&path, b"").map_err(|e| E::io(&path, e))
 }
 
 #[tauri::command]
@@ -400,6 +501,117 @@ mod tests {
         write_atomic(&l, b"b").unwrap();
         assert!(std::fs::symlink_metadata(&l).unwrap().file_type().is_symlink());
         assert_eq!(std::fs::read_to_string(&p).unwrap(), "b");
+    }
+
+    /// 2.3.1: pase lo que pase al guardar, el original sigue entero y no
+    /// queda ningún temporal.
+    #[test]
+    fn failed_saves_leave_the_original() {
+        use std::io::{Error, ErrorKind, Write};
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("a.conf");
+        std::fs::write(&p, "original").unwrap();
+        let intact = |what: &str| {
+            assert_eq!(std::fs::read_to_string(&p).unwrap(), "original", "{what}");
+            assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1, "{what}");
+        };
+        let full = |f: &mut std::fs::File| {
+            f.write_all(b"nue")?;
+            Err(Error::from(ErrorKind::StorageFull))
+        };
+        let e = write_atomic_with(&p, full, replace_file).unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::StorageFull);
+        intact("disco lleno");
+        let e = write_atomic_with(&p, |f| f.write_all(b"nuevo"), |_, _| Err(Error::from(ErrorKind::Unsupported))).unwrap_err();
+        assert!(e.to_string().contains("sigue como estaba"), "{e}");
+        intact("falla el reemplazo");
+
+        let mut ro = std::fs::metadata(&p).unwrap().permissions();
+        let rw = ro.clone();
+        ro.set_readonly(true);
+        std::fs::set_permissions(&p, ro).unwrap();
+        assert!(E::io("a", write_atomic(&p, b"nuevo").unwrap_err()).message.contains("solo lectura"));
+        intact("solo lectura");
+        std::fs::set_permissions(&p, rw).unwrap();
+        // Una carpeta con ese nombre no es un archivo.
+        assert!(write_atomic(dir.path(), b"x").is_err());
+        write_atomic(&p, b"nuevo").unwrap();
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "nuevo");
+    }
+
+    #[tokio::test]
+    async fn create_never_empties_an_existing_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("a.txt");
+        std::fs::write(&p, "algo").unwrap();
+        assert!(create_file(p.to_string_lossy().to_string()).await.is_err());
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "algo");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn save_keeps_mode_and_refuses_what_is_not_safe() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("a.sh");
+        std::fs::write(&p, "a").unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o750)).unwrap();
+        write_atomic(&p, b"b").unwrap();
+        assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o750);
+        let l = dir.path().join("roto");
+        std::os::unix::fs::symlink(dir.path().join("no-existe"), &l).unwrap();
+        assert!(write_atomic(&l, b"x").is_err());
+        assert!(!dir.path().join("no-existe").exists());
+        // Carpeta que no deja crear el temporal (root puede con todo: ahí no se prueba).
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o555)).unwrap();
+        let root = std::fs::write(dir.path().join("sonda"), "").is_ok();
+        let r = write_atomic(&p, b"c");
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+        if !root {
+            assert!(r.is_err());
+            assert_eq!(std::fs::read_to_string(&p).unwrap(), "b");
+        }
+    }
+
+    /// Los permisos propios del archivo (ACL) y sus atributos sobreviven al guardar.
+    #[cfg(windows)]
+    #[test]
+    fn save_keeps_windows_acl_and_attributes() {
+        use std::os::windows::fs::MetadataExt;
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("a.txt");
+        std::fs::write(&p, "a").unwrap();
+        let run = |cmd: &str, args: &[&str]| {
+            let o = std::process::Command::new(cmd).args(args).arg(&p).output().unwrap();
+            assert!(o.status.success(), "{o:?}");
+            String::from_utf8_lossy(&o.stdout).to_string()
+        };
+        // Acceso de lectura para Todos (S-1-1-0), solo en este archivo, y oculto.
+        let o = std::process::Command::new("icacls").arg(&p).args(["/grant", "*S-1-1-0:(R)"]).output().unwrap();
+        assert!(o.status.success(), "{o:?}");
+        run("attrib", &["+h"]);
+        let before = run("icacls", &[]);
+        write_atomic(&p, b"b").unwrap();
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "b");
+        assert_eq!(run("icacls", &[]), before);
+        assert_ne!(std::fs::metadata(&p).unwrap().file_attributes() & 0x2, 0, "sigue oculto");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    /// Otro programa lo tiene abierto sin compartir: no se guarda y no se toca.
+    #[cfg(windows)]
+    #[test]
+    fn save_fails_clean_when_locked() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("a.txt");
+        std::fs::write(&p, "original").unwrap();
+        // Deja leer y escribir a otros (así funcionaba el rescate de antes), pero no cambiarlo.
+        let held = std::fs::OpenOptions::new().read(true).share_mode(3).open(&p).unwrap();
+        assert!(write_atomic(&p, b"nuevo").is_err());
+        drop(held);
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "original");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
     #[tokio::test]
