@@ -100,6 +100,8 @@ jobs:
         run: |
           npm i --no-save playwright
           npx playwright install --with-deps chromium
+      - name: Leer la terminal (filtrar, palabras repetidas, al editor)
+        run: node tests/ui/leer-terminal.mjs capturas
       - name: Capturas
         run: node tests/ui/capturas.mjs capturas
       - uses: actions/upload-artifact@v4
