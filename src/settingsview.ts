@@ -189,7 +189,7 @@ class SettingsTab extends CustomTab {
     this.row("Tema claro para proyector", "Para salas con luz.", this.toggle(c.light, (v) => set({ light: v })));
     this.row("Tamaño de la letra", "Cuánto crece al presentar. También con los botones A de la barra.", this.select(c.zoom, [...new Set([1.15, 1.3, 1.45, 1.6, 1.75, 1.9, 2.2, c.zoom])].sort((a, b) => a - b).map((n) => [n, `${Math.round((settings.termFontSize || 15) * n)} px en la terminal`] as [number, string]), (v) => set({ zoom: v })));
     this.row("Pausa del telón", "Con cuánto empieza la cuenta atrás.", this.select(c.breakMin, [[5, "5 minutos"], [10, "10 minutos"], [15, "15 minutos"], [20, "20 minutos"], [30, "30 minutos"]], (v) => set({ breakMin: v })));
-    this.body.append(h("div", { style: { marginTop: "20px" } }, h("button.btn.primary", { onclick: () => import("./presentar").then((m) => m.togglePresent()) }, svg(I.present), document.body.classList.contains("pres") ? "Terminar" : "Presentar")));
+    this.body.append(h("div.pres-start", { style: { marginTop: "20px" } }, h("button.btn.primary", { onclick: () => import("./presentar").then((m) => m.togglePresent()) }, svg(I.present), "Presentar ahora")));
   }
 
   private general() {

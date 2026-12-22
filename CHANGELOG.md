@@ -6,18 +6,27 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 ## [Sin publicar]
 
 ### Añadido
+- Modo Presentar (F9 o el botón de arriba) para formaciones y reuniones: letra grande, sin árbol ni avisos y con datos ficticios en la terminal, el árbol y las pestañas. Barra con foco, lupa, lápiz, teclas en pantalla (nunca lo que el equipo no repite, como las contraseñas), tema claro para proyector y telón con cuenta atrás. Al terminar, todo vuelve a como estaba.
+- Terminal por bloques: un clic en un comando ya ejecutado lo destaca y apaga el resto; ↑ y ↓ pasan a otro y Esc vuelve. Se puede quitar en Ajustes.
+- Inicio con las sesiones abiertas en miniatura, los clientes y el buscador.
+- El logo se dibuja mientras conecta y se pone en rojo si falla.
+- Tamaño de letra de la terminal en Ajustes y con Ctrl +, Ctrl - y Ctrl 0 (antes era fijo).
 - Buscador (Ctrl K) por equipo y cliente: «mxone de cliente ejemplo» enseña primero esa conexión y debajo las demás del cliente. Si el cliente no tiene ese equipo, lo dice y ofrece añadirlo o buscarlo en Bitwarden.
 - Ficha de la conexión con un clic: copiar la IP, el usuario y la contraseña, verla 15 segundos y corregir la IP o el usuario ahí mismo. El doble clic sigue conectando.
 - Página del cliente en «Lista»: dirección, usuario, contraseña y estado de todos los equipos, para corregirlos en la propia fila, con lo que falta en ámbar.
 - Bitwarden: al cargar conexiones, la lista «No se cargan» enseña las entradas mal escritas, dice qué corregir en cada una, las abre en la web de la bóveda y se puede copiar. Lo que es normal que no se cargue (VPN, SQL, programas) va aparte.
 
 ### Cambiado
+- El marco de la ventana toma el color del cliente con el que se trabaja y los botones principales dejan de ser azules.
+- Página del cliente con cabecera de su color, y Archivos y Ajustes con filas y controles más grandes. La transferencia en marcha se ve de lejos.
+- Letra más grande por defecto: 15 en la terminal y 14 en el editor.
 - Nueva conexión: un campo para pegar una IP, `usuario@ip`, una web o el nombre de la entrada de Bitwarden rellena el resto, y lo menos usado queda en «Más opciones».
 - Bitwarden: volver a cargar el árbol respeta la IP y el usuario corregidos a mano mientras la entrada no cambie en la bóveda.
 - Bitwarden: Drakode carga solo la colección CLIENTES. Si la cuenta no la tiene (p. ej. una personal), lee la bóveda entera como antes.
 - Bitwarden: las carpetas de un mismo cliente o sede que solo cambian en mayúsculas o espacios se juntan en una, también las de las conexiones que ya tenías.
 
 ### Corregido
+- Modo demo: también cambia las IP con color y el nombre del equipo en la línea de comandos, y se aplica a las terminales ya abiertas.
 - Bitwarden: las entradas «- HTTP» sin esquema abren por http (puerto 80), las webs conservan la ruta (`/login`) y, con varias direcciones, se usa la que va con el protocolo.
 - Bitwarden: la nota de la guía CONEXIONES se actualiza al volver a cargar, salvo que la hayas cambiado a mano.
 

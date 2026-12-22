@@ -418,6 +418,8 @@ function onKey(e: KeyboardEvent) {
     renderBar();
     return;
   }
+  // Al escribir, la barra se quita de encima de la última línea.
+  if (!bar?.contains(e.target as Node) && !document.body.classList.contains("pres-web")) bar?.classList.add("idle");
   if (keysOn) showKey(e);
 }
 

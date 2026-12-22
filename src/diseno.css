@@ -99,7 +99,7 @@ body.detached .tb-present { display: none; }
 .hm-name b, .hm-name small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hm-name b { font-size: 16px; font-weight: 650; }
 .hm-name small { font-size: 13px; }
-.hm-clients { display: grid; grid-template-columns: repeat(auto-fill, minmax(215px, 1fr)); gap: 12px; }
+.hm-clients { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; }
 .hm-client { display: flex; align-items: center; gap: 12px; padding: 12px; border: 0; border-radius: 12px; background: var(--up); color: var(--text); text-align: left; min-width: 0; }
 .hm-client:hover { background: color-mix(in srgb, var(--gc) 28%, var(--up)); }
 .hm-client b { font-size: 15px; }
@@ -292,3 +292,25 @@ body.pres-web .pres-bar { bottom: 10px; }
 .pres-curtain button.o, .pres.has-client .pres-curtain button.o { background: none; color: inherit; box-shadow: inset 0 0 0 2px currentColor; }
 .pres-curtain button:focus-visible { outline: 3px solid currentColor; outline-offset: 3px; }
 @media (prefers-reduced-motion: reduce) { .tb-card { animation: none; } .pres-curtain, .pres-bar, .term-host .xterm { transition: none; } }
+
+/* ---------- remates ---------- */
+:root.dark .main, :root.dark .side-main, :root.has-client .main { border: 0; }
+.tab .tsub { flex-shrink: 12; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+body.pres .tab .tsub { display: none; }
+/* La dirección de una web es de verdad aunque el resto sea ficticio: no se lee salvo al escribir en ella. */
+body.demo .web-addr:not(:focus) { filter: blur(6px); }
+body.pres .pres-start { display: none; }
+.panes-row { container-type: inline-size; }
+.pane-head { overflow: hidden; }
+.pane-head .pane-src { min-width: 60px; flex-shrink: 1; }
+.pane-tools { min-width: 0; flex-shrink: 3; }
+.pane-tools .icon-btn { flex: none; }
+.pane-tools input { min-width: 56px; flex: 0 1 110px; width: 110px; }
+.fpreview:empty::before { content: "Elige un archivo para verlo aquí"; margin: auto; color: var(--muted); font-size: 13px; text-align: center; }
+@container (max-width: 1150px) { .fpreview { width: 210px !important; } }
+/* Ventana pequeña: en Ajustes el control va debajo del texto. */
+@media (max-width: 1000px) {
+  .srow { flex-wrap: wrap; row-gap: 8px; }
+  .srow > :first-child { flex: 1 1 200px; min-width: 0; }
+  .srow select, .srow input:not([type=checkbox]) { max-width: 100%; }
+}
