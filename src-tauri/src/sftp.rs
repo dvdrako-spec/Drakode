@@ -1538,6 +1538,70 @@ mod tests {
 
     /// Transferencias con pausa y reanudar, sincronización y copia de
     /// configuración contra el mismo servidor de prueba.
+    /// Enlaces simbólicos, copias a medias y servidores sin «password» (revisión de la 2.3).
+    #[tokio::test]
+    #[ignore = "necesita un servidor SSH real (ver el comentario del módulo)"]
+    async fn review_real() {
+        use crate::transfers::{run_transfer, Hooks, JobReq};
+        let l = connect_with(&test_conn(), &env("DRAKODE_TEST_PASS")).await;
+        let s = l.sftp().unwrap();
+        let home = s.canonicalize(".").await.unwrap();
+        let root = join(&home, "drakode-enlaces");
+        let _ = remove_tree(&l, &root).await;
+        let (keep, tree) = (join(&root, "importante"), join(&root, "borrar"));
+        for d in [&root, &keep, &tree] {
+            s.create_dir(d.clone()).await.unwrap();
+        }
+        write_all(&l, &join(&keep, "datos.txt"), b"no me borres").await.unwrap();
+        write_all(&l, &join(&tree, "a.txt"), b"a").await.unwrap();
+        // El orden de los argumentos de «symlink» cambia según el servidor: con ln no hay duda.
+        let ln = format!("ln -s '{keep}' '{tree}/enlace' && ln -s .. '{tree}/bucle' && ln -s /no/existe '{tree}/roto'");
+        assert_eq!(exec(&l, &ln, EXEC_TIMEOUT).await.unwrap().code, Some(0));
+        let e = list(&l, &tree).await.unwrap();
+        let get = |n: &str| e.iter().find(|x| x.name == n).unwrap();
+        assert!(get("enlace").dir && get("enlace").link && !get("a.txt").link && !get("roto").dir);
+
+        // Bajar una carpeta con un enlace a «..» termina.
+        let dst = tempfile::tempdir().unwrap();
+        let mut p: crate::transfers::Progress = crate::transfers::Progress::for_test();
+        let hooks = Hooks { emit: &|_| {}, ctl: &|| None };
+        s.remove_file(join(&tree, "roto")).await.unwrap();
+        let down = JobReq { direction: "down".into(), local: dst.path().to_string_lossy().to_string(), remote: tree.clone(), ..Default::default() };
+        tokio::time::timeout(Duration::from_secs(20), run_transfer(&l, &down, &mut p, &hooks)).await.expect("no acaba nunca").unwrap();
+        assert_eq!(std::fs::read(dst.path().join("borrar/enlace/datos.txt")).unwrap(), b"no me borres");
+        assert!(!dst.path().join("borrar/bucle").exists());
+
+        // Borrar la carpeta no toca lo que hay al otro lado del enlace.
+        remove_tree(&l, &tree).await.unwrap();
+        assert_eq!(read_all(&l, &join(&keep, "datos.txt")).await.unwrap(), b"no me borres");
+
+        // Reanudar no da por buena una versión vieja del mismo tamaño ni le pega el final.
+        let src = tempfile::tempdir().unwrap();
+        let f = src.path().join("conf.txt");
+        std::fs::write(&f, "version nueva!").unwrap();
+        for old in ["version vieja!", "vieja"] {
+            write_all(&l, &join(&root, "conf.txt"), old.as_bytes()).await.unwrap();
+            let up = JobReq { direction: "up".into(), local: f.to_string_lossy().to_string(), remote: root.clone(), resume: true, ..Default::default() };
+            run_transfer(&l, &up, &mut p, &hooks).await.unwrap();
+            assert_eq!(read_all(&l, &join(&root, "conf.txt")).await.unwrap(), b"version nueva!");
+        }
+
+        // Carpeta sin permiso de escritura: se escribe encima, como antes.
+        assert_eq!(exec(&l, &format!("chmod 555 '{root}'"), EXEC_TIMEOUT).await.unwrap().code, Some(0));
+        write_safe(&l, &join(&root, "conf.txt"), b"otra").await.unwrap();
+        exec(&l, &format!("chmod 755 '{root}'"), EXEC_TIMEOUT).await.unwrap();
+        assert_eq!(read_all(&l, &join(&root, "conf.txt")).await.unwrap(), b"otra");
+        assert!(list(&l, &root).await.unwrap().iter().all(|e| !e.name.contains("drakode-tmp")));
+        remove_tree(&l, &root).await.unwrap();
+
+        // Solo teclado interactivo: entra con la misma contraseña.
+        let ki = Conn { port: env("DRAKODE_TEST_PORT_KI").parse().unwrap(), ..test_conn() };
+        let l = connect_with(&ki, &env("DRAKODE_TEST_PASS")).await;
+        assert!(l.sftp().is_ok());
+        let bad = open(&ki, Some(Secret::new("mala".into())), None, false).await;
+        assert_eq!(bad.err().map(|e| e.code), Some("auth_failed".to_string()));
+    }
+
     #[tokio::test]
     #[ignore]
     async fn transfers_real() {
@@ -1556,9 +1620,10 @@ mod tests {
         let big: Vec<u8> = (0..1_500_000u32).map(|i| (i % 251) as u8).collect();
         std::fs::write(pack.join("sub/big.bin"), &big).unwrap();
 
-        // Se pausa tras el primer trozo; al reanudar sigue donde se quedó.
+        // Se pausa a mitad del archivo grande; al reanudar sigue donde se quedó.
         let calls = AtomicUsize::new(0);
-        let pause_once = || if calls.fetch_add(1, Ordering::SeqCst) == 0 { Some(Ctl::Pause) } else { None };
+        let pause_at = AtomicUsize::new(7); // con más de 1 MB ya copiado
+        let pause_once = || if calls.fetch_add(1, Ordering::SeqCst) == pause_at.load(Ordering::SeqCst) { Some(Ctl::Pause) } else { None };
         let quiet = |_: &Progress| {};
         let mut req =
             JobReq { conn_id: "prueba".into(), direction: "up".into(), local: pack.to_string_lossy().to_string(), remote: rdir.clone(), ..Default::default() };
@@ -1587,7 +1652,8 @@ mod tests {
         // Bajada con pausa y reanudar (deja un .drakode-part entre medias).
         let dst = tempfile::tempdir().unwrap();
         let calls = AtomicUsize::new(0);
-        let pause_once = || if calls.fetch_add(1, Ordering::SeqCst) == 0 { Some(Ctl::Pause) } else { None };
+        let pause_at = AtomicUsize::new(5); // con más de 1 MB ya copiado
+        let pause_once = || if calls.fetch_add(1, Ordering::SeqCst) == pause_at.load(Ordering::SeqCst) { Some(Ctl::Pause) } else { None };
         let mut down = JobReq {
             conn_id: "prueba".into(),
             direction: "down".into(),

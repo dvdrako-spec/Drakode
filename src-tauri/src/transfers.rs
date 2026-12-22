@@ -107,6 +107,11 @@ pub struct Progress {
 }
 
 impl Progress {
+    #[cfg(test)]
+    pub fn for_test() -> Self {
+        Progress::new(1, &JobReq::default())
+    }
+
     fn new(id: u64, req: &JobReq) -> Self {
         let up = req.direction == "up";
         let name = if up { name_of(&req.local) } else { name_of(&req.remote) };
