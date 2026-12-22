@@ -4,17 +4,19 @@
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { api, Conn, normConn } from "./api";
 import { app } from "./app";
+import { addConns, replaceConns } from "./connstore";
 import { I } from "./icons";
 import { settings, update } from "./settings";
 import { SidePanel } from "./sidebar";
 import { ask, confirm, contextMenu, iconButton, MenuItem, modal, prompt, toast } from "./ui";
-import { TAB_COLORS } from "./tabs";
+import { autoColor, CLIENT_COLORS } from "./group";
 import { basename, clear, errMsg, h, joinLocal, svg } from "./util";
 import { displayName } from "./names";
-import { deviceType, DEVICE_LABEL, folderIcon } from "./fileicon";
-import { failReason, lastUsed, markUsed, onConnState, whenText } from "./connstate";
+import { folderIcon } from "./fileicon";
+import { failReason, lastUsed, markUsed, onConnState } from "./connstate";
 import { writeClip } from "./clip";
-import { connKind, connTile, KIND_LABEL } from "./conntype";
+import { connTile } from "./conntype";
+import { hideCard, leaveSoon, pinSoon, scheduleCard } from "./conncard";
 
 const QUICK_FOLDER = "Conexiones rápidas (sin guardar)";
 
@@ -275,6 +277,12 @@ export async function openList(list: Conn[], sideBySide = false) {
   for (const c of rest) await openConn(c);
 }
 
+let panel: ConnPanel | null = null;
+/** 2.3: el menú de clic derecho de una conexión, desde fuera del árbol. */
+export function connMenuFor(c: Conn, x: number, y: number) {
+  (panel ||= new ConnPanel()).connMenu(c, x, y);
+}
+
 export class ConnPanel implements SidePanel {
   el: HTMLElement;
   private list: HTMLElement;
@@ -285,6 +293,7 @@ export class ConnPanel implements SidePanel {
   private onlyBtn!: HTMLElement;
 
   constructor() {
+    panel = this;
     // 1.6: un solo campo: filtra el árbol y, con «usuario@ip», conecta sin guardar.
     this.filter = h("input.side-filter", { placeholder: "Filtrar o usuario@ip", "aria-label": "Filtrar conexiones o conexión rápida", spellcheck: false }) as HTMLInputElement;
     this.filter.addEventListener("input", () => this.render());
@@ -480,7 +489,7 @@ export class ConnPanel implements SidePanel {
     // cuántos equipos tiene y cuántos están conectados.
     const on = depth === 0 ? this.all(f).filter((c) => connState(c) === "on").length : 0;
     const el = h(`div.node.conn-folder${depth === 0 ? ".top" : ""}`, {
-      style: { paddingLeft: "6px" },
+      style: depth === 0 ? { paddingLeft: "6px", "--gc": settings.clientColors?.[f.name] || autoColor(f.name) } : { paddingLeft: "6px" },
       title: f.path,
       draggable: shared ? "false" : "true",
       ondragstart: (e: DragEvent) => { if (!shared) e.dataTransfer?.setData("text/drakode-folder", f.path); },
@@ -530,13 +539,18 @@ export class ConnPanel implements SidePanel {
       style: { paddingLeft: "6px" },
       draggable: c.shared ? "false" : "true",
       tabindex: "-1",
-      onclick: () => {
+      onclick: (e: MouseEvent) => {
         el.focus({ preventScroll: true });
         this.selected = c.id;
         this.list.querySelectorAll(".conn-row.selected").forEach((x) => x.classList.remove("selected"));
         el.classList.add("selected");
+        // 2.3: un clic fija la ficha; el doble clic conecta (y no la enseña).
+        if (e.detail < 2) pinSoon(el, c, (x, y) => this.connMenu(c, x, y));
       },
-      ondblclick: () => openConn(c),
+      ondblclick: () => {
+        hideCard();
+        openConn(c);
+      },
       ondragstart: (e: DragEvent) => e.dataTransfer?.setData("text/drakode-conn", c.id),
       oncontextmenu: (e: MouseEvent) => {
         e.preventDefault();
@@ -557,7 +571,7 @@ export class ConnPanel implements SidePanel {
     return el;
   }
 
-  private connMenu(c: Conn, x: number, y: number) {
+  connMenu(c: Conn, x: number, y: number) {
     const p = proto(c);
     const on = app.remote.connected.has(c.id);
     const copy = (text: string, what: string) => writeClip(text).then((ok) => toast(ok ? `${what} copiado` : "No se pudo copiar", ok ? "info" : "error")).catch(() => {});
@@ -711,7 +725,7 @@ export class ConnPanel implements SidePanel {
       // 1.7: color del cliente (raya fina en sus pestañas) y reconectar todo el cliente.
       const cur = settings.clientColors?.[f.name] || "";
       items.push({ separator: true, label: "" });
-      items.push({ label: "Color del cliente", items: TAB_COLORS.map(([col, name]) => ({ label: `${cur === col ? "✓ " : ""}${col ? name : "Sin color"}`, swatch: col || undefined, action: () => {
+      items.push({ label: "Color del cliente", items: CLIENT_COLORS.map(([col, name]) => ({ label: `${cur === col ? "✓ " : ""}${name}`, swatch: col || undefined, action: () => {
         const map = { ...(settings.clientColors || {}) };
         if (col) map[f.name] = col;
         else delete map[f.name];
@@ -731,7 +745,14 @@ export class ConnPanel implements SidePanel {
     items.push({ label: "Plegar todas", action: () => {
       const set = new Set<string>();
       const walk = (x: Folder) => x.folders.forEach((s) => { set.add(s.path); walk(s); });
-      walk(this.tree(app.remote.conns));
+      walk(this.tree(app.remote.conns.filter((c) => !c.shared)));
+      // El árbol común guarda sus carpetas con «t:» delante.
+      const mine = [...set];
+      set.clear();
+      walk(this.tree(app.remote.conns.filter((c) => c.shared)));
+      const team = [...set].map((k) => `t:${k}`);
+      set.clear();
+      [...mine, ...team].forEach((k) => set.add(k));
       update({ connFolded: [...set] });
       this.render();
     } });
@@ -748,7 +769,11 @@ export class ConnPanel implements SidePanel {
       ? `Se borran sus ${mine.length} ${mine.length === 1 ? "conexión" : "conexiones"} (también las de sus subcarpetas). No afecta a los servidores ni a Bitwarden.`
       : "Se quita de tu árbol. No afecta al servidor ni a Bitwarden.";
     if (!(await confirm(title, text.replace("No afecta", "Va a la papelera 30 días (menú ⋯ › Papelera). No afecta"), "Borrar", true))) return;
-    await (await import("./trash")).toTrash(mine);
+    try {
+      await (await import("./trash")).toTrash(mine);
+    } catch (e) {
+      return toast(`No se ha borrado nada: la papelera no se puede escribir (${errMsg(e)})`, "error");
+    }
     let fail = 0;
     for (const c of mine) {
       await app.remote.disconnect(c.id).catch(() => {});
@@ -782,7 +807,9 @@ export class ConnPanel implements SidePanel {
     const n = await prompt("Renombrar carpeta", "Nombre nuevo", f.name, { okLabel: "Renombrar" });
     if (!n || n.trim() === f.name) return;
     const parent = f.path.split("/").slice(0, -1).join("/");
-    const to = parent ? `${parent}/${n.trim()}` : n.trim();
+    // «/» separa carpetas: «Voz/Datos» crearía una dentro de otra sin querer.
+    const clean = n.replace(/\s*\/\s*/g, "-").trim();
+    const to = parent ? `${parent}/${clean}` : clean;
     for (const c of this.all(f)) {
       const g = c.group.split("/").map((x) => x.trim()).filter(Boolean).join("/");
       await api.connSave({ ...c, group: to + g.slice(f.path.length) }).catch((e) => toast(errMsg(e), "error"));
@@ -855,12 +882,15 @@ function today() {
 export async function exportConns() {
   const dir = joinLocal(await api.documentsDir(), "Drakode");
   await api.createDir(dir).catch(() => {});
+  // En modo demo las que se ven son ficticias: se exportan las de verdad.
+  const conns = await api.connList().catch(() => null);
+  if (!conns) return toast("No se han podido leer las conexiones", "error");
   const path = await saveDialog({ title: "Exportar conexiones", defaultPath: joinLocal(dir, `drakode-conexiones-${today()}.json`), filters: [{ name: "Conexiones de Drakode", extensions: ["json"] }] });
   if (!path) return;
-  const data = { app: "Drakode", tipo: "conexiones", version: 2, exportado: new Date().toISOString(), usuariosPorTipo: settings.userByKind || {}, conexiones: app.remote.conns };
+  const data = { app: "Drakode", tipo: "conexiones", version: 2, exportado: new Date().toISOString(), usuariosPorTipo: settings.userByKind || {}, conexiones: conns };
   try {
     await api.writeText(path, JSON.stringify(data, null, 2) + "\n", "utf-8", "LF");
-    toast(`Exportadas ${app.remote.conns.length} conexiones a ${basename(path)} (sin contraseñas)`);
+    toast(`Exportadas ${conns.length} conexiones a ${basename(path)} (sin contraseñas)`);
   } catch (e) {
     toast(errMsg(e), "error");
   }
@@ -885,7 +915,7 @@ export async function importConns() {
   let users: Record<string, string> | null = null;
   try {
     const doc = await api.readText(path);
-    const j = JSON.parse(doc.text);
+    const j = JSON.parse(doc.text.replace(/^\uFEFF/, ""));
     list = Array.isArray(j) ? j : Array.isArray(j?.conexiones) ? j.conexiones : [];
     if (j && typeof j.usuariosPorTipo === "object") users = j.usuariosPorTipo;
   } catch (e) {
@@ -910,18 +940,18 @@ export async function importConns() {
   }
   const choice = await importScreen(basename(path), incoming.length, fresh, dups, mine.length);
   if (!choice) return;
-  let added = 0;
-  if (choice === "replace") {
-    await (await import("./trash")).toTrash(mine);
-    for (const c of mine) await api.connDelete(c.id).catch(() => {});
+  let r;
+  try {
+    if (choice === "replace") {
+      await (await import("./trash")).toTrash(mine);
+      r = await replaceConns(mine, [...fresh, ...dups.filter(([, m]) => m).map(([c]) => c)]);
+    } else r = await addConns(fresh, new Set(mine.map((c) => c.id)));
+  } catch (e) {
+    await app.remote.reloadConns();
+    return toast(errMsg(e), "error");
   }
-  const ids = new Set(choice === "replace" ? [] : mine.map((c) => c.id));
-  for (const c of choice === "replace" ? [...fresh, ...dups.filter(([, m]) => m).map(([c]) => c)] : fresh) {
-    try {
-      await api.connSave(ids.has(c.id) ? { ...c, id: "" } : c);
-      added++;
-    } catch {}
-  }
+  const added = r.ids.size;
+  if (r.failed.length) toast(`${r.failed.length} conexiones no se han podido guardar${choice === "replace" ? "; las tuyas no se han borrado" : ""}.`, "error", 9000);
   if (users && Object.keys(users).length && !Object.keys(settings.userByKind || {}).length) update({ userByKind: users });
   await app.remote.reloadConns();
   toast(choice === "replace" ? `Sustituidas: ${added} conexiones. Las de antes están en la papelera 30 días.` : `Añadidas ${added} conexiones${dups.length ? ` · ${dups.length} repetidas no se tocan` : ""}`, "info", 6000);
@@ -1031,13 +1061,7 @@ export async function importRdm() {
   }
   const ok = await ask("Importar de Remote Desktop Manager", text, [{ label: "Cancelar", value: false }, { label: `Importar ${fresh.length}`, value: true, primary: true }], false);
   if (!ok) return;
-  let added = 0;
-  for (const c of fresh) {
-    try {
-      await api.connSave({ ...c, id: "" });
-      added++;
-    } catch {}
-  }
+  const added = (await addConns(fresh, new Set(app.remote.conns.map((c) => c.id)))).ids.size;
   await app.remote.reloadConns();
   toast(`Importadas ${added} conexiones de Remote Desktop Manager`);
 }
@@ -1061,102 +1085,6 @@ export function connState(c: Conn): ConnStateKind {
   return "idle";
 }
 
-// ---------- ficha al pasar el ratón ----------
-
-let cardTimer: number | undefined;
-let cardEl: HTMLElement | null = null;
-
-function hideCard() {
-  clearTimeout(cardTimer);
-  cardEl?.remove();
-  cardEl = null;
-}
-
-/** 2.1: la ficha se queda si el ratón pasa a ella (tiene botones). */
-function leaveSoon() {
-  clearTimeout(cardTimer);
-  cardTimer = window.setTimeout(() => {
-    if (!cardEl?.matches(":hover")) hideCard();
-  }, 220);
-}
-
-function scheduleCard(row: HTMLElement, c: Conn, menu: (x: number, y: number) => void) {
-  hideCard();
-  cardTimer = window.setTimeout(() => {
-    if (!row.isConnected || !row.matches(":hover")) return;
-    showCard(row, c, menu);
-  }, 550);
-}
-
-function cardActions(c: Conn, menu: (x: number, y: number) => void): HTMLElement | null {
-  const p = proto(c);
-  if (p === "cred") return null;
-  const btn = (label: string, fn: (b: HTMLElement) => void, primary = false) => {
-    const b: HTMLElement = h(`button.cc-btn${primary ? ".primary" : ""}`, { onclick: (e: MouseEvent) => { e.stopPropagation(); fn(b); } }, label);
-    return b;
-  };
-  const client = (c.group || "").split("/")[0].trim();
-  const acc = client ? accessCachedSync(client) : null;
-  return h("div.cc-actions", null,
-    btn(connState(c) === "on" ? "Ir a la sesión" : "Conectar", () => { hideCard(); openConn(c); }, true),
-    p === "ssh" ? btn("Archivos", () => { hideCard(); import("./filestab").then((m) => m.openFiles(c.id)); }) : null,
-    acc?.text ? btn("Copiar acceso", () => {
-      writeClip(acc.text).then((ok) => toast(ok ? "Información de acceso copiada" : "No se pudo copiar", ok ? "info" : "error")).catch(() => {});
-    }) : null,
-    h("span.grow"),
-    btn("⋯", (b) => { const r = b.getBoundingClientRect(); hideCard(); menu(r.left, r.bottom + 4); }));
-}
-
-function showCard(row: HTMLElement, c: Conn, menu: (x: number, y: number) => void) {
-  const p = proto(c);
-  const dev = deviceType(c);
-  const via = c.via ? app.remote.conns.find((x) => x.id === c.via) : null;
-  const state = connState(c);
-  const fail = failReason(c.id);
-  const addr = p === "web" ? c.url || c.host : `${c.host}${c.port ? ":" + c.port : ""}`;
-  const rows: [string, string | HTMLElement][] = [
-    ["Tipo", `${KIND_LABEL[connKind(c)]}${dev && DEVICE_LABEL[dev] && !["web", "linux", "windows"].includes(dev) ? " · " + DEVICE_LABEL[dev] : ""}`],
-    ["Dirección", h("span.mono", null, addr)],
-  ];
-  if (c.user) rows.push(["Usuario", h("span.mono", null, c.user)]);
-  if (via) rows.push(["Pasa por", displayName(via.name)]);
-  else if (c.jump) {
-    const j = app.remote.conns.find((x) => x.id === c.jump);
-    if (j) rows.push(["Bastión", displayName(j.name)]);
-  }
-  if (c.tunnels?.length) rows.push(["Túneles", `${c.tunnels.length}`]);
-  if (c.secretSource === "bitwarden") rows.push(["Contraseña", "Bitwarden"]);
-  rows.push(["Última vez", whenText(lastUsed(c.id))]);
-  rows.push(["Estado", state === "on" ? "Conectada" : state === "fail" ? `Falló${fail ? ": " + fail : ""}` : "Sin abrir"]);
-  cardEl = h("div.conn-card", { role: "dialog", "aria-label": `Ficha de ${displayName(c.name)}`, onmouseleave: () => leaveSoon() },
-    h("div.cc-head", null, connTile(c, "lg"), displayName(c.name)),
-    h("div.cc-grid", null, ...rows.flatMap(([k, v]) => [h("span", null, k), h("span", null, v)])),
-    c.notes ? h("div.cc-notes", null, h("div.cc-label", null, "Guía"), c.notes.split("\n").slice(0, 6).join("\n").slice(0, 320)) : null,
-    accessLine(c),
-    cardActions(c, menu),
-  );
-  document.body.appendChild(cardEl);
-  const r = row.getBoundingClientRect();
-  const cr = cardEl.getBoundingClientRect();
-  let left = r.right + 8;
-  if (left + cr.width > window.innerWidth - 8) left = Math.max(8, r.left - cr.width - 8);
-  let top = r.top - 6;
-  if (top + cr.height > window.innerHeight - 8) top = window.innerHeight - cr.height - 8;
-  cardEl.style.left = `${left}px`;
-  cardEl.style.top = `${Math.max(8, top)}px`;
-}
-/** 2.0: primera línea de 【ACCESO】 del cliente en la ficha (poco intrusiva). */
-function accessLine(c: Conn): HTMLElement | null {
-  const client = (c.group || "").split("/")[0].trim();
-  const acc = client ? accessCachedSync(client) : null;
-  if (!acc?.text) return null;
-  let first = acc.text.split("\n").find((l) => l.trim()) || "";
-  if (settings.demoMode && demoMod) first = demoMod.demoText(first);
-  return h("div.cc-access", null, h("span.cc-label", null, "Acceso"), first.trim());
-}
-
-let demoMod: typeof import("./anon") | null = null;
-import("./anon").then((m) => (demoMod = m));
 let accessMod: typeof import("./bwkey") | null = null;
 import("./bwkey").then((m) => {
   accessMod = m;
@@ -1165,11 +1093,6 @@ import("./bwkey").then((m) => {
 function accessCachedSync(client: string) {
   return accessMod?.accessCached(client) || null;
 }
-
-document.addEventListener("mousedown", (e) => {
-  if (!cardEl?.contains(e.target as Node)) hideCard();
-}, true);
-window.addEventListener("blur", hideCard);
 
 export function connIcon() {
   return svg(I.servers);

@@ -19,7 +19,11 @@ pub async fn auth_with_agent(handle: &mut client::Handle<Client>, user: &str) ->
     #[cfg(windows)]
     {
         if let Ok(a) = russh::keys::agent::client::AgentClient::connect_named_pipe(OPENSSH_PIPE).await {
-            return try_agent(handle, user, a).await;
+            // Servicio de Windows en marcha pero sin claves: puede que estén en Pageant.
+            match try_agent(handle, user, a).await {
+                Err(e) if e.code == "no_agent" => {}
+                r => return r,
+            }
         }
         if let Ok(a) = russh::keys::agent::client::AgentClient::connect_pageant().await {
             return try_agent(handle, user, a).await;
@@ -104,7 +108,10 @@ pub async fn ssh_agent_keys() -> CmdResult<Vec<String>> {
     #[cfg(windows)]
     {
         if let Ok(a) = russh::keys::agent::client::AgentClient::connect_named_pipe(OPENSSH_PIPE).await {
-            return list(a).await;
+            let keys = list(a).await?;
+            if !keys.is_empty() {
+                return Ok(keys);
+            }
         }
         if let Ok(a) = russh::keys::agent::client::AgentClient::connect_pageant().await {
             return list(a).await;
@@ -162,6 +169,10 @@ pub async fn sftp_chmod(state: tauri::State<'_, Sftp>, id: String, paths: Vec<St
                 set(d.clone(), dir_mode(mode)).await?;
                 n += 1;
                 for e in crate::sftp::list(&l, &d).await? {
+                    // Como chmod -R: los enlaces no se siguen (cambiarían archivos de fuera).
+                    if e.link {
+                        continue;
+                    }
                     if e.dir {
                         stack.push(e.path);
                     } else {
@@ -221,9 +232,9 @@ pub async fn known_hosts_list() -> CmdResult<Vec<KnownHost>> {
 /// Olvida la huella de un equipo: la próxima vez se vuelve a preguntar.
 #[tauri::command]
 pub async fn known_hosts_remove(host: String) -> CmdResult<()> {
-    let mut m: HashMap<String, String> = crate::store::read_json("known_hosts.json").unwrap_or_default();
-    m.remove(&host);
-    crate::store::write_json("known_hosts.json", &m)
+    crate::store::update_json("known_hosts.json", |m: &mut HashMap<String, String>| {
+        m.remove(&host);
+    })
 }
 
 #[cfg(test)]

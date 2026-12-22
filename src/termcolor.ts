@@ -7,18 +7,18 @@
 // deja tal cual.
 
 export interface Palette {
-  title: string; label: string; dots: string; ip: string; error: string; command: string; value: string;
+  prompt: string; title: string; label: string; dots: string; ip: string; error: string; command: string; value: string;
   // 2.1: partes del comando escrito (como fish / zsh-syntax-highlighting).
   cmd: string; sudo: string; opt: string; str: string; path: string; vars: string; op: string; num: string;
 }
 
 // 1.9: los mismos papeles con los colores de WebStorm (oscuro).
 const DARK: Palette = {
-  title: "86;168;245", label: "122;126;133", dots: "67;69;74", ip: "106;171;115", error: "240;82;79", command: "229;192;123", value: "188;190;196",
+  prompt: "150;155;164", title: "86;168;245", label: "122;126;133", dots: "67;69;74", ip: "106;171;115", error: "240;82;79", command: "229;192;123", value: "188;190;196",
   cmd: "95;184;101", sudo: "240;82;79", opt: "86;168;245", str: "229;160;90", path: "199;125;187", vars: "255;121;198", op: "229;192;123", num: "42;172;184",
 };
 const LIGHT: Palette = {
-  title: "10;95;204", label: "90;90;96", dots: "176;176;182", ip: "26;127;75", error: "196;48;43", command: "148;98;0", value: "29;29;31",
+  prompt: "104;108;116", title: "10;95;204", label: "90;90;96", dots: "176;176;182", ip: "26;127;75", error: "196;48;43", command: "148;98;0", value: "29;29;31",
   cmd: "26;127;75", sudo: "196;43;28", opt: "10;95;204", str: "176;84;0", path: "138;63;168", vars: "190;24;93", op: "148;98;0", num: "11;114;133",
 };
 
@@ -53,7 +53,7 @@ export function colorLine(line: string, p: Palette): string {
   if (PROMPT_RE.test(line) && /^(PS |[\w.-]+@)/.test(line)) {
     // Prompt con comando ya escrito (p. ej. al pegar varias líneas).
     const m = line.match(PROMPT_RE)!;
-    return `${fg(p.dots)}${m[1]}${RESET}${colorCommand(m[2], p)}`;
+    return `${fg(p.prompt)}${m[1]}${RESET}${colorCommand(m[2], p)}`;
   }
   const lm = line.match(LABEL_RE);
   if (lm) {

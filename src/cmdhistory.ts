@@ -37,9 +37,15 @@ async function load(): Promise<Store> {
 
 function scheduleSave() {
   clearTimeout(saveTimer);
-  saveTimer = window.setTimeout(() => {
-    if (data) api.saveStore(STORE, data).catch(() => {});
-  }, 1500);
+  saveTimer = window.setTimeout(flushHistory, 1500);
+}
+
+/** Guarda ya lo pendiente (al cerrar Drakode). */
+export async function flushHistory() {
+  if (!saveTimer) return;
+  clearTimeout(saveTimer);
+  saveTimer = 0;
+  if (data) await api.saveStore(STORE, data).catch(() => {});
 }
 
 export async function record(c: Conn, line: string) {
@@ -60,6 +66,20 @@ export async function forget(client: string) {
   const d = await load();
   delete d[client];
   scheduleSave();
+}
+
+/** 2.3: el cliente cambia de nombre de carpeta: su historial va con él. */
+export async function renameClients(to: (client: string) => string) {
+  const d = await load();
+  let changed = false;
+  for (const old of Object.keys(d)) {
+    const now = to(old);
+    if (now === old) continue;
+    d[now] = [...(d[now] || []), ...d[old]].sort((a, b) => b.at - a.at).slice(0, MAX_PER_CLIENT);
+    delete d[old];
+    changed = true;
+  }
+  if (changed) scheduleSave();
 }
 
 function when(at: number): string {
@@ -127,6 +147,12 @@ export async function openHistory(c: Conn, use: (cmd: string, run: boolean) => v
   document.body.appendChild(scrim);
   render();
   input.focus();
+}
+
+/** 2.3: los últimos comandos de un equipo, del más viejo al más nuevo (inicio). */
+export async function lastCommands(c: Conn, n: number): Promise<string[]> {
+  const d = await load();
+  return (d[clientKey(c)] || []).filter((e) => e.host === c.name).slice(0, n).map((e) => e.cmd).reverse();
 }
 
 /** 2.2: comandos del cliente escritos desde `at` (más nuevos primero). */

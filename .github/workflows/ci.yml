@@ -94,6 +94,8 @@ jobs:
         run: |
           npm ci
           npm run build
+      - name: Pruebas del buscador y de la ventana de añadir
+        run: node --experimental-strip-types --test tests/unit/*.mjs
       - name: Navegador
         run: |
           npm i --no-save playwright

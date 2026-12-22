@@ -44,12 +44,13 @@ fn load(dir: &std::path::Path) -> Index {
 
 fn save(dir: &std::path::Path, idx: &Index) -> CmdResult<()> {
     let s = serde_json::to_string_pretty(idx)?;
-    std::fs::write(dir.join("index.json"), s)?;
+    crate::fsops::write_atomic(&dir.join("index.json"), s.as_bytes())?;
     Ok(())
 }
 
 pub fn changed_lines(a: &str, b: &str) -> usize {
-    let diff = similar::TextDiff::from_lines(a, b);
+    // Con límite: dos versiones enormes y muy distintas podían tardar minutos.
+    let diff = similar::TextDiff::configure().timeout(std::time::Duration::from_millis(800)).diff_lines(a, b);
     let (mut ins, mut del) = (0usize, 0usize);
     for op in diff.ops() {
         match op.tag() {
@@ -66,6 +67,8 @@ pub fn changed_lines(a: &str, b: &str) -> usize {
 }
 
 pub fn add_in(root: &std::path::Path, key: &str, display: &str, text: &str, kind: &str, label: &str) -> CmdResult<Option<Version>> {
+    static BUSY: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _g = crate::error::lock(&BUSY);
     let dir = dir_for(root, key);
     std::fs::create_dir_all(&dir)?;
     let mut idx = load(&dir);
@@ -122,7 +125,9 @@ pub fn read_in(root: &std::path::Path, key: &str, id: &str) -> CmdResult<String>
 
 #[tauri::command]
 pub async fn history_add(key: String, display: String, text: String, kind: String, label: Option<String>) -> CmdResult<Option<Version>> {
-    add_in(&base(), &key, &display, &text, &kind, label.as_deref().unwrap_or(""))
+    tokio::task::spawn_blocking(move || add_in(&base(), &key, &display, &text, &kind, label.as_deref().unwrap_or("")))
+        .await
+        .map_err(|e| E::msg(e.to_string()))?
 }
 
 #[tauri::command]

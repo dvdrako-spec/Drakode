@@ -74,10 +74,16 @@ export interface BwStatus {
   minutesLeft: number;
 }
 export interface BwPlannedConn { itemId: string; itemName: string; name: string; group: string; host: string; port: number; user: string; protocol: "ssh" | "rdp" | "web"; kind: string; url: string; notes: string }
-export interface BwAccess { client: string; text: string; entries: { name: string; id: string }[] }
-export interface BwImportPlan { conns: BwPlannedConn[]; skipped: { name: string; reason: string }[]; guides: string[]; access: BwAccess[] }
+export interface BwEntryRef { name: string; id: string; kind?: string; note?: boolean }
+/** Acceso de un cliente. `entries`: VPN y 【ACCESO】. `creds` (2.3): lo que no es una conexión (programas, SQL, webs de dentro). */
+export interface BwAccess { client: string; text: string; entries: BwEntryRef[]; creds?: BwEntryRef[] }
+export interface BwImportPlan { conns: BwPlannedConn[]; skipped: BwSkipped[]; guides: string[]; access: BwAccess[]; merged: { folder: string; variants: string[] }[]; collection: string; ignored: number; warning: string }
+/** 2.3: entrada que no se carga; `fix`: hay algo que corregir en la bóveda. */
+export interface BwSkipped { id: string; name: string; reason: string; fix: boolean }
+/** 2.3: entrada de la bóveda para elegirla de una lista (sin contraseña). */
+export interface BwEntry { id: string; name: string; user: string; host: string; port: number; url: string }
 export interface BwItemName { client: string; site: string; device: string; user: string; protocol: string; kind: "" | "ssh" | "rdp" | "web" }
-export interface BwHost { scheme: string; host: string; port: number | null }
+export interface BwHost { scheme: string; host: string; port: number | null; path: string }
 export interface BwNoteDevice { title: string; hosts: BwHost[]; entries: string[]; notes: string[]; vpn: boolean }
 export interface BwNoteSection { title: string; devices: BwNoteDevice[] }
 
@@ -270,7 +276,10 @@ export const api = {
   syncApply: (connId: string, local: string, remote: string, actions: SyncAction[]) =>
     invoke<SyncApplied>("sync_apply", { connId, local, remote, actions }),
   configBackup: (req: BackupReq) => invoke<BackupReport>("config_backup", { req }),
-  connDelete: (id: string) => invoke<void>("conn_delete", { id }),
+  connDelete: (id: string) => {
+    if (document.body.classList.contains("demo")) return Promise.reject(new Error("En modo demo no se borran conexiones. Quítalo en Ajustes › General."));
+    return invoke<void>("conn_delete", { id });
+  },
   sftpTest: (conn: Conn, secret?: string, accept?: string) => invoke<string>("sftp_test", { conn, secret, accept }),
   sftpConnect: (id: string, secret?: string, accept?: string, keepalive?: number) =>
     invoke<Connected>("sftp_connect", { id, secret, accept, keepalive }),
@@ -371,10 +380,12 @@ export const api = {
   bwState: () => invoke<BwSync>("bw_state"),
   /** Copia usuario o contraseña al portapapeles (la contraseña se borra a los 30 s). */
   bwCopy: (connId: string, field: "username" | "password", reveal = false) => invoke<string>("bw_copy", { connId, field, reveal }),
+  bwNote: (itemId: string) => invoke<string>("bw_note", { itemId }),
   bwCopyItem: (itemId: string, field: "username" | "password", reveal = false) => invoke<string>("bw_copy_item", { itemId, field, reveal }),
   /** 1.7: abre otra ventana de Drakode que abrirá `handoff`. */
   windowDetach: (handoff: string, title: string) => invoke<string>("window_detach", { handoff, title }),
   windowHandoff: () => invoke<string | null>("window_handoff"),
+  bwEntries: () => invoke<BwEntry[]>("bw_entries"),
   bwCheck: (ids: string[]) => invoke<BwCheck[]>("bw_check", { ids }),
   /** Escribe la contraseña de la conexión en la terminal (no pasa por aquí). */
   termTypeSecret: (id: number, connId: string, enter: boolean) => invoke<void>("term_type_secret", { id, connId, enter }),

@@ -35,7 +35,7 @@ fn target(c: &crate::sftp::Conn) -> (String, u16) {
             _ => (hostport.trim_matches(['[', ']']).to_string(), def),
         };
     }
-    (c.host.trim().to_string(), c.port)
+    (c.host.trim().to_string(), if c.protocol == "rdp" { crate::rdp::rdp_port(c) } else { c.port })
 }
 
 #[tauri::command]

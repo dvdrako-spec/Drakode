@@ -254,9 +254,8 @@ const LSP_ID: Record<string, string> = { shell: "shellscript", python: "python",
 
 let shadowDir = "";
 
-async function docInfo(t: TextTab): Promise<{ client: LspClient; info: DocInfo } | null> {
-  const lang = LSP_LANG[t.lang.id];
-  if (!lang || !lspOn() || missing.has(lang)) return null;
+/** Archivo y carpeta con los que el servidor de lenguaje conoce a esta pestaña. */
+async function docPath(t: TextTab): Promise<{ path: string; root: string; key: string } | null> {
   let path: string;
   let root: string;
   if (t.source.kind === "local") {
@@ -268,7 +267,15 @@ async function docInfo(t: TextTab): Promise<{ client: LspClient; info: DocInfo }
     root = `${shadowDir}${isWin ? "\\" : "/"}${t.source.connId}`;
     path = `${root}${t.source.path}`;
   } else return null;
-  const key = `${lang}|${root.toLowerCase()}`;
+  return { path, root, key: `${LSP_LANG[t.lang.id]}|${root.toLowerCase()}` };
+}
+
+async function docInfo(t: TextTab): Promise<{ client: LspClient; info: DocInfo } | null> {
+  const lang = LSP_LANG[t.lang.id];
+  if (!lang || !lspOn() || missing.has(lang)) return null;
+  const at = await docPath(t);
+  if (!at) return null;
+  const { path, root, key } = at;
   let c = byKey.get(key);
   if (!c || c.dead) {
     c = new LspClient(lang, root);
@@ -347,8 +354,11 @@ function completionSource(t: TextTab) {
 export async function ideClose(t: TextTab) {
   const lang = LSP_LANG[t.lang.id];
   if (!lang || !lspOn() || missing.has(lang)) return;
-  const d = await docInfo(t).catch(() => null);
-  if (d) d.client.close(d.info);
+  // Solo si ya estaba abierto: cerrar una pestaña no arranca un servidor.
+  const at = await docPath(t);
+  const c = at && byKey.get(at.key);
+  const info = c && c.docs.get(fileUri(at.path));
+  if (c && info) c.close(info);
 }
 
 /** Extensiones del IDE para una pestaña (según su lenguaje). */

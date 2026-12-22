@@ -8,6 +8,7 @@ import { api, Conn } from "./api";
 import { app } from "./app";
 import { I } from "./icons";
 import { extra, settings } from "./settings";
+import { P } from "./presentstate";
 import { ask, isDialogOpen, prompt, toast } from "./ui";
 import { errCode, errMsg, h, svg } from "./util";
 import { CustomTab, StatusItem } from "./workspace";
@@ -38,6 +39,7 @@ listen<WebEvent>("web", (e) => {
   const list = early.get(e.payload.label) || [];
   list.push(e.payload);
   early.set(e.payload.label, list.slice(-20));
+  if (early.size > 30) early.delete(early.keys().next().value!);
 });
 
 // Mientras hay un diálogo abierto, el navegador (nativo, siempre encima) se aparta.
@@ -142,7 +144,8 @@ export class WebTab extends CustomTab {
     return { ok, tip: `Por ${v?.name || "el SSH del cliente"} · ${ok ? "conectado" : "sin conexión"}` };
   }
   reconnect() {
-    this.nav("reload");
+    if (this.label) this.nav("reload");
+    else this.open();
   }
   live() {
     return !!this.label && !this.downSince;
@@ -197,12 +200,30 @@ export class WebTab extends CustomTab {
     return { x: r.left, y: r.top, width: r.width, height: r.height };
   }
 
+  private opening = false;
   private async open() {
+    if (this.opening || this.label || this.closed) return;
+    this.opening = true;
+    try {
+      await this.openNow();
+    } finally {
+      this.opening = false;
+    }
+  }
+
+  /** No se ha podido abrir: el motivo y un botón para volver a probar. */
+  private failed(why: string) {
+    this.slot.replaceChildren(h("div.side-note", null, why, " ", h("button.btn.small", { onclick: () => this.open() }, "Reintentar")));
+  }
+
+  private async openNow() {
+    this.slot.replaceChildren(h("div.side-note", null, "Abriendo…"));
     const viaId = this.via || this.conn.via;
     if (viaId && !(await app.remote.ensureConnected(viaId))) {
-      this.slot.replaceChildren(h("div.side-note", null, "No se pudo abrir la conexión SSH por la que va esta web."));
+      this.failed("No se pudo abrir la conexión SSH por la que va esta web.");
       return;
     }
+    if (this.closed) return;
     // Esperar a que la pestaña tenga sitio en pantalla.
     for (let i = 0; i < 10 && this.slot.clientWidth < 50; i++) await new Promise((r) => setTimeout(r, 30));
     try {
@@ -224,16 +245,37 @@ export class WebTab extends CustomTab {
       this.syncVisible();
       this.place();
       app.ws.renderStatus();
+      clearInterval(this.pingTimer);
       this.pingTimer = window.setInterval(() => this.ping(), PING_EVERY);
     } catch (e) {
-      this.slot.replaceChildren(h("div.side-note", null, errMsg(e)));
+      this.failed(errMsg(e));
     }
   }
 
+  private frozen = false;
+  private covered = false;
   /** Enseña el navegador solo si la pestaña se ve y no hay un diálogo encima. */
   syncVisible() {
     if (!this.label) return;
-    const want = this.shown && this.el.isConnected && !isDialogOpen();
+    // 2.3: con foco, lupa, lápiz o telón encima se deja una foto de la web y se aparta.
+    if (P.cover && !this.frozen && this.shown && this.visibleNow) {
+      this.frozen = true;
+      const label = this.label;
+      const late = new Promise<string>((r) => setTimeout(() => r(""), 1500));
+      Promise.race([api.sessionCapture(label, null), late]).catch(() => "").then((png) => {
+        if (P.cover && png) {
+          this.slot.style.background = `url(data:image/png;base64,${png}) 0 0 / 100% 100% no-repeat`;
+        }
+        this.covered = P.cover;
+        this.syncVisible();
+      });
+      return;
+    }
+    if (!P.cover && this.frozen) {
+      this.frozen = this.covered = false;
+      this.slot.style.background = "";
+    }
+    const want = this.shown && this.el.isConnected && !isDialogOpen() && !this.covered;
     if (want === this.visibleNow) return;
     this.visibleNow = want;
     api.webVisible(this.label, want).catch(() => {});
@@ -364,7 +406,12 @@ export function openWebTab(c: Conn, url?: string, via?: string) {
   const existing = app.ws.find(key) as WebTab | undefined;
   if (existing) {
     app.ws.activate(existing);
-    if (url && existing.label) api.webNav(existing.label, "go", url).catch(() => {});
+    if (existing.label) {
+      if (url) api.webNav(existing.label, "go", url).catch(() => {});
+    } else {
+      if (url) existing.url = url;
+      existing.reconnect();
+    }
     return;
   }
   app.ws.addTab(new WebTab(c, url, via));

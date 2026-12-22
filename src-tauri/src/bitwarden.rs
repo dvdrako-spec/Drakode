@@ -209,7 +209,12 @@ fn last_json(s: &str) -> Option<serde_json::Value> {
 
 /// Quita la barra final y pasa a minúsculas para comparar servidores.
 fn norm_url(u: &str) -> String {
-    u.trim().trim_end_matches('/').to_lowercase()
+    let u = u.trim().trim_end_matches('/').to_lowercase();
+    // La CLI deja la dirección vacía cuando es la de bitwarden.com.
+    if matches!(u.as_str(), "" | "bitwarden.com" | "https://bitwarden.com" | "vault.bitwarden.com") {
+        return "https://vault.bitwarden.com".into();
+    }
+    u
 }
 
 #[derive(Serialize, Default)]
@@ -274,7 +279,7 @@ async fn status_inner(server: String, cli: String, with_version: bool) -> CmdRes
             let out = run_bw(&bw, &["status"]).await?;
             (st.status, st.server_url, st.user_email) = read(&out);
         } else {
-            st.warning = format!("La sesión abierta es de {}; para cambiar de servidor hay que cerrarla antes.", st.server_url);
+            st.warning = format!("La sesión abierta es de {}; para cambiar de servidor hay que cerrarla antes.", norm_url(&st.server_url));
         }
     }
     if st.server_url.is_empty() && !want.is_empty() && st.status == "unauthenticated" {
@@ -641,42 +646,117 @@ pub async fn bw_lock() -> CmdResult<()> {
     Ok(())
 }
 
+/// 2.3: colección de Bitwarden con las conexiones de los clientes.
+const COLLECTION: &str = "CLIENTES";
+
+/// Las colecciones de clientes (id y nombre) de `bw list collections`:
+/// «CLIENTES» y las que cuelgan de ella («CLIENTES/NORTE»), sin mirar mayúsculas.
+fn client_collections(all: &serde_json::Value) -> Vec<(String, String)> {
+    let want = bwparse::folder_key(COLLECTION);
+    let s = |v: &serde_json::Value, k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or_default().to_string();
+    all.as_array()
+        .map(|a| {
+            a.iter()
+                .map(|v| (s(v, "id"), s(v, "name")))
+                .filter(|(id, name)| valid_item_id(id) && name.split('/').any(|p| bwparse::folder_key(p) == want))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Lo que Drakode usa de las entradas de `bw list items`, sin contraseñas. Con
+/// `cols`, solo las que están en alguna de esas colecciones.
+fn items_from(all: &serde_json::Value, cols: &[(String, String)]) -> Vec<VaultItem> {
+    let s = |x: Option<&serde_json::Value>| x.and_then(|x| x.as_str()).unwrap_or_default().to_string();
+    let inside = |v: &&serde_json::Value| {
+        cols.is_empty()
+            || v.get("collectionIds")
+                .and_then(|c| c.as_array())
+                .is_some_and(|c| c.iter().filter_map(|x| x.as_str()).any(|id| cols.iter().any(|(want, _)| want == id)))
+    };
+    let Some(all) = all.as_array() else { return Vec::new() };
+    all.iter()
+        .filter(inside)
+        .map(|v| {
+            let name = s(v.get("name"));
+            let login = v.get("login");
+            let is_guide = bwparse::connections_client(&bwparse::fix_mojibake(&name)).is_some();
+            VaultItem {
+                id: s(v.get("id")),
+                username: s(login.and_then(|l| l.get("username"))),
+                uris: login
+                    .and_then(|l| l.get("uris"))
+                    .and_then(|u| u.as_array())
+                    .map(|u| u.iter().map(|x| s(x.get("uri"))).filter(|x| !x.is_empty()).collect())
+                    .unwrap_or_default(),
+                // La nota entera solo de la guía; de las demás, solo sus direcciones.
+                notes: if is_guide { s(v.get("notes")) } else { String::new() },
+                note_hosts: match v.get("notes").and_then(|n| n.as_str()) {
+                    Some(n) if !is_guide => {
+                        let kind = bwparse::parse_item_name(&bwparse::fix_mojibake(&name)).map(|i| i.kind).unwrap_or_default();
+                        bwparse::note_address(n, &kind)
+                    }
+                    _ => Vec::new(),
+                },
+                has_note: v.get("notes").and_then(|n| n.as_str()).is_some_and(|n| !n.trim().is_empty()),
+                name,
+            }
+        })
+        .collect()
+}
+
+/// La lista JSON que devuelve `bw list …` (puede llevar avisos delante).
+fn json_list(out: &str) -> CmdResult<serde_json::Value> {
+    let start = out.find('[').ok_or_else(|| E::msg("Bitwarden no devolvió la lista"))?;
+    Ok(serde_json::from_str(&out[start..])?)
+}
+
+/// Entradas leídas de la bóveda y de dónde salen.
+struct VaultRead {
+    items: Vec<VaultItem>,
+    /// Colección (o colecciones) de clientes; vacío: la bóveda entera.
+    collection: String,
+    warning: String,
+}
+
+/// 2.3: lee las entradas, sin contraseñas: solo la colección CLIENTES o, si la
+/// cuenta no la tiene (p. ej. una personal), la bóveda entera. No sincroniza.
+async fn read_vault() -> CmdResult<VaultRead> {
+    let (key, bw) = session().ok_or_else(|| E::code("bw_locked", "Desbloquea Bitwarden primero"))?;
+    let env = [("BW_SESSION", key.as_str())];
+    let listed = run_bw_env(&bw, &["list", "collections"], &env).await.and_then(|o| json_list(&o));
+    let (cols, warning) = match listed {
+        Ok(v) => (client_collections(&v), String::new()),
+        Err(e) => (Vec::new(), format!("No se pudieron leer las colecciones ({}): se ha leído la bóveda entera.", e.message)),
+    };
+    // Con una sola colección, `bw` ya no saca nada más de la bóveda.
+    let mut args = vec!["list", "items"];
+    if let [(id, _)] = cols.as_slice() {
+        args.extend(["--collectionid", id.as_str()]);
+    }
+    let all = json_list(&run_bw_env(&bw, &args, &env).await?)?;
+    let items = items_from(&all, &cols);
+    if let serde_json::Value::Array(a) = all {
+        a.into_iter().for_each(wipe);
+    }
+    let collection = cols.iter().map(|(_, n)| n.as_str()).collect::<Vec<_>>().join(", ");
+    Ok(VaultRead { items, collection, warning })
+}
+
 /// Lee las entradas de la bóveda (sin contraseñas) y prepara el árbol.
 #[tauri::command]
 pub async fn bw_import_plan() -> CmdResult<ImportPlan> {
     let (key, bw) = session().ok_or_else(|| E::code("bw_locked", "Desbloquea Bitwarden primero"))?;
-    let env = [("BW_SESSION", key.as_str())];
-    let _ = run_bw_env(&bw, &["sync"], &env).await;
-    let out = run_bw_env(&bw, &["list", "items"], &env).await?;
-    let start = out.find('[').ok_or_else(|| E::msg("Bitwarden no devolvió la lista de entradas"))?;
-    let all: serde_json::Value = serde_json::from_str(&out[start..])?;
-    let items: Vec<VaultItem> = all
-        .as_array()
-        .map(|a| {
-            a.iter()
-                .map(|v| {
-                    let s = |x: Option<&serde_json::Value>| x.and_then(|x| x.as_str()).unwrap_or_default().to_string();
-                    let name = s(v.get("name"));
-                    let login = v.get("login");
-                    let is_guide = bwparse::connections_client(&bwparse::fix_mojibake(&name)).is_some();
-                    VaultItem {
-                        id: s(v.get("id")),
-                        username: s(login.and_then(|l| l.get("username"))),
-                        uris: login
-                            .and_then(|l| l.get("uris"))
-                            .and_then(|u| u.as_array())
-                            .map(|u| u.iter().map(|x| s(x.get("uri"))).filter(|x| !x.is_empty()).collect())
-                            .unwrap_or_default(),
-                        // Solo la nota de la guía; las demás no se leen.
-                        notes: if is_guide { s(v.get("notes")) } else { String::new() },
-                        name,
-                    }
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    drop(all);
-    Ok(bwparse::plan_import(&items))
+    let _ = run_bw_env(&bw, &["sync"], &[("BW_SESSION", key.as_str())]).await;
+    let v = read_vault().await?;
+    Ok(ImportPlan { warning: v.warning, ..bwparse::plan_import(&v.items, &v.collection) })
+}
+
+/// 2.3: las entradas de la bóveda para enlazar una conexión a mano o rellenarla
+/// al pegar el nombre de una entrada. Sin contraseñas.
+#[tauri::command]
+pub async fn bw_entries() -> CmdResult<Vec<bwparse::VaultEntry>> {
+    Ok(bwparse::entries(&read_vault().await?.items))
 }
 
 fn to_conn(p: &PlannedConn, keep: Option<&Conn>) -> Conn {
@@ -689,13 +769,28 @@ fn to_conn(p: &PlannedConn, keep: Option<&Conn>) -> Conn {
     }
     c.name = p.name.clone();
     c.group = p.group.clone();
-    c.host = p.host.clone();
-    c.port = p.port;
-    c.user = p.user.clone();
     c.protocol = p.protocol.clone();
-    c.url = p.url.clone();
-    if c.notes.is_empty() || keep.is_none() {
+    // 2.3: una IP o un usuario corregidos a mano se respetan mientras la bóveda
+    // siga diciendo lo mismo que entonces; si la entrada cambia, manda la bóveda.
+    let now = [("host", p.host.clone()), ("port", p.port.to_string()), ("user", p.user.clone()), ("url", p.url.clone())];
+    c.edited.retain(|f, vault| now.iter().any(|(k, v)| k == f && v == vault));
+    if !c.edited.contains_key("host") {
+        c.host = p.host.clone();
+    }
+    if !c.edited.contains_key("port") {
+        c.port = p.port;
+    }
+    if !c.edited.contains_key("user") {
+        c.user = p.user.clone();
+    }
+    if !c.edited.contains_key("url") {
+        c.url = p.url.clone();
+    }
+    // 2.3: la guía se actualiza al volver a cargar, salvo que el técnico haya
+    // cambiado la nota a mano.
+    if c.notes.is_empty() || c.notes == c.guide_notes {
         c.notes = p.notes.clone();
+        c.guide_notes = p.notes.clone();
     }
     c.secret_source = "bitwarden".into();
     c.secret_ref = p.item_id.clone();
@@ -708,7 +803,7 @@ fn to_conn(p: &PlannedConn, keep: Option<&Conn>) -> Conn {
 /// y actualiza las que ya se importaron antes (por la entrada de la bóveda).
 #[tauri::command]
 pub async fn bw_import_apply(conns: Vec<PlannedConn>, replace: bool) -> CmdResult<usize> {
-    let old = crate::sftp::load_conns();
+    let (_files, old) = crate::sftp::conns_for_write()?;
     let find = |id: &str| old.iter().find(|c| c.secret_source == "bitwarden" && !c.personal && c.secret_ref == id);
     let mut out: Vec<Conn> = if replace {
         // 2.0: las creadas a mano (personales) se conservan siempre.
@@ -716,11 +811,20 @@ pub async fn bw_import_apply(conns: Vec<PlannedConn>, replace: bool) -> CmdResul
     } else {
         old.iter().filter(|c| c.personal || !(c.secret_source == "bitwarden" && conns.iter().any(|p| p.item_id == c.secret_ref))).cloned().collect()
     };
-    for p in &conns {
+    // 2.3: las que se quedan van a la misma carpeta de cliente que las cargadas.
+    let groups: Vec<String> = conns.iter().map(|p| p.group.clone()).collect();
+    for c in &mut out {
+        c.group = bwparse::adopt_folders(&c.group, &groups);
+    }
+    // 2.3: si una conexión creada a mano ya usa esa entrada, no se duplica.
+    let mine = |p: &PlannedConn| old.iter().any(|c| c.personal && c.secret_source == "bitwarden" && c.secret_ref == p.item_id && c.protocol == p.protocol);
+    let mut n = 0;
+    for p in conns.iter().filter(|p| !mine(p)) {
         out.push(to_conn(p, find(&p.item_id)));
+        n += 1;
     }
     crate::sftp::save_conns(&out)?;
-    Ok(conns.len())
+    Ok(n)
 }
 
 /// 1.6 (revisión de seguridad): los ids de Bitwarden son UUID. Cualquier otra
@@ -758,11 +862,18 @@ pub fn item_matches(item: &serde_json::Value, host: &str) -> bool {
 /// no deje la conexión esperando para siempre.
 fn output_with_timeout(mut cmd: std::process::Command, limit: Duration) -> Option<std::process::Output> {
     use std::io::Read;
-    let mut child = cmd.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().ok()?;
+    let mut child = cmd.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().ok()?;
     let mut stdout = child.stdout.take()?;
     let reader = std::thread::spawn(move || {
         let mut buf = Vec::new();
         let _ = stdout.read_to_end(&mut buf);
+        buf
+    });
+    // `bw` explica por aquí por qué falla (bloqueado, no encontrado, sin red).
+    let mut stderr = child.stderr.take()?;
+    let errors = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = stderr.read_to_end(&mut buf);
         buf
     });
     let start = Instant::now();
@@ -779,7 +890,7 @@ fn output_with_timeout(mut cmd: std::process::Command, limit: Duration) -> Optio
         }
     };
     let stdout = reader.join().ok()?;
-    Some(std::process::Output { status, stdout, stderr: Vec::new() })
+    Some(std::process::Output { status, stdout, stderr: errors.join().unwrap_or_default() })
 }
 
 /// 1.7: por qué no se ha podido dar la contraseña de una conexión (para
@@ -832,6 +943,14 @@ fn bw_blocking(key: &Secret, bw: &Path, args: &[&str], limit: Duration) -> Resul
     output_with_timeout(cmd, limit).ok_or_else(|| Miss::new("timeout", "Bitwarden no ha respondido a tiempo (30 s)"))
 }
 
+/// Lo último que dijo `bw` al fallar (por la salida de errores o la normal).
+fn error_text(out: &std::process::Output) -> String {
+    [&out.stderr, &out.stdout]
+        .iter()
+        .find_map(|b| String::from_utf8_lossy(b).lines().rev().map(|l| strip_ansi(l).trim().to_string()).find(|l| !l.is_empty()))
+        .unwrap_or_default()
+}
+
 /// La entrada entera de la bóveda enlazada a la conexión (con la contraseña:
 /// quien la use debe borrarla). Comprueba el enlace y, en el árbol común, que
 /// la entrada sea de ese equipo (por IP o por nombre).
@@ -849,15 +968,16 @@ fn fetch_item(conn: &Conn) -> Result<zeroize::Zeroizing<String>, Miss> {
     let out = bw_blocking(&key, &bw, &["get", "item", item_id], Duration::from_secs(30))?;
     let raw = zeroize::Zeroizing::new(String::from_utf8_lossy(&out.stdout).into_owned());
     if !out.status.success() {
-        let low = raw.to_lowercase();
-        if low.contains("not found") || low.trim().is_empty() {
+        let why = error_text(&out);
+        let low = why.to_lowercase();
+        if low.contains("not found") {
             return Err(Miss::new("not_found", "La entrada enlazada ya no está en la bóveda (¿borrada o movida?). Sincroniza o vuelve a enlazarla"));
         }
         if low.contains("session") || low.contains("locked") {
             *lock(&SESSION) = None;
             return Err(Miss::new("locked", "La sesión de Bitwarden ha caducado: desbloquea otra vez"));
         }
-        return Err(Miss::new("bw_error", format!("Error de bw: {}", strip_ansi(raw.lines().last().unwrap_or("")).trim())));
+        return Err(Miss::new("bw_error", format!("Error de bw: {}", if why.is_empty() { "terminó sin decir por qué" } else { &why })));
     }
     let start = raw.find('{').ok_or_else(|| Miss::new("bw_error", "bw no devolvió la entrada"))?;
     let json = zeroize::Zeroizing::new(raw[start..].to_string());
@@ -968,7 +1088,7 @@ pub async fn bw_sync() -> CmdResult<BwSync> {
     let r = tokio::task::spawn_blocking(move || bw_blocking(&key, &bw, &["sync"], Duration::from_secs(25))).await;
     let (ok, err) = match r {
         Ok(Ok(out)) if out.status.success() => (true, String::new()),
-        Ok(Ok(out)) => (false, strip_ansi(String::from_utf8_lossy(&out.stdout).lines().last().unwrap_or("sin respuesta del servidor")).trim().to_string()),
+        Ok(Ok(out)) => (false, Some(error_text(&out)).filter(|t| !t.is_empty()).unwrap_or_else(|| "sin respuesta del servidor".into())),
         Ok(Err(m)) => (false, m.message),
         Err(e) => (false, e.to_string()),
     };
@@ -1009,6 +1129,18 @@ pub async fn bw_copy_item(item_id: String, field: String, reveal: Option<bool>) 
     copy_or_reveal(conn, field, reveal.unwrap_or(false)).await
 }
 
+/// 2.3: la nota de una entrada, en texto normal. Se lee de la bóveda al pedirla
+/// con un clic y no se guarda (puede llevar datos delicados).
+#[tauri::command]
+pub async fn bw_note(item_id: String) -> CmdResult<String> {
+    let conn = Conn { id: format!("item:{item_id}"), secret_source: "bitwarden".into(), secret_ref: item_id, ..Default::default() };
+    let json = tokio::task::spawn_blocking(move || fetch_item(&conn)).await.map_err(|e| E::msg(e.to_string()))?.map_err(|m| E::code(&m.code, m.message))?;
+    let item: serde_json::Value = serde_json::from_str(&json)?;
+    let note = bwparse::plain_note(item.get("notes").and_then(|n| n.as_str()).unwrap_or_default());
+    wipe(item);
+    Ok(note)
+}
+
 /// Copia el campo al portapapeles (la contraseña se borra a los 30 s) o, con
 /// `reveal`, lo devuelve para enseñarlo un momento (lo pide el técnico con un clic).
 async fn copy_or_reveal(conn: Conn, field: String, reveal: bool) -> CmdResult<String> {
@@ -1029,17 +1161,14 @@ async fn copy_or_reveal(conn: Conn, field: String, reveal: bool) -> CmdResult<St
     if reveal {
         return Ok(value.as_str().to_string());
     }
-    crate::clip::write_text(value.as_str())?;
     if field == "password" {
+        crate::clip::write_secret(value.as_str())?;
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_secs(30));
-            if let Ok(mut cb) = arboard::Clipboard::new() {
-                if cb.get_text().map(|t| zeroize::Zeroizing::new(t).as_str() == value.as_str()).unwrap_or(false) {
-                    let _ = cb.set_text(String::new());
-                    let _ = cb.clear();
-                }
-            }
+            crate::clip::clear_if(value.as_str());
         });
+    } else {
+        crate::clip::write_text(value.as_str())?;
     }
     Ok(String::new())
 }
@@ -1109,6 +1238,42 @@ mod tests {
     }
 
     #[test]
+    fn notas_al_volver_a_cargar() {
+        let plan = |notes: &str| -> PlannedConn {
+            serde_json::from_value(serde_json::json!({"itemId": "x", "itemName": "", "name": "", "group": "", "host": "", "port": 22, "user": "",
+                "protocol": "ssh", "kind": "generic", "url": "", "notes": notes}))
+            .unwrap()
+        };
+        let first = to_conn(&plan("IP vieja"), None);
+        assert_eq!(to_conn(&plan("IP nueva"), Some(&first)).notes, "IP nueva");
+        let mine = Conn { notes: "Mi nota".into(), ..first };
+        assert_eq!(to_conn(&plan("IP nueva"), Some(&mine)).notes, "Mi nota");
+    }
+
+    #[test]
+    fn solo_la_coleccion_de_clientes() {
+        const A: &str = "0f8fad5b-d9cb-469f-a165-70867728950e";
+        const B: &str = "1f8fad5b-d9cb-469f-a165-70867728950e";
+        const C: &str = "2f8fad5b-d9cb-469f-a165-70867728950e";
+        let cols = client_collections(&serde_json::json!([
+            {"id": A, "name": "Clientes"}, {"id": B, "name": "CLIENTES/NORTE"}, {"id": C, "name": "EX CLIENTES"}
+        ]));
+        assert_eq!(cols.iter().map(|c| c.0.as_str()).collect::<Vec<_>>(), [A, B]);
+        let all = serde_json::json!([
+            {"id": "1", "name": "uno", "collectionIds": [A], "login": {"username": "u", "password": "x", "uris": [{"uri": "10.0.0.1"}]}},
+            {"id": "2", "name": "dos", "collectionIds": [C, B], "login": null},
+            {"id": "3", "name": "tres", "collectionIds": [C]},
+            {"id": "4", "name": "personal"}
+        ]);
+        let ids = |c: &[(String, String)]| items_from(&all, c).into_iter().map(|i| i.id).collect::<Vec<_>>();
+        assert_eq!(ids(&cols), ["1", "2"]);
+        // Sin esa colección (cuenta personal): toda la bóveda.
+        assert!(client_collections(&serde_json::json!([])).is_empty());
+        assert_eq!(ids(&[]), ["1", "2", "3", "4"]);
+        assert_eq!(json_list("aviso\n[]").unwrap(), serde_json::json!([]));
+    }
+
+    #[test]
     fn encaja_por_nombre_de_equipo() {
         let item = serde_json::json!({"name": "DEMO LANMEDIA\\TORRE > MX-ONE - MXONE_ADMIN - SSH"});
         assert!(name_matches(&item, "MX-ONE"));
@@ -1121,7 +1286,7 @@ mod tests {
 
     #[test]
     fn entrada_del_mismo_equipo() {
-        let item = serde_json::json!({"name": "KUTXA\\TORRE > MX-ONE - admin - SSH", "login": {"uris": [{"uri": "ssh://10.1.1.10:22"}]}});
+        let item = serde_json::json!({"name": "NORTE\\TORRE > MX-ONE - admin - SSH", "login": {"uris": [{"uri": "ssh://10.1.1.10:22"}]}});
         assert!(item_matches(&item, "10.1.1.10"));
         assert!(item_matches(&item, "mx-one"));
         assert!(!item_matches(&item, "10.1.1.1"));
@@ -1161,5 +1326,42 @@ mod tests {
         let _ = find_bw(r"C:\no\existe\bw.exe");
         std::env::set_var("DRAKODE_PRUEBA_X", "C:\\X");
         assert_eq!(expand_env(r"%DRAKODE_PRUEBA_X%\npm;%NO_EXISTE_Y%"), r"C:\X\npm;%NO_EXISTE_Y%");
+    }
+
+    /// 2.3: lo corregido a mano se respeta al volver a cargar el árbol, hasta
+    /// que la bóveda cambie ese dato.
+    #[test]
+    fn respeta_lo_corregido_a_mano() {
+        let plan = |host: &str| PlannedConn {
+            item_id: "e1".into(),
+            item_name: "x".into(),
+            name: "MX-ONE".into(),
+            group: "CLI".into(),
+            host: host.into(),
+            port: 22,
+            user: "admin".into(),
+            protocol: "ssh".into(),
+            kind: "mxone".into(),
+            url: String::new(),
+            notes: String::new(),
+            inner: vec![],
+        };
+        let first = to_conn(&plan("10.0.0.1"), None);
+        let mut fixed = first.clone();
+        fixed.host = "10.0.0.9".into();
+        fixed.track_edits(&first);
+        assert_eq!(fixed.edited.get("host").map(String::as_str), Some("10.0.0.1"));
+        // La bóveda sigue igual: manda lo corregido, y lo demás se actualiza.
+        let again = to_conn(&plan("10.0.0.1"), Some(&fixed));
+        assert_eq!((again.host.as_str(), again.user.as_str()), ("10.0.0.9", "admin"));
+        // La bóveda cambia: manda la bóveda y se olvida la corrección.
+        let newer = to_conn(&plan("10.0.0.50"), Some(&again));
+        assert_eq!(newer.host, "10.0.0.50");
+        assert!(newer.edited.is_empty());
+        // Volver al valor de la bóveda también la olvida.
+        let mut back = fixed.clone();
+        back.host = "10.0.0.1".into();
+        back.track_edits(&fixed);
+        assert!(back.edited.is_empty());
     }
 }

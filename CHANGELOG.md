@@ -5,6 +5,48 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ## [Sin publicar]
 
+## [2.3.0] - 2026-12-22
+
+### Añadido
+- Markdown: la separación entre el código y la vista previa se arrastra para dar más espacio a un lado u otro (doble clic: partes iguales). El reparto se recuerda.
+- Modo Presentar (F9 o el botón de arriba) para formaciones y reuniones: letra grande, sin árbol ni avisos y con datos ficticios en la terminal, el árbol y las pestañas. Barra con foco, lupa, lápiz, teclas en pantalla (nunca lo que el equipo no repite, como las contraseñas), tema claro para proyector y telón con cuenta atrás. Al terminar, todo vuelve a como estaba.
+- Terminal por bloques: un clic en un comando ya ejecutado lo destaca y apaga el resto; ↑ y ↓ pasan a otro y Esc vuelve. Se puede quitar en Ajustes.
+- Inicio con las sesiones abiertas en miniatura, los clientes y el buscador.
+- El logo se dibuja mientras conecta y se pone en rojo si falla.
+- Tamaño de letra de la terminal en Ajustes y con Ctrl +, Ctrl - y Ctrl 0 (antes era fijo).
+- Buscador (Ctrl K) por equipo y cliente: «mxone de cliente ejemplo» enseña primero esa conexión y debajo las demás del cliente. Si el cliente no tiene ese equipo, lo dice y ofrece añadirlo o buscarlo en Bitwarden.
+- Ficha de la conexión con un clic: copiar la IP, el usuario y la contraseña, verla 15 segundos y corregir la IP o el usuario ahí mismo. El doble clic sigue conectando.
+- Página del cliente en «Lista»: dirección, usuario, contraseña y estado de todos los equipos, para corregirlos en la propia fila, con lo que falta en ámbar.
+- Bitwarden: al cargar conexiones, la lista «No se cargan» enseña las entradas mal escritas, dice qué corregir en cada una, las abre en la web de la bóveda y se puede copiar. Lo que es normal que no se cargue (VPN, SQL, programas) va aparte.
+- Página del cliente: todas sus VPN en «Acceso VPN» y, en «Otros usuarios y contraseñas», los programas, SQL y webs de dentro de sus servidores y las entradas que acaban en otra cosa que no es SSH, RDP ni WEB, con botones para copiar el usuario y la contraseña y leer la nota de Bitwarden. En el escritorio remoto de ese servidor, también en su ficha y con clic derecho.
+
+### Cambiado
+- El marco de la ventana toma el color del cliente con el que se trabaja y los botones principales dejan de ser azules.
+- Página del cliente con cabecera de su color, y Archivos y Ajustes con filas y controles más grandes. La transferencia en marcha se ve de lejos.
+- Letra más grande por defecto: 15 en la terminal y 14 en el editor.
+- Nueva conexión: un campo para pegar una IP, `usuario@ip`, una web o el nombre de la entrada de Bitwarden rellena el resto, y lo menos usado queda en «Más opciones».
+- Bitwarden: volver a cargar el árbol respeta la IP y el usuario corregidos a mano mientras la entrada no cambie en la bóveda.
+- Bitwarden: Drakode carga solo la colección CLIENTES. Si la cuenta no la tiene (p. ej. una personal), lee la bóveda entera como antes.
+- Bitwarden: las carpetas de un mismo cliente o sede que solo cambian en mayúsculas o espacios se juntan en una, también las de las conexiones que ya tenías.
+
+### Corregido
+- Modo demo: también cambia las IP con color y el nombre del equipo en la línea de comandos, y se aplica a las terminales ya abiertas.
+- Bitwarden: las entradas «- HTTP» sin esquema abren por http (puerto 80), las webs conservan la ruta (`/login`) y, con varias direcciones, se usa la que va con el protocolo.
+- Bitwarden: si la entrada no tiene dirección en la URI ni en la guía, se usa la de su propia nota (también si viene en HTML de Remote Desktop Manager o lleva otras IP, como la de NTP); se entienden URI como «SSH:10.1.1.1» y las entradas «- RDP» que llevan a un portal web se abren como web.
+- Bitwarden: si la guía da varias IP para un equipo, se usa la de la línea que lo nombra.
+- Bitwarden: se entienden nombres con «>» en vez de guiones, sin «>» pero con sus cuatro partes, o con el usuario y el protocolo al revés.
+- Bitwarden: la nota de la guía CONEXIONES se actualiza al volver a cargar, salvo que la hayas cambiado a mano.
+- Revisión completa del código. Guardar: lo que se escribe mientras se guarda (o se sube al servidor) sigue contando como cambio sin guardar, y dos guardados seguidos no se pisan.
+- Ajustes, conexiones e historial de comandos: ya no se pierden los últimos cambios al cerrar, y si un archivo de configuración se daña se conserva una copia.
+- Importar, restaurar o sincronizar conexiones guarda primero las nuevas y borra después, y mantiene los saltos SSH y túneles entre ellas.
+- SFTP: seleccionar no repinta la lista (el doble clic y el arrastre funcionan siempre), una carpeta lenta no sustituye a la que ya se ve y «Ctrl+A» y borrar solo tocan lo visible con el filtro puesto.
+- Terminal: no se pierde la primera salida al conectar y la reconexión no repite preguntas ya contestadas.
+- Escritorio remoto: la espera entre reintentos crece de verdad y no quedan teclas pulsadas al cambiar de pestaña.
+- Borrar una conexión desde su ventana la manda a la papelera, y «Plegar todas» pliega también el árbol común.
+- Cortar solo borra el texto cuando ya está en el portapapeles.
+- El cierre por inactividad espera a que terminen las transferencias.
+- Visores: los registros grandes filtran sin mezclar resultados, el hexadecimal llega al final de los archivos grandes y los PDF largos gastan menos memoria.
+
 ## [2.2.0] - 2026-12-19
 
 ### Añadido

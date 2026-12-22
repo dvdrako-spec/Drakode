@@ -1,4 +1,5 @@
 // Pestañas, grupos (editor dividido), edición y guardado.
+import { keepShot } from "./inicio";
 import { writeClip } from "./clip";
 import { Annotation, ChangeSet, EditorState } from "@codemirror/state";
 import {
@@ -659,18 +660,26 @@ export class Workspace {
     if (t.source.kind !== "local") return;
     if (t.isDirty() && !force) return;
     try {
+      // La fecha se mira ANTES de leer: si cambia entre medias, se vuelve a detectar.
+      const st = await api.stat(t.source.path);
       const doc = await api.readText(t.source.path);
       const g = t.group;
+      if (g && g.active === t && g.view) t.state = g.view.state;
+      // Se ha escrito mientras se leía el disco: no se pisa, se avisa.
+      if (!force && t.isDirty()) {
+        t.externalChange = true;
+        t.mtime = st.modified;
+        if (g?.active === t) g.renderContent();
+        return;
+      }
       t.encoding = doc.encoding;
       t.eol = doc.eol;
       t.markFormatSaved();
       t.externalChange = false;
       t.deletedOutside = false;
-      if (g && g.active === t && g.view) t.state = g.view.state;
       this.applyChanges(t, { from: 0, to: t.state.doc.length, insert: doc.text });
       t.saved = t.state.doc;
       if (t.twin) t.twin.saved = t.saved;
-      const st = await api.stat(t.source.path);
       t.mtime = st.modified;
       g?.renderTabs();
       g?.renderContent();
@@ -682,10 +691,24 @@ export class Workspace {
 
   /** Al volver a la ventana: recarga archivos cambiados fuera (si no hay cambios propios). */
   async checkExternalChanges() {
+    if (this.checkingExternal) return;
+    this.checkingExternal = true;
+    try {
+      await this.checkExternalNow();
+    } finally {
+      this.checkingExternal = false;
+    }
+  }
+  private checkingExternal = false;
+
+  private async checkExternalNow() {
     for (const t of this.allTabs()) {
       if (!(t instanceof TextTab) || t.source.kind !== "local" || !t.mtime || t.isTwin) continue;
+      // Guardándose ahora mismo: la fecha nueva es la nuestra.
+      if (this.saving.has(t)) continue;
       try {
         const st = await api.stat(t.source.path);
+        if (this.saving.has(t)) continue;
         if (!st.exists) {
           // 1.5.3: avisar si el archivo se borró o se movió fuera.
           if (!t.deletedOutside) {
@@ -714,22 +737,39 @@ export class Workspace {
 
   // ----- guardar -----
 
-  async save(t: Tab | null = this.active, saveAs = false, force = false): Promise<boolean> {
+  /** Guardados en curso: de uno en uno por pestaña (dos Ctrl+S seguidos no se cruzan). */
+  private saving = new Map<TextTab, Promise<boolean>>();
+
+  async save(t: Tab | null = this.active, saveAs = false): Promise<boolean> {
     if (!(t instanceof TextTab)) return true;
-    void force;
+    const prev = this.saving.get(t);
+    const run = (prev ?? Promise.resolve(true)).catch(() => false).then(() => this.saveNow(t, saveAs, false, !!prev));
+    this.saving.set(t, run);
+    try {
+      return await run;
+    } finally {
+      if (this.saving.get(t) === run) this.saving.delete(t);
+    }
+  }
+
+  private async saveNow(t: TextTab, saveAs: boolean, force: boolean, queued = false): Promise<boolean> {
     if (t.group?.active === t && t.group.view) t.state = t.group.view.state;
-    let text = t.state.doc.toString();
+    // Lo que se escribe en el disco es ESTE texto: lo que se teclee mientras se
+    // guarda sigue contando como cambio sin guardar.
+    let doc = t.state.doc;
+    let text = doc.toString();
     // 1.5: formatear al guardar (JSON, YAML, XML, shell con shfmt, Python con ruff).
     if (settings.formatOnSave && !t.readonly && !saveAs && t.source.kind !== "untitled") {
       const f = await formatForSave(t, text);
-      if (f !== null && f !== text) {
-        this.replaceContent(t, f);
-        text = t.state.doc.toString();
-      }
+      if (t.group?.active === t && t.group.view) t.state = t.group.view.state;
+      // Si se ha seguido escribiendo mientras se formateaba, no se pisa.
+      if (f !== null && f !== text && t.state.doc.eq(doc)) this.replaceContent(t, f);
+      doc = t.state.doc;
+      text = doc.toString();
     }
     // 1.5.3: Ctrl+S sin cambios no reescribe (ni vuelve a subir) el archivo.
     if (!saveAs && t.source.kind !== "untitled" && !t.isDirty() && !t.deletedOutside) {
-      toast("No hay cambios que guardar");
+      if (!queued) toast("No hay cambios que guardar");
       return true;
     }
     // 1.5.3: Windows-1252 no tiene →, ✓, emojis…: avisar antes de perderlos.
@@ -765,7 +805,7 @@ export class Workspace {
       if (where === "remote") {
         const { prompt } = await import("./ui");
         const dest = (await prompt("Guardar en el servidor", "Ruta completa en el servidor", s.path))?.trim();
-        if (!dest || dest === s.path) return dest === s.path ? this.save(t) : false;
+        if (!dest || dest === s.path) return dest === s.path ? this.saveNow(t, false, false) : false;
         try {
           const st = await api.sftpStat(s.connId, dest);
           if (st.exists) {
@@ -783,7 +823,7 @@ export class Workspace {
         t.source = { kind: "remote", connId: s.connId, connName: s.connName, path: dest };
         t.lang = langFor(dest);
         this.reconfigure(t, langC.reconfigure(langExt(t.lang)));
-        t.saved = t.state.doc;
+        t.saved = doc;
         await api.historyAdd(t.historyKey(), t.displayPath(), text, "subido").catch(() => null);
         addRecent({ path: dest, kind: "remote", connId: s.connId, connName: s.connName });
         toast(`Guardado en ${s.connName}: ${dest}`);
@@ -809,7 +849,7 @@ export class Workspace {
       t.lang = langFor(path);
       this.reconfigure(t, langC.reconfigure(langExt(t.lang)));
       this.reconfigure(t, ideC.reconfigure(ideExt(t)));
-      t.saved = t.state.doc;
+      t.saved = doc;
       t.mtime = (await api.stat(path)).modified;
       addRecent({ path, kind: "file" });
       this.afterSave(t);
@@ -822,7 +862,7 @@ export class Workspace {
       }
       try {
         t.mtime = await api.writeText(t.source.path, text, t.encoding, t.eol);
-        t.saved = t.state.doc;
+        t.saved = doc;
         t.externalChange = false;
         api.historyAdd(t.historyKey(), t.source.path, text, "guardado").catch(() => {});
         this.afterSave(t);
@@ -857,7 +897,7 @@ export class Workspace {
         }
       }
       t.mtime = await api.sftpWriteText(s.connId, s.path, text, t.encoding, t.eol);
-      t.saved = t.state.doc;
+      t.saved = doc;
       await api.historyAdd(t.historyKey(), t.displayPath(), text, "subido").catch(() => null);
       toast(`Subido a ${s.connName}`);
       this.afterSave(t);
@@ -866,7 +906,7 @@ export class Workspace {
       if (errCode(e) === "not_connected" && !force) {
         // 1.5: se reconecta sola y vuelve a intentar guardar una vez.
         toast("La conexión se había cerrado: reconectando…");
-        if (await app.remote.ensureConnected(s.connId)) return this.save(t, false, true);
+        if (await app.remote.ensureConnected(s.connId)) return this.saveNow(t, false, true);
         toast("No se pudo reconectar. Guarda de nuevo cuando vuelva la conexión.", "error");
       } else if (errCode(e) === "not_connected") {
         toast("La conexión se cerró. Vuelve a conectar desde Archivos remotos y guarda de nuevo.", "error");
@@ -1017,6 +1057,7 @@ export class Workspace {
       this.saveSession();
     }
     if (t instanceof CustomTab) {
+      keepShot(t);
       t.onHide();
       t.dispose();
     }
@@ -1045,7 +1086,7 @@ export class Workspace {
       const undo: [string, () => void] = ["Deshacer", async () => {
         if (undoSession) (await import("./detach")).openRef(undoSession).catch((e) => toast(errMsg(e), "error"));
         else if (undoRef) {
-          this.closed = this.closed.filter((x) => !(x.path === undoRef.path && x.kind === undoRef.kind));
+          this.closed = this.closed.filter((x) => !(x.path === undoRef.path && x.kind === undoRef.kind && x.connId === undoRef.connId));
           await this.reopen(undoRef);
         }
       }];
@@ -1060,10 +1101,15 @@ export class Workspace {
   private bulkVisits: Visit[] = [];
 
   async closeAll(except?: Tab, includePinned = false): Promise<boolean> {
+    return this.closeMany(this.allTabs().filter((t) => t !== except && (!t.pinned || includePinned)));
+  }
+
+  /** Cierra varias, de una en una (cada una puede preguntar). */
+  async closeMany(tabs: Tab[]): Promise<boolean> {
     this.bulkClosing = true;
     try {
-      for (const t of [...this.allTabs()]) {
-        if (t === except || (t.pinned && !includePinned)) continue;
+      for (const t of tabs) {
+        if (!t.group) continue;
         if (!(await this.closeTab(t))) return false;
       }
       return true;
@@ -1323,7 +1369,7 @@ export class Workspace {
         { label: "Desplegar todos", action: () => foldAll(this, false) },
         { separator: true, label: "" },
         { label: `Reconectar las pestañas de ${client}`, action: () => this.reconnectClient(client) },
-        { label: `Cerrar las pestañas de ${client}`, action: () => tabs.filter((t) => !t.pinned).forEach((t) => this.closeTab(t)) },
+        { label: `Cerrar las pestañas de ${client}`, action: () => this.closeMany(tabs.filter((t) => !t.pinned)) },
       ]);
     }
   }

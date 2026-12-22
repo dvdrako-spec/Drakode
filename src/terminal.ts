@@ -25,6 +25,8 @@ import { colorCommand, MORE_RE, OutputHighlighter, palette, splitPrompt } from "
 import { markFailed, markOk } from "./connstate";
 import { endTask, setTask } from "./tasks";
 import { displayName } from "./names";
+import { Blocks } from "./termblocks";
+import { P } from "./presentstate";
 
 interface TermEvent { id: number; kind: "data" | "closed"; data: string; code: number | null; dropped: boolean }
 
@@ -33,7 +35,22 @@ export type TermMode = "ssh" | "local" | "tail";
 const live = new Map<number, TerminalTab>();
 let demo: typeof import("./anon") | null = null;
 import("./anon").then((m) => (demo = m));
-listen<TermEvent>("term", (e) => live.get(e.payload.id)?.onEvent(e.payload));
+// Lo que llega de una sesión recién abierta antes de saber su número: se guarda
+// y se vuelca al apuntarla (se perdían las primeras líneas del servidor).
+let opening = 0;
+const early = new Map<number, TermEvent[]>();
+listen<TermEvent>("term", (e) => {
+  const t = live.get(e.payload.id);
+  if (t) t.onEvent(e.payload);
+  else if (opening > 0) {
+    const l = early.get(e.payload.id) || [];
+    if (l.length < 2000) l.push(e.payload);
+    early.set(e.payload.id, l);
+  }
+});
+
+/** 2.3: letra de la terminal (con el aumento de Presentar). */
+export const termFont = () => Math.round((settings.termFontSize || 15) * P.zoom);
 
 function theme() {
   // Selección bien visible en los dos temas (en la 1.1 casi no se veía en oscuro).
@@ -87,6 +104,9 @@ export class TerminalTab extends CustomTab {
   private hl = new OutputHighlighter(palette(isDark()));
   private decoder = new TextDecoder("utf-8");
   private flushTimer: number | undefined;
+  private bannerTimer: number | undefined;
+  private disposed = false;
+  private offSettings: () => void;
   /** Último trozo de salida (para detectar «--More--» partido en dos). */
   private tail = "";
   /** 1.7: estado de los túneles de la conexión (indicador en la pestaña). */
@@ -96,13 +116,16 @@ export class TerminalTab extends CustomTab {
   private steps: import("./connsteps").ConnSteps | null = null;
   /** 1.7: grabación para reproducir (asciicast). */
   rec: import("./recorder").Recording | null = null;
+  /** 2.3: comandos por bloques. */
+  readonly blocks: Blocks;
+  private gl: { dispose(): void } | null = null;
 
   constructor(public conn: Conn, public mode: TermMode = "ssh", public tailPath = "", private cwd = "") {
     super();
     this.n = ++TerminalTab.count;
     this.term = new Terminal({
       fontFamily: '"JetBrains Mono Variable", "JetBrains Mono", "Cascadia Mono", Consolas, monospace',
-      fontSize: 13,
+      fontSize: termFont(),
       lineHeight: 1.35,
       cursorBlink: mode !== "tail",
       scrollback: 20000,
@@ -126,6 +149,7 @@ export class TerminalTab extends CustomTab {
     this.term.open(this.host);
     // 2.0: dibujar con la tarjeta gráfica si la hay (más fluido con mucha salida).
     this.useGpu();
+    this.blocks = new Blocks(this.term, this.host);
     this.term.onData((d) => this.onInput(d));
     this.term.onBinary((d) => this.send(d));
     this.term.onResize(({ cols, rows }) => {
@@ -151,9 +175,11 @@ export class TerminalTab extends CustomTab {
     });
     this.ro = new ResizeObserver(() => this.onResize());
     this.ro.observe(this.host);
-    onSettingsChange(() => {
+    this.offSettings = onSettingsChange(() => {
+      if (this.disposed) return;
       this.term.options.theme = theme();
       this.hl.palette = palette(isDark());
+      this.applyFont();
     });
   }
 
@@ -163,6 +189,7 @@ export class TerminalTab extends CustomTab {
    * se pierde, se queda el dibujo normal. Ajustes › General › Terminal acelerado.
    */
   private async useGpu() {
+    if (this.gl || this.disposed) return;
     const mode = settings.termGpu || "auto";
     if (mode === "off") return;
     try {
@@ -172,15 +199,73 @@ export class TerminalTab extends CustomTab {
       }
       if (!document.createElement("canvas").getContext("webgl2")) return;
       const { WebglAddon } = await import("@xterm/addon-webgl");
+      if (this.disposed || this.plain) return;
       const gl = new WebglAddon();
+      this.gl = gl;
       gl.onContextLoss(() => {
         gl.dispose();
+        this.gl = null;
         import("./ui").then((m) => m.noteError("Terminal: se perdió la aceleración gráfica; se sigue sin ella"));
       });
       this.term.loadAddon(gl);
     } catch (e) {
       import("./ui").then((m) => m.noteError(`Terminal: sin aceleración gráfica (${errMsg(e)})`));
     }
+  }
+
+  /** 2.3: sin tarjeta gráfica mientras dura la lupa (su dibujo no se puede copiar). */
+  private plain = false;
+  setPlain(on: boolean) {
+    this.plain = on;
+    if (on) {
+      this.gl?.dispose();
+      this.gl = null;
+    } else this.useGpu();
+  }
+
+  /** 2.3: aplica el tamaño de letra si ha cambiado. */
+  applyFont() {
+    const n = termFont();
+    if (this.term.options.fontSize === n) return;
+    this.term.options.fontSize = n;
+    this.onResize();
+  }
+
+  /** Lo que hay en la línea del cursor hasta el cursor. */
+  beforeCursor(): string {
+    const b = this.term.buffer.active;
+    return b.getLine(b.baseY + b.cursorY)?.translateToString(false, 0, b.cursorX) || "";
+  }
+
+  // 2.3: al presentar con datos ficticios, lo que YA estaba en pantalla también
+  // cambia. Se guarda lo de verdad y vuelve al terminar, con lo recibido después.
+  private held = "";
+  private heldTimer = 0;
+  private real: { screen: string; raw: string[]; size: number } | null = null;
+  async showDemo(on: boolean, conn: Conn | null) {
+    const m = await import("./anon");
+    await new Promise<void>((r) => this.term.write(this.hl.flush(), r));
+    if (this.disposed) return;
+    if (conn) this.conn = conn;
+    let screen: string;
+    if (on) {
+      if (this.real) return;
+      this.real = { screen: this.serializer.serialize({ scrollback: 5000 }), raw: [], size: 0 };
+      screen = m.demoText(this.real.screen);
+      this.blocks.mapPrompts(m.demoText);
+    } else {
+      if (!this.real) return;
+      screen = this.real.screen + this.real.raw.join("");
+      this.real = null;
+      this.blocks.mapPrompts(m.undoText);
+    }
+    this.held = "";
+    clearTimeout(this.heldTimer);
+    this.term.reset();
+    this.term.write(screen);
+    // El aviso de arriba (en producción se queda) también lleva la IP.
+    const note = this.banner.querySelector("span");
+    if (note?.textContent) note.textContent = on ? m.demoText(note.textContent) : m.undoText(note.textContent);
   }
 
   title() {
@@ -229,6 +314,7 @@ export class TerminalTab extends CustomTab {
       { label: app.ws.groups.length > 1 ? "Quitar la división" : "Dividir sesión", key: "Ctrl+\\", action: () => this.splitView() },
       { label: isFull() ? "Salir de pantalla completa" : "Pantalla completa", key: "F11", action: () => setFull(!isFull()) },
       { label: "Buscar en terminal", key: "Ctrl+F", action: () => this.openFind() },
+      { label: "Destacar el último comando", action: () => { if (!this.blocks.openLast()) toast("Aún no hay ningún comando que destacar"); this.term.focus(); } },
     ];
     if (this.mode === "ssh") {
       items.push({ separator: true, label: "" });
@@ -333,6 +419,8 @@ export class TerminalTab extends CustomTab {
       if (changed) this.group?.renderTabs();
     };
     await read();
+    clearInterval(this.tunTimer);
+    if (this.disposed) return;
     this.tunTimer = window.setInterval(read, 20000);
   }
 
@@ -368,8 +456,10 @@ export class TerminalTab extends CustomTab {
   /** 1.7: escribe la contraseña de la conexión (Bitwarden o la escrita al conectar) sin enseñarla. */
   async typeSecret(): Promise<void> {
     if (this.mode !== "ssh" || this.state !== "open") return;
-    const line = this.screenText(2).split("\n").filter((l) => l.trim()).pop() || "";
-    if (!/(pass(word|phrase)?|contrase|clave|senha|kennwort)[^\n]*[:>]?\s*$/i.test(line)) {
+    // La línea del cursor: es donde está la petición (debajo puede quedar texto viejo).
+    const b = this.term.buffer.active;
+    const line = b.getLine(b.baseY + b.cursorY)?.translateToString(true) || "";
+    if (!/(pass(word|phrase|code)?|contrase|clave|senha|kennwort)[^\n]*[:>]\s*$/i.test(line)) {
       const ok = await ask("¿Escribir la contraseña?", `No veo que el equipo esté pidiendo una contraseña ahora mismo:\n\n  ${line.trim().slice(-120) || "(línea vacía)"}\n\nSi la escribo y no la pide, se vería en pantalla.`, [
         { label: "Cancelar", value: false, primary: true },
         { label: "Escribirla igualmente", value: true },
@@ -440,6 +530,7 @@ export class TerminalTab extends CustomTab {
   }
 
   private setBanner(text: string, kind: "info" | "error" | "" = "info", action?: [string, () => void]) {
+    clearTimeout(this.bannerTimer);
     clear(this.banner);
     this.banner.className = `term-banner ${kind}`;
     if (!text) return;
@@ -453,7 +544,9 @@ export class TerminalTab extends CustomTab {
   }
 
   async start() {
+    if (this.disposed) return;
     this.state = "connecting";
+    this.decoder = new TextDecoder("utf-8");
     this.setBanner(this.mode === "local" ? "Abriendo PowerShell…" : "");
     if (this.mode !== "local") {
       // 2.0: pasos visibles mientras conecta (túnel → equipo → autenticación → listo).
@@ -466,6 +559,7 @@ export class TerminalTab extends CustomTab {
       } else this.setBanner(`Conectando con ${this.conn.host}:${this.conn.port}…`);
       app.remote.lastError.delete(this.conn.id);
       const ok = await app.remote.ensureConnected(this.conn.id);
+      if (this.disposed) return;
       if (!ok) {
         this.state = "closed";
         markFailed(this.conn.id, "No se ha conectado");
@@ -478,13 +572,21 @@ export class TerminalTab extends CustomTab {
       this.steps?.done();
       this.steps = null;
     }
+    let counted = false;
     try {
       this.fit.fit();
       const log = await this.logSpec();
+      opening++;
+      counted = true;
       let r: { id: number; log: string };
       if (this.mode === "local") r = await api.termOpenLocal(this.term.cols, this.term.rows, this.cwd || app.sidebar.localRoot(), log);
       else if (this.mode === "tail") r = await api.termOpen(this.conn.id, this.term.cols, this.term.rows, `tail -n 500 -F '${this.tailPath.replace(/'/g, "'\\''")}'`, null);
       else r = await api.termOpen(this.conn.id, this.term.cols, this.term.rows, undefined, log);
+      if (this.disposed) {
+        // Se cerró la pestaña mientras se abría: no se deja la sesión colgada.
+        api.termClose(r.id).catch(() => {});
+        return;
+      }
       this.termId = r.id;
       this.logFile = r.log;
       live.set(this.termId, this);
@@ -498,15 +600,21 @@ export class TerminalTab extends CustomTab {
         this.setBanner(`${msg} · EQUIPO EN PRODUCCIÓN: se pide confirmación antes de reboot, rm, kill…${this.logFile ? " · se registra la sesión" : ""}`, "error");
       } else {
         this.setBanner(`${msg}${this.logFile ? " · se registra la sesión" : ""}`, "info");
-        setTimeout(() => {
+        this.bannerTimer = window.setTimeout(() => {
           if (this.state === "open") this.setBanner("", "");
         }, 4000);
       }
-      this.term.focus();
+      if (this.group?.active === this) this.term.focus();
+      const first = early.get(this.termId);
+      early.delete(this.termId);
+      first?.forEach((ev) => this.onEvent(ev));
     } catch (e) {
+      if (this.disposed) return;
       this.state = "closed";
       if (this.mode === "ssh") markFailed(this.conn.id, errMsg(e));
       this.setBanner(errMsg(e), "error", ["Reintentar", () => this.start()]);
+    } finally {
+      if (counted && --opening === 0) early.clear();
     }
     this.group?.renderTabs();
     app.ws.changed();
@@ -519,7 +627,28 @@ export class TerminalTab extends CustomTab {
       for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
       let text = this.decoder.decode(bytes, { stream: true });
       // 2.1: modo demo: IP, clientes y usuarios conocidos cambiados también en la salida.
-      if (settings.demoMode && demo) text = demo.demoText(text);
+      if (this.real) {
+        this.real.raw.push(text);
+        this.real.size += text.length;
+        while (this.real.size > 4_000_000 && this.real.raw.length > 1) this.real.size -= this.real.raw.shift()!.length;
+      }
+      if (settings.demoMode && demo) {
+        // Una IP o un nombre partido en dos trozos se vería: lo último sin acabar espera un momento.
+        text = this.held + text;
+        this.held = "";
+        clearTimeout(this.heldTimer);
+        const cut = text.includes("\n") ? /[\w.@:-]+$/.exec(text) : null;
+        if (cut && cut[0].length < 200) {
+          this.held = cut[0];
+          text = text.slice(0, cut.index);
+          this.heldTimer = window.setTimeout(() => {
+            const rest = this.held;
+            this.held = "";
+            if (rest && !this.disposed) this.term.write(this.hl.flush() + demo!.demoText(rest));
+          }, 60);
+        }
+        text = demo.demoText(text);
+      }
       this.rec?.output(text);
       const alt = this.term.buffer.active.type === "alternate";
       if (settings.termHighlight && !alt) {
@@ -573,6 +702,7 @@ export class TerminalTab extends CustomTab {
     setTask({ id: `reconnect-${this.n}`, label: `Reconectando ${displayName(this.conn.name)}`, detail: `intento ${attempt + 1} de ${waits.length}`, progress: null, cancel: () => {
       clearInterval(this.reconnectTimer);
       endTask(`reconnect-${this.n}`);
+      if (this.state === "closed") this.setBanner("Se cortó la conexión con el servidor.", "error", ["Reconectar (Intro)", () => this.restart()]);
     } });
     const show = () => this.setBanner(`Se cortó la conexión. Reconectando en ${left} s (intento ${attempt + 1} de ${waits.length})…`, "error", ["Reconectar ya", () => this.restart()]);
     show();
@@ -583,7 +713,14 @@ export class TerminalTab extends CustomTab {
       clearInterval(this.reconnectTimer);
       this.term.write("\r\n");
       await this.start();
-      if ((this.state as string) !== "open") this.autoReconnect(attempt + 1);
+      if (this.disposed) return;
+      // Si lo que falta es la contraseña o aceptar la huella, reintentar solo
+      // volvería a preguntar una y otra vez: se espera a que lo pida la persona.
+      const why = app.remote.lastError.get(this.conn.id)?.code || "";
+      if ((this.state as string) !== "open" && /secret|auth|hostkey|locked/.test(why)) {
+        endTask(`reconnect-${this.n}`);
+        this.setBanner("Para reconectar hace falta la contraseña o aceptar la huella.", "error", ["Reconectar (Intro)", () => this.restart()]);
+      } else if ((this.state as string) !== "open") this.autoReconnect(attempt + 1);
       else this.term.write("\x1b[32m[reconectado]\x1b[0m\r\n");
     }, 1000);
   }
@@ -653,6 +790,7 @@ export class TerminalTab extends CustomTab {
       if (d.includes("\r")) this.restart();
       return;
     }
+    if (d.includes("\r")) this.blocks.mark();
     if (d === "\r") this.paintCommand();
     // 1.8: historial por cliente (lo escrito en la línea, al pulsar Intro).
     if (this.mode === "ssh" && d.includes("\r")) {
@@ -717,6 +855,11 @@ export class TerminalTab extends CustomTab {
   /** Ctrl+C copia si hay selección; Ctrl+V o Ctrl+Mayús+V pegan; Ctrl+F busca. */
   private keys(e: KeyboardEvent): boolean {
     if (e.type !== "keydown") return true;
+    // 2.3: con un comando destacado, Esc lo cierra y las flechas pasan a otro.
+    if (this.blocks.key(e)) {
+      e.preventDefault();
+      return false;
+    }
     const k = e.key.toLowerCase();
     if (e.ctrlKey && k === "c" && (e.shiftKey || this.term.hasSelection())) {
       writeClip(this.term.getSelection()).catch(() => {});
@@ -746,7 +889,7 @@ export class TerminalTab extends CustomTab {
       return false;
     }
     // Atajos de Drakode que la terminal no debe tragarse.
-    if ((e.ctrlKey && e.key === "Tab") || (e.ctrlKey && !e.shiftKey && (e.key === "PageDown" || e.key === "PageUp")) || e.key === "F11" || (e.ctrlKey && e.shiftKey && (k === "w" || k === "t" || k === "d" || k === "g"))) return false;
+    if ((e.ctrlKey && e.key === "Tab") || (e.ctrlKey && !e.shiftKey && (e.key === "PageDown" || e.key === "PageUp")) || e.key === "F11" || e.key === "F9" || (e.ctrlKey && e.shiftKey && (k === "w" || k === "t" || k === "d" || k === "g"))) return false;
     return true;
   }
 
@@ -881,9 +1024,9 @@ export class TerminalTab extends CustomTab {
 
   private guessCwd(): string {
     const buf = this.term.buffer.active;
-    for (let y = buf.cursorY + buf.viewportY; y >= Math.max(0, buf.length - 2000); y--) {
+    for (let y = buf.cursorY + buf.baseY; y >= Math.max(0, buf.length - 2000); y--) {
       const line = buf.getLine(y)?.translateToString(true) || "";
-      const m = /[@:\s]([~/][^\s>$#]*)\s*[>$#]\s*\S/.exec(line);
+      const m = /[@:\s]([~/][^\s>$#]*)\s*[>$#]/.exec(line);
       if (m) return m[1];
     }
     return "~";
@@ -1075,9 +1218,11 @@ export class TerminalTab extends CustomTab {
       update({ sharedCmds: { ...(settings.sharedCmds || {}), [this.conn.id]: list } });
       return;
     }
-    this.conn.commands = list;
     try {
-      const saved = await api.connSave(this.conn);
+      // Sobre la conexión como está ahora: esta copia es de cuando se abrió la pestaña.
+      const cur = app.remote.conns.find((c) => c.id === this.conn.id) || this.conn;
+      const saved = await api.connSave({ ...cur, commands: list });
+      this.conn.commands = list;
       const i = app.remote.conns.findIndex((c) => c.id === saved.id);
       if (i >= 0) app.remote.conns[i] = { ...app.remote.conns[i], commands: saved.commands };
     } catch (e) {
@@ -1119,8 +1264,15 @@ export class TerminalTab extends CustomTab {
   }
 
   dispose() {
+    this.disposed = true;
+    this.offSettings();
     clearInterval(this.reconnectTimer);
     clearInterval(this.tunTimer);
+    clearTimeout(this.flushTimer);
+    clearTimeout(this.bannerTimer);
+    clearTimeout(this.liveTimer);
+    endTask(`reconnect-${this.n}`);
+    this.steps?.dispose();
     if (this.rec) this.stopRecording(true);
     this.ro.disconnect();
     if (this.termId) {

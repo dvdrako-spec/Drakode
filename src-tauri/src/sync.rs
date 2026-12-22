@@ -94,7 +94,9 @@ pub fn local_tree(root: &Path, exclude: &[String]) -> std::io::Result<(Tree, boo
     let mut out = Tree::new();
     let mut stack = vec![(root.to_path_buf(), String::new())];
     while let Some((dir, rel)) = stack.pop() {
-        for ent in std::fs::read_dir(&dir)?.flatten() {
+        for ent in std::fs::read_dir(&dir)? {
+            // Un error no se salta: el archivo parecería «sobrante» en el otro lado.
+            let ent = ent?;
             let name = ent.file_name().to_string_lossy().to_string();
             let r = if rel.is_empty() { name.clone() } else { format!("{rel}/{name}") };
             if excluded(&r, exclude) {
@@ -120,18 +122,20 @@ pub fn local_tree(root: &Path, exclude: &[String]) -> std::io::Result<(Tree, boo
 
 pub async fn remote_tree(l: &Live, root: &str, exclude: &[String]) -> CmdResult<(Tree, bool)> {
     let mut out = Tree::new();
-    if !l.sftp()?.try_exists(root.to_string()).await.unwrap_or(false) {
+    if !l.sftp()?.try_exists(root.to_string()).await.map_err(|e| E::msg(format!("«{root}»: {e}")))? {
         return Ok((out, false));
     }
-    let mut stack = vec![(root.to_string(), String::new())];
-    while let Some((dir, rel)) = stack.pop() {
+    let mut stack = vec![(root.to_string(), String::new(), vec![])];
+    while let Some((dir, rel, chain)) = stack.pop() {
         for e in sftp::list(l, &dir).await? {
             let r = if rel.is_empty() { e.name.clone() } else { format!("{rel}/{}", e.name) };
             if excluded(&r, exclude) {
                 continue;
             }
             if e.dir {
-                stack.push((e.path, r));
+                if let Some(c) = sftp::enter_dir(l, &e, &chain).await {
+                    stack.push((e.path, r, c));
+                }
             } else {
                 out.insert(r, FileInfo { size: e.size, mtime: e.modified });
                 if out.len() >= MAX_FILES {
@@ -172,7 +176,7 @@ pub fn plan(src: &Tree, dst: &Tree, up: bool, delete_extra: bool) -> (Vec<SyncAc
 }
 
 fn local_path(root: &str, rel: &str) -> PathBuf {
-    rel.split('/').fold(PathBuf::from(root), |p, part| p.join(part))
+    rel.split('/').fold(PathBuf::from(root), |p, part| p.join(crate::fsops::local_name(part)))
 }
 
 #[tauri::command]
@@ -192,8 +196,14 @@ pub async fn sync_plan(
     }
     let ex = exclude.clone();
     let (lt, lcut) = tokio::task::spawn_blocking(move || local_tree(&root, &ex)).await.map_err(|e| E::msg(e.to_string()))?.map_err(|e| E::io(&local, e))?;
-    let (rt, rcut) = remote_tree(&l, &remote, &exclude).await?;
     let up = direction == "up";
+    // Bajar de una carpeta que no existe con «borrar lo que sobra» vaciaría la de aquí.
+    if !up && !l.sftp()?.try_exists(remote.clone()).await.map_err(|e| E::msg(format!("«{remote}»: {e}")))? {
+        return Err(E::msg(format!("No existe la carpeta «{remote}» en el servidor")));
+    }
+    let (rt, rcut) = remote_tree(&l, &remote, &exclude).await?;
+    // Con la lista a medias no se sabe qué sobra: no se propone borrar nada.
+    let delete_extra = delete_extra && !lcut && !rcut;
     let (actions, same) = if up { plan(&lt, &rt, true, delete_extra) } else { plan(&rt, &lt, false, delete_extra) };
     Ok(SyncPlan { actions, local_files: lt.len() as u32, remote_files: rt.len() as u32, same, truncated: lcut || rcut })
 }
@@ -216,6 +226,10 @@ pub async fn sync_apply(app: AppHandle, conn_id: String, local: String, remote: 
     let mut errors = Vec::new();
     let mut jobs = Vec::new();
     for a in actions {
+        if a.rel.split('/').any(|p| p.is_empty() || p == "." || p == "..") {
+            errors.push(format!("Ruta no válida: «{}»", a.rel));
+            continue;
+        }
         let lp = local_path(&local, &a.rel);
         let rp = sftp::join(&remote, &a.rel);
         match a.action.as_str() {

@@ -29,6 +29,13 @@ interface PaneState {
   filter: string;
   /** Firma de lo leído (para no repintar si no cambió nada). */
   sig: string;
+  /** Turno de lectura: una respuesta lenta no pisa a la carpeta que se pidió después. */
+  gen: number;
+  /** Última carpeta que se leyó bien y de qué conexión ("" = este equipo). */
+  okPath: string;
+  okConn: string | null;
+  /** Lo que está pintado (para no perder el desplazamiento al refrescar). */
+  shown: string;
 }
 
 function samePath(a: string, b: string): boolean {
@@ -41,7 +48,7 @@ const THUMB_MAX = 1536 * 1024;
 
 /** Carga perezosa: llama a `load` cuando el elemento entra en pantalla, con un máximo a la vez. */
 function lazyLoader(max: number) {
-  const jobs = new Map<Element, () => Promise<void>>();
+  const jobs = new WeakMap<Element, () => Promise<void>>();
   const queue: (() => Promise<void>)[] = [];
   let running = 0;
   const pump = () => {
@@ -214,14 +221,30 @@ export class RemoteView {
   async ensureConnected(id: string): Promise<boolean> {
     if (this.connected.has(id)) {
       try {
-        await api.sftpConnect(id);
+        await api.sftpConnect(id, undefined, undefined, settings.keepAlive ?? 30);
         return true;
-      } catch {}
+      } catch {
+        // Se había caído: deja de contar como conectada.
+        this.connected.delete(id);
+      }
     }
     return this.connect(id);
   }
 
-  async connect(id: string, secret?: string, accept?: string, depth = 0): Promise<boolean> {
+  /** Conexiones en marcha: si varias pestañas piden la misma (p. ej. el bastión), se pregunta una vez. */
+  private connecting = new Map<string, Promise<boolean>>();
+
+  connect(id: string, secret?: string, accept?: string): Promise<boolean> {
+    const cur = this.connecting.get(id);
+    if (cur && !secret && !accept) return cur;
+    const run = this.connectNow(id, secret, accept, 0).finally(() => {
+      if (this.connecting.get(id) === run) this.connecting.delete(id);
+    });
+    this.connecting.set(id, run);
+    return run;
+  }
+
+  private async connectNow(id: string, secret: string | undefined, accept: string | undefined, depth: number): Promise<boolean> {
     const c = this.conns.find((x) => x.id === id);
     if (!c) return false;
     if ((c.protocol || "ssh") !== "ssh") {
@@ -240,7 +263,9 @@ export class RemoteView {
       this.homes.set(id, r.home);
       if (!this.current || this.current.id === id || !this.connected.has(this.current.id)) {
         this.current = c;
-        this.remote.path = r.home;
+        // Al reconectar se sigue en la carpeta en la que se estaba.
+        if (this.remote.okConn !== id || !this.remote.okPath) this.remote.path = r.home;
+        else this.remote.path = this.remote.okPath;
         await this.loadPane(this.remote);
       }
       this.render();
@@ -257,14 +282,18 @@ export class RemoteView {
           toast("El bastión de esta conexión ya no existe. Edítala y elige otro.", "error");
           return false;
         }
+        if (this.jumpLoop(c)) {
+          toast(`El bastión de «${c.name}» acaba pasando por ella misma. Edita la conexión y elige otro.`, "error");
+          return false;
+        }
         this.setStatus(`Conectando primero con el bastión ${j.name}…`);
-        if (!(await this.connect(j.id, undefined, undefined, depth + 1))) return false;
-        return this.connect(id, secret, accept, depth + 1);
+        if (!(await this.connect(j.id))) return false;
+        return this.connectNow(id, secret, accept, depth + 1);
       }
       if (code === "hostkey_unknown" || code === "hostkey_changed") {
         const [fp, old] = msg.split("|");
         const ok = await this.askHostKey(c, fp, code === "hostkey_changed" ? old : undefined);
-        if (ok) return this.connect(id, secret, fp);
+        if (ok && depth < 12) return this.connectNow(id, secret, fp, depth + 1);
         return false;
       }
       if (code === "need_secret" || code === "auth_failed") {
@@ -274,12 +303,12 @@ export class RemoteView {
           const bw = await import("./bwkey");
           const r = code === "auth_failed" ? await bw.onAuthFailed(c) : await bw.explainAndFix(c);
           if (r === "cancel") return false;
-          if (r === "retry") return this.connect(id, undefined, accept, depth + 1);
+          if (r === "retry") return this.connectNow(id, undefined, accept, depth + 1);
         }
         const label = c.auth === "key" ? `Frase de paso de la clave (${basename(c.keyPath)})` : `Contraseña de ${c.user ? c.user + "@" : ""}${c.host}`;
         const s = await prompt(`Conectar con ${c.name}`, code === "auth_failed" ? `${msg}. ${label}` : `${label}. No se guarda.`, "", { password: true, okLabel: "Conectar" });
         if (s === null) return false;
-        return this.connect(id, s, accept);
+        return this.connectNow(id, s, accept, depth);
       }
       if (unreachable(code, msg)) {
         markFailed(id, "No llega al equipo (¿VPN o IP?)");
@@ -290,6 +319,16 @@ export class RemoteView {
       toast(msg, "error");
       return false;
     }
+  }
+
+  /** ¿La cadena de bastiones vuelve a una conexión por la que ya se ha pasado? */
+  private jumpLoop(c: Conn): boolean {
+    const seen = new Set<string>();
+    for (let x: Conn | undefined = c; x; x = x.jump ? this.conns.find((y) => y.id === x!.jump) : undefined) {
+      if (seen.has(x.id)) return true;
+      seen.add(x.id);
+    }
+    return false;
   }
 
   askHostKey(c: Conn, fp: string, old?: string): Promise<boolean> {
@@ -400,7 +439,7 @@ export class RemoteView {
     const pathInput = h("input.ppath", { spellcheck: false, "aria-label": "Ruta", "data-tip": "Escribe una ruta · Tab completa el nombre de la carpeta" }) as HTMLInputElement;
     const filterInput = h("input.pfilter", { spellcheck: false, placeholder: "Filtrar", "aria-label": "Filtrar por nombre" }) as HTMLInputElement;
     const el = h("section.pane", { "aria-label": side === "local" ? "Este equipo" : "Servidor" });
-    const p: PaneState = { side, path: "", entries: [], sel: new Set(), anchor: "", el, list, pathInput, filterInput, filter: "", sig: "" };
+    const p: PaneState = { side, path: "", entries: [], sel: new Set(), anchor: "", el, list, pathInput, filterInput, filter: "", sig: "", gen: 0, okPath: "", okConn: null, shown: "" };
     pathInput.addEventListener("keydown", (e) => {
       if (e.key === "Enter") {
         p.path = pathInput.value.trim();
@@ -438,6 +477,7 @@ export class RemoteView {
     });
     list.addEventListener("drop", (e) => {
       const from = e.dataTransfer?.getData("text/drakode-side");
+      this.dragging = false;
       if (from && from !== side) {
         e.preventDefault();
         const src = from === "local" ? this.local : this.remote;
@@ -467,6 +507,10 @@ export class RemoteView {
 
   /** Lee la carpeta de un panel. `quiet`: refresco automático (sin avisos ni perder la selección). */
   async loadPane(p: PaneState, quiet = false) {
+    const gen = quiet ? p.gen : ++p.gen;
+    const conn = this.connOf(p);
+    // Mientras se leía se ha pedido otra carpeta u otro servidor: esto ya no vale.
+    const stale = () => p.gen !== gen || this.connOf(p) !== conn;
     try {
       let entries: Entry[] = [];
       if (p.side === "local" && this.leftConn) {
@@ -484,17 +528,27 @@ export class RemoteView {
         }
         entries = await api.sftpList(this.current.id, p.path);
       }
-      const sig = `${p.path}|${entries.map((e) => `${e.name}:${e.size}:${e.modified}`).join("/")}`;
+      if (stale()) return;
+      const sig = `${conn}|${p.path}|${entries.map((e) => `${e.name}:${e.size}:${e.modified}`).join("/")}`;
       if (quiet && sig === p.sig) return;
       p.sig = sig;
       p.entries = entries;
+      p.okPath = p.path;
+      p.okConn = conn;
       if (quiet) {
         const still = new Set(entries.map((e) => e.path));
         for (const s of [...p.sel]) if (!still.has(s)) p.sel.delete(s);
       } else p.sel.clear();
     } catch (e) {
-      if (!quiet) toast(errMsg(e), "error");
-      else return;
+      if (quiet || stale()) return;
+      toast(errMsg(e), "error");
+      // La ruta que se enseña es siempre la de los archivos que se ven.
+      if (p.okConn === conn && p.okPath) p.path = p.okPath;
+      else {
+        p.entries = [];
+        p.sel.clear();
+        p.sig = "";
+      }
     }
     this.renderPane(p);
   }
@@ -543,6 +597,9 @@ export class RemoteView {
 
   private renderPane(p: PaneState) {
     if (document.activeElement !== p.pathInput) p.pathInput.value = p.path;
+    const shown = `${this.connOf(p)}|${p.path}`;
+    const top = p.shown === shown ? p.list.scrollTop : 0;
+    p.shown = shown;
     clear(p.list);
     p.list.classList.toggle("fgrid", !!settings.sftpGrid);
     p.el.querySelectorAll<HTMLElement>(".pfav").forEach((b) => b.classList.toggle("on", samePath(p.path, b.title)));
@@ -598,6 +655,7 @@ export class RemoteView {
       p.list.appendChild(row);
     }
     if (!rows.length && p.entries.length && p.filter) p.list.appendChild(h("div.side-note", null, `Nada contiene «${p.filter}»`));
+    p.list.scrollTop = top;
     this.renderStatus();
   }
 
@@ -655,8 +713,15 @@ export class RemoteView {
       p.sel.add(e.path);
       p.anchor = e.path;
     }
-    this.renderPane(p);
+    // Solo se marca: si se volviera a pintar la lista, el segundo clic de un
+    // doble clic (o el arrastre) caería en una fila que ya no existe.
+    this.markSel(p);
+    this.renderStatus();
     this.schedulePreview();
+  }
+
+  private markSel(p: PaneState) {
+    p.list.querySelectorAll<HTMLElement>(".frow[data-path]").forEach((r) => r.classList.toggle("sel", p.sel.has(r.dataset.path!)));
   }
 
   private go(p: PaneState, path: string) {
@@ -738,7 +803,8 @@ export class RemoteView {
   }
 
   private selected(p: PaneState): Entry[] {
-    return p.entries.filter((e) => p.sel.has(e.path));
+    // Solo lo que se ve: nunca se copia ni se borra algo oculto o fuera del filtro.
+    return p.sel.size ? this.visible(p).filter((e) => p.sel.has(e.path)) : [];
   }
 
   /** Copia lo elegido de un panel a una carpeta del otro (subir, bajar o de servidor a servidor). */
@@ -1024,7 +1090,7 @@ export class RemoteView {
   }
 
   private previewTimer = 0;
-  private previewFor = "";
+  private previewFor = "sin pintar";
 
   /** 2.1: miniaturas de imágenes en la cuadrícula: solo las visibles, de 3 en 3. */
   private thumbs = lazyLoader(3);
@@ -1098,7 +1164,7 @@ export class RemoteView {
 
   private togglePreview() {
     update({ sftpPreview: !settings.sftpPreview });
-    this.previewFor = "";
+    this.previewFor = "sin pintar";
     this.render();
     this.schedulePreview();
   }
@@ -1114,8 +1180,20 @@ export class RemoteView {
     return !document.hidden && this.el.isConnected && this.el.offsetParent !== null;
   }
 
+  private ticking = false;
   private async tick() {
-    if (!this.visibleNow() || this.dragging || document.querySelector(".ctx-menu, .dialog")) return;
+    if (this.ticking || !this.visibleNow() || this.dragging || document.querySelector(".menu, .dialog")) return;
+    this.ticking = true;
+    try {
+      await this.tickNow();
+    } finally {
+      this.ticking = false;
+    }
+  }
+
+  private async tickNow() {
+    // Escribiendo una ruta a mano: no se cambia de carpeta debajo.
+    if (document.activeElement === this.remote.pathInput) return;
     this.ticks++;
     if (this.ticks % 2 === 0) await this.followTerminal();
     const every = settings.sftpAutoRefresh || 0;
@@ -1341,16 +1419,53 @@ export class RemoteView {
     } else if (e.key === "Tab") this.setFocus(this.focused === "local" ? "remote" : "local");
     else if (ctrl && e.key.toLowerCase() === "a") {
       const p = this.pane();
-      p.entries.forEach((x) => p.sel.add(x.path));
-      this.renderPane(p);
+      this.visible(p).forEach((x) => p.sel.add(x.path));
+      this.markSel(p);
+      this.renderStatus();
+      this.schedulePreview();
     } else return false;
     return true;
   }
 
   // ----- cola de transferencias -----
 
+  private queueTimer = 0;
+  private reloadTimer = 0;
+  private reloadSides = new Set<PaneState>();
+
+  /** Repinta la cola como mucho 4 veces por segundo (con archivos pequeños llegan cientos de avisos). */
+  private queueSoon() {
+    if (!this.queueTimer) this.queueTimer = window.setTimeout(() => {
+      this.queueTimer = 0;
+      this.showProgress();
+    }, 250);
+  }
+
+  /** Vuelve a leer los paneles de destino, una sola vez aunque terminen muchas a la vez. */
+  private reloadSoon(...ps: PaneState[]) {
+    ps.forEach((p) => this.reloadSides.add(p));
+    clearTimeout(this.reloadTimer);
+    this.reloadTimer = window.setTimeout(() => {
+      for (const p of this.reloadSides) this.loadPane(p, true);
+      this.reloadSides.clear();
+    }, 300);
+  }
+
   private onProgress(p: Progress) {
+    const before = this.transfers.get(p.id)?.state;
     this.transfers.set(p.id, p);
+    if (before === p.state && p.state === "running") return this.queueSoon();
+    this.showProgress();
+    if (p.state === "done") {
+      // refresca el panel de destino
+      if (p.direction === "up" && this.current) this.reloadSoon(this.remote);
+      if (p.direction === "down") this.reloadSoon(this.local);
+      if (p.direction === "s2s") this.reloadSoon(this.local, this.remote);
+    }
+    if (p.state === "error") toast(`${p.name}: ${p.message}`, "error");
+  }
+
+  private showProgress() {
     this.renderQueue();
     // 1.9: las transferencias también salen en las tareas de la barra de título.
     const act = [...this.transfers.values()].filter((t) => t.state === "running" || t.state === "queued");
@@ -1370,16 +1485,6 @@ export class RemoteView {
       endTask("transfers");
       setTransferFrac(null);
     }
-    if (p.state === "done") {
-      // refresca el panel de destino
-      if (p.direction === "up" && this.current) this.loadPane(this.remote);
-      if (p.direction === "down") this.loadPane(this.local);
-      if (p.direction === "s2s") {
-        this.loadPane(this.local);
-        this.loadPane(this.remote);
-      }
-    }
-    if (p.state === "error") toast(`${p.name}: ${p.message}`, "error");
   }
 
   private renderQueue() {
@@ -1415,11 +1520,23 @@ export class RemoteView {
       if (t.state === "paused") actions.append(iconButton(I.resume, "Reanudar (sigue donde se quedó)", null, () => api.transferResume(t.id).catch((e) => toast(errMsg(e), "error")), "icon-btn"));
       if (t.state === "error") actions.append(iconButton(I.retry, "Reintentar (sigue donde se quedó)", null, () => api.transferResume(t.id).catch((e) => toast(errMsg(e), "error")), "icon-btn"));
       if (t.state === "running" || t.state === "queued" || t.state === "paused" || t.state === "error") actions.append(iconButton(I.x, "Cancelar", null, () => api.transferCancel(t.id), "icon-btn"));
+      // 2.3: la que está en marcha se ve de lejos, en el color del cliente.
+      if (t.state === "running") {
+        const left = t.speed && t.total > t.done ? Math.ceil((t.total - t.done) / t.speed) : 0;
+        const eta = left > 90 ? `, quedan ${Math.round(left / 60)} min` : left ? `, quedan ${left} s` : "";
+        list.appendChild(h("div.qrow.live", { title: `→ ${t.dest}${files}${speed}` },
+          svg(t.direction === "up" ? I.upload : I.download),
+          h("span.qname", null, `${t.direction === "up" ? "Subiendo" : "Bajando"} ${t.name}`),
+          h("div.bar", null, h("i", { style: { width: `${pct}%` } })),
+          h("span.qdest", null, `${pct} %${eta}`),
+          actions));
+        continue;
+      }
       list.appendChild(h("div.qrow", { title: t.message || "" },
         svg(t.direction === "up" ? I.upload : I.download),
         h("span.qname", null, t.name),
         h("span.qdest", null, `→ ${t.dest}${files}${speed}`),
-        t.state === "running" ? h("div.bar", null, h("i", { style: { width: `${pct}%` } })) : h(`span.qstate.${t.state}`, null, stateText),
+        h(`span.qstate.${t.state}`, null, stateText),
         actions,
       ));
     }
@@ -1521,6 +1638,8 @@ export class RemoteView {
       this.remote.list.appendChild(h("div.empty", { style: { height: "100%" } }, this.conns.length ? "Elige un servidor arriba, o abre uno desde el árbol de Conexiones" : "Crea una conexión para empezar"));
     }
     this.setFocus(this.focused);
+    // Sin nada elegido todavía, la vista previa salía como un hueco vacío.
+    if (settings.sftpPreview && !this.previewEl.childElementCount) this.renderPreview();
     this.renderQueue();
   }
 

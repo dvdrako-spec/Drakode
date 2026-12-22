@@ -62,6 +62,8 @@ pub struct TunnelState {
 
 struct Running {
     key: String,
+    /// El túnel, para volver a pedirlo al reconectar (None: los que se abren solos).
+    tunnel: Option<Tunnel>,
     task: Option<tokio::task::JoinHandle<()>>,
     state: TunnelState,
 }
@@ -84,7 +86,18 @@ pub fn states(app: &AppHandle, conn_id: &str) -> Vec<TunnelState> {
 /// Abre los túneles de la conexión (los locales que ya estaban abiertos se reutilizan).
 pub async fn start_for(app: &AppHandle, live: &Arc<Live>) -> Vec<TunnelState> {
     let conn_id = live.conn.id.clone();
-    for t in live.conn.tunnels.clone() {
+    let mut wanted = live.conn.tunnels.clone();
+    {
+        // Los remotos encendidos a mano se perdían con la sesión: se piden otra vez.
+        let tun = app.state::<Tunnels>();
+        let map = lock(&tun.map);
+        for t in map.get(&conn_id).into_iter().flatten().filter_map(|r| r.tunnel.as_ref()) {
+            if t.kind == "remote" && !wanted.iter().any(|w| key_of(w) == key_of(t)) {
+                wanted.push(t.clone());
+            }
+        }
+    }
+    for t in wanted {
         let key = key_of(&t);
         let already = {
             let tun = app.state::<Tunnels>();
@@ -113,7 +126,7 @@ pub async fn start_for(app: &AppHandle, live: &Arc<Live>) -> Vec<TunnelState> {
             old.task = task;
             old.state = state;
         } else {
-            v.push(Running { key, task, state });
+            v.push(Running { key, tunnel: Some(t.clone()), task, state });
         }
     }
     states(app, &conn_id)
@@ -129,12 +142,27 @@ pub async fn stop_for(app: &AppHandle, conn_id: &str) {
     // Los remotos se cancelan solos al cerrar la sesión SSH.
 }
 
+const OPEN_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+
 async fn start_remote(live: &Arc<Live>, t: &Tunnel) -> Result<(Option<tokio::task::JoinHandle<()>>, u16), String> {
-    lock(&live.forwards).insert(t.bind_port as u32, (t.host.clone(), t.port));
-    match live.handle.tcpip_forward("localhost", t.bind_port as u32).await {
-        Ok(p) => Ok((None, if p == 0 { t.bind_port } else { p as u16 })),
-        Err(e) => Err(format!("El servidor no aceptó el túnel remoto: {e}")),
-    }
+    let asked = t.bind_port as u32;
+    lock(&live.forwards).insert(asked, (t.host.clone(), t.port));
+    let why = match tokio::time::timeout(OPEN_WAIT, live.handle.tcpip_forward("localhost", asked)).await {
+        Ok(Ok(p)) => {
+            // Con puerto 0 lo elige el servidor: las conexiones llegan con ese número.
+            let port = if p == 0 { asked } else { p };
+            if port != asked {
+                let mut f = lock(&live.forwards);
+                f.remove(&asked);
+                f.insert(port, (t.host.clone(), t.port));
+            }
+            return Ok((None, port as u16));
+        }
+        Ok(Err(e)) => e.to_string(),
+        Err(_) => "no contesta".into(),
+    };
+    lock(&live.forwards).remove(&asked);
+    Err(format!("El servidor no aceptó el túnel remoto: {why}"))
 }
 
 async fn start_listener(app: &AppHandle, conn_id: &str, t: &Tunnel, socks: bool) -> Result<(Option<tokio::task::JoinHandle<()>>, u16), String> {
@@ -146,7 +174,11 @@ async fn start_listener(app: &AppHandle, conn_id: &str, t: &Tunnel, socks: bool)
     let (host, dport) = (t.host.clone(), t.port);
     let task = tokio::spawn(async move {
         loop {
-            let Ok((sock, peer)) = listener.accept().await else { break };
+            let Ok((sock, peer)) = listener.accept().await else {
+                // Un fallo suelto (el cliente se fue antes de tiempo) no cierra el túnel.
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                continue;
+            };
             let app = app.clone();
             let id = id.clone();
             let host = host.clone();
@@ -160,7 +192,7 @@ async fn start_listener(app: &AppHandle, conn_id: &str, t: &Tunnel, socks: bool)
 
 async fn serve(app: AppHandle, conn_id: String, mut sock: TcpStream, peer_port: u16, socks: bool, host: String, port: u16) -> anyhow::Result<()> {
     let _ = sock.set_nodelay(true);
-    let (host, port, ver) = if socks { socks_handshake(&mut sock).await? } else { (host, port, 0) };
+    let (host, port, ver) = if socks { tokio::time::timeout(OPEN_WAIT, socks_handshake(&mut sock)).await?? } else { (host, port, 0) };
     let live = match app.state::<Sftp>().get(&conn_id).await {
         Ok(l) => l,
         Err(e) => {
@@ -168,11 +200,12 @@ async fn serve(app: AppHandle, conn_id: String, mut sock: TcpStream, peer_port: 
             anyhow::bail!(e.message);
         }
     };
-    let ch = match live.handle.channel_open_direct_tcpip(host.clone(), port as u32, "127.0.0.1", peer_port as u32).await {
-        Ok(c) => c,
-        Err(e) => {
+    let open = live.handle.channel_open_direct_tcpip(host.clone(), port as u32, "127.0.0.1", peer_port as u32);
+    let ch = match tokio::time::timeout(OPEN_WAIT, open).await {
+        Ok(Ok(c)) => c,
+        r => {
             socks_reply(&mut sock, ver, false).await;
-            return Err(e.into());
+            anyhow::bail!("{host}:{port}: {}", r.map(|r| r.err().map(|e| e.to_string()).unwrap_or_default()).unwrap_or_else(|_| "sin respuesta".into()));
         }
     };
     socks_reply(&mut sock, ver, true).await;
@@ -275,7 +308,7 @@ pub async fn tunnel_local(app: AppHandle, conn_id: String, host: String, port: u
     }
     let (task, p) = start_listener(&app, &conn_id, &t, false).await.map_err(E::msg)?;
     let state = TunnelState { key: key.clone(), label: format!("Local: 127.0.0.1:{p} → {host}:{port}"), ok: true, error: String::new(), port: p };
-    lock(&app.state::<Tunnels>().map).entry(conn_id).or_default().push(Running { key, task, state });
+    lock(&app.state::<Tunnels>().map).entry(conn_id).or_default().push(Running { key, tunnel: None, task, state });
     Ok(p)
 }
 
@@ -294,7 +327,7 @@ pub async fn socks_local(app: &AppHandle, conn_id: &str) -> CmdResult<u16> {
     let t = Tunnel { kind: "socks".into(), bind_port: 0, host: String::new(), port: 0, label: "Web".into() };
     let (task, p) = start_listener(app, conn_id, &t, true).await.map_err(E::msg)?;
     let state = TunnelState { key: key.clone(), label: format!("SOCKS 127.0.0.1:{p} (web en pestaña)"), ok: true, error: String::new(), port: p };
-    lock(&app.state::<Tunnels>().map).entry(conn_id.to_string()).or_default().push(Running { key, task, state });
+    lock(&app.state::<Tunnels>().map).entry(conn_id.to_string()).or_default().push(Running { key, tunnel: None, task, state });
     Ok(p)
 }
 
@@ -313,7 +346,7 @@ pub async fn tunnel_start(app: AppHandle, conn_id: String, tunnel: Tunnel) -> Cm
         Ok((task, port)) => (task, TunnelState { key: key.clone(), label: tunnel.describe(), ok: true, error: String::new(), port }),
         Err(e) => (None, TunnelState { key: key.clone(), label: tunnel.describe(), ok: false, error: e, port: tunnel.bind_port }),
     };
-    lock(&app.state::<Tunnels>().map).entry(conn_id).or_default().push(Running { key, task, state: state.clone() });
+    lock(&app.state::<Tunnels>().map).entry(conn_id).or_default().push(Running { key, tunnel: Some(tunnel), task, state: state.clone() });
     Ok(state)
 }
 
@@ -333,6 +366,7 @@ pub async fn tunnel_stop(app: AppHandle, conn_id: String, key: String) -> CmdRes
         }
         if key.starts_with("remote|") {
             if let Ok(live) = app.state::<Sftp>().get(&conn_id).await {
+                lock(&live.forwards).remove(&(r.state.port as u32));
                 let _ = live.handle.cancel_tcpip_forward("localhost", r.state.port as u32).await;
             }
         }

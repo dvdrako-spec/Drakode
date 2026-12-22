@@ -286,7 +286,9 @@ export async function saveSelectionAsSnippet() {
   const name = await prompt("Guardar como fragmento", "Nombre del fragmento", "", { okLabel: "Guardar" });
   if (!name) return;
   const ext = t.source.kind !== "untitled" ? (t.title().match(/\.[^.]+$/)?.[0] || ".txt") : ".txt";
-  const gd = group.trim() ? joinLocal(dir, group.trim()) : dir;
+  // Solo un nombre de carpeta: nada de «..» ni rutas.
+  const safe = group.replace(/[\\/:*?"<>|]/g, "-").replace(/^\.+/, "").trim();
+  const gd = safe ? joinLocal(dir, safe) : dir;
   try {
     await api.createDir(gd);
     await api.writeText(joinLocal(gd, name.replace(/[\\/:*?"<>|]/g, "-") + ext), sel, "utf-8", "CRLF");

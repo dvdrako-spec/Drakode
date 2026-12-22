@@ -24,7 +24,13 @@ let carry = "";
 let lastText = "";
 let interpreter = "";
 
-listen<RunEvent>("run", (e) => onEvent(e.payload));
+/** Salida que llega antes de que «run_script» diga el número de la ejecución. */
+let starting = false;
+let early: RunEvent[] = [];
+listen<RunEvent>("run", (e) => {
+  if (starting && e.payload.id !== current) early.push(e.payload);
+  else onEvent(e.payload);
+});
 
 function ensurePanel(): HTMLElement {
   if (panel) return panel;
@@ -114,7 +120,7 @@ export async function runActive() {
   // Un .ps1 en UTF-8 sin BOM con acentos: Windows PowerShell 5.1 lo leería mal.
   if (/\.ps1$/i.test(t.source.path) && t.encoding === "utf-8" && /[^\x00-\x7f]/.test(t.state.doc.toString())) {
     t.encoding = "utf-8-bom";
-    if (!(await app.ws.save(t, false, true))) return;
+    if (!(await app.ws.save(t))) return;
     toast("Guardado en UTF-8 con BOM para que PowerShell lea bien los acentos");
   }
   if (t.isDirty() && !(await app.ws.save(t))) return;
@@ -127,13 +133,19 @@ export async function runActive() {
   running = true;
   renderHead("running");
   inputRow.style.display = "";
+  starting = true;
+  early = [];
   try {
     const r = await api.runScript(scriptPath);
     current = r.id;
+    starting = false;
     interpreter = r.interpreter;
+    early.splice(0).forEach((ev) => onEvent(ev));
     app.ws.renderStatus();
   } catch (e) {
+    starting = false;
     running = false;
+    inputRow.style.display = "none";
     renderHead("error");
     body.appendChild(h("div.ol.err", null, errMsg(e)));
   }

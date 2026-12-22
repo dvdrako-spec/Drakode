@@ -36,6 +36,34 @@ pub fn write_text(text: &str) -> CmdResult<()> {
         .map_err(|e| E::code("clipboard", format!("No se pudo copiar al portapapeles: {e}")))
 }
 
+/// Copia una contraseña: fuera del historial (Win+V) y de la nube de Windows.
+pub fn write_secret(text: &str) -> CmdResult<()> {
+    retry(|| {
+        let mut c = arboard::Clipboard::new()?;
+        let set = c.set();
+        #[cfg(windows)]
+        let set = {
+            use arboard::SetExtWindows;
+            set.exclude_from_monitoring()
+        };
+        set.text(text.to_string())
+    })
+    .map_err(|e| E::code("clipboard", format!("No se pudo copiar al portapapeles: {e}")))
+}
+
+/// Vacía el portapapeles si sigue teniendo ese texto. Con reintentos: si otro
+/// programa lo tenía abierto en ese momento, la contraseña se quedaba copiada.
+pub fn clear_if(text: &str) {
+    let _ = retry(|| {
+        let mut c = arboard::Clipboard::new()?;
+        if zeroize::Zeroizing::new(c.get_text()?).as_str() == text {
+            c.set_text(String::new())?;
+            c.clear()?;
+        }
+        Ok(())
+    });
+}
+
 /// Lee el texto del portapapeles de Windows ("" si no hay texto).
 #[tauri::command]
 pub async fn clip_read() -> CmdResult<String> {

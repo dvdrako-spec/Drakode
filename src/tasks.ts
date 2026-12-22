@@ -17,11 +17,16 @@ const tasks = new Map<string, Task>();
 const listeners: (() => void)[] = [];
 
 function changed() {
-  listeners.forEach((f) => f());
+  [...listeners].forEach((f) => f());
 }
 
-export function onTasks(fn: () => void) {
+/** Avisa de cada cambio. Devuelve la función para dejar de avisar. */
+export function onTasks(fn: () => void): () => void {
   listeners.push(fn);
+  return () => {
+    const i = listeners.indexOf(fn);
+    if (i >= 0) listeners.splice(i, 1);
+  };
 }
 
 export function allTasks(): Task[] {

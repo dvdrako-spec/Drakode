@@ -7,9 +7,9 @@
     kind, group, commands: [], protocol, tunnels: [], jump: "", via: "", url: protocol === "web" ? `https://${host}` : "", notes: "", production: false, ...extra,
   });
   const conns = [
-    C("c1", "MX-ONE - Cliente Ejemplo", "10.129.10.10", "Cliente Ejemplo", "ssh", "mxone"),
-    C("c2", "MiCC - Cliente Ejemplo", "10.129.10.20", "Cliente Ejemplo", "rdp", "micc"),
-    C("c3", "OAS1 - Cliente Ejemplo", "10.129.10.31", "Cliente Ejemplo"),
+    C("c1", "MX-ONE - Cliente Ejemplo", "10.129.10.10", "Cliente Ejemplo", "ssh", "mxone", { secretSource: "bitwarden", secretRef: "e1", notes: "Entrar por la VPN del cliente y luego SSH." }),
+    C("c2", "MiCC - Cliente Ejemplo", "10.129.10.20", "Cliente Ejemplo", "rdp", "micc", { inner: [{ id: "k1", name: "Cliente Ejemplo > MICC CONSOLA - ADMIN - .EXE", kind: ".EXE", note: true }, { id: "k2", name: "Cliente Ejemplo > MICC DATOS - SA - SQL", kind: "SQL", note: false }] }),
+    C("c3", "OAS1 - Cliente Ejemplo", "10.129.10.31", "Cliente Ejemplo/Torre", "ssh", "generic", { user: "" }),
     C("c4", "Portal Web - Cliente Ejemplo", "10.129.0.50", "Cliente Ejemplo", "web"),
     C("c5", "MX-ONE - Hospital Norte", "10.40.0.10", "Hospital Norte/Torre", "ssh", "mxone"),
     C("c6", "InAttend - Hospital Norte", "10.40.0.21", "Hospital Norte/Torre", "rdp"),
@@ -19,6 +19,18 @@
     ...Array.from({ length: 14 }, (_, i) => C(`x${i}`, `Servidor ${i + 1}`, `192.168.${i}.10`, ["Logística Sur", "Universidad Ejemplo", "Puerto Ejemplo", "Clínica Ejemplo"][i % 4])),
   ];
   const store = { settings: { theme: "dark", welcomeDone: true, restoreTabs: "never", lastVersion: "9.9.9", autoUpdate: false, ...(window.__DRAKODE_SETTINGS__ || {}) } };
+  // window.__DRAKODE_UNLOCKED__: bóveda abierta, para la ficha y la ventana de añadir.
+  const unlocked = !!window.__DRAKODE_UNLOCKED__;
+  const entries = [
+    { id: "e1", name: "CLIENTE EJEMPLO > MX-ONE - admin - SSH", user: "admin", host: "10.129.10.10", port: 22, protocol: "ssh", url: "", group: "Cliente Ejemplo", device: "MX-ONE" },
+    { id: "e2", name: "HOSPITAL NORTE\\TORRE > OAS1 - root - SSH", user: "root", host: "10.40.0.31", port: 22, protocol: "ssh", url: "", group: "Hospital Norte/Torre", device: "OAS1" },
+  ];
+  const cred = (id, name, kind, note) => ({ id, name: `Cliente Ejemplo > ${name}`, kind, note });
+  store["bw-access"] = [{
+    client: "Cliente Ejemplo", text: "",
+    entries: [cred("v1", "FORTICLIENT - ANA - VPN", "VPN", true)],
+    creds: [cred("k1", "MICC CONSOLA - ADMIN - .EXE", ".EXE", true), cred("k2", "MICC DATOS - SA - SQL", "SQL", false), cred("k3", "CENTRALITA - ADMIN - WEB", "WEB", true)],
+  }];
   const callbacks = new Map();
   let cb = 1;
   let termN = 1;
@@ -42,8 +54,12 @@
     app_data_dir: () => "C:\\Users\\prueba\\AppData\\Roaming\\Drakode",
     set_mica: () => false,
     gpu_info: () => ({ basic: false, name: "Simulada" }),
-    bw_status: () => ({ installed: true, path: "bw.exe", version: "2026.1", status: "locked", serverUrl: "", userEmail: "", serverChanged: false, warning: "", unlocked: false, minutesLeft: 0 }),
-    bw_state: () => ({ unlocked: false, minutesLeft: 0, lastSync: 0, offline: false }),
+    bw_status: () => ({ installed: true, path: "bw.exe", version: "2026.1", status: "locked", serverUrl: "", userEmail: "", serverChanged: false, warning: "", unlocked, minutesLeft: unlocked ? 30 : 0 }),
+    bw_state: () => ({ unlocked, minutesLeft: unlocked ? 30 : 0, lastSync: 0, offline: false }),
+    bw_entries: () => entries,
+    bw_copy: ({ reveal }) => (reveal ? "contraseña-de-ejemplo" : null),
+    conn_save: ({ conn }) => { const i = conns.findIndex((c) => c.id === conn.id); i < 0 ? conns.push(conn) : (conns[i] = conn); return conn; },
+    sftp_list: () => [],
     sftp_connected: () => false,
     tunnel_states: () => [],
     list_dir: ({ path }) => [

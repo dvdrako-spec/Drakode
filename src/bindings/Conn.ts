@@ -85,7 +85,18 @@ personal?: boolean,
  */
 inner?: Array<AccessEntry>, 
 /**
+ * 2.3: la nota tal como vino de la guía CONEXIONES, para saber al volver a
+ * cargar si el técnico la ha cambiado.
+ */
+guideNotes?: string, 
+/**
  * 1.7: keepalive propio de esta conexión en segundos (0 = no mandar).
  * None = el de Ajustes.
  */
-keepAlive?: number, };
+keepAlive?: number, 
+/**
+ * 2.3: datos corregidos a mano en una conexión de Bitwarden (`host`, `port`,
+ * `user`, `url`) con lo que decía la bóveda al corregirlos. Al volver a
+ * cargar el árbol se respetan mientras la bóveda siga diciendo lo mismo.
+ */
+edited?: { [key in string]: string }, };

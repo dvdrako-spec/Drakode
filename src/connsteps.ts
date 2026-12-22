@@ -3,6 +3,8 @@
 // cada paso en curso, correcto o fallido (eventos «conn-step» del backend).
 // Si falla, el paso dice el motivo y qué hacer, con Reintentar y Ver detalles
 // (diagnóstico paso a paso: nombre, red, puerto y servicio).
+import { logoDraw } from "./logo";
+import { displayName } from "./names";
 import { listen } from "@tauri-apps/api/event";
 import { api, Conn } from "./api";
 import { app } from "./app";
@@ -27,14 +29,18 @@ export class ConnSteps {
   private steps = new Map<StepId, { state: State; text: string }>();
   private t0 = 0;
 
+  private draw: HTMLElement;
+
   constructor(private conn: Conn, private opts: { onRetry: () => void; icon?: string }) {
     this.list = h("ol.cs-list");
     this.sub = h("div.cs-sub");
     this.actions = h("div.cs-actions");
     this.diag = h("div.cs-diag");
+    this.draw = h("div.cs-logo", null, svg(logoDraw()));
     this.el = h("div.cs-wrap", { role: "status", "aria-live": "polite" },
+      this.draw,
       h("div.cs-card", null,
-        h("div.cs-head", null, h("span.cs-icon", null, svg(opts.icon || I.terminal)), h("div.cs-title", null, conn.name)),
+        h("div.cs-head", null, h("div.cs-title", null, displayName(conn.name))),
         this.sub, this.list, this.diag));
   }
 
@@ -102,11 +108,16 @@ export class ConnSteps {
   /** Conectado: se quita. */
   done() {
     views.delete(this);
-    this.el.remove();
+    for (const s of this.steps.values()) if (s.state !== "skip") s.state = "ok";
+    this.render();
+    // 2.3: el logo se completa y se desvanece encima de la terminal, que ya funciona debajo.
+    this.el.classList.add("done");
+    setTimeout(() => this.el.remove(), matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 650);
   }
 
   dispose() {
     views.delete(this);
+    this.el.remove();
   }
 
   private askAI() {
@@ -128,7 +139,21 @@ export class ConnSteps {
     return "";
   }
 
+  /** 2.3: el logo avanza con los pasos de verdad; si uno falla, se queda ahí. */
+  private paintLogo() {
+    const order: StepId[] = ["route", "host", "auth", "ready"];
+    const real = order.filter((k) => this.steps.get(k)?.state !== "skip");
+    const ok = real.filter((k) => this.steps.get(k)?.state === "ok").length;
+    const run = real.some((k) => this.steps.get(k)?.state === "run");
+    const p = real.length ? Math.min(1, (ok + (run ? 0.35 : 0)) / real.length) : 0;
+    const el = this.draw.firstElementChild as SVGElement | null;
+    el?.style.setProperty("--p", String(p));
+    el?.classList.toggle("full", p >= 1);
+    el?.classList.toggle("fail", order.some((k) => this.steps.get(k)?.state === "fail"));
+  }
+
   private render() {
+    this.paintLogo();
     clear(this.list);
     clear(this.actions);
     let failed = false;

@@ -9,7 +9,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { api, Conn } from "./api";
 import { app } from "./app";
 import { I } from "./icons";
-import { isDark } from "./settings";
+import { isDark, settings } from "./settings";
 import { iconButton, prompt, toast } from "./ui";
 import { basename, errMsg, h, joinLocal } from "./util";
 import { CustomTab } from "./workspace";
@@ -114,7 +114,7 @@ class PlayerTab extends CustomTab {
       cols: head.width || 120,
       rows: head.height || 32,
       fontFamily: '"JetBrains Mono Variable", "JetBrains Mono", Consolas, monospace',
-      fontSize: 13,
+      fontSize: settings.termFontSize || 15,
       lineHeight: 1.2,
       disableStdin: true,
       scrollback: 20000,

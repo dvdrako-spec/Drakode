@@ -9,9 +9,10 @@ const SHEET: [string, [string, string][]][] = [
     ["Ctrl+E", "Cambiar entre Archivos (SFTP) y el editor"],
     ["Ctrl+,", "Ajustes"],
     ["F1", "Esta hoja de atajos"],
+    ["F9", "Presentar: letra grande, datos ficticios, foco, lupa, lápiz y telón (F9 otra vez: terminar)"],
     ["F11", "Pantalla completa (doble clic en la pestaña: modo enfoque)"],
     ["Ctrl+Mayús+F11", "Recuperar el tamaño de la ventana"],
-    ["Ctrl+ + / − / 0", "Letra más grande, más pequeña o normal"],
+    ["Ctrl+ + / − / 0", "Letra más grande, más pequeña o normal (en la terminal, la de la terminal)"],
   ]],
   ["Pestañas", [
     ["Ctrl+Tab", "Siguiente pestaña (Mayús: anterior)"],
@@ -22,6 +23,7 @@ const SHEET: [string, [string, string][]][] = [
     ["Ctrl+\\", "Dividir el editor en dos"],
   ]],
   ["Terminal", [
+    ["Clic en un comando", "Destacarlo con su salida (↑ y ↓ cambian de comando, Esc vuelve)"],
     ["Ctrl+Mayús+D", "Otra terminal con la misma conexión"],
     ["Ctrl+Alt+T", "Terminal local (PowerShell)"],
     ["Ctrl+Mayús+P", "Escribir la contraseña de la conexión (su, sudo, MX-ONE)"],

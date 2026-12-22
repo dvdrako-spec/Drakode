@@ -161,6 +161,15 @@ pub fn cleanup() {
             }
         }
     }
+    // Archivos temporales del analizador de código (LSP) de otros días.
+    if let Ok(rd) = std::fs::read_dir(cache_dir().join("lsp")) {
+        for e in rd.flatten() {
+            let p = e.path();
+            if older_than(&p, Duration::from_secs(3 * 86400)) {
+                let _ = if p.is_dir() { std::fs::remove_dir_all(&p) } else { std::fs::remove_file(&p) };
+            }
+        }
+    }
     // Respaldos de más de 60 días.
     if let Ok(rd) = std::fs::read_dir(backups_dir()) {
         for e in rd.flatten() {
@@ -213,7 +222,20 @@ pub fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
     }
 }
 
-const ALLOWED: &[&str] = &["settings", "recents", "filters", "session", "bookmarks", "closed", "borrador-emergencia", "ventana", "papelera", "sincronizar"];
+const ALLOWED: &[&str] = &[
+    "settings",
+    "recents",
+    "filters",
+    "session",
+    "bookmarks",
+    "closed",
+    "borrador-emergencia",
+    "ventana",
+    "papelera",
+    "sincronizar",
+    "historial-comandos",
+    "bw-access",
+];
 
 fn store_path(name: &str) -> CmdResult<PathBuf> {
     if !ALLOWED.contains(&name) {
@@ -228,6 +250,47 @@ pub fn read_json<T: serde::de::DeserializeOwned>(file: &str) -> Option<T> {
     serde_json::from_str(&s).ok()
 }
 
+/// Candado para leer-cambiar-escribir los .json propios: dos conexiones a la
+/// vez no se pisan lo que guardan. No se mantiene durante un `await`.
+pub fn files_lock() -> std::sync::MutexGuard<'static, ()> {
+    static L: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    crate::error::lock(&L)
+}
+
+/// Como `read_json`, pero distingue «no existe» (None) de «no se puede leer»
+/// (error): quien va a volver a escribir el archivo no debe tomarlo por vacío.
+pub fn read_json_strict<T: serde::de::DeserializeOwned>(p: &Path) -> CmdResult<Option<T>> {
+    match std::fs::read_to_string(p) {
+        Ok(s) => serde_json::from_str(&s).map(Some).map_err(|e| E::code("json", format!("«{}» está dañado: {e}", p.to_string_lossy()))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(E::io(&p.to_string_lossy(), e)),
+    }
+}
+
+/// Cambia un .json propio (huellas conocidas, certificados…) con el candado
+/// puesto. Si está dañado se aparta una copia y se empieza de nuevo.
+pub fn update_json<T: serde::de::DeserializeOwned + serde::Serialize + Default>(file: &str, f: impl FnOnce(&mut T)) -> CmdResult<()> {
+    let _g = files_lock();
+    let p = app_dir().join(file);
+    let mut v: T = match read_json_strict(&p) {
+        Ok(v) => v.unwrap_or_default(),
+        Err(e) if e.code == "json" => {
+            keep_damaged(&p);
+            T::default()
+        }
+        Err(e) => return Err(e),
+    };
+    f(&mut v);
+    write_json(file, &v)
+}
+
+/// Aparta una copia de un .json que no se puede leer («X.json.danado»).
+fn keep_damaged(p: &Path) {
+    let mut n = p.as_os_str().to_os_string();
+    n.push(".danado");
+    let _ = std::fs::copy(p, PathBuf::from(n));
+}
+
 pub fn write_json<T: serde::Serialize>(file: &str, v: &T) -> CmdResult<()> {
     let p = app_dir().join(file);
     let s = serde_json::to_string_pretty(v)?;
@@ -238,7 +301,11 @@ pub fn write_json<T: serde::Serialize>(file: &str, v: &T) -> CmdResult<()> {
 pub async fn load_store(name: String) -> CmdResult<serde_json::Value> {
     let p = store_path(&name)?;
     match std::fs::read_to_string(&p) {
-        Ok(s) => Ok(serde_json::from_str(&s).unwrap_or(serde_json::Value::Null)),
+        Ok(s) => Ok(serde_json::from_str(&s).unwrap_or_else(|_| {
+            // Se empieza de nuevo, pero lo dañado queda apartado por si se puede salvar.
+            keep_damaged(&p);
+            serde_json::Value::Null
+        })),
         Err(_) => Ok(serde_json::Value::Null),
     }
 }
@@ -336,6 +403,37 @@ mod tests {
         std::fs::write(old.join("settings.json"), "{}").unwrap();
         assert!(migrate_dir(&old, &new));
         assert!(new.join("settings.json").is_file());
+    }
+
+    /// Todo lo que la interfaz guarda con `loadStore`/`saveStore` tiene que
+    /// estar permitido aquí: si no, se perdía sin avisar.
+    #[test]
+    fn stores_used_by_the_interface_are_allowed() {
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../src");
+        let re = regex::Regex::new(r#"(?:loadStore|saveStore)(?:<[^(]*>)?\(\s*"([^"]+)""#).unwrap();
+        let mut seen = 0;
+        for f in std::fs::read_dir(src).unwrap().flatten().filter(|f| f.path().extension().is_some_and(|x| x == "ts")) {
+            let text = std::fs::read_to_string(f.path()).unwrap();
+            for c in re.captures_iter(&text) {
+                seen += 1;
+                assert!(ALLOWED.contains(&&c[1]), "«{}» ({}) no está en ALLOWED", &c[1], f.path().display());
+            }
+        }
+        assert!(seen > 5, "la prueba ya no encuentra los almacenes ({seen})");
+        for n in ["historial-comandos", "bw-access"] {
+            assert!(ALLOWED.contains(&n));
+        }
+    }
+
+    #[test]
+    fn damaged_json_is_not_empty() {
+        let t = tempfile::tempdir().unwrap();
+        let p = t.path().join("a.json");
+        assert!(read_json_strict::<Vec<u8>>(&p).unwrap().is_none());
+        std::fs::write(&p, "[1,2").unwrap();
+        assert_eq!(read_json_strict::<Vec<u8>>(&p).unwrap_err().code, "json");
+        std::fs::write(&p, "[1,2]").unwrap();
+        assert_eq!(read_json_strict::<Vec<u8>>(&p).unwrap(), Some(vec![1, 2]));
     }
 
     #[test]

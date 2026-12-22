@@ -200,9 +200,10 @@ export class FolderSearchPanel implements SidePanel {
     const checks = new Map<string, HTMLInputElement>();
     const list = h("div.preview-list");
     for (const f of r.files) {
-      const cb = h("input", { type: "checkbox", checked: true }) as HTMLInputElement;
-      checks.set(f.path, cb);
       const isDirty = dirty.some((t) => t.source.kind === "local" && same(t.source.path, f.path));
+      // Con cambios sin guardar no se marca: al guardar la pestaña se perdería el reemplazo.
+      const cb = h("input", { type: "checkbox", checked: !isDirty }) as HTMLInputElement;
+      checks.set(f.path, cb);
       list.appendChild(h("label.pv-file", null, cb, h("b", null, f.rel), h("span.meta", null, ` · ${f.count}`), isDirty ? h("span.warn", null, " · tiene cambios sin guardar en Drakode") : null));
       for (const hit of f.hits.slice(0, 50)) {
         list.appendChild(h("div.pv-line", null, h("span.ln2", null, String(hit.line)),
@@ -220,6 +221,7 @@ export class FolderSearchPanel implements SidePanel {
       const d = h("div.dialog.wide", null,
         h("h2", null, `Reemplazar ${fmtNum(r.total)} ${r.total === 1 ? "coincidencia" : "coincidencias"} en ${r.files.length} ${r.files.length === 1 ? "archivo" : "archivos"}`),
         h("p", null, "Revisa los cambios. Antes de tocar cada archivo se guarda una copia, por si quieres deshacerlo. Se respeta su codificación y sus finales de línea."),
+        r.truncated ? h("p", null, h("b", null, "Hay más coincidencias de las que se enseñan: "), "solo se tocan los archivos de esta lista. Repite el reemplazo para seguir con el resto.") : null,
         list,
         h("div.buttons", null, h("span.grow"),
           h("button.btn", { onclick: () => fin(false) }, "Cancelar"),
@@ -228,6 +230,7 @@ export class FolderSearchPanel implements SidePanel {
     });
     if (!ok) return;
     const paths = r.files.map((f) => f.path).filter((p) => checks.get(p)?.checked);
+    if (!paths.length) return toast("No has marcado ningún archivo");
     try {
       const res = await api.folderReplace(root, this.query(true), paths);
       // Recarga las pestañas abiertas de esos archivos (si no tienen cambios propios).

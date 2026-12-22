@@ -101,13 +101,20 @@ function clipCopy(v: EditorView, cut: boolean): boolean {
   let text: string;
   if (sel.length) {
     text = sel.map((r) => st.sliceDoc(r.from, r.to)).join("\n");
-    if (cut && !st.readOnly) v.dispatch(st.replaceSelection(""), { userEvent: "delete.cut" });
   } else {
     const line = st.doc.lineAt(st.selection.main.head);
     text = line.text + "\n";
-    if (cut && !st.readOnly) v.dispatch({ changes: { from: line.from, to: Math.min(st.doc.length, line.to + 1) }, userEvent: "delete.cut" });
   }
-  writeClip(text).then((ok) => { if (!ok) toast("No se pudo copiar al portapapeles. Vuelve a intentarlo.", "error"); });
+  writeClip(text).then((ok) => {
+    if (!ok) return toast(`No se pudo ${cut ? "cortar: el texto sigue en su sitio" : "copiar al portapapeles"}. Vuelve a intentarlo.`, "error");
+    // Se borra solo cuando ya está en el portapapeles (y si no se ha escrito entre medias).
+    if (!cut || st.readOnly || !v.state.doc.eq(st.doc)) return;
+    if (sel.length) v.dispatch(v.state.replaceSelection(""), { userEvent: "delete.cut" });
+    else {
+      const line = v.state.doc.lineAt(st.selection.main.head);
+      v.dispatch({ changes: { from: line.from, to: Math.min(v.state.doc.length, line.to + 1) }, userEvent: "delete.cut" });
+    }
+  });
   return true;
 }
 
@@ -154,19 +161,12 @@ export function editorMenu(v: EditorView, x: number, y: number) {
     { label: "Rehacer", key: "Ctrl+Y", disabled: readonly, action: run(redo) },
     { separator: true, label: "" },
     { label: "Cortar", key: "Ctrl+X", disabled: readonly || !hasSel, action: () => {
-      writeClip(copySel()).catch(() => {});
-      v.dispatch(v.state.replaceSelection(""), { userEvent: "delete.cut" });
+      clipCopy(v, true);
       v.focus();
     } },
     { label: "Copiar", key: "Ctrl+C", disabled: !hasSel, action: () => { writeClip(copySel()).catch(() => {}); v.focus(); } },
-    { label: "Pegar", key: "Ctrl+V", disabled: readonly, action: async () => {
-      try {
-        const clip = await readClip();
-        if (clip === null) throw new Error("clip");
-        v.dispatch(v.state.replaceSelection(clip), { userEvent: "input.paste", scrollIntoView: true });
-      } catch {
-        toast("No se pudo leer el portapapeles: usa Ctrl+V");
-      }
+    { label: "Pegar", key: "Ctrl+V", disabled: readonly, action: () => {
+      clipPaste(v);
       v.focus();
     } },
     { label: "Seleccionar todo", key: "Ctrl+A", action: run(selectAll) },

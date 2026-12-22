@@ -45,23 +45,45 @@ fn kind_of(protocol: &str) -> &'static str {
     }
 }
 
+/// Deja un solo espacio entre palabras y ninguno en los extremos.
+fn squash(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 fn dash_re() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
     R.get_or_init(|| Regex::new(r"\s+-\s*|\s*-\s+").unwrap())
+}
+
+/// 2.3: nombre sin «>» que se entiende igual: `CLIENTE\SEDE - EQUIPO - USUARIO - SSH`.
+/// Solo con las cuatro partes justas y un protocolo al final; si no, hay duda.
+fn without_arrow(name: &str) -> Option<(String, String)> {
+    let name = dash_re().replace_all(&name.replace(['–', '—'], "-"), " - ").into_owned();
+    let parts: Vec<&str> = name.split(" - ").map(str::trim).collect();
+    match parts.as_slice() {
+        [client, rest @ ..] if rest.len() == 3 && is_protocol(rest[2]) && parts.iter().all(|p| !p.is_empty()) => Some((client.to_string(), rest.join(" - "))),
+        _ => None,
+    }
 }
 
 /// Entiende el nombre de una entrada. `None` si no sigue el formato
 /// (no lleva `>` o falta el equipo).
 pub fn parse_item_name(name: &str) -> Option<ItemName> {
     let name = name.trim();
-    let (left, right) = name.split_once('>')?;
+    let missing;
+    let (left, right) = match name.split_once('>') {
+        Some(x) => x,
+        None => {
+            missing = without_arrow(name)?;
+            (missing.0.as_str(), missing.1.as_str())
+        }
+    };
     let left = left.trim();
     let right = right.trim();
     if left.is_empty() || right.is_empty() {
         return None;
     }
     // 2.0: espacios repetidos no crean otro cliente («CLIENTE  EJEMPLO» = «CLIENTE EJEMPLO»).
-    let squash = |x: &str| x.split_whitespace().collect::<Vec<_>>().join(" ");
     let (client, site) = match left.split_once('\\') {
         Some((c, s)) => (squash(c), squash(s.trim_matches('\\'))),
         None => (squash(left), String::new()),
@@ -70,8 +92,15 @@ pub fn parse_item_name(name: &str) -> Option<ItemName> {
         return None;
     }
     // Se parte por « - » (con espacio a algún lado; también «–» y «—»): «MX-ONE» no se rompe.
-    let right = dash_re().replace_all(&right.replace(['–', '—'], "-"), " - ").into_owned();
-    let parts: Vec<&str> = right.split(" - ").map(str::trim).filter(|p| !p.is_empty()).collect();
+    // 2.3: también los que ponen «>» en vez de guiones («CLI > PC > ANA > RDP»).
+    let right = dash_re().replace_all(&right.replace(['–', '—'], "-").replace('>', " - "), " - ").into_owned();
+    let mut parts: Vec<&str> = right.split(" - ").map(str::trim).filter(|p| !p.is_empty()).collect();
+    // 2.3: protocolo y usuario al revés («PC - RDP - ANA»).
+    if let [_, .., proto, last] = parts.as_mut_slice() {
+        if is_protocol(proto) && !is_protocol(last) {
+            std::mem::swap(proto, last);
+        }
+    }
     let (device, user, protocol) = match parts.len() {
         0 => return None,
         1 => (parts[0].to_string(), String::new(), String::new()),
@@ -92,22 +121,52 @@ pub fn connections_client(name: &str) -> Option<String> {
         return None;
     }
     let (client, last) = name.rsplit_once('\\')?;
-    (last.trim().eq_ignore_ascii_case("CONEXIONES") && !client.trim().is_empty()).then(|| client.trim().to_string())
+    let client = squash(client);
+    (last.trim().eq_ignore_ascii_case("CONEXIONES") && !client.is_empty()).then_some(client)
 }
 
 /// Una dirección sacada de un texto o de la URI de una entrada.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HostRef {
     /// `ssh`, `https`… si venía como URL; vacío si era una IP suelta.
     pub scheme: String,
     pub host: String,
     pub port: Option<u16>,
+    /// 2.3: lo que va detrás en una URL (`/login?x=1`); vacío si no lleva nada.
+    pub path: String,
 }
 
 fn url_re() -> &'static Regex {
     static R: OnceLock<Regex> = OnceLock::new();
-    R.get_or_init(|| Regex::new(r"(?i)\b([a-z][a-z0-9+.-]*)://([^\s/:]+)(?::(\d{1,5}))?[^\s]*").unwrap())
+    R.get_or_init(|| Regex::new(r"(?i)\b([a-z][a-z0-9+.-]*)://(?:[^\s/@]*@)?([^\s/:?#]+)(?::(\d{1,5}))?([^\s]*)").unwrap())
+}
+
+/// La dirección de una URL encontrada con `url_re` (sin usuario ni contraseña si los llevaba).
+fn url_host(c: &regex::Captures) -> HostRef {
+    // En un texto, la URL puede ir seguida de un punto, una coma o un paréntesis.
+    let path = c.get(4).map(|m| m.as_str().trim_end_matches(['.', ',', ';', ')', '»', '"'])).unwrap_or_default();
+    HostRef {
+        scheme: c[1].to_lowercase(),
+        host: c[2].trim_end_matches(['.', ',', ';', ')', '»', '"']).to_string(),
+        port: c.get(3).and_then(|p| p.as_str().parse().ok()),
+        path: if path.starts_with(['/', '?']) && path != "/" { path.to_string() } else { String::new() },
+    }
+}
+
+/// 2.3: de varias direcciones, la que va con el tipo de conexión: mejor con su
+/// esquema, luego una sin esquema. Si solo hay de otro tipo (una entrada SSH
+/// con `https://equipo:8443`) sirve el equipo, pero no su puerto.
+fn pick_host(hosts: &[HostRef], kind: &str) -> Option<HostRef> {
+    let fits = |h: &&HostRef| match kind {
+        "web" => matches!(h.scheme.as_str(), "http" | "https"),
+        "ssh" => matches!(h.scheme.as_str(), "ssh" | "sftp"),
+        _ => h.scheme == kind,
+    };
+    hosts.iter().find(fits).or_else(|| hosts.iter().find(|h| h.scheme.is_empty())).cloned().or_else(|| {
+        let h = hosts.first()?;
+        Some(HostRef { host: h.host.clone(), ..Default::default() })
+    })
 }
 
 fn ip_re() -> &'static Regex {
@@ -119,19 +178,27 @@ fn valid_ip(s: &str) -> bool {
     s.parse::<std::net::Ipv4Addr>().is_ok()
 }
 
+fn bad_scheme_re() -> &'static Regex {
+    static R: OnceLock<Regex> = OnceLock::new();
+    R.get_or_init(|| Regex::new(r"(?i)^(ssh|sftp|rdp|https?)\s*:\s*/?\s*([^/\s].*)$").unwrap())
+}
+
 /// Lee la URI de una entrada: `SSH://10.1.1.1:1009`, `https://portal`, `10.1.1.1:22`…
 pub fn parse_uri(uri: &str) -> Option<HostRef> {
     let uri = uri.trim();
+    // «SSH:10.1.1.1» y «https:/portal»: sin las dos barras, pero se entiende.
+    let fixed = bad_scheme_re().captures(uri).filter(|c| !c[2].chars().all(|x| x.is_ascii_digit())).map(|c| format!("{}://{}", &c[1], &c[2]));
+    let uri = fixed.as_deref().unwrap_or(uri);
     if let Some(c) = url_re().captures(uri) {
         if c.get(0)?.start() == 0 {
-            return Some(HostRef { scheme: c[1].to_lowercase(), host: c[2].to_string(), port: c.get(3).and_then(|p| p.as_str().parse().ok()) });
+            return Some(url_host(&c));
         }
     }
     let (host, port) = match uri.rsplit_once(':') {
         Some((h, p)) if p.chars().all(|c| c.is_ascii_digit()) && !p.is_empty() => (h, p.parse().ok()),
         _ => (uri, None),
     };
-    (!host.is_empty() && !host.contains(char::is_whitespace)).then(|| HostRef { scheme: String::new(), host: host.to_string(), port })
+    (!host.is_empty() && !host.contains(char::is_whitespace)).then(|| HostRef { scheme: String::new(), host: host.to_string(), port, path: String::new() })
 }
 
 /// Todas las direcciones (URL e IPv4) de una línea, sin repetir.
@@ -141,14 +208,14 @@ pub fn hosts_in(line: &str) -> Vec<HostRef> {
     for c in url_re().captures_iter(line) {
         let m = c.get(0).unwrap();
         taken.push((m.start(), m.end()));
-        out.push(HostRef { scheme: c[1].to_lowercase(), host: c[2].to_string(), port: c.get(3).and_then(|p| p.as_str().parse().ok()) });
+        out.push(url_host(&c));
     }
     for c in ip_re().captures_iter(line) {
         let m = c.get(0).unwrap();
         if taken.iter().any(|(s, e)| m.start() >= *s && m.start() < *e) || !valid_ip(&c[1]) {
             continue;
         }
-        out.push(HostRef { scheme: String::new(), host: c[1].to_string(), port: c.get(2).and_then(|p| p.as_str().parse().ok()) });
+        out.push(HostRef { scheme: String::new(), host: c[1].to_string(), port: c.get(2).and_then(|p| p.as_str().parse().ok()), path: String::new() });
     }
     let mut seen = Vec::new();
     out.retain(|h| {
@@ -161,6 +228,88 @@ pub fn hosts_in(line: &str) -> Vec<HostRef> {
         }
     });
     out
+}
+
+fn html_break_re() -> &'static Regex {
+    static R: OnceLock<Regex> = OnceLock::new();
+    R.get_or_init(|| Regex::new(r"(?i)<\s*(?:br|/p|/div|/li|/tr|/h[1-6])\b[^>]*>").unwrap())
+}
+
+fn html_tag_re() -> &'static Regex {
+    static R: OnceLock<Regex> = OnceLock::new();
+    R.get_or_init(|| Regex::new(r"(?i)</?(?:p|span|br|div|li|ul|ol|b|i|u|a|em|strong|font|table|tbody|tr|td|th|h[1-6]|pre|code|hr|img)\b[^>]*>").unwrap())
+}
+
+/// 2.3: la nota en texto normal. Las que vienen de Remote Desktop Manager
+/// traen HTML (`<p>Conexión por SSH a la IP <span>…`).
+pub fn plain_note(note: &str) -> String {
+    let note = fix_mojibake(note);
+    if !html_tag_re().is_match(&note) {
+        return note.trim().to_string();
+    }
+    let t = html_break_re().replace_all(&note, "\n");
+    let t = html_tag_re().replace_all(&t, "");
+    let t = t.replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&");
+    t.lines().map(squash).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n")
+}
+
+fn word_re(kind: &str) -> &'static Regex {
+    static R: OnceLock<[Regex; 4]> = OnceLock::new();
+    let all = R.get_or_init(|| {
+        [
+            r"(?i)\b(?:ssh|sftp|putty)\b",
+            r"(?i)\b(?:rdp|escritorio remoto|mstsc)\b",
+            r"(?i)\b(?:web|https?|url|navegador|portal)\b",
+            r"(?i)\b(?:ntp|dns|gateway|gw|puerta de enlace|m[aá]scara|proxy|syslog|snmp|sip|backup|vpn|forticlient)\b",
+        ]
+        .map(|p| Regex::new(p).unwrap())
+    });
+    match kind {
+        "ssh" => &all[0],
+        "rdp" => &all[1],
+        "web" => &all[2],
+        _ => &all[3],
+    }
+}
+
+/// 2.3: la dirección de conexión que da la nota de una entrada. Con varias,
+/// gana la que va tras «Conexión por SSH a la IP…» y pierden las de NTP, DNS…
+/// Devuelve una, ninguna, o varias si no se sabe cuál es.
+pub fn note_address(note: &str, kind: &str) -> Vec<HostRef> {
+    let text = plain_note(note);
+    let mut found: Vec<(i32, HostRef)> = Vec::new();
+    for part in text.lines().flat_map(|l| l.split("///")) {
+        let mut from = 0;
+        let mut hosts: Vec<(usize, HostRef)> = hosts_in(part).into_iter().map(|h| (part.find(&h.host).unwrap_or(0), h)).collect();
+        hosts.sort_by_key(|x| x.0);
+        for (at, h) in hosts {
+            let before = part.get(from..at).unwrap_or_default();
+            from = at + h.host.len();
+            let mut score = 0;
+            if word_re(kind).is_match(before) {
+                score += 4;
+            }
+            if ["ssh", "rdp", "web"].iter().any(|k| *k != kind && word_re(k).is_match(before)) {
+                score -= 3;
+            }
+            if word_re("").is_match(before) {
+                score -= 4;
+            }
+            if before.to_lowercase().trim_end_matches([' ', ':']).ends_with("ip") {
+                score += 2;
+            }
+            match found.iter_mut().find(|(_, x)| x.host == h.host) {
+                Some(x) if x.0 >= score => {}
+                Some(x) => *x = (score, h),
+                None => found.push((score, h)),
+            }
+        }
+    }
+    if found.len() > 1 {
+        let top = found.iter().map(|x| x.0).max().unwrap_or(0);
+        found.retain(|x| x.0 == top);
+    }
+    found.into_iter().map(|x| x.1).collect()
 }
 
 /// Un equipo de la guía de conexiones.
@@ -328,7 +477,7 @@ fn close_section(out: &mut Vec<NoteSection>, sec: &mut NoteSection) {
 
 /// Lee la nota de la entrada `CLIENTE\CONEXIONES`.
 pub fn parse_connections_note(text: &str) -> Vec<NoteSection> {
-    let text = fix_mojibake(text);
+    let text = plain_note(text);
     let mut out = Vec::new();
     let mut sec = NoteSection::default();
     let mut dev = NoteDevice::default();
@@ -385,6 +534,11 @@ pub struct VaultItem {
     pub uris: Vec<String>,
     /// Solo se usa en las entradas «CLIENTE\CONEXIONES».
     pub notes: String,
+    /// 2.3: dirección que da la nota propia de las demás entradas, o varias si
+    /// hay duda. Del resto de esa nota no se guarda nada.
+    pub note_hosts: Vec<HostRef>,
+    /// 2.3: si la entrada tiene nota (se lee de la bóveda al pedirla).
+    pub has_note: bool,
 }
 
 /// Una conexión que se creará en el árbol.
@@ -413,8 +567,23 @@ pub struct PlannedConn {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Skipped {
+    /// Id de la entrada en la bóveda, para abrirla y corregirla.
+    pub id: String,
     pub name: String,
     pub reason: String,
+    /// 2.3: true si hay algo que corregir en la bóveda; false si es normal que
+    /// no se cargue (VPN, SQL, programas, credenciales de dentro del RDP).
+    pub fix: bool,
+}
+
+/// 2.3: carpeta que en la bóveda aparece escrita de varias formas.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Merged {
+    /// Ruta con la que queda (`CLIENTE` o `CLIENTE/SEDE`).
+    pub folder: String,
+    /// Las otras formas de escribir la última carpeta.
+    pub variants: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -427,6 +596,15 @@ pub struct ImportPlan {
     /// 2.0: lo de 【ACCESO】 de cada cliente (cómo entrar: VPN, token…) para la
     /// ficha y el menú del cliente. Sin contraseñas: solo texto y qué entradas usar.
     pub access: Vec<ClientAccess>,
+    /// 2.3: carpetas unidas (solo cambiaban mayúsculas o espacios).
+    pub merged: Vec<Merged>,
+    /// 2.3: colección leída; vacío si se leyó toda la bóveda.
+    pub collection: String,
+    /// 2.3: entradas de la bóveda que no tienen pinta de ser conexiones
+    /// (solo al leerla entera): se cuentan, pero no se nombran.
+    pub ignored: usize,
+    /// 2.3: aviso para enseñar en la vista previa.
+    pub warning: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -434,7 +612,11 @@ pub struct ImportPlan {
 pub struct ClientAccess {
     pub client: String,
     pub text: String,
+    /// Las de 【ACCESO】 y, desde la 2.3, todas las VPN del cliente.
     pub entries: Vec<AccessEntry>,
+    /// 2.3: el resto de usuarios y contraseñas que no son una conexión:
+    /// programas, SQL y webs de dentro de un servidor, o sin dirección.
+    pub creds: Vec<AccessEntry>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
@@ -444,6 +626,66 @@ pub struct AccessEntry {
     pub name: String,
     /// Id de la entrada en la bóveda (vacío si no se encontró).
     pub id: String,
+    /// 2.3: el protocolo del nombre (`VPN`, `.EXE`, `SQL`…); vacío si no lo lleva.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[ts(optional, as = "Option<String>")]
+    pub kind: String,
+    /// 2.3: la entrada tiene una nota que leer.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub note: bool,
+}
+
+/// 2.3: una entrada de la bóveda para elegirla de una lista. Nunca la contraseña.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VaultEntry {
+    pub id: String,
+    pub name: String,
+    pub user: String,
+    /// IP o nombre del equipo: de la entrada o de la guía del cliente; vacío si no consta.
+    pub host: String,
+    /// 0 si no consta.
+    pub port: u16,
+    pub url: String,
+}
+
+/// Las entradas con nombre, completadas con la IP que da la guía «CONEXIONES».
+pub fn entries(items: &[VaultItem]) -> Vec<VaultEntry> {
+    let plan = plan_import(items, "");
+    let mut out: Vec<VaultEntry> = items
+        .iter()
+        .filter(|i| !i.name.trim().is_empty() && connections_client(&fix_mojibake(&i.name)).is_none())
+        .map(|i| {
+            if let Some(p) = plan.conns.iter().find(|p| p.item_id == i.id) {
+                return VaultEntry {
+                    id: i.id.clone(),
+                    name: fix_mojibake(&i.name),
+                    user: p.user.clone(),
+                    host: p.host.clone(),
+                    port: p.port,
+                    url: p.url.clone(),
+                };
+            }
+            let uri = i.uris.iter().find_map(|u| parse_uri(u));
+            // Se rehace sin el usuario ni la contraseña que pudiera llevar la dirección.
+            let web = uri
+                .as_ref()
+                .filter(|h| h.scheme.starts_with("http"))
+                .map(|h| format!("{}://{}{}{}", h.scheme, h.host, h.port.map(|p| format!(":{p}")).unwrap_or_default(), h.path))
+                .unwrap_or_default();
+            VaultEntry {
+                id: i.id.clone(),
+                name: fix_mojibake(&i.name),
+                user: i.username.clone(),
+                host: uri.as_ref().map(|h| h.host.clone()).unwrap_or_default(),
+                port: uri.as_ref().and_then(|h| h.port).unwrap_or(0),
+                url: web,
+            }
+        })
+        .collect();
+    out.sort_by_key(|e| e.name.to_lowercase());
+    out
 }
 
 fn default_port(protocol: &str, scheme: &str) -> u16 {
@@ -468,20 +710,181 @@ fn kind_for(device: &str) -> &'static str {
     }
 }
 
+/// Compara textos sin contar mayúsculas (también Ñ y tildes) ni espacios repetidos.
 fn same(a: &str, b: &str) -> bool {
-    a.trim().eq_ignore_ascii_case(b.trim())
+    squash(a).to_lowercase() == squash(b).to_lowercase()
+}
+
+/// Lo mismo para nombres de entrada, sin contar tampoco el tipo de guion ni
+/// los espacios alrededor de `\`, `>` y ` - `.
+fn entry_key(name: &str) -> String {
+    let n = dash_re().replace_all(&name.replace(['–', '—'], "-"), " - ").into_owned();
+    let tight = |s: &str, sep: char| s.split(sep).map(str::trim).collect::<Vec<_>>().join(&sep.to_string());
+    squash(&tight(&tight(&n, '\\'), '>')).to_lowercase()
+}
+
+/// 2.3: clave de una carpeta: sin mayúsculas ni espacios. «Nortebank » y
+/// «NORTE BANK» son la misma.
+pub fn folder_key(name: &str) -> String {
+    name.chars().filter(|c| !c.is_whitespace()).flat_map(char::to_lowercase).collect()
+}
+
+fn folder_parts(group: &str) -> Vec<String> {
+    group.split('/').map(squash).filter(|p| !p.is_empty()).collect()
+}
+
+/// 2.3: junta las carpetas que solo cambian en mayúsculas o espacios. En cada
+/// nivel gana la forma más usada (a igualdad, la que va en mayúsculas).
+/// Devuelve las rutas ya unificadas, en el mismo orden, y lo que se ha unido.
+fn unify_groups(groups: &[String]) -> (Vec<String>, Vec<Merged>) {
+    use std::collections::BTreeMap;
+    // Clave de la ruta hasta ese nivel → formas de escribir su última carpeta.
+    let mut seen: BTreeMap<Vec<String>, BTreeMap<String, usize>> = BTreeMap::new();
+    let split: Vec<Vec<String>> = groups.iter().map(|g| folder_parts(g)).collect();
+    let keys = |parts: &[String]| parts.iter().map(|p| folder_key(p)).collect::<Vec<_>>();
+    for parts in &split {
+        for n in 1..=parts.len() {
+            *seen.entry(keys(&parts[..n])).or_default().entry(parts[n - 1].clone()).or_default() += 1;
+        }
+    }
+    // BTreeMap va en orden y las mayúsculas van antes: en un empate se queda la primera.
+    let best = |k: &[String]| -> String {
+        let forms = &seen[k];
+        let top = forms.values().max().copied().unwrap_or(0);
+        forms.iter().find(|(_, n)| **n == top).map(|(f, _)| f.clone()).unwrap_or_default()
+    };
+    let path = |k: &[String]| (1..=k.len()).map(|n| best(&k[..n])).collect::<Vec<_>>().join("/");
+    let merged = seen
+        .iter()
+        .filter(|(_, forms)| forms.len() > 1)
+        .map(|(k, forms)| {
+            let kept = best(k);
+            Merged { folder: path(k), variants: forms.keys().filter(|f| **f != kept).cloned().collect() }
+        })
+        .collect();
+    (split.iter().map(|p| path(&keys(p))).collect(), merged)
+}
+
+/// 2.3: la ruta `group` escrita como en `like` (las carpetas que se acaban de
+/// cargar), nivel a nivel. Lo que no está allí se deja como está.
+pub fn adopt_folders(group: &str, like: &[String]) -> String {
+    let mine = folder_parts(group);
+    let mut best: Vec<String> = Vec::new();
+    for l in like {
+        let theirs = folder_parts(l);
+        let n = mine.iter().zip(&theirs).take_while(|(a, b)| folder_key(a) == folder_key(b)).count();
+        if n > best.len() {
+            best = theirs[..n].to_vec();
+        }
+    }
+    if best.is_empty() {
+        return group.to_string();
+    }
+    best.extend(mine[best.len()..].iter().cloned());
+    best.join("/")
+}
+
+/// 2.3: ¿parece que quisieron escribir una conexión y no siguieron el formato?
+/// Al leer toda la bóveda, evita sacar en la lista las entradas personales.
+fn looks_like_conn(it: &VaultItem, name: &str) -> bool {
+    let last = dash_re().split(name).last().unwrap_or_default();
+    name.contains('>')
+        || name.contains('\\')
+        || (last != name && is_protocol(last))
+        || it.uris.iter().filter_map(|u| parse_uri(u)).any(|h| matches!(h.scheme.as_str(), "ssh" | "rdp" | "sftp"))
+}
+
+/// 2.3: qué le falta a un nombre que `parse_item_name` no entiende.
+fn format_problem(name: &str) -> String {
+    match name.split_once('>') {
+        Some((l, _)) if l.trim().trim_matches('\\').trim().is_empty() => "falta el cliente antes de «>»".into(),
+        Some(_) => "falta el equipo después de «>»".into(),
+        None => "falta «>» entre el cliente y el equipo: CLIENTE\\SEDE > EQUIPO - USUARIO - PROTOCOLO".into(),
+    }
+}
+
+/// 2.3: por qué no se sabe el tipo de conexión de una entrada.
+fn protocol_problem(n: &ItemName) -> String {
+    if n.site.is_empty() && n.user.is_empty() && same(&n.device, "CONEXIONES") {
+        return format!("la guía del cliente se escribe «{}\\CONEXIONES», con «\\» en vez de «>»", n.client);
+    }
+    if n.user.is_empty() {
+        return "faltan el usuario y el protocolo al final ( - USUARIO - SSH, RDP o WEB)".into();
+    }
+    format!("acaba en «{}» y tiene que acabar en el protocolo: SSH, RDP o WEB", n.user)
+}
+
+/// Dirección de un equipo de la guía. 2.3: si el bloque trae varias («… 10.0.0.8
+/// (HYPER-V)», «… 10.0.0.6 (GRABADOR)»), la de la línea que nombra a este equipo.
+fn guide_host(d: &NoteDevice, n: &ItemName) -> Option<HostRef> {
+    if d.hosts.len() > 1 {
+        let words = |s: &str| format!(" {} ", s.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" "));
+        let device = words(&n.device);
+        let named: Vec<HostRef> = d.notes.iter().filter(|l| words(l).contains(&device)).flat_map(|l| hosts_in(l)).collect();
+        if let Some(h) = pick_host(&named, &n.kind) {
+            return Some(h);
+        }
+    }
+    pick_host(&d.hosts, &n.kind)
+}
+
+/// 2.3: ¿es un protocolo mal tecleado («SHS», «RPD», «WEBS»)?
+fn protocol_typo(word: &str) -> bool {
+    let w = word.to_uppercase();
+    let sorted = |s: &str| {
+        let mut v: Vec<char> = s.chars().collect();
+        v.sort_unstable();
+        v
+    };
+    // Una letra de más: al quitarla queda el protocolo.
+    let drops = |long: &str, short: &str| long.char_indices().any(|(i, c)| format!("{}{}", &long[..i], &long[i + c.len_utf8()..]) == short);
+    ["SSH", "RDP", "WEB", "HTTP", "HTTPS"].iter().any(|p| {
+        let swapped = w.chars().zip(p.chars()).filter(|(a, b)| a != b).count();
+        sorted(&w) == sorted(p) || (w.chars().count() == p.len() && swapped == 1) || drops(&w, p) || drops(p, &w)
+    })
+}
+
+/// 2.3: «EQUIPO - USUARIO - LO QUE SEA», sin dirección: no es una conexión, es un
+/// usuario y contraseña de otra cosa. Se apunta ese final como tipo.
+fn other_kind(n: &mut ItemName, it: &VaultItem) -> bool {
+    let Some((device, user)) = n.device.rsplit_once(" - ").map(|(d, u)| (d.to_string(), u.to_string())) else { return false };
+    // Si el final es el usuario de la entrada, lo que falta es el protocolo.
+    let ends_in_user = !it.username.trim().is_empty() && same(&n.user, it.username.trim());
+    if !n.protocol.is_empty() || !it.uris.is_empty() || ends_in_user || protocol_typo(&n.user) {
+        return false;
+    }
+    n.protocol = std::mem::replace(&mut n.user, user);
+    n.device = device;
+    true
 }
 
 /// Monta las conexiones a partir de las entradas: carpetas cliente › sede,
 /// equipo, usuario y protocolo del nombre; IP y puerto de la URI de la
 /// entrada o, si no la tiene, de la guía «CLIENTE\CONEXIONES».
-pub fn plan_import(items: &[VaultItem]) -> ImportPlan {
-    let mut plan = ImportPlan::default();
+///
+/// `collection`: la colección de la que salen (vacío: la bóveda entera).
+pub fn plan_import(items: &[VaultItem], collection: &str) -> ImportPlan {
+    let mut plan = ImportPlan { collection: collection.to_string(), ..Default::default() };
+    let skip = |it: &VaultItem, name: &str, reason: String, fix: bool| Skipped { id: it.id.clone(), name: name.to_string(), reason, fix };
+    let by_name: std::collections::HashMap<String, &VaultItem> = items.iter().rev().map(|it| (entry_key(&fix_mojibake(&it.name)), it)).collect();
+    // Referencia a una entrada: nombre, id y si tiene nota (nunca la contraseña).
+    let entry = |name: &str| {
+        let it = by_name.get(&entry_key(name));
+        AccessEntry {
+            name: name.to_string(),
+            id: it.map(|i| i.id.clone()).unwrap_or_default(),
+            kind: parse_item_name(name).map(|n| n.protocol).unwrap_or_default(),
+            note: it.is_some_and(|i| i.has_note),
+        }
+    };
+    // 2.3: lo que no es una conexión, para no perderlo: (cliente, sede, equipo, entrada).
+    let mut creds: Vec<(ItemName, AccessEntry)> = Vec::new();
+    // Equipo y bloque de la guía de cada conexión, en el orden de `plan.conns`.
+    let mut origin: Vec<(ItemName, Option<&NoteDevice>)> = Vec::new();
     // Guías por cliente.
     let mut guides: Vec<(String, Vec<NoteSection>)> = Vec::new();
     for it in items {
         if let Some(c) = connections_client(&fix_mojibake(&it.name)) {
-            plan.guides.push(c.clone());
             guides.push((c, parse_connections_note(&it.notes)));
         }
     }
@@ -497,12 +900,11 @@ pub fn plan_import(items: &[VaultItem]) -> ImportPlan {
                 for hst in &d.hosts {
                     let port = hst.port.map(|p| format!(":{p}")).unwrap_or_default();
                     let scheme = if hst.scheme.is_empty() { String::new() } else { format!("{}://", hst.scheme) };
-                    text.push(format!("  {scheme}{}{port}", hst.host));
+                    text.push(format!("  {scheme}{}{port}{}", hst.host, hst.path));
                 }
                 text.extend(d.notes.iter().map(|n| format!("  {n}")));
                 for e in &d.entries {
-                    let id = items.iter().find(|it| same(&fix_mojibake(&it.name), e)).map(|it| it.id.clone()).unwrap_or_default();
-                    entries.push(AccessEntry { name: e.clone(), id });
+                    entries.push(entry(e));
                 }
                 text.push(String::new());
             }
@@ -511,16 +913,16 @@ pub fn plan_import(items: &[VaultItem]) -> ImportPlan {
             text.pop();
         }
         if !text.is_empty() || !entries.is_empty() {
-            plan.access.push(ClientAccess { client: client.clone(), text: text.join("\n"), entries });
+            plan.access.push(ClientAccess { client: client.clone(), text: text.join("\n"), entries, creds: Vec::new() });
         }
     }
     // 2.1: entradas de «DENTRO DEL RDP:» (por cliente): no crean conexión.
     let inner_of = |client: &str, name: &str| -> Option<String> {
         guides
             .iter()
-            .filter(|(c, _)| same(c, client))
+            .filter(|(c, _)| folder_key(c) == folder_key(client))
             .flat_map(|(_, s)| s.iter().flat_map(|x| x.devices.iter()))
-            .find(|d| d.inner.iter().any(|e| same(e, name)))
+            .find(|d| d.inner.iter().any(|e| entry_key(e) == entry_key(name)))
             .map(|d| d.title.clone())
     };
     for it in items {
@@ -528,46 +930,90 @@ pub fn plan_import(items: &[VaultItem]) -> ImportPlan {
         if connections_client(&name).is_some() {
             continue;
         }
-        if let Some(n) = parse_item_name(&name) {
-            if let Some(title) = inner_of(&n.client, &name) {
-                plan.skipped
-                    .push(Skipped { name: name.clone(), reason: format!("dentro del escritorio remoto de «{title}» (se copia desde esa conexión)") });
-                continue;
+        let Some(mut n) = parse_item_name(&name) else {
+            // En la colección de clientes todo debería ser una conexión; en la
+            // bóveda entera solo se nombra lo que lo parece.
+            if !collection.is_empty() || looks_like_conn(it, &name) {
+                plan.skipped.push(skip(it, &name, format_problem(&name), true));
+            } else {
+                plan.ignored += 1;
             }
-        }
-        let Some(n) = parse_item_name(&name) else {
-            continue; // Otras entradas de la bóveda (no siguen el formato): ni se mencionan.
+            continue;
         };
+        if let Some(title) = inner_of(&n.client, &name) {
+            creds.push((n, AccessEntry { id: it.id.clone(), ..entry(&name) }));
+            plan.skipped.push(skip(it, &name, format!("dentro del escritorio remoto de «{title}» (se copia desde esa conexión)"), false));
+            continue;
+        }
         if n.kind.is_empty() {
-            let why = if n.protocol.is_empty() { "sin protocolo en el nombre".to_string() } else { format!("{} no es una conexión de Drakode", n.protocol) };
-            plan.skipped.push(Skipped { name: name.clone(), reason: why });
+            let other = other_kind(&mut n, it);
+            let (why, fix) = if n.protocol.is_empty() {
+                (protocol_problem(&n), true)
+            } else if other {
+                (format!("«{}» no es SSH, RDP ni WEB: su usuario y contraseña salen en la página del cliente", n.protocol), false)
+            } else {
+                (format!("{} no es una conexión de Drakode", n.protocol), false)
+            };
+            let kind = n.protocol.clone();
+            creds.push((n, AccessEntry { id: it.id.clone(), kind, ..entry(&name) }));
+            plan.skipped.push(skip(it, &name, why, fix));
             continue;
         }
         // Dirección: primero la URI de la entrada.
-        let mut found: Option<HostRef> = it.uris.iter().filter_map(|u| parse_uri(u)).next();
+        let uris: Vec<HostRef> = it.uris.iter().filter_map(|u| parse_uri(u)).collect();
+        let mut found = pick_host(&uris, &n.kind);
+        // 2.3: «… - RDP» con solo la página de un portal (https://portal/RDWeb): se abre como web.
+        let portal = n.kind == "rdp" && uris.iter().all(|h| h.scheme.starts_with("http")) && uris.iter().any(|h| !h.path.is_empty());
+        if portal {
+            n.kind = "web".into();
+            found = uris.iter().find(|h| !h.path.is_empty()).cloned();
+        }
         let mut notes: Vec<String> = Vec::new();
         // Si no, la guía del cliente: el equipo que nombra esta entrada, o el del mismo título.
-        let guide = guides.iter().filter(|(c, _)| same(c, &n.client)).flat_map(|(_, s)| s.iter().flat_map(|x| x.devices.iter()));
-        let dev = guide.clone().find(|d| d.entries.iter().any(|e| same(e, &name))).or_else(|| guide.clone().find(|d| same(&d.title, &n.device)));
+        // El nombre exacto de la entrada vale en la guía de cualquier cliente (a
+        // veces la guía escribe el cliente de otra forma); el título, solo en la suya.
+        let mut all = guides.iter().flat_map(|(c, s)| s.iter().flat_map(move |x| x.devices.iter().map(move |d| (c, d))));
+        let mut own = guides.iter().filter(|(c, _)| folder_key(c) == folder_key(&n.client)).flat_map(|(_, s)| s.iter().flat_map(|x| x.devices.iter()));
+        let key = entry_key(&name);
+        let dev = all.find(|(_, d)| d.entries.iter().any(|e| entry_key(e) == key)).map(|(_, d)| d).or_else(|| own.find(|d| same(&d.title, &n.device)));
         if let Some(d) = dev {
             if found.is_none() {
-                // Con varias, la que encaje con el protocolo (https para web).
-                found = d.hosts.iter().find(|h| (n.kind == "web") == h.scheme.starts_with("http")).or(d.hosts.first()).cloned();
+                found = guide_host(d, &n);
             }
             if d.vpn {
                 notes.push("Necesita VPN.".into());
             }
             notes.extend(d.notes.iter().cloned());
         }
+        // 2.3: por último, la nota de la propia entrada, si no deja dudas.
+        let mut several = false;
+        if found.is_none() {
+            let mut hosts: Vec<&str> = it.note_hosts.iter().map(|h| h.host.as_str()).collect();
+            hosts.sort_unstable();
+            hosts.dedup();
+            several = hosts.len() > 1;
+            if !several {
+                found = pick_host(&it.note_hosts, &n.kind);
+            }
+        }
         let Some(h) = found else {
-            plan.skipped.push(Skipped { name: name.clone(), reason: "sin IP (ni en la entrada ni en CONEXIONES)".into() });
+            let (why, fix) = if several {
+                ("su nota tiene varias direcciones: pon la buena en la URI de la entrada", true)
+            } else if n.kind == "web" {
+                ("web sin dirección: se entra desde dentro de un servidor", false)
+            } else {
+                ("sin IP: ponla en la URI de la entrada, en su nota o en la nota CONEXIONES del cliente", true)
+            };
+            creds.push((n, AccessEntry { id: it.id.clone(), ..entry(&name) }));
+            plan.skipped.push(skip(it, &name, why.into(), fix));
             continue;
         };
-        let port = h.port.unwrap_or_else(|| default_port(&n.kind, &h.scheme));
+        // «… - HTTP» sin esquema en la URI es http, no https.
+        let scheme = if h.scheme == "http" || (h.scheme.is_empty() && n.protocol == "HTTP") { "http" } else { "https" };
+        let port = h.port.unwrap_or_else(|| default_port(&n.kind, scheme));
         let url = if n.kind == "web" {
-            let scheme = if h.scheme == "http" { "http" } else { "https" };
             let shown_port = h.port.map(|p| format!(":{p}")).unwrap_or_default();
-            format!("{scheme}://{}{shown_port}", h.host)
+            format!("{scheme}://{}{shown_port}{}", h.host, h.path)
         } else {
             String::new()
         };
@@ -588,21 +1034,61 @@ pub fn plan_import(items: &[VaultItem]) -> ImportPlan {
             kind: kind_for(&n.device).into(),
             url,
             notes: notes.join("\n"),
-            inner: if n.kind == "rdp" {
-                dev.map(|d| {
-                    d.inner
-                        .iter()
-                        .map(|e| AccessEntry {
-                            name: e.clone(),
-                            id: items.iter().find(|x| same(&fix_mojibake(&x.name), e)).map(|x| x.id.clone()).unwrap_or_default(),
-                        })
-                        .collect()
-                })
-                .unwrap_or_default()
-            } else {
-                Vec::new()
-            },
+            inner: if n.kind == "rdp" { dev.map(|d| d.inner.iter().map(|e| entry(e)).collect()).unwrap_or_default() } else { Vec::new() },
         });
+        origin.push((n, dev));
+    }
+    // 2.3: programas, SQL y webs de dentro de un servidor, con el escritorio
+    // remoto de ese servidor: el del mismo bloque de la guía o el del mismo
+    // equipo («MICC-01 CONSOLA - … - .EXE» va con «MICC-01 - … - RDP»).
+    for (c, (n, dev)) in plan.conns.iter_mut().zip(&origin).filter(|(c, _)| c.protocol == "rdp") {
+        for (cred, e) in creds.iter().filter(|(k, _)| k.kind == "web" || (k.kind.is_empty() && !matches!(k.protocol.as_str(), "" | "VPN" | "TELNET"))) {
+            let block = dev.is_some_and(|d| d.entries.iter().any(|x| entry_key(x) == entry_key(&e.name)));
+            let place = folder_key(&cred.client) == folder_key(&n.client)
+                && (cred.site.is_empty() || n.site.is_empty() || folder_key(&cred.site) == folder_key(&n.site));
+            let (server, inside) = (squash(&n.device).to_lowercase(), squash(&cred.device).to_lowercase());
+            let device = inside == server || inside.starts_with(&format!("{server} "));
+            if (block || (place && device)) && !c.inner.iter().any(|x| x.id == e.id) {
+                c.inner.push(e.clone());
+            }
+        }
+    }
+    // Las VPN, con el acceso del cliente; lo demás, en su propia lista.
+    for (n, e) in creds {
+        let i = plan.access.iter().position(|a| folder_key(&a.client) == folder_key(&n.client)).unwrap_or_else(|| {
+            plan.access.push(ClientAccess { client: n.client.clone(), ..Default::default() });
+            plan.access.len() - 1
+        });
+        let a = &mut plan.access[i];
+        if a.entries.iter().any(|x| x.id == e.id) {
+            continue;
+        }
+        if n.protocol == "VPN" { &mut a.entries } else { &mut a.creds }.push(e);
+    }
+    // 2.3: una sola carpeta por cliente y por sede aunque cambien mayúsculas o espacios.
+    let (groups, merged) = unify_groups(&plan.conns.iter().map(|c| c.group.clone()).collect::<Vec<_>>());
+    for (c, g) in plan.conns.iter_mut().zip(&groups) {
+        c.group = g.clone();
+    }
+    plan.merged = merged;
+    // La guía y el acceso, con el mismo nombre de cliente que su carpeta.
+    for (client, _) in &guides {
+        let name = adopt_folders(client, &groups);
+        if !plan.guides.contains(&name) {
+            plan.guides.push(name);
+        }
+    }
+    for a in std::mem::take(&mut plan.access) {
+        let client = adopt_folders(&a.client, &groups);
+        match plan.access.iter_mut().find(|x| folder_key(&x.client) == folder_key(&client)) {
+            // Dos guías del mismo cliente: se juntan.
+            Some(x) => {
+                x.text = [x.text.as_str(), a.text.as_str()].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n\n");
+                x.entries.extend(a.entries);
+                x.creds.extend(a.creds);
+            }
+            None => plan.access.push(ClientAccess { client, ..a }),
+        }
     }
     // Mismo equipo con varias entradas (usuarios o protocolos): se distinguen en el nombre.
     let dup: Vec<bool> = plan.conns.iter().map(|c| plan.conns.iter().filter(|o| o.group == c.group && same(&o.name, &c.name)).count() > 1).collect();
@@ -612,6 +1098,7 @@ pub fn plan_import(items: &[VaultItem]) -> ImportPlan {
         }
     }
     plan.conns.sort_by_key(|c| (c.group.to_lowercase(), c.name.to_lowercase()));
+    plan.skipped.sort_by_key(|s| (!s.fix, s.name.to_lowercase()));
     plan
 }
 
@@ -633,7 +1120,7 @@ mod tests {
             it("2", r"CLI\TORRE > CONSOLA - SA - SQL"),
             it("3", "CLI > LINUX INTERNO - ROOT - SSH"),
         ];
-        let plan = plan_import(&items);
+        let plan = plan_import(&items, "");
         assert_eq!(plan.conns.len(), 1, "la SSH de dentro no crea conexión");
         assert_eq!(plan.conns[0].inner.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), vec!["2", "3"]);
     }
@@ -687,10 +1174,13 @@ mod tests {
 
     #[test]
     fn uris() {
-        assert_eq!(parse_uri("SSH://10.1.2.3:1009"), Some(HostRef { scheme: "ssh".into(), host: "10.1.2.3".into(), port: Some(1009) }));
-        assert_eq!(parse_uri("https://10.129.0.50/login"), Some(HostRef { scheme: "https".into(), host: "10.129.0.50".into(), port: None }));
-        assert_eq!(parse_uri("10.129.10.10:22"), Some(HostRef { scheme: String::new(), host: "10.129.10.10".into(), port: Some(22) }));
-        assert_eq!(parse_uri("10.129.10.10"), Some(HostRef { scheme: String::new(), host: "10.129.10.10".into(), port: None }));
+        assert_eq!(parse_uri("SSH://10.1.2.3:1009"), Some(HostRef { scheme: "ssh".into(), host: "10.1.2.3".into(), port: Some(1009), path: String::new() }));
+        assert_eq!(
+            parse_uri("https://10.129.0.50/login"),
+            Some(HostRef { scheme: "https".into(), host: "10.129.0.50".into(), port: None, path: "/login".into() })
+        );
+        assert_eq!(parse_uri("10.129.10.10:22"), Some(HostRef { scheme: String::new(), host: "10.129.10.10".into(), port: Some(22), path: String::new() }));
+        assert_eq!(parse_uri("10.129.10.10"), Some(HostRef { scheme: String::new(), host: "10.129.10.10".into(), port: None, path: String::new() }));
         assert_eq!(parse_uri(""), None);
     }
 
@@ -739,7 +1229,7 @@ DEMO LANMEDIA\\TORRE > PORTAL WEB - ADMIN - WEB
         assert_eq!(s[1].devices.len(), 2);
         let mx = &s[1].devices[0];
         assert_eq!(mx.title, "MX-ONE");
-        assert_eq!(mx.hosts, vec![HostRef { scheme: String::new(), host: "10.129.10.10".into(), port: None }]);
+        assert_eq!(mx.hosts, vec![HostRef { scheme: String::new(), host: "10.129.10.10".into(), port: None, path: String::new() }]);
         assert_eq!(mx.entries, vec![r"DEMO LANMEDIA\TORRE > MX-ONE - MXONE_ADMIN - SSH".to_string()]);
         assert_eq!(mx.notes, vec!["IP 10.129.10.10, SSH puerto 22".to_string()]);
         assert!(!mx.vpn);
@@ -872,7 +1362,7 @@ DEMO LANMEDIA\\TORRE > PORTAL WEB - ADMIN - WEB
             name: name.into(),
             username: user.into(),
             uris: if uri.is_empty() { vec![] } else { vec![uri.into()] },
-            notes: String::new(),
+            ..Default::default()
         }
     }
 
@@ -892,7 +1382,7 @@ DEMO LANMEDIA\\TORRE > PORTAL WEB - ADMIN - WEB
             item("8", r"CLIENTE EJEMPLO > SIN IP - ADMIN - RDP", "admin", ""),
             item("9", "Gmail personal", "yo", "https://mail.google.com"),
         ];
-        let p = plan_import(&items);
+        let p = plan_import(&items, "");
         assert_eq!(p.guides, vec!["DEMO LANMEDIA".to_string()]);
         let by = |id: &str| p.conns.iter().find(|c| c.item_id == id).unwrap();
         assert_eq!(p.conns.len(), 6, "{p:#?}");
@@ -913,13 +1403,224 @@ DEMO LANMEDIA\\TORRE > PORTAL WEB - ADMIN - WEB
         assert_eq!((by("7").host.as_str(), by("7").port), ("10.9.9.9", 1009));
         assert_eq!(p.skipped.len(), 2);
         assert!(p.skipped.iter().any(|s| s.name.contains("SQL")));
-        assert!(p.skipped.iter().any(|s| s.reason.starts_with("sin IP")));
+        assert!(p.skipped.iter().any(|s| s.reason.starts_with("sin IP:")));
     }
 
     #[test]
     fn plan_mismo_equipo_dos_usuarios() {
         let items = vec![item("1", r"C\S > MX-ONE - MXONE_ADMIN - SSH", "a", "10.0.0.1"), item("2", r"C\S > MX-ONE - ROOT - SSH", "root", "10.0.0.1")];
-        let p = plan_import(&items);
+        let p = plan_import(&items, "");
         assert_eq!(p.conns.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["MX-ONE · a SSH", "MX-ONE · root SSH"]);
+    }
+
+    /// 2.3: lista para enlazar a mano: con IP de la entrada o de la guía, sin la guía misma.
+    #[test]
+    fn lista_de_entradas() {
+        let v = entries(&[
+            item("1", r"CLI\TORRE > MX-ONE - admin - SSH", "admin", "ssh://10.1.1.1"),
+            item("2", "Router viejo", "root", "https://ana:clave@10.1.1.2:8443/login"),
+            VaultItem { notes: "x".into(), ..item("3", r"CLI\CONEXIONES", "", "") },
+        ]);
+        assert_eq!(v.len(), 2);
+        assert_eq!((v[0].host.as_str(), v[0].port), ("10.1.1.1", 22));
+        assert_eq!((v[1].host.as_str(), v[1].port, v[1].url.as_str()), ("10.1.1.2", 8443, "https://10.1.1.2:8443/login"));
+    }
+
+    #[test]
+    fn plan_junta_carpetas() {
+        let mut guide = item("g", r"cliente  ñ\CONEXIONES", "", "");
+        guide.notes = "【ACCESO】\nVPN FortiClient\n-----\n【VOZ】\nMX-ONE\n10.0.0.9\nCLIENTE Ñ\\TORRE>MX-ONE – ADMIN – SSH".into();
+        let items = vec![
+            guide,
+            item("1", r"CLIENTE Ñ\TORRE > MX-ONE - ADMIN - SSH", "a", ""),
+            item("2", r"Cliente Ñ\Torre > MICC - ADMIN - RDP", "a", "10.0.0.2"),
+            item("3", r"CLIENTEÑ \ TORRE > OAS - ADMIN - SSH", "a", "10.0.0.3"),
+            item("4", r"CLIENTE Ñ\CPD > OAS - ADMIN - SSH", "a", "10.0.0.4"),
+            item("5", r"OTRO\TORRE > OAS - ADMIN - SSH", "a", "10.0.0.5"),
+        ];
+        let p = plan_import(&items, "CLIENTES");
+        let g = |id: &str| p.conns.iter().find(|c| c.item_id == id).unwrap().group.clone();
+        assert_eq!([g("1"), g("2"), g("3")], ["CLIENTE Ñ/TORRE", "CLIENTE Ñ/TORRE", "CLIENTE Ñ/TORRE"]);
+        assert_eq!([g("4"), g("5")], ["CLIENTE Ñ/CPD", "OTRO/TORRE"]);
+        // La guía se aplica aunque el cliente y la entrada estén escritos de otra forma.
+        assert_eq!(p.conns.iter().find(|c| c.item_id == "1").unwrap().host, "10.0.0.9");
+        assert_eq!(p.guides, ["CLIENTE Ñ"]);
+        assert_eq!(p.access[0].client, "CLIENTE Ñ");
+        let m: Vec<_> = p.merged.iter().map(|m| (m.folder.as_str(), m.variants.len())).collect();
+        assert_eq!(m, [("CLIENTE Ñ", 2), ("CLIENTE Ñ/TORRE", 1)]);
+    }
+
+    #[test]
+    fn guia_con_varias_ip_en_un_equipo() {
+        let e = |id: &str, name: &str, notes: &str| VaultItem { id: id.into(), name: name.into(), notes: notes.into(), ..Default::default() };
+        let guide = "【VOZ】\nGRABADOR\nConexion por RDP a la IP 10.0.0.8 (SERVER HYPER-V)\nConexion por RDP a la IP 10.0.0.6 (SERVER GRABADOR)\n\nCLI > GRABADOR - ADMIN - RDP\nCLI > GRABADOR PROGRAMA - ADMIN - .EXE\n";
+        let items = [e("g", "CLI\\CONEXIONES", guide), e("1", "CLI > GRABADOR - ADMIN - RDP", ""), e("2", "CLI > GRABADOR PROGRAMA - ADMIN - .EXE", "")];
+        let plan = plan_import(&items, "CLIENTES");
+        assert_eq!(plan.conns[0].host, "10.0.0.6");
+        assert_eq!(plan.conns[0].inner.len(), 1);
+    }
+
+    #[test]
+    fn finales_que_no_son_protocolo() {
+        let it = |id: &str, name: &str, user: &str, uris: &[&str]| VaultItem {
+            id: id.into(),
+            name: name.into(),
+            username: user.into(),
+            uris: uris.iter().map(|u| u.to_string()).collect(),
+            ..Default::default()
+        };
+        let items = [
+            it("1", "CLI > BUZON - SOPORTE - LICENCIAS WEB2", "soporte", &[]),
+            it("2", "CLI > PC - ANA - RPD", "ana", &[]),
+            it("3", "CLI > PC - PLANTA 2 - ANA", "ana", &[]),
+            it("4", "CLI > PC - ANA - ESCRITORIO", "ana", &["10.0.0.5"]),
+        ];
+        let plan = plan_import(&items, "CLIENTES");
+        assert!(plan.conns.is_empty());
+        let mut fix: Vec<(&str, bool)> = plan.skipped.iter().map(|s| (s.id.as_str(), s.fix)).collect();
+        fix.sort_unstable();
+        assert_eq!(fix, [("1", false), ("2", true), ("3", true), ("4", true)]);
+        let c = &plan.access[0].creds;
+        assert_eq!(c.len(), 4);
+        assert!(c.iter().any(|e| e.id == "1" && e.kind == "LICENCIAS WEB2"));
+    }
+
+    #[test]
+    fn carpetas_que_ya_estaban() {
+        let like = ["NORTEBANK/TORRE".to_string(), "OTRO".to_string()];
+        assert_eq!(adopt_folders("Nortebank/torre/Mis cosas", &like), "NORTEBANK/TORRE/Mis cosas");
+        assert_eq!(adopt_folders("norte bank", &like), "NORTEBANK");
+        assert_eq!(adopt_folders("Casa / Lab", &like), "Casa / Lab");
+        assert_eq!(adopt_folders("", &like), "");
+    }
+
+    #[test]
+    fn no_se_cargan() {
+        let items = vec![
+            item("1", r"CLI\TORRE MX-ONE - ADMIN - SSH", "a", "10.0.0.1"),
+            item("2", r"CLI\TORRE > MX-ONE - ADMIN - SHH", "a", "10.0.0.1"),
+            item("3", r"CLI\TORRE > MX-ONE", "a", "10.0.0.1"),
+            item("4", r"CLI\TORRE >", "a", "10.0.0.1"),
+            item("5", r"CLI > CONEXIONES", "", ""),
+            item("6", r"CLI > FORTIGATE - ADMIN - VPN", "a", ""),
+            item("7", r"CLI > SERVIDOR - ADMIN - RDP", "a", ""),
+            item("8", "Gmail personal", "yo", "https://mail.google.com"),
+            item("9", "Servidor viejo", "root", "ssh://10.0.0.8"),
+        ];
+        let whole = plan_import(&items, "");
+        let why = |id: &str| whole.skipped.iter().find(|s| s.id == id).map(|s| (s.reason.clone(), s.fix));
+        assert!(whole.conns.is_empty());
+        assert!(why("1").unwrap().0.starts_with("falta «>»"));
+        assert!(why("2").unwrap().0.contains("«SHH»"));
+        assert!(why("3").unwrap().0.starts_with("faltan el usuario y el protocolo"));
+        assert!(why("4").unwrap().0.starts_with("falta el equipo"));
+        assert!(why("5").unwrap().0.contains(r"«CLI\CONEXIONES»"));
+        assert!(!why("6").unwrap().1, "una VPN no hay que corregirla");
+        assert!(why("7").unwrap().1);
+        assert!(why("9").is_some());
+        // Lo personal no se nombra al leer la bóveda entera…
+        assert_eq!((why("8"), whole.ignored), (None, 1));
+        // …pero en la colección de clientes sobra y se avisa.
+        let col = plan_import(&items, "CLIENTES");
+        assert_eq!((col.skipped.len(), col.ignored), (9, 0));
+        // Primero lo que hay que corregir.
+        assert!(!col.skipped.last().unwrap().fix);
+    }
+
+    #[test]
+    fn direcciones_segun_el_tipo() {
+        let two = |id: &str, name: &str, uris: &[&str]| VaultItem { uris: uris.iter().map(|u| u.to_string()).collect(), ..item(id, name, "a", "") };
+        let items = vec![
+            two("1", "C > A - ADMIN - HTTP", &["10.0.0.1"]),
+            two("2", "C > B - ADMIN - WEB", &["https://10.0.0.2/login?x=1"]),
+            two("3", "C > D - ADMIN - SSH", &["https://10.0.0.3:8443", "ssh://10.0.0.4:1009"]),
+            two("4", "C > E - ADMIN - SSH", &["https://10.0.0.5:8443"]),
+            two("5", "C > F - ADMIN - WEB", &["10.0.0.6:8443"]),
+            two("6", "C > G - ADMIN - WEB", &["https://ana:clave@10.0.0.7/"]),
+        ];
+        let p = plan_import(&items, "");
+        let by = |id: &str| {
+            let c = p.conns.iter().find(|c| c.item_id == id).unwrap();
+            (c.host.as_str(), c.port, c.url.as_str())
+        };
+        assert_eq!(by("1"), ("10.0.0.1", 80, "http://10.0.0.1"));
+        assert_eq!(by("2"), ("10.0.0.2", 443, "https://10.0.0.2/login?x=1"));
+        assert_eq!(by("3"), ("10.0.0.4", 1009, ""));
+        assert_eq!(by("4"), ("10.0.0.5", 22, ""));
+        assert_eq!(by("5"), ("10.0.0.6", 8443, "https://10.0.0.6:8443"));
+        assert_eq!(by("6"), ("10.0.0.7", 443, "https://10.0.0.7"));
+        let h = hosts_in("Entrar en https://10.0.0.8/admin). Luego https://10.0.0.9.");
+        assert_eq!((h[0].path.as_str(), h[1].host.as_str()), ("/admin", "10.0.0.9"));
+    }
+
+    #[test]
+    fn direccion_en_la_nota_de_la_entrada() {
+        let noted = |id: &str, name: &str, note: &str| VaultItem { note_hosts: hosts_in(note), ..item(id, name, "a", "") };
+        let items = vec![
+            noted("1", "C > A - ADMIN - SSH", "Entrar a 10.0.0.1:1009 desde la VPN"),
+            noted("2", "C > B - ADMIN - RDP", "10.0.0.2 o por 10.0.0.3"),
+            noted("3", "C > D - ADMIN - WEB", "sin nada"),
+            item("4", "C > E - ADMIN - SSH", "a", "SSH:192.168.1.4"),
+            item("5", "C > PORTAL - ANA - RDP", "a", "https://portal.ejemplo.com/RDWeb"),
+            item("6", "C DE X > F - ADMIN - SSH", "a", ""),
+            VaultItem { notes: "【VOZ】\nF\n10.0.0.6\nC DE X > F - ADMIN - SSH".into(), ..item("g", r"C X\CONEXIONES", "", "") },
+        ];
+        let p = plan_import(&items, "CLIENTES");
+        let by = |id: &str| p.conns.iter().find(|c| c.item_id == id).map(|c| (c.host.as_str(), c.port, c.protocol.as_str()));
+        assert_eq!(by("1"), Some(("10.0.0.1", 1009, "ssh")));
+        assert_eq!((by("2"), by("3")), (None, None));
+        assert!(p.skipped.iter().any(|s| s.id == "2" && s.reason.contains("varias direcciones")));
+        assert_eq!(by("4"), Some(("192.168.1.4", 22, "ssh")));
+        assert_eq!(by("5"), Some(("portal.ejemplo.com", 443, "web")));
+        assert_eq!(by("6"), Some(("10.0.0.6", 22, "ssh")));
+        // Un equipo con puerto no es un esquema mal escrito.
+        assert_eq!(parse_uri("ssh:22").map(|h| (h.host, h.port)), Some(("ssh".into(), Some(22))));
+    }
+
+    #[test]
+    fn nota_con_varias_direcciones() {
+        let html =
+            "<p>Conexión por SSH a la IP <span >10.0.0.1</span><span > /// Detalles: </span><span >NTP: hora.ejemplo.es </span><span >10.0.0.2</span></p>";
+        assert_eq!(plain_note(html), "Conexión por SSH a la IP 10.0.0.1 /// Detalles: NTP: hora.ejemplo.es 10.0.0.2");
+        let one = |note: &str, kind: &str| note_address(note, kind).iter().map(|h| format!("{}:{}", h.host, h.port.unwrap_or(0))).collect::<Vec<_>>();
+        assert_eq!(one(html, "ssh"), ["10.0.0.1:0"]);
+        assert_eq!(one("RDP a 10.0.0.3:3390 y SSH a 10.0.0.4", "rdp"), ["10.0.0.3:3390"]);
+        assert_eq!(one("RDP a 10.0.0.3 y SSH a 10.0.0.4", "ssh"), ["10.0.0.4:0"]);
+        assert_eq!(one("IP: 10.0.0.5<br>DNS 10.0.0.6<br>Gateway 10.0.0.7", "rdp"), ["10.0.0.5:0"]);
+        assert_eq!(one("10.0.0.8 o 10.0.0.9", "ssh").len(), 2);
+        assert_eq!(one("solo texto", "ssh").len(), 0);
+        // Un «<» suelto no es HTML.
+        assert_eq!(plain_note("si tarda < 5 s\nok"), "si tarda < 5 s\nok");
+    }
+
+    #[test]
+    fn nombres_que_se_entienden_igual() {
+        assert_eq!(parse_item_name("CLI > PC > ANA > RDP"), Some(n("CLI", "", "PC", "ANA", "RDP", "rdp")));
+        assert_eq!(parse_item_name(r"CLI\TORRE - PC - ANA - WEB"), Some(n("CLI", "TORRE", "PC", "ANA", "WEB", "web")));
+        assert_eq!(parse_item_name("CLI > PC - RDP - ana"), Some(n("CLI", "", "PC", "ana", "RDP", "rdp")));
+        assert_eq!(parse_item_name("Banco - tarjeta - pin"), None);
+    }
+
+    #[test]
+    fn credenciales_que_no_son_conexion() {
+        let noted = |id: &str, name: &str| VaultItem { has_note: true, ..item(id, name, "a", "") };
+        let items = vec![
+            item("1", r"CLI\TORRE > MICC-01 - ADMIN - RDP", "a", "10.0.0.1"),
+            item("2", r"CLI\TORRE > MICC-01 CONSOLA - SA - .EXE", "a", ""),
+            item("3", r"CLI\TORRE > MICC-010 CONSOLA - SA - .EXE", "a", ""),
+            item("4", r"CLI > CENTRALITA - ADMIN - WEB", "a", ""),
+            noted("5", r"cli\ACCESO > FORTICLIENT - ANA - VPN"),
+            item("6", r"CLI > BASE - SA - SQL", "a", ""),
+            VaultItem { notes: "【DATOS】\nMICC\nCLI\\TORRE > MICC-01 - ADMIN - RDP\nCLI > BASE - SA - SQL".into(), ..item("g", r"CLI\CONEXIONES", "", "") },
+        ];
+        let p = plan_import(&items, "CLIENTES");
+        assert_eq!(p.conns.len(), 1);
+        // La consola del mismo equipo y el SQL de su bloque de la guía.
+        assert_eq!(p.conns[0].inner.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), ["2", "6"]);
+        assert_eq!(p.access.len(), 1);
+        let a = &p.access[0];
+        assert_eq!((a.client.as_str(), a.entries.len(), a.creds.len()), ("CLI", 1, 4));
+        assert_eq!((a.entries[0].id.as_str(), a.entries[0].kind.as_str(), a.entries[0].note), ("5", "VPN", true));
+        assert!(p.skipped.iter().all(|s| !s.fix), "nada de esto hay que corregirlo");
     }
 }

@@ -4,4 +4,8 @@ export type Entry = { name: string, path: string, dir: boolean, size: number,
 /**
  * segundos desde 1970
  */
-modified: number, hidden: boolean, };
+modified: number, hidden: boolean, 
+/**
+ * Es un enlace simbólico (`dir` dice si lleva a una carpeta).
+ */
+link?: boolean, };

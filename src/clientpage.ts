@@ -1,14 +1,21 @@
 // 2.2 (maqueta v7-1): página del cliente como una pestaña más. Equipos en
 // tarjetas (clic = conectar), «Comprobar todos» (puerto + usuario), datos de la
 // VPN de 【ACCESO】 para copiar, la guía CONEXIONES por equipo y la actividad.
+// 2.3: vista «Lista» para revisar y corregir IP, usuario y contraseña de todos.
 import { api, Conn } from "./api";
 import { app } from "./app";
+import { accessCached } from "./bwkey";
+import { credRow, credsBox } from "./clientcreds";
+import { secretCell } from "./conncard";
+import { addressOf, editable, editInPlace, saveAddress, saveUser } from "./connedit";
 import { connKind, connTile, KIND_LABEL } from "./conntype";
 import { lastUsed, onConnState, whenText } from "./connstate";
-import { autoColor, clientColor, stripClient } from "./group";
+import { realConn } from "./anon";
+import { autoColor, clientColor, inkOn, stripClient } from "./group";
+import { logoSvg } from "./logo";
 import { I } from "./icons";
 import { displayName } from "./names";
-import { settings } from "./settings";
+import { settings, update } from "./settings";
 import { CustomTab, StatusItem } from "./workspace";
 import { toast } from "./ui";
 import { clear, errCode, errMsg, h, svg } from "./util";
@@ -19,13 +26,25 @@ type Check = { state: "busy" | "ok" | "warn" | "fail"; text: string };
 const pages = new Set<ClientTab>();
 onConnState(() => pages.forEach((p) => p.render()));
 
+/** Lo que le falta a una conexión para abrirla sin preguntar nada. */
+function missing(c: Conn): ("host" | "user" | "secret")[] {
+  if (!editable(c)) return [];
+  const k = c.protocol || "ssh";
+  const out: ("host" | "user" | "secret")[] = [];
+  if (k !== "cred" && !(k === "web" ? c.url || c.host : c.host)) out.push("host");
+  if ((k === "ssh" || k === "rdp") && !c.user) out.push("user");
+  const byPassword = k === "rdp" || k === "cred" || (k === "ssh" && (c.auth || "password") === "password");
+  if (byPassword && (c.secretSource !== "bitwarden" || !c.secretRef)) out.push("secret");
+  return out;
+}
+
 export class ClientTab extends CustomTab {
   type = "panel" as const;
   el: HTMLElement;
   private checks = new Map<string, Check>();
   private checking = false;
 
-  constructor(readonly client: string) {
+  constructor(public client: string) {
     super();
     this.el = h("div.cpage");
     pages.add(this);
@@ -59,29 +78,40 @@ export class ClientTab extends CustomTab {
   }
 
   render() {
+    // Se está corrigiendo un dato en la lista: al terminar se repinta.
+    if (this.el.querySelector(".inline-edit:focus")) return;
+    const listed = settings.clientView === "list";
     const conns = this.conns().sort((a, b) => a.name.localeCompare(b.name, "es", { numeric: true }));
     const state = (c: Conn) => (app.remote.connected.has(c.id) || app.ws.allTabs().some((t) => t.tabConn()?.id === c.id && t.live()) ? "on" : "");
     const on = conns.filter((c) => state(c) === "on").length;
     const sedes = [...new Set(conns.map((c) => (c.group || "").split("/")[1]?.trim()).filter(Boolean))];
     const color = this.ccolor();
-    const initials = this.client.split(/\s+/).filter((w) => /^[A-Za-zÁÉÍÓÚÑ0-9]/.test(w)).slice(0, 2).map((w) => w[0].toUpperCase()).join("") || "?";
     const acc = accessCached(this.client);
 
+    const review = conns.filter((c) => missing(c).length).length;
+    const view = (v: "cards" | "list", label: string) => h("button", { type: "button", role: "radio", "aria-checked": String(settings.clientView === v), onclick: () => { update({ clientView: v }); this.render(); } }, label);
+
     const btn = (label: string, icon: string, fn: () => void, cls = "") => h(`button.cp-btn${cls}`, { onclick: fn }, svg(icon), h("span", null, label));
-    const head = h("header.cp-head", null,
-      h("span.cp-avatar", { style: { background: color } }, initials),
+    // 2.3: cabecera entera del color del cliente, con el logo de fondo.
+    const head = h("header.cp-head", { style: { "--c": color, "--ci": inkOn(color) } },
+      svg(logoSvg(300)),
       h("div.cp-title", null,
         h("h1", null, displayName(this.client)),
-        h("div.cp-sub", null, `${conns.length} ${conns.length === 1 ? "equipo" : "equipos"}`, on ? h("span.cp-on", null, ` · ● ${on} conectad${on === 1 ? "o" : "os"}`) : null, sedes.length ? ` · Sede ${sedes.join(", ")}` : "")),
+        h("div.cp-sub", null, `${conns.length} ${conns.length === 1 ? "equipo" : "equipos"}`, on ? h("span.cp-on", null, ` · ● ${on} conectad${on === 1 ? "o" : "os"}`) : null, sedes.length ? ` · Sede ${sedes.join(", ")}` : "", review && listed ? h("span.cp-review", null, ` · ${review} por revisar`) : null)),
       h("span.grow"),
+      h("div.segmented", { role: "radiogroup", "aria-label": "Vista de los equipos" }, view("cards", "Tarjetas"), view("list", "Lista")),
+      btn("Añadir equipo", I.plus, () => app.remote.editConnection(undefined, { group: this.client })),
       btn(this.checking ? "Comprobando…" : "Comprobar todos", I.check, () => this.checkAll()),
       acc?.text ? btn("Copiar datos VPN", I.copy, () => copyText(acc.text, "Datos de la VPN")) : null,
       btn("Abrir varios…", I.bolt, () => import("./connections").then((m) => m.chooseAndOpen(this.client, conns)), ".primary"));
 
+    const stateOf = (c: Conn) => {
+      const ck = this.checks.get(c.id);
+      return state(c) === "on" ? { cls: "on", text: "Conectado" } : ck ? { cls: ck.state, text: ck.text } : { cls: "", text: lastUsed(c.id) ? whenText(lastUsed(c.id)) : "Sin abrir" };
+    };
     const card = (c: Conn) => {
       const k = connKind(c);
-      const ck = this.checks.get(c.id);
-      const st = state(c) === "on" ? { cls: "on", text: "Conectado" } : ck ? { cls: ck.state, text: ck.text } : { cls: "", text: lastUsed(c.id) ? whenText(lastUsed(c.id)) : "Sin abrir" };
+      const st = stateOf(c);
       const parts = (c.group || "").split("/").slice(1).map((x) => x.trim()).filter(Boolean);
       const chips: HTMLElement[] = [];
       const chip = (label: string, fn?: () => void) => chips.push(h("button.cp-chip", { onclick: (e: MouseEvent) => { e.stopPropagation(); fn ? fn() : open(); } }, label));
@@ -102,29 +132,50 @@ export class ClientTab extends CustomTab {
         h("div.cp-chips", null, ...chips));
     };
 
+    const again = () => this.render();
+    const line = (c: Conn) => {
+      const lack = missing(c);
+      const st = stateOf(c);
+      const can = editable(c);
+      const cell = (value: string, label: string, fix: string, isMissing: boolean, save: (v: string) => Promise<boolean>) => {
+        const td = h("td.mono");
+        const edit = () => editInPlace(td, value, `${label} de ${displayName(c.name)}`, save, again);
+        if (!can) td.append(value || "—");
+        else if (isMissing) td.append(h("button.cp-fix", { onclick: edit }, fix));
+        else td.append(h("button.cp-edit", { onclick: edit, title: `${value || "Sin usuario"} · clic para corregir` }, value || "—"));
+        return td;
+      };
+      return h("tr", null,
+        h("td", null, h("button.cp-name", { title: `Conectar con ${displayName(c.name)}`, onclick: () => import("./connections").then((m) => m.openConn(c)) }, connTile(c), h("span", null, stripClient(displayName(c.name), this.client)))),
+        h("td.muted", null, (c.group || "").split("/").slice(1).map((x) => displayName(x.trim())).filter(Boolean).join(" › ") || "—"),
+        c.protocol === "cred" ? h("td.muted", null, "—") : cell(addressOf(c), "Dirección", "Poner IP", lack.includes("host"), (v) => saveAddress(c, v)),
+        cell(c.user, "Usuario", "Poner usuario", lack.includes("user"), (v) => saveUser(c, v)),
+        h(`td.cp-secret${lack.includes("secret") ? ".lack" : ""}`, null, secretCell(c, again)),
+        h("td", null, h(`span.cp-state.${st.cls}`, { title: st.text }, st.text)));
+    };
+    const table = () => h("div.cp-table", null, h("table", null,
+      h("thead", null, h("tr", null, ...["Equipo", "Sede", "IP o dirección", "Usuario", "Contraseña", "Estado"].map((t) => h("th", { scope: "col" }, t)))),
+      h("tbody", null, ...conns.map(line))));
+
     const recent = conns.filter((c) => lastUsed(c.id)).sort((a, b) => lastUsed(b.id) - lastUsed(a.id)).slice(0, 6);
     const left = h("div.cp-main", null,
       h("div.cp-sec", null, "Equipos"),
-      conns.length ? h("div.cp-grid", null, ...conns.map(card)) : h("div.side-note", null, "Este cliente aún no tiene equipos."),
+      conns.length ? (listed ? table() : h("div.cp-grid", null, ...conns.map(card))) : h("div.side-note", null, "Este cliente aún no tiene equipos."),
       recent.length ? h("div.cp-sec", null, "Actividad reciente") : null,
       recent.length ? h("div.cp-activity", null, ...recent.map((c) => h("div.cp-act", null, h("span.when", null, whenText(lastUsed(c.id))), h("span", null, `${stripClient(displayName(c.name), this.client)} · ${KIND_LABEL[connKind(c)].split(" · ")[0]}`)))) : null);
 
     const side = h("aside.cp-side", null,
-      acc ? h("section.cp-box", null,
+      acc && (acc.text || acc.entries.length) ? h("section.cp-box", null,
         h("div.cp-box-head", null, svg(I.key), h("b", null, "Acceso VPN"), h("span.muted", null, "de 【ACCESO】")),
         acc.text ? h("pre.cp-acc", null, settings.demoMode && demoMod ? demoMod.demoText(acc.text) : acc.text) : null,
-        ...acc.entries.map((e) => {
-          const short = e.name.split(">").pop()?.trim() || e.name;
-          return h("div.cp-entry", null, h("span.grow", null, short),
-            h("button.cp-mini", { onclick: () => import("./bwkey").then((m) => m.copyItem(e.id, "username", short)) }, "Usuario"),
-            h("button.cp-mini", { onclick: () => import("./bwkey").then((m) => m.copyItem(e.id, "password", short)), title: "Se borra del portapapeles a los 30 s" }, "Contraseña"));
-        })) : null,
+        ...acc.entries.map(credRow)) : null,
+      credsBox(acc?.creds),
       h("section.cp-box", null,
         h("div.cp-box-head", null, svg(I.openFile), h("b", null, "Guía CONEXIONES")),
         ...guide(conns, this.client)));
 
     clear(this.el);
-    this.el.append(head, h("div.cp-body", null, left, side));
+    this.el.append(head, h(`div.cp-body${listed ? ".listed" : ""}`, null, left, side));
   }
 
   /** Puerto y, si hay contraseña en el gestor, el usuario. Las que van por túnel se dejan. */
@@ -138,7 +189,7 @@ export class ClientTab extends CustomTab {
     const next = async (): Promise<void> => {
       const c = conns[i++];
       if (!c) return;
-      this.checks.set(c.id, await checkOne(c).catch((e) => ({ state: "fail" as const, text: errMsg(e) })));
+      this.checks.set(c.id, await checkOne(realConn(c)).catch((e) => ({ state: "fail" as const, text: errMsg(e) })));
       this.render();
       return next();
     };
@@ -198,12 +249,6 @@ function copyText(text: string, what: string) {
 
 let demoMod: typeof import("./anon") | null = null;
 import("./anon").then((m) => (demoMod = m));
-let bw: typeof import("./bwkey") | null = null;
-import("./bwkey").then((m) => (bw = m));
-function accessCached(client: string) {
-  return bw?.accessCached(client) || null;
-}
-
 export function openClientPage(client: string) {
   const key = `client:${client}`;
   const t = app.ws.find(key);

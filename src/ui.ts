@@ -1,6 +1,7 @@
 // Piezas de interfaz comunes: tooltips, avisos, diálogos y menús contextuales.
 import { h, svg } from "./util";
 import { I } from "./icons";
+import { P } from "./presentstate";
 
 // ---------- tooltips con atajo ----------
 
@@ -94,6 +95,7 @@ export function toast(msg: string, kind: "info" | "error" = "info", ms = 3500, a
     document.body.appendChild(toastHost);
   }
   // Los avisos cortos de confirmación («copiado») no se guardan.
+  const muted = P.quiet;
   const keep = kind === "error" || msg.length > 40 || actions.length > 0;
   if (keep) {
     notices.unshift({ msg, kind, at: Date.now() });
@@ -101,6 +103,11 @@ export function toast(msg: string, kind: "info" | "error" = "info", ms = 3500, a
     unseen++;
     if (kind === "error") unseenErr = true;
     noticeListeners.forEach((f) => f());
+  }
+  // 2.3: presentando, los avisos se quedan en la campana.
+  if (muted) {
+    if (keep) P.muted++;
+    return;
   }
   // Como mucho 3 globos a la vez.
   while (toastHost.children.length >= 3) toastHost.firstElementChild?.remove();
@@ -132,7 +139,7 @@ export function isDialogOpen() {
   return openDialogs.length > 0 || !!document.querySelector(OVERLAYS);
 }
 
-const OVERLAYS = "body > .menu, body > .qo-scrim, body > .scrim, body > .find-float, body > .popover";
+const OVERLAYS = "body > .menu, body > .qo-scrim, body > .scrim, body > .find-float, body > .popover, body > .conn-card.pinned";
 
 // Cualquier menú o ventana que se añada o quite del body avisa a las webs.
 new MutationObserver((muts) => {
@@ -358,6 +365,7 @@ export function contextMenu(x: number, y: number, items: MenuItem[]) {
   openMenu = m;
   setTimeout(() => {
     const away = (e: Event) => {
+      if (openMenu !== m) return document.removeEventListener("mousedown", away, true);
       const t = e.target as Node;
       if (!m.contains(t) && !openSubs.some((s) => s.contains(t))) {
         closeMenu();
@@ -367,7 +375,8 @@ export function contextMenu(x: number, y: number, items: MenuItem[]) {
     document.addEventListener("mousedown", away, true);
   }, 0);
   const keys = (e: KeyboardEvent) => {
-    if (!openMenu) {
+    // Cerrado o sustituido por otro: con dos a la vez, las flechas saltaban de dos en dos.
+    if (openMenu !== m) {
       document.removeEventListener("keydown", keys, true);
       return;
     }
@@ -466,6 +475,11 @@ export function noticesPanel(anchor: HTMLElement) {
     list);
   const p = popover(anchor, content, 380);
   anchor.setAttribute("aria-expanded", "true");
-  new MutationObserver(() => { if (!p.isConnected) anchor.setAttribute("aria-expanded", "false"); }).observe(document.body, { childList: true });
+  const mo = new MutationObserver(() => {
+    if (p.isConnected) return;
+    anchor.setAttribute("aria-expanded", "false");
+    mo.disconnect();
+  });
+  mo.observe(document.body, { childList: true });
   markNoticesSeen();
 }

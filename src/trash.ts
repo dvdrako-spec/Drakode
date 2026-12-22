@@ -1,10 +1,11 @@
 // 1.7: papelera de conexiones. Lo que se borra del árbol personal se guarda
 // aquí 30 días (sin contraseñas: las conexiones nunca las llevan) y se puede
 // recuperar desde el menú ⋯ o el + de Conexiones.
-import { api, Conn, normConn } from "./api";
+import { api, Conn } from "./api";
 import { app } from "./app";
+import { addConns } from "./connstore";
 import { confirm, modal, toast } from "./ui";
-import { h } from "./util";
+import { errMsg, h } from "./util";
 
 interface Item {
   conn: Conn;
@@ -20,10 +21,10 @@ async function load(): Promise<Item[]> {
 }
 
 async function save(l: Item[]) {
-  await api.saveStore("papelera", l).catch(() => {});
+  await api.saveStore("papelera", l);
 }
 
-/** Guarda en la papelera lo que se va a borrar. */
+/** Guarda en la papelera lo que se va a borrar. Si no se puede, falla (y no se debe borrar). */
 export async function toTrash(list: Conn[]) {
   const l = await load();
   const at = Date.now();
@@ -34,16 +35,16 @@ export async function toTrash(list: Conn[]) {
 /** Vuelve a poner conexiones de la papelera en el árbol. */
 async function restore(items: Item[]) {
   const have = new Set(app.remote.conns.map((c) => c.id));
-  let n = 0;
-  for (const it of items) {
-    const c = normConn(it.conn);
-    await api.connSave(have.has(c.id) ? { ...c, id: "" } : c).then(() => n++).catch(() => {});
+  // Si alguna falla, no se toca la papelera.
+  const r = await addConns(items.map((x) => x.conn), have);
+  const n = r.ids.size;
+  if (!r.failed.length) {
+    const ids = new Set(items.map((x) => x.conn.id));
+    await save((await load()).filter((x) => !ids.has(x.conn.id))).catch(() => {});
   }
-  const ids = new Set(items.map((x) => x.conn.id));
-  await save((await load()).filter((x) => !ids.has(x.conn.id)));
   await app.remote.reloadConns();
   app.sidebar.connsChanged();
-  toast(`${n} ${n === 1 ? "conexión recuperada" : "conexiones recuperadas"}`);
+  toast(`${n} ${n === 1 ? "conexión recuperada" : "conexiones recuperadas"}${r.failed.length ? `; ${r.failed.length} no se han podido guardar y siguen en la papelera` : ""}`, r.failed.length ? "error" : "info");
 }
 
 function when(at: number) {
@@ -69,7 +70,11 @@ export async function openTrash() {
     h("div.buttons", null,
       items.length ? h("button.btn", { onclick: async () => {
         if (!(await confirm("¿Vaciar la papelera?", "Las conexiones de la papelera se borran del todo.", "Vaciar", true))) return;
-        await save([]);
+        try {
+          await save([]);
+        } catch (e) {
+          return toast(errMsg(e), "error");
+        }
         close();
         toast("Papelera vacía");
       } }, "Vaciar") : null,
