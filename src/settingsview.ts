@@ -77,10 +77,11 @@ class SettingsTab extends CustomTab {
       });
     }
     this.nav.appendChild(this.searchInput);
-    const icons: Record<string, string> = { general: I.theme, editor: I.code, conexiones: I.servers, perfiles: I.log, bitwarden: I.key, avanzado: I.settings, copia: I.backup, pruebas: I.target, acerca: I.info };
+    const icons: Record<string, string> = { general: I.theme, presentar: I.present, editor: I.code, conexiones: I.servers, perfiles: I.log, bitwarden: I.key, avanzado: I.settings, copia: I.backup, pruebas: I.target, acerca: I.info };
     const item = (id: string, label: string) =>
       this.nav.appendChild(h(`button.conn-item.s-nav${this.section === id && !this.query ? ".active" : ""}`, { onclick: () => { this.query = ""; if (this.searchInput) this.searchInput.value = ""; this.show(id); } }, h("span.s-ic", null, svg(icons[id] || I.settings)), h("span.cn", null, h("span", null, label))));
     item("general", "General");
+    item("presentar", "Presentar");
     item("editor", "Editor");
     item("conexiones", "Conexiones");
     item("perfiles", "Perfiles de logs");
@@ -92,6 +93,7 @@ class SettingsTab extends CustomTab {
     if (this.query) {
       clear(this.body);
       this.general();
+      this.presentSection();
       this.editorSection();
       this.connections();
       this.advanced();
@@ -115,6 +117,7 @@ class SettingsTab extends CustomTab {
     }
     clear(this.body);
     if (this.section === "general") this.general();
+    else if (this.section === "presentar") this.presentSection();
     else if (this.section === "editor") this.editorSection();
     else if (this.section === "conexiones") {
       this.connections();
@@ -169,15 +172,32 @@ class SettingsTab extends CustomTab {
   }
 
   private toggle(value: boolean, onChange: (v: boolean) => void) {
-    const c = h("input", { type: "checkbox", checked: value, style: { width: "18px", height: "18px", accentColor: "var(--accent)" } }) as HTMLInputElement;
+    const c = h("input", { type: "checkbox", checked: value, role: "switch" }) as HTMLInputElement;
     c.onchange = () => onChange(c.checked);
     return c;
+  }
+
+  /** 2.3: qué hace el modo Presentar. */
+  private presentSection() {
+    const set = (patch: Partial<typeof settings.present>) => update({ present: { ...settings.present, ...patch } });
+    const c = settings.present;
+    this.body.append(h("h2", null, "Presentar"), h("p.desc", null, "Para reuniones y formaciones. Empieza y termina con F9 o con el botón de arriba."));
+    this.row("Datos ficticios", "Cambia clientes, IP, equipos y usuarios en el árbol, las pestañas y la terminal, también lo que ya estaba en pantalla. En webs, escritorios remotos y archivos se ve lo real.", this.toggle(c.demo, (v) => set({ demo: v })));
+    this.row("Callar los avisos de Drakode", "Se guardan en la campana y se enseñan al terminar.", this.toggle(c.quiet, (v) => set({ quiet: v })));
+    this.row("Esconder el árbol de conexiones", "Vuelve como estaba al terminar.", this.toggle(c.hideTree, (v) => set({ hideTree: v })));
+    this.row("Mostrar las teclas que pulso", "Lo que escribes solo sale si el equipo lo repite en pantalla, así que las contraseñas no se ven nunca. En webs y escritorios remotos no salen.", this.toggle(c.keys, (v) => set({ keys: v })));
+    this.row("Tema claro para proyector", "Para salas con luz.", this.toggle(c.light, (v) => set({ light: v })));
+    this.row("Tamaño de la letra", "Cuánto crece al presentar. También con los botones A de la barra.", this.select(c.zoom, [...new Set([1.15, 1.3, 1.45, 1.6, 1.75, 1.9, 2.2, c.zoom])].sort((a, b) => a - b).map((n) => [n, `${Math.round((settings.termFontSize || 15) * n)} px en la terminal`] as [number, string]), (v) => set({ zoom: v })));
+    this.row("Pausa del telón", "Con cuánto empieza la cuenta atrás.", this.select(c.breakMin, [[5, "5 minutos"], [10, "10 minutos"], [15, "15 minutos"], [20, "20 minutos"], [30, "30 minutos"]], (v) => set({ breakMin: v })));
+    this.body.append(h("div", { style: { marginTop: "20px" } }, h("button.btn.primary", { onclick: () => import("./presentar").then((m) => m.togglePresent()) }, svg(I.present), document.body.classList.contains("pres") ? "Terminar" : "Presentar")));
   }
 
   private general() {
     this.body.append(h("h2", null, "General"), h("p.desc", null, "Aspecto de Drakode."));
     this.row("Tema", "Claro, oscuro o el de Windows.", this.select(settings.theme, [["system", "Automático (como Windows)"], ["light", "Claro"], ["dark", "Oscuro"]], (v) => update({ theme: v })));
     this.row("Efecto Mica", "Fondo translúcido de Windows 11 en el marco de la ventana. En Windows 10, en máquinas virtuales o sin tarjeta gráfica se queda el color sólido.", this.toggle(settings.mica, (v) => update({ mica: v })));
+    this.row("Letra de la terminal", "También con Ctrl + y Ctrl − dentro de la terminal; Ctrl 0 vuelve a la normal.", this.select(settings.termFontSize, [...new Set([12, 13, 14, 15, 16, 17, 18, 20, 22, 24, settings.termFontSize])].sort((a, b) => a - b).map((n) => [n, n === 15 ? "15 px (normal)" : `${n} px`] as [number, string]), (v) => update({ termFontSize: v })));
+    this.row("Terminal por bloques", "Una línea fina separa cada comando. Un clic en el comando lo destaca con su salida y apaga el resto; Esc vuelve.", this.toggle(settings.termBlocks, (v) => update({ termBlocks: v })));
     this.row("Terminal acelerado por la tarjeta gráfica", "Dibuja la terminal con la GPU (más fluido con mucha salida). «Automático» lo quita solo en máquinas virtuales y PCs sin tarjeta. Se aplica a las terminales nuevas.", this.select(settings.termGpu || "auto", [["auto", "Automático"], ["on", "Siempre"], ["off", "Nunca"]], (v) => update({ termGpu: v })));
     this.row("Modo demo (para vídeos)", "Enseña clientes, IP, equipos y usuarios ficticios en el árbol, las fichas y la salida de la terminal. Las conexiones de verdad siguen funcionando, pero no se pueden editar mientras está activo. Abre las pestañas después de activarlo.", this.toggle(!!settings.demoMode, async (v) => {
       update({ demoMode: v });

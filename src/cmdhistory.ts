@@ -143,6 +143,12 @@ export async function openHistory(c: Conn, use: (cmd: string, run: boolean) => v
   input.focus();
 }
 
+/** 2.3: los últimos comandos de un equipo, del más viejo al más nuevo (inicio). */
+export async function lastCommands(c: Conn, n: number): Promise<string[]> {
+  const d = await load();
+  return (d[clientKey(c)] || []).filter((e) => e.host === c.name).slice(0, n).map((e) => e.cmd).reverse();
+}
+
 /** 2.2: comandos del cliente escritos desde `at` (más nuevos primero). */
 export async function since(client: string, at: number): Promise<CmdEntry[]> {
   const d = await load();

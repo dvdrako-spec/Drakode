@@ -1,4 +1,5 @@
 // Grupo: una columna de pestañas del editor (el editor dividido tiene dos).
+import { realClient, realConn } from "./anon";
 import { EditorState } from "@codemirror/state";
 import { kindTile } from "./conntype";
 import { transferFrac } from "./transferprog";
@@ -352,8 +353,15 @@ export function stripClient(name: string, client: string): string {
 }
 
 /** Color estable por cliente cuando no se le eligió uno (para la raya del grupo). */
-const AUTO = ["#3574f0", "#5fb865", "#e5a443", "#c77dbb", "#2aacb8", "#f0524f", "#a771bf", "#d6b04a"];
+// 2.3: ocho tonos claros que se distinguen entre sí y admiten texto oscuro encima
+// (sin azul de marca ni rojo, que aquí significa «producción» o «error»).
+const AUTO = ["#4fb98a", "#f08a5d", "#e8b93e", "#b79cf2", "#58b7d4", "#ee8fae", "#c4a484", "#a8b545"];
+const NAMES = ["Verde", "Naranja", "Amarillo", "Lila", "Azul claro", "Rosa", "Arena", "Lima"];
+/** 2.3: colores para elegir a mano (vacío: el automático). */
+export const CLIENT_COLORS: [string, string][] = [["", "Automático"], ...AUTO.map((c, i) => [c, NAMES[i]] as [string, string])];
 export function autoColor(client: string): string {
+  // En modo demo el cliente ficticio lleva el color del de verdad.
+  client = realClient(client);
   let n = 0;
   for (const ch of client.toLowerCase()) n = (n * 31 + ch.charCodeAt(0)) >>> 0;
   return AUTO[n % AUTO.length];
@@ -376,8 +384,21 @@ function tabStyle(t: Tab): Record<string, string> | undefined {
 /** Color del cliente de una conexión (primera carpeta del árbol), si se le dio uno. */
 export function clientColor(c: Conn | null): string {
   if (!c) return "";
-  const top = (c.group || "").split("/")[0].trim();
+  const top = (realConn(c).group || "").split("/")[0].trim();
   return (top && settings.clientColors?.[top]) || "";
+}
+
+/** 2.3: tinta que se lee encima de un color de cliente (los elegidos a mano pueden ser oscuros). */
+export function inkOn(hex: string): string {
+  const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex);
+  if (!m) return "#111316";
+  const [r, g, b] = m.slice(1).map((x) => {
+    const v = parseInt(x, 16) / 255;
+    return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  });
+  const l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  // Se elige la que más contraste da: tinta casi negra (L≈0,006) o blanco.
+  return (l + 0.05) / 0.056 >= 1.05 / (l + 0.05) ? "#111316" : "#ffffff";
 }
 
 /** 1.7: icono pequeño de túnel; rojo si se cayó. */

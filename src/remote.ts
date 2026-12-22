@@ -1415,11 +1415,23 @@ export class RemoteView {
       if (t.state === "paused") actions.append(iconButton(I.resume, "Reanudar (sigue donde se quedó)", null, () => api.transferResume(t.id).catch((e) => toast(errMsg(e), "error")), "icon-btn"));
       if (t.state === "error") actions.append(iconButton(I.retry, "Reintentar (sigue donde se quedó)", null, () => api.transferResume(t.id).catch((e) => toast(errMsg(e), "error")), "icon-btn"));
       if (t.state === "running" || t.state === "queued" || t.state === "paused" || t.state === "error") actions.append(iconButton(I.x, "Cancelar", null, () => api.transferCancel(t.id), "icon-btn"));
+      // 2.3: la que está en marcha se ve de lejos, en el color del cliente.
+      if (t.state === "running") {
+        const left = t.speed && t.total > t.done ? Math.ceil((t.total - t.done) / t.speed) : 0;
+        const eta = left > 90 ? `, quedan ${Math.round(left / 60)} min` : left ? `, quedan ${left} s` : "";
+        list.appendChild(h("div.qrow.live", { title: `→ ${t.dest}${files}${speed}` },
+          svg(t.direction === "up" ? I.upload : I.download),
+          h("span.qname", null, `${t.direction === "up" ? "Subiendo" : "Bajando"} ${t.name}`),
+          h("div.bar", null, h("i", { style: { width: `${pct}%` } })),
+          h("span.qdest", null, `${pct} %${eta}`),
+          actions));
+        continue;
+      }
       list.appendChild(h("div.qrow", { title: t.message || "" },
         svg(t.direction === "up" ? I.upload : I.download),
         h("span.qname", null, t.name),
         h("span.qdest", null, `→ ${t.dest}${files}${speed}`),
-        t.state === "running" ? h("div.bar", null, h("i", { style: { width: `${pct}%` } })) : h(`span.qstate.${t.state}`, null, stateText),
+        h(`span.qstate.${t.state}`, null, stateText),
         actions,
       ));
     }

@@ -45,6 +45,13 @@ export const commands = {
     update({ fontSize: Math.max(9, Math.min(32, n)) });
     app.ws.applySettings();
   },
+  /** 2.3: Ctrl + / − / 0: en una terminal cambia la suya; en el resto, la del editor. */
+  zoomText(d: 1 | -1 | 0) {
+    // Presentando se mueve el aumento, no la letra de cada día.
+    if (document.body.classList.contains("pres")) return void import("./presentar").then((m) => m.zoomPresent(d));
+    if (isTerminal()) update({ termFontSize: d ? Math.max(9, Math.min(32, settings.termFontSize + d)) : 15 });
+    else commands.setFontSize(d ? settings.fontSize + d : 14);
+  },
   async compare() {
     const t = app.ws.active;
     if (!(t instanceof TextTab)) return;
@@ -134,6 +141,13 @@ export function installShortcuts() {
     if (isDialogOpen() || document.querySelector(".qo-scrim")) return;
     const ctrl = e.ctrlKey || e.metaKey;
     const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+    // 2.3: F9 presenta o termina, esté donde esté el cursor.
+    if (k === "F9" && !ctrl && !e.shiftKey && !e.altKey) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!e.repeat) import("./presentar").then((m) => m.togglePresent());
+      return;
+    }
     let handled = true;
     const files = filesActive();
     const inTerm = !!(e.target as HTMLElement)?.closest?.(".xterm");
@@ -166,6 +180,9 @@ export function installShortcuts() {
       else if (ctrl && !e.shiftKey && !e.altKey && k === "b") commands.toggleSidebar();
       else if (ctrl && e.shiftKey && k === "k") import("./palette").then((m) => m.openPalette());
       else if (ctrl && e.shiftKey && k === "g") foldAllTabs();
+      else if (ctrl && !e.altKey && (k === "+" || k === "=")) commands.zoomText(1);
+      else if (ctrl && !e.shiftKey && !e.altKey && k === "-") commands.zoomText(-1);
+      else if (ctrl && !e.shiftKey && !e.altKey && k === "0") commands.zoomText(0);
       else handled = false;
     } else if (ctrl && e.shiftKey && k === "o") app.sidebar.pickFolder();
     else if (ctrl && e.shiftKey && k === "s") app.ws.save(app.ws.active, true);
@@ -202,9 +219,9 @@ export function installShortcuts() {
     else if (ctrl && !e.shiftKey && k === "e") setMode(files ? "editor" : "remote");
     else if (ctrl && !e.shiftKey && k === "b") commands.toggleSidebar();
     else if (ctrl && k === ",") commands.openSettings();
-    else if (ctrl && (k === "+" || k === "=")) commands.setFontSize(settings.fontSize + 1);
-    else if (ctrl && k === "-") commands.setFontSize(settings.fontSize - 1);
-    else if (ctrl && k === "0") commands.setFontSize(13);
+    else if (ctrl && (k === "+" || k === "=")) commands.zoomText(1);
+    else if (ctrl && k === "-") commands.zoomText(-1);
+    else if (ctrl && k === "0") commands.zoomText(0);
     else if (e.altKey && !ctrl && k === "z") commands.toggleWrap();
     else if (ctrl && e.shiftKey && k === "F11") import("./winrescue").then((m) => m.restoreWindow());
     else if (k === "F11") toggleF11();

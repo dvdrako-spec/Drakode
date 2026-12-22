@@ -15,7 +15,7 @@ import { formatDocument, STRUCTURED } from "./lint";
 import { isRunning, outputVisible, RUNNABLE, runActive, stopRun, toggleOutput } from "./runner";
 import { transformMenu } from "./transform";
 import { restoreWindow, toggleMaximizeSafe } from "./winrescue";
-import { autoColor, clientColor, foldAll, isFolded, stripClient, toggleFold } from "./group";
+import { autoColor, clientColor, foldAll, inkOn, isFolded, stripClient, toggleFold } from "./group";
 
 /**
  * 1.6: una sola cabecera (opción A): logo, pestañas, «● usuario@ip:puerto» de
@@ -63,6 +63,9 @@ export function titlebar(): { el: HTMLElement; tabs: HTMLElement; renderWhere: (
     const r = more.getBoundingClientRect();
     app.toolbar.openMenu(r.right - 300, r.bottom + 4);
   }, "tb-btn");
+  // 2.3: modo Presentar (F9). Mientras dura, el mismo botón enseña el tiempo y lo termina.
+  const present = h("button.tb-present", { "aria-label": "Presentar", "data-tip": "Presentar: letra grande, sin árbol, avisos callados y datos ficticios", "data-key": "F9", onclick: () => import("./presentar").then((m) => m.togglePresent()) },
+    svg(I.present), h("span", null, "Presentar"));
   const maxBtn = h("button", { "aria-label": "Maximizar", onclick: () => toggleMaximizeSafe() }, svg(I.max));
   // 2.1: barra de menús (Archivo, Editar, Buscar, Ver…) solo con un editor de texto delante.
   const menubar = h("nav.tb-menubar", { "aria-label": "Menús" });
@@ -93,6 +96,7 @@ export function titlebar(): { el: HTMLElement; tabs: HTMLElement; renderWhere: (
     where,
     bell,
     key,
+    present,
     more,
     h("div.winbtns", null,
       h("button", { "aria-label": "Minimizar", onclick: () => win.minimize() }, svg(I.min)),
@@ -108,10 +112,14 @@ export function titlebar(): { el: HTMLElement; tabs: HTMLElement; renderWhere: (
     clear(where);
     const t = app.ws.active;
     // 2.1: línea fina arriba con el color del cliente de la pestaña activa.
-    const client = t?.tabConn() ? app.ws.clientOf(t) : "";
+    // 2.3: también en la página del cliente y en los archivos de su servidor.
+    const conn = t?.tabConn() || activeConn();
+    const client = conn ? (conn.group || "").split("/")[0].trim() : t && "client" in t ? String((t as { client: string }).client) : "";
     // 2.2 (maqueta v7-3B): borde del panel y de la pestaña activa con el color del cliente.
     const root = document.documentElement;
-    root.style.setProperty("--client-line", client ? clientColor(t!.tabConn()) || autoColor(client) : "transparent");
+    const color = client ? clientColor(conn || app.remote?.conns.find((c) => (c.group || "").split("/")[0].trim() === client) || null) || autoColor(client) : "";
+    root.style.setProperty("--client-line", color || "transparent");
+    root.style.setProperty("--client-ink", color ? inkOn(color) : "#111316");
     root.classList.toggle("has-client", !!client);
     const w = t?.where() || "";
     if (!w) return;
@@ -330,10 +338,11 @@ export class Toolbar {
     msep();
     M(I.sidebar, settings.sidebar ? "Esconder el panel lateral" : "Mostrar el panel lateral", "Ctrl+B", () => commands.toggleSidebar());
     if (!session) M(I.focus, term ? "Pantalla completa" : "Modo concentración", "F11", () => toggleF11());
+    M(I.present, "Presentar", "F9", () => import("./presentar").then((m) => m.togglePresent()), document.body.classList.contains("pres"));
     M(I.max, "Restaurar el tamaño de la ventana", "Ctrl+Mayús+F11", () => restoreWindow());
     msep();
-    M(I.fontSize, "Letra más grande", "Ctrl+más", () => commands.setFontSize(settings.fontSize + 1));
-    M(I.fontSize, "Letra más pequeña", "Ctrl+menos", () => commands.setFontSize(settings.fontSize - 1));
+    M(I.fontSize, "Letra más grande", "Ctrl+más", () => commands.zoomText(1));
+    M(I.fontSize, "Letra más pequeña", "Ctrl+menos", () => commands.zoomText(-1));
     M(I.theme, isDark() ? "Tema claro" : "Tema oscuro", null, () => update({ theme: isDark() ? "light" : "dark" }));
     M(I.eye, "Nombres en formato título", null, () => update({ titleCase: !settings.titleCase }), settings.titleCase);
 

@@ -8,6 +8,7 @@ import { api, Conn } from "./api";
 import { app } from "./app";
 import { I } from "./icons";
 import { extra, settings } from "./settings";
+import { P } from "./presentstate";
 import { ask, isDialogOpen, prompt, toast } from "./ui";
 import { errCode, errMsg, h, svg } from "./util";
 import { CustomTab, StatusItem } from "./workspace";
@@ -230,10 +231,30 @@ export class WebTab extends CustomTab {
     }
   }
 
+  private frozen = false;
+  private covered = false;
   /** Enseña el navegador solo si la pestaña se ve y no hay un diálogo encima. */
   syncVisible() {
     if (!this.label) return;
-    const want = this.shown && this.el.isConnected && !isDialogOpen();
+    // 2.3: con foco, lupa, lápiz o telón encima se deja una foto de la web y se aparta.
+    if (P.cover && !this.frozen && this.shown && this.visibleNow) {
+      this.frozen = true;
+      const label = this.label;
+      const late = new Promise<string>((r) => setTimeout(() => r(""), 1500));
+      Promise.race([api.sessionCapture(label, null), late]).catch(() => "").then((png) => {
+        if (P.cover && png) {
+          this.slot.style.background = `url(data:image/png;base64,${png}) 0 0 / 100% 100% no-repeat`;
+        }
+        this.covered = P.cover;
+        this.syncVisible();
+      });
+      return;
+    }
+    if (!P.cover && this.frozen) {
+      this.frozen = this.covered = false;
+      this.slot.style.background = "";
+    }
+    const want = this.shown && this.el.isConnected && !isDialogOpen() && !this.covered;
     if (want === this.visibleNow) return;
     this.visibleNow = want;
     api.webVisible(this.label, want).catch(() => {});

@@ -8,7 +8,9 @@ import { secretCell } from "./conncard";
 import { addressOf, editable, editInPlace, saveAddress, saveUser } from "./connedit";
 import { connKind, connTile, KIND_LABEL } from "./conntype";
 import { lastUsed, onConnState, whenText } from "./connstate";
-import { autoColor, clientColor, stripClient } from "./group";
+import { realConn } from "./anon";
+import { autoColor, clientColor, inkOn, stripClient } from "./group";
+import { logoSvg } from "./logo";
 import { I } from "./icons";
 import { displayName } from "./names";
 import { settings, update } from "./settings";
@@ -40,7 +42,7 @@ export class ClientTab extends CustomTab {
   private checks = new Map<string, Check>();
   private checking = false;
 
-  constructor(readonly client: string) {
+  constructor(public client: string) {
     super();
     this.el = h("div.cpage");
     pages.add(this);
@@ -82,15 +84,15 @@ export class ClientTab extends CustomTab {
     const on = conns.filter((c) => state(c) === "on").length;
     const sedes = [...new Set(conns.map((c) => (c.group || "").split("/")[1]?.trim()).filter(Boolean))];
     const color = this.ccolor();
-    const initials = this.client.split(/\s+/).filter((w) => /^[A-Za-zÁÉÍÓÚÑ0-9]/.test(w)).slice(0, 2).map((w) => w[0].toUpperCase()).join("") || "?";
     const acc = accessCached(this.client);
 
     const review = conns.filter((c) => missing(c).length).length;
     const view = (v: "cards" | "list", label: string) => h("button", { type: "button", role: "radio", "aria-checked": String(settings.clientView === v), onclick: () => { update({ clientView: v }); this.render(); } }, label);
 
     const btn = (label: string, icon: string, fn: () => void, cls = "") => h(`button.cp-btn${cls}`, { onclick: fn }, svg(icon), h("span", null, label));
-    const head = h("header.cp-head", null,
-      h("span.cp-avatar", { style: { background: color } }, initials),
+    // 2.3: cabecera entera del color del cliente, con el logo de fondo.
+    const head = h("header.cp-head", { style: { "--c": color, "--ci": inkOn(color) } },
+      svg(logoSvg(300)),
       h("div.cp-title", null,
         h("h1", null, displayName(this.client)),
         h("div.cp-sub", null, `${conns.length} ${conns.length === 1 ? "equipo" : "equipos"}`, on ? h("span.cp-on", null, ` · ● ${on} conectad${on === 1 ? "o" : "os"}`) : null, sedes.length ? ` · Sede ${sedes.join(", ")}` : "", review && listed ? h("span.cp-review", null, ` · ${review} por revisar`) : null)),
@@ -189,7 +191,7 @@ export class ClientTab extends CustomTab {
     const next = async (): Promise<void> => {
       const c = conns[i++];
       if (!c) return;
-      this.checks.set(c.id, await checkOne(c).catch((e) => ({ state: "fail" as const, text: errMsg(e) })));
+      this.checks.set(c.id, await checkOne(realConn(c)).catch((e) => ({ state: "fail" as const, text: errMsg(e) })));
       this.render();
       return next();
     };

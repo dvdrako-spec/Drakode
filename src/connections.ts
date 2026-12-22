@@ -8,7 +8,7 @@ import { I } from "./icons";
 import { settings, update } from "./settings";
 import { SidePanel } from "./sidebar";
 import { ask, confirm, contextMenu, iconButton, MenuItem, modal, prompt, toast } from "./ui";
-import { TAB_COLORS } from "./tabs";
+import { autoColor, CLIENT_COLORS } from "./group";
 import { basename, clear, errMsg, h, joinLocal, svg } from "./util";
 import { displayName } from "./names";
 import { folderIcon } from "./fileicon";
@@ -488,7 +488,7 @@ export class ConnPanel implements SidePanel {
     // cuántos equipos tiene y cuántos están conectados.
     const on = depth === 0 ? this.all(f).filter((c) => connState(c) === "on").length : 0;
     const el = h(`div.node.conn-folder${depth === 0 ? ".top" : ""}`, {
-      style: { paddingLeft: "6px" },
+      style: depth === 0 ? { paddingLeft: "6px", "--gc": settings.clientColors?.[f.name] || autoColor(f.name) } : { paddingLeft: "6px" },
       title: f.path,
       draggable: shared ? "false" : "true",
       ondragstart: (e: DragEvent) => { if (!shared) e.dataTransfer?.setData("text/drakode-folder", f.path); },
@@ -724,7 +724,7 @@ export class ConnPanel implements SidePanel {
       // 1.7: color del cliente (raya fina en sus pestañas) y reconectar todo el cliente.
       const cur = settings.clientColors?.[f.name] || "";
       items.push({ separator: true, label: "" });
-      items.push({ label: "Color del cliente", items: TAB_COLORS.map(([col, name]) => ({ label: `${cur === col ? "✓ " : ""}${col ? name : "Sin color"}`, swatch: col || undefined, action: () => {
+      items.push({ label: "Color del cliente", items: CLIENT_COLORS.map(([col, name]) => ({ label: `${cur === col ? "✓ " : ""}${name}`, swatch: col || undefined, action: () => {
         const map = { ...(settings.clientColors || {}) };
         if (col) map[f.name] = col;
         else delete map[f.name];

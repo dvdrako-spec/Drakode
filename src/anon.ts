@@ -33,8 +33,15 @@ export function fakeClient(name: string): string {
     f = FAKE_CLIENTS[clientN % FAKE_CLIENTS.length] + (clientN >= FAKE_CLIENTS.length ? ` ${Math.floor(clientN / FAKE_CLIENTS.length) + 1}` : "");
     clientN++;
     wordMap.set(k, f);
+    clientBack.set(f, name.trim());
   }
   return f;
+}
+
+/** El cliente de verdad que hay detrás de un nombre ficticio (o el mismo si no lo es). */
+const clientBack = new Map<string, string>();
+export function realClient(name: string): string {
+  return clientBack.get(name) || name;
 }
 
 export function fakeUser(u: string): string {
@@ -50,7 +57,7 @@ export function fakeHost(host: string): string {
   if (/^\d+\.\d+\.\d+\.\d+$/.test(host)) return fakeIp(host);
   const k = `h:${host.toLowerCase()}`;
   let f = wordMap.get(k);
-  if (!f) { f = `equipo${++hostN}.ejemplo.local`; wordMap.set(k, f); }
+  if (!f) { f = `equipo${++hostN}${host.includes(".") ? ".ejemplo.local" : ""}`; wordMap.set(k, f); }
   return f;
 }
 
@@ -69,9 +76,21 @@ function learn(conns: Conn[]) {
 
 let cache: { key: string; re: RegExp | null; map: Map<string, string> } = { key: "", re: null, map: new Map() };
 
+// 2.3: el nombre del equipo que sale en el prompt («mxone@BANCO-MX1:~$ », «[root@srv01 ~]# »).
+const PROMPT_HOST = /^(?:\x1b\[[\d;?]*[a-zA-Z]|\[)*[\w.-]+@([A-Za-z][\w.-]{2,})(?=(?:\x1b\[[\d;]*m)*[:\s\]])/gm;
+const ESC = /(\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[()][0-9A-Za-z]|\x1b[=>78cM])/;
+
 /** Cambia por datos ficticios lo que se reconoce de un texto (IP, correos, clientes, equipos, usuarios). */
 export function anonymize(text: string, conns: Conn[] = []): string {
   learn(conns);
+  for (const m of text.matchAll(PROMPT_HOST)) if (!/^equipo\d+/.test(m[1])) fakeHost(m[1]);
+  // Los códigos de color van pegados al texto («…m10.0.0.1»): se tratan aparte
+  // para que no escondan una IP o un nombre.
+  if (!text.includes("\x1b")) return swapWords(text, conns);
+  return text.split(ESC).map((t, i) => (i % 2 ? t : swapWords(t, conns))).join("");
+}
+
+function swapWords(text: string, conns: Conn[]): string {
   const key = `${wordMap.size}|${conns.length}`;
   if (cache.key !== key) {
     const map = new Map<string, string>();
@@ -84,7 +103,11 @@ export function anonymize(text: string, conns: Conn[] = []): string {
     const keys = [...map.keys()].sort((a, b) => b.length - a.length).map(escapeRe);
     cache = { key, map, re: keys.length ? new RegExp(`(?<![\\w])(${keys.join("|")})(?![\\w])`, "gi") : null };
   }
-  let out = cache.re ? text.replace(cache.re, (m) => cache.map.get(m.toLowerCase()) ?? m) : text;
+  let out = cache.re ? text.replace(cache.re, (m, _g, at: number) => {
+    const f = cache.map.get(m.toLowerCase()) ?? m;
+    // Dentro de un nombre de equipo («BANCO-MX1») sin espacios, para que siga siendo una palabra.
+    return /[@\-_./\\]/.test(text[at - 1] || "") || /[-_.][\w]/.test(text.slice(at + m.length, at + m.length + 2)) ? f.replace(/ /g, "-") : f;
+  }) : text;
   out = out.replace(EMAIL_RE, (m) => (m.includes("ejemplo") ? m : "persona@ejemplo.com"));
   out = out.replace(IP_RE, (m) => fakeIp(m));
   return out;
@@ -129,8 +152,14 @@ export function realConn(c: Conn): Conn {
   return real.get(c) || c;
 }
 
+/** Deshace `demoText` en un texto corto (el prompt de una terminal). */
+export function undoText(text: string): string {
+  for (const [k, v] of wordMap) if (v.length > 3) text = text.split(v).join(k.slice(2));
+  for (const [k, v] of ipMap) text = text.split(v).join(k);
+  return text;
+}
+
 /** Texto que llega del servidor en modo demo: IP y nombres conocidos cambiados. */
 export function demoText(text: string): string {
-  if (!wordMap.size && !ipMap.size) return text.replace(IP_RE, (m) => fakeIp(m));
   return anonymize(text);
 }

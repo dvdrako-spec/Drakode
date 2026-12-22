@@ -1,6 +1,7 @@
 // Piezas de interfaz comunes: tooltips, avisos, diálogos y menús contextuales.
 import { h, svg } from "./util";
 import { I } from "./icons";
+import { P } from "./presentstate";
 
 // ---------- tooltips con atajo ----------
 
@@ -94,6 +95,7 @@ export function toast(msg: string, kind: "info" | "error" = "info", ms = 3500, a
     document.body.appendChild(toastHost);
   }
   // Los avisos cortos de confirmación («copiado») no se guardan.
+  const muted = P.quiet;
   const keep = kind === "error" || msg.length > 40 || actions.length > 0;
   if (keep) {
     notices.unshift({ msg, kind, at: Date.now() });
@@ -101,6 +103,11 @@ export function toast(msg: string, kind: "info" | "error" = "info", ms = 3500, a
     unseen++;
     if (kind === "error") unseenErr = true;
     noticeListeners.forEach((f) => f());
+  }
+  // 2.3: presentando, los avisos se quedan en la campana.
+  if (muted) {
+    if (keep) P.muted++;
+    return;
   }
   // Como mucho 3 globos a la vez.
   while (toastHost.children.length >= 3) toastHost.firstElementChild?.remove();

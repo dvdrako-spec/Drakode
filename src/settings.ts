@@ -1,11 +1,20 @@
 // Ajustes del usuario y archivos/carpetas recientes.
 import { api } from "./api";
 import { debounce } from "./util";
+import { P } from "./presentstate";
 
 export interface Settings {
   theme: "light" | "dark" | "system";
   mica: boolean;
   fontSize: number;
+  /** 2.3: letra de la terminal en px (Ctrl + / Ctrl − dentro de ella). */
+  termFontSize: number;
+  /** 2.3: líneas entre comandos y clic en un comando para destacarlo. */
+  termBlocks: boolean;
+  /** 2.3: qué hace el modo Presentar (F9). */
+  present: PresentCfg;
+  /** 2.3: letra del editor ya subida al tamaño nuevo (una sola vez). */
+  bigFont: boolean;
   wrap: boolean;
   tabSize: number;
   insertSpaces: boolean;
@@ -142,6 +151,23 @@ export function extra(k: ExtraKey): boolean {
   return !!settings.extras?.[k];
 }
 
+/** 2.3: modo Presentar. */
+export interface PresentCfg {
+  /** Clientes, IP y usuarios ficticios. */
+  demo: boolean;
+  /** Los avisos se guardan y se enseñan al terminar. */
+  quiet: boolean;
+  hideTree: boolean;
+  /** Teclas en pantalla (nunca contraseñas). */
+  keys: boolean;
+  /** Tema claro para proyector. */
+  light: boolean;
+  /** Cuánto crece la letra. */
+  zoom: number;
+  /** Minutos del telón. */
+  breakMin: number;
+}
+
 export interface TestHost {
   host: string;
   port: number;
@@ -158,7 +184,11 @@ export const defaults: Settings = {
   // 2.0: por defecto sigue el tema de Windows (en vivo).
   theme: "system",
   mica: true,
-  fontSize: 13,
+  fontSize: 14,
+  termFontSize: 15,
+  termBlocks: true,
+  present: { demo: true, quiet: true, hideTree: true, keys: false, light: false, zoom: 1.45, breakMin: 5 },
+  bigFont: false,
   wrap: false,
   tabSize: 4,
   insertSpaces: true,
@@ -234,13 +264,34 @@ export function onSettingsChange(fn: () => void) {
   listeners.push(fn);
 }
 
-const persist = debounce(() => api.saveStore("settings", settings).catch(() => {}), 300);
+/**
+ * 2.3: lo que Presentar cambia mientras dura (tema, datos ficticios) no se
+ * guarda: en el disco sigue lo que había, aunque Drakode se cierre a medias.
+ */
+let kept: Partial<Settings> = {};
+export function setTemporary(patch: Partial<Settings>, restore: Partial<Settings>) {
+  kept = { ...restore, ...kept };
+  apply(patch);
+}
+export function endTemporary() {
+  const back = kept;
+  kept = {};
+  apply(back);
+}
+
+const persist = debounce(() => api.saveStore("settings", { ...settings, ...kept }).catch(() => {}), 300);
 const persistRecents = debounce(() => api.saveStore("recents", recents).catch(() => {}), 300);
 
 export async function loadSettings() {
   try {
     const s = await api.loadStore<Partial<Settings>>("settings");
     if (s && typeof s === "object") Object.assign(settings, s);
+    settings.present = { ...defaults.present, ...(settings.present || {}) };
+    // 2.3: letra más legible: quien seguía con la de fábrica (13) pasa a la nueva.
+    if (!settings.bigFont) {
+      settings.bigFont = true;
+      if (settings.fontSize === 13) settings.fontSize = defaults.fontSize;
+    }
   } catch {}
   try {
     const r = await api.loadStore<Recent[]>("recents");
@@ -251,6 +302,12 @@ export async function loadSettings() {
 }
 
 export function update(patch: Partial<Settings>) {
+  // Si se cambia a mano mientras se presenta, eso es lo que se guarda.
+  for (const k of Object.keys(patch) as (keyof Settings)[]) delete kept[k];
+  apply(patch);
+}
+
+function apply(patch: Partial<Settings>) {
   Object.assign(settings, patch);
   persist();
   applyTheme();
@@ -273,7 +330,7 @@ let micaActive = false;
 export async function applyTheme() {
   const root = document.documentElement;
   root.classList.toggle("dark", isDark());
-  root.style.setProperty("--editor-size", `${settings.fontSize}px`);
+  root.style.setProperty("--editor-size", `${Math.round(settings.fontSize * (P.zoom > 1 ? 1 + (P.zoom - 1) * 0.8 : 1))}px`);
   try {
     micaActive = await api.setMica(settings.mica, isDark());
   } catch {
