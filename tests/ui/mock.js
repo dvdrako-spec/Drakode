@@ -19,6 +19,12 @@
     ...Array.from({ length: 14 }, (_, i) => C(`x${i}`, `Servidor ${i + 1}`, `192.168.${i}.10`, ["Logística Sur", "Universidad Ejemplo", "Puerto Ejemplo", "Clínica Ejemplo"][i % 4])),
   ];
   const store = { settings: { theme: "dark", welcomeDone: true, restoreTabs: "never", lastVersion: "9.9.9", autoUpdate: false, ...(window.__DRAKODE_SETTINGS__ || {}) } };
+  const cred = (id, name, kind, note) => ({ id, name: `Cliente Ejemplo > ${name}`, kind, note });
+  store["bw-access"] = [{
+    client: "Cliente Ejemplo", text: "",
+    entries: [cred("v1", "FORTICLIENT - ANA - VPN", "VPN", true)],
+    creds: [cred("k1", "MICC CONSOLA - ADMIN - .EXE", ".EXE", true), cred("k2", "MICC DATOS - SA - SQL", "SQL", false), cred("k3", "CENTRALITA - ADMIN - WEB", "WEB", true)],
+  }];
   const callbacks = new Map();
   let cb = 1;
   let termN = 1;

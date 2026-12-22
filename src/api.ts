@@ -74,7 +74,9 @@ export interface BwStatus {
   minutesLeft: number;
 }
 export interface BwPlannedConn { itemId: string; itemName: string; name: string; group: string; host: string; port: number; user: string; protocol: "ssh" | "rdp" | "web"; kind: string; url: string; notes: string }
-export interface BwAccess { client: string; text: string; entries: { name: string; id: string }[] }
+export interface BwEntryRef { name: string; id: string; kind?: string; note?: boolean }
+/** Acceso de un cliente. `entries`: VPN y 【ACCESO】. `creds` (2.3): lo que no es una conexión (programas, SQL, webs de dentro). */
+export interface BwAccess { client: string; text: string; entries: BwEntryRef[]; creds?: BwEntryRef[] }
 export interface BwImportPlan { conns: BwPlannedConn[]; skipped: BwSkipped[]; guides: string[]; access: BwAccess[]; merged: { folder: string; variants: string[] }[]; collection: string; ignored: number; warning: string }
 /** 2.3: entrada que no se carga; `fix`: hay algo que corregir en la bóveda. */
 export interface BwSkipped { id: string; name: string; reason: string; fix: boolean }
@@ -373,6 +375,7 @@ export const api = {
   bwState: () => invoke<BwSync>("bw_state"),
   /** Copia usuario o contraseña al portapapeles (la contraseña se borra a los 30 s). */
   bwCopy: (connId: string, field: "username" | "password", reveal = false) => invoke<string>("bw_copy", { connId, field, reveal }),
+  bwNote: (itemId: string) => invoke<string>("bw_note", { itemId }),
   bwCopyItem: (itemId: string, field: "username" | "password", reveal = false) => invoke<string>("bw_copy_item", { itemId, field, reveal }),
   /** 1.7: abre otra ventana de Drakode que abrirá `handoff`. */
   windowDetach: (handoff: string, title: string) => invoke<string>("window_detach", { handoff, title }),

@@ -687,9 +687,13 @@ fn items_from(all: &serde_json::Value, cols: &[(String, String)]) -> Vec<VaultIt
                 // La nota entera solo de la guía; de las demás, solo sus direcciones.
                 notes: if is_guide { s(v.get("notes")) } else { String::new() },
                 note_hosts: match v.get("notes").and_then(|n| n.as_str()) {
-                    Some(n) if !is_guide => bwparse::hosts_in(&bwparse::fix_mojibake(n)),
+                    Some(n) if !is_guide => {
+                        let kind = bwparse::parse_item_name(&bwparse::fix_mojibake(&name)).map(|i| i.kind).unwrap_or_default();
+                        bwparse::note_address(n, &kind)
+                    }
                     _ => Vec::new(),
                 },
+                has_note: v.get("notes").and_then(|n| n.as_str()).is_some_and(|n| !n.trim().is_empty()),
                 name,
             }
         })
@@ -1079,6 +1083,18 @@ pub async fn bw_copy(state: tauri::State<'_, crate::sftp::Sftp>, conn_id: String
 pub async fn bw_copy_item(item_id: String, field: String, reveal: Option<bool>) -> CmdResult<String> {
     let conn = Conn { id: format!("item:{item_id}"), secret_source: "bitwarden".into(), secret_ref: item_id, ..Default::default() };
     copy_or_reveal(conn, field, reveal.unwrap_or(false)).await
+}
+
+/// 2.3: la nota de una entrada, en texto normal. Se lee de la bóveda al pedirla
+/// con un clic y no se guarda (puede llevar datos delicados).
+#[tauri::command]
+pub async fn bw_note(item_id: String) -> CmdResult<String> {
+    let conn = Conn { id: format!("item:{item_id}"), secret_source: "bitwarden".into(), secret_ref: item_id, ..Default::default() };
+    let json = tokio::task::spawn_blocking(move || fetch_item(&conn)).await.map_err(|e| E::msg(e.to_string()))?.map_err(|m| E::code(&m.code, m.message))?;
+    let item: serde_json::Value = serde_json::from_str(&json)?;
+    let note = bwparse::plain_note(item.get("notes").and_then(|n| n.as_str()).unwrap_or_default());
+    wipe(item);
+    Ok(note)
 }
 
 /// Copia el campo al portapapeles (la contraseña se borra a los 30 s) o, con

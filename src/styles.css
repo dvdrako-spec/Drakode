@@ -1736,6 +1736,10 @@ body.term-full.has-client .main, :root.has-client body.term-full .main { border:
 .cp-acc { margin: 0; white-space: pre-wrap; font-family: var(--font-mono, monospace); font-size: 12px; max-height: 180px; overflow: auto; }
 .cp-entry { display: flex; align-items: center; gap: 6px; font-size: 12.5px; }
 .cp-mini { height: 22px; padding: 0 8px; border-radius: 6px; border: 1px solid var(--border); background: transparent; color: var(--text); font-size: 11.5px; }
+.cp-entry .grow { min-width: 0; overflow-wrap: anywhere; }
+.cp-kind { margin-left: 6px; font-size: 11px; color: var(--muted); }
+.cp-creds { display: flex; flex-direction: column; gap: 6px; max-height: 320px; overflow: auto; }
+.cp-note { max-height: 50vh; overflow: auto; user-select: text; white-space: pre-wrap; }
 .cp-mini:hover { background: var(--bg-hover); }
 .cp-guide { display: flex; gap: 8px; align-items: flex-start; padding: 8px; border-radius: 8px; background: var(--bg); }
 .cp-guide b { font-size: 13px; }

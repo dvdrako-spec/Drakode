@@ -1,6 +1,8 @@
 // 2.2 (maqueta v7-1): página del cliente como una pestaña más. Equipos en
 // tarjetas (clic = conectar), «Comprobar todos» (puerto + usuario), datos de la
 // VPN de 【ACCESO】 para copiar, la guía CONEXIONES por equipo y la actividad.
+import { accessCached } from "./bwkey";
+import { credRow, credsBox } from "./clientcreds";
 import { api, Conn } from "./api";
 import { app } from "./app";
 import { connKind, connTile, KIND_LABEL } from "./conntype";
@@ -110,15 +112,11 @@ export class ClientTab extends CustomTab {
       recent.length ? h("div.cp-activity", null, ...recent.map((c) => h("div.cp-act", null, h("span.when", null, whenText(lastUsed(c.id))), h("span", null, `${stripClient(displayName(c.name), this.client)} · ${KIND_LABEL[connKind(c)].split(" · ")[0]}`)))) : null);
 
     const side = h("aside.cp-side", null,
-      acc ? h("section.cp-box", null,
+      acc && (acc.text || acc.entries.length) ? h("section.cp-box", null,
         h("div.cp-box-head", null, svg(I.key), h("b", null, "Acceso VPN"), h("span.muted", null, "de 【ACCESO】")),
         acc.text ? h("pre.cp-acc", null, settings.demoMode && demoMod ? demoMod.demoText(acc.text) : acc.text) : null,
-        ...acc.entries.map((e) => {
-          const short = e.name.split(">").pop()?.trim() || e.name;
-          return h("div.cp-entry", null, h("span.grow", null, short),
-            h("button.cp-mini", { onclick: () => import("./bwkey").then((m) => m.copyItem(e.id, "username", short)) }, "Usuario"),
-            h("button.cp-mini", { onclick: () => import("./bwkey").then((m) => m.copyItem(e.id, "password", short)), title: "Se borra del portapapeles a los 30 s" }, "Contraseña"));
-        })) : null,
+        ...acc.entries.map(credRow)) : null,
+      credsBox(acc?.creds),
       h("section.cp-box", null,
         h("div.cp-box-head", null, svg(I.openFile), h("b", null, "Guía CONEXIONES")),
         ...guide(conns, this.client)));
@@ -198,12 +196,6 @@ function copyText(text: string, what: string) {
 
 let demoMod: typeof import("./anon") | null = null;
 import("./anon").then((m) => (demoMod = m));
-let bw: typeof import("./bwkey") | null = null;
-import("./bwkey").then((m) => (bw = m));
-function accessCached(client: string) {
-  return bw?.accessCached(client) || null;
-}
-
 export function openClientPage(client: string) {
   const key = `client:${client}`;
   const t = app.ws.find(key);

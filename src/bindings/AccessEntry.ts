@@ -4,4 +4,12 @@ export type AccessEntry = { name: string,
 /**
  * Id de la entrada en la bóveda (vacío si no se encontró).
  */
-id: string, };
+id: string, 
+/**
+ * 2.3: el protocolo del nombre (`VPN`, `.EXE`, `SQL`…); vacío si no lo lleva.
+ */
+kind?: string, 
+/**
+ * 2.3: la entrada tiene una nota que leer.
+ */
+note?: boolean, };
