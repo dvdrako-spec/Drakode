@@ -5,6 +5,9 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ## [Sin publicar]
 
+### Cambiado
+- Logo reforzado: el mismo dibujo con el trazo más grueso y el animal relleno. El icono de Windows pasa a fondo marino y en pequeño lleva solo la D del animal, para que no se pierda en la barra de tareas.
+
 ## [2.3.0] - 2026-12-22
 
 ### Añadido
