@@ -107,6 +107,7 @@ export class ConnSteps {
 
   dispose() {
     views.delete(this);
+    this.el.remove();
   }
 
   private askAI() {
