@@ -25,6 +25,12 @@ export async function openTunnels(conn: Conn) {
 
   const refresh = async () => {
     states = await api.tunnelStates(conn.id).catch(() => []);
+    // Los abiertos a mano antes de volver a abrir este panel también se enseñan.
+    const known = new Set([...(conn.tunnels || []), ...manual].map(keyOf));
+    for (const s of states) {
+      const m = /^(local|remote|socks)\|(\d+)\|(.*)\|(\d+)$/.exec(s.key);
+      if (m && s.ok && !known.has(s.key)) manual.push({ kind: m[1] as Tunnel["kind"], bindPort: Number(m[2]), host: m[3], port: Number(m[4]), label: "" });
+    }
     render();
   };
 
@@ -56,7 +62,9 @@ export async function openTunnels(conn: Conn) {
 
   const saveTunnel = async (t: Tunnel) => {
     try {
-      conn = await api.connSave({ ...conn, tunnels: [...(conn.tunnels || []), t] });
+      // Sobre la conexión como está ahora, no sobre la copia de cuando se abrió el panel.
+      const cur = app.remote.conns.find((c) => c.id === conn.id) || conn;
+      conn = await api.connSave({ ...cur, tunnels: [...(cur.tunnels || []), t] });
       manual.splice(manual.indexOf(t), 1);
       await app.remote.reloadConns();
       toast("Guardado en la conexión", "info", 2500);

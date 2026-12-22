@@ -1451,7 +1451,7 @@ dependencies = [
 
 [[package]]
 name = "drakode"
-version = "2.2.0"
+version = "2.3.0"
 dependencies = [
  "anyhow",
  "arboard",
@@ -1460,6 +1460,7 @@ dependencies = [
  "dirs 6.0.0",
  "encoding_rs",
  "flate2",
+ "futures-util",
  "hex",
  "ironrdp-cliprdr",
  "ironrdp-connector",

@@ -209,7 +209,12 @@ fn last_json(s: &str) -> Option<serde_json::Value> {
 
 /// Quita la barra final y pasa a minúsculas para comparar servidores.
 fn norm_url(u: &str) -> String {
-    u.trim().trim_end_matches('/').to_lowercase()
+    let u = u.trim().trim_end_matches('/').to_lowercase();
+    // La CLI deja la dirección vacía cuando es la de bitwarden.com.
+    if matches!(u.as_str(), "" | "bitwarden.com" | "https://bitwarden.com" | "vault.bitwarden.com") {
+        return "https://vault.bitwarden.com".into();
+    }
+    u
 }
 
 #[derive(Serialize, Default)]
@@ -274,7 +279,7 @@ async fn status_inner(server: String, cli: String, with_version: bool) -> CmdRes
             let out = run_bw(&bw, &["status"]).await?;
             (st.status, st.server_url, st.user_email) = read(&out);
         } else {
-            st.warning = format!("La sesión abierta es de {}; para cambiar de servidor hay que cerrarla antes.", st.server_url);
+            st.warning = format!("La sesión abierta es de {}; para cambiar de servidor hay que cerrarla antes.", norm_url(&st.server_url));
         }
     }
     if st.server_url.is_empty() && !want.is_empty() && st.status == "unauthenticated" {
@@ -798,7 +803,7 @@ fn to_conn(p: &PlannedConn, keep: Option<&Conn>) -> Conn {
 /// y actualiza las que ya se importaron antes (por la entrada de la bóveda).
 #[tauri::command]
 pub async fn bw_import_apply(conns: Vec<PlannedConn>, replace: bool) -> CmdResult<usize> {
-    let old = crate::sftp::load_conns();
+    let (_files, old) = crate::sftp::conns_for_write()?;
     let find = |id: &str| old.iter().find(|c| c.secret_source == "bitwarden" && !c.personal && c.secret_ref == id);
     let mut out: Vec<Conn> = if replace {
         // 2.0: las creadas a mano (personales) se conservan siempre.
@@ -857,11 +862,18 @@ pub fn item_matches(item: &serde_json::Value, host: &str) -> bool {
 /// no deje la conexión esperando para siempre.
 fn output_with_timeout(mut cmd: std::process::Command, limit: Duration) -> Option<std::process::Output> {
     use std::io::Read;
-    let mut child = cmd.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().ok()?;
+    let mut child = cmd.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().ok()?;
     let mut stdout = child.stdout.take()?;
     let reader = std::thread::spawn(move || {
         let mut buf = Vec::new();
         let _ = stdout.read_to_end(&mut buf);
+        buf
+    });
+    // `bw` explica por aquí por qué falla (bloqueado, no encontrado, sin red).
+    let mut stderr = child.stderr.take()?;
+    let errors = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = stderr.read_to_end(&mut buf);
         buf
     });
     let start = Instant::now();
@@ -878,7 +890,7 @@ fn output_with_timeout(mut cmd: std::process::Command, limit: Duration) -> Optio
         }
     };
     let stdout = reader.join().ok()?;
-    Some(std::process::Output { status, stdout, stderr: Vec::new() })
+    Some(std::process::Output { status, stdout, stderr: errors.join().unwrap_or_default() })
 }
 
 /// 1.7: por qué no se ha podido dar la contraseña de una conexión (para
@@ -931,6 +943,14 @@ fn bw_blocking(key: &Secret, bw: &Path, args: &[&str], limit: Duration) -> Resul
     output_with_timeout(cmd, limit).ok_or_else(|| Miss::new("timeout", "Bitwarden no ha respondido a tiempo (30 s)"))
 }
 
+/// Lo último que dijo `bw` al fallar (por la salida de errores o la normal).
+fn error_text(out: &std::process::Output) -> String {
+    [&out.stderr, &out.stdout]
+        .iter()
+        .find_map(|b| String::from_utf8_lossy(b).lines().rev().map(|l| strip_ansi(l).trim().to_string()).find(|l| !l.is_empty()))
+        .unwrap_or_default()
+}
+
 /// La entrada entera de la bóveda enlazada a la conexión (con la contraseña:
 /// quien la use debe borrarla). Comprueba el enlace y, en el árbol común, que
 /// la entrada sea de ese equipo (por IP o por nombre).
@@ -948,15 +968,16 @@ fn fetch_item(conn: &Conn) -> Result<zeroize::Zeroizing<String>, Miss> {
     let out = bw_blocking(&key, &bw, &["get", "item", item_id], Duration::from_secs(30))?;
     let raw = zeroize::Zeroizing::new(String::from_utf8_lossy(&out.stdout).into_owned());
     if !out.status.success() {
-        let low = raw.to_lowercase();
-        if low.contains("not found") || low.trim().is_empty() {
+        let why = error_text(&out);
+        let low = why.to_lowercase();
+        if low.contains("not found") {
             return Err(Miss::new("not_found", "La entrada enlazada ya no está en la bóveda (¿borrada o movida?). Sincroniza o vuelve a enlazarla"));
         }
         if low.contains("session") || low.contains("locked") {
             *lock(&SESSION) = None;
             return Err(Miss::new("locked", "La sesión de Bitwarden ha caducado: desbloquea otra vez"));
         }
-        return Err(Miss::new("bw_error", format!("Error de bw: {}", strip_ansi(raw.lines().last().unwrap_or("")).trim())));
+        return Err(Miss::new("bw_error", format!("Error de bw: {}", if why.is_empty() { "terminó sin decir por qué" } else { &why })));
     }
     let start = raw.find('{').ok_or_else(|| Miss::new("bw_error", "bw no devolvió la entrada"))?;
     let json = zeroize::Zeroizing::new(raw[start..].to_string());
@@ -1067,7 +1088,7 @@ pub async fn bw_sync() -> CmdResult<BwSync> {
     let r = tokio::task::spawn_blocking(move || bw_blocking(&key, &bw, &["sync"], Duration::from_secs(25))).await;
     let (ok, err) = match r {
         Ok(Ok(out)) if out.status.success() => (true, String::new()),
-        Ok(Ok(out)) => (false, strip_ansi(String::from_utf8_lossy(&out.stdout).lines().last().unwrap_or("sin respuesta del servidor")).trim().to_string()),
+        Ok(Ok(out)) => (false, Some(error_text(&out)).filter(|t| !t.is_empty()).unwrap_or_else(|| "sin respuesta del servidor".into())),
         Ok(Err(m)) => (false, m.message),
         Err(e) => (false, e.to_string()),
     };
@@ -1140,17 +1161,14 @@ async fn copy_or_reveal(conn: Conn, field: String, reveal: bool) -> CmdResult<St
     if reveal {
         return Ok(value.as_str().to_string());
     }
-    crate::clip::write_text(value.as_str())?;
     if field == "password" {
+        crate::clip::write_secret(value.as_str())?;
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_secs(30));
-            if let Ok(mut cb) = arboard::Clipboard::new() {
-                if cb.get_text().map(|t| zeroize::Zeroizing::new(t).as_str() == value.as_str()).unwrap_or(false) {
-                    let _ = cb.set_text(String::new());
-                    let _ = cb.clear();
-                }
-            }
+            crate::clip::clear_if(value.as_str());
         });
+    } else {
+        crate::clip::write_text(value.as_str())?;
     }
     Ok(String::new())
 }

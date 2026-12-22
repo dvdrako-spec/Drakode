@@ -37,9 +37,15 @@ async function load(): Promise<Store> {
 
 function scheduleSave() {
   clearTimeout(saveTimer);
-  saveTimer = window.setTimeout(() => {
-    if (data) api.saveStore(STORE, data).catch(() => {});
-  }, 1500);
+  saveTimer = window.setTimeout(flushHistory, 1500);
+}
+
+/** Guarda ya lo pendiente (al cerrar Drakode). */
+export async function flushHistory() {
+  if (!saveTimer) return;
+  clearTimeout(saveTimer);
+  saveTimer = 0;
+  if (data) await api.saveStore(STORE, data).catch(() => {});
 }
 
 export async function record(c: Conn, line: string) {

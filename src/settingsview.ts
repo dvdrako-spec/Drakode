@@ -127,7 +127,9 @@ class SettingsTab extends CustomTab {
     else if (this.section === "pruebas") this.tests();
     else if (this.section === "avanzado") this.advanced();
     else if (this.section === "copia") this.backupSection();
-    else if (this.section === "bitwarden") import("./bwsettings").then((m) => m.bitwardenSection(this.body, (l, d, c) => this.row(l, d, c)));
+    else if (this.section === "bitwarden") import("./bwsettings").then((m) => {
+      if (this.section === "bitwarden" && !this.body.childElementCount) m.bitwardenSection(this.body, (l, d, c) => this.row(l, d, c));
+    });
     else this.about();
     this.group?.renderTabs();
   }
@@ -528,7 +530,9 @@ class SettingsTab extends CustomTab {
   }
 
   private async about() {
-    const v = await api.version().catch(() => "1.0.0");
+    const v = await api.version().catch(() => "");
+    // Mientras tanto se ha ido a otra sección (o se ha vuelto a pintar esta).
+    if (this.section !== "acerca" || this.body.childElementCount) return;
     this.body.append(
       h("h2", null, `Drakode ${v}`),
       h("p.desc", null, "Editor ligero con archivos remotos SFTP, historial local y visor de registros con perfiles Mitel."),
@@ -632,7 +636,7 @@ class SettingsTab extends CustomTab {
     if (typeof p !== "string") return;
     try {
       const doc = await api.readText(p);
-      const data = JSON.parse(doc.text);
+      const data = JSON.parse(doc.text.replace(/^\uFEFF/, ""));
       const list: Profile[] = Array.isArray(data) ? data : [data];
       for (const np of list) {
         if (!np.name || !Array.isArray(np.groups)) throw new Error("El archivo no tiene el formato de perfiles de Drakode");

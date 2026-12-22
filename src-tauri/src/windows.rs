@@ -30,7 +30,7 @@ pub async fn window_detach(app: AppHandle, handoff: String, title: String) -> Cm
         b = b.data_directory(dir);
     }
     // Un poco desplazada de la principal para que se vea que es otra.
-    if let Some(main) = app.get_webview_window("main") {
+    if let Some(main) = app.get_window("main") {
         if let (Ok(p), Ok(f)) = (main.outer_position(), main.scale_factor()) {
             b = b.position(p.x as f64 / f + 48.0, p.y as f64 / f + 48.0);
         }

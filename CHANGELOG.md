@@ -5,7 +5,10 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ## [Sin publicar]
 
+## [2.3.0] - 2026-12-22
+
 ### Añadido
+- Markdown: la separación entre el código y la vista previa se arrastra para dar más espacio a un lado u otro (doble clic: partes iguales). El reparto se recuerda.
 - Modo Presentar (F9 o el botón de arriba) para formaciones y reuniones: letra grande, sin árbol ni avisos y con datos ficticios en la terminal, el árbol y las pestañas. Barra con foco, lupa, lápiz, teclas en pantalla (nunca lo que el equipo no repite, como las contraseñas), tema claro para proyector y telón con cuenta atrás. Al terminar, todo vuelve a como estaba.
 - Terminal por bloques: un clic en un comando ya ejecutado lo destaca y apaga el resto; ↑ y ↓ pasan a otro y Esc vuelve. Se puede quitar en Ajustes.
 - Inicio con las sesiones abiertas en miniatura, los clientes y el buscador.
@@ -33,6 +36,16 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 - Bitwarden: si la guía da varias IP para un equipo, se usa la de la línea que lo nombra.
 - Bitwarden: se entienden nombres con «>» en vez de guiones, sin «>» pero con sus cuatro partes, o con el usuario y el protocolo al revés.
 - Bitwarden: la nota de la guía CONEXIONES se actualiza al volver a cargar, salvo que la hayas cambiado a mano.
+- Revisión completa del código. Guardar: lo que se escribe mientras se guarda (o se sube al servidor) sigue contando como cambio sin guardar, y dos guardados seguidos no se pisan.
+- Ajustes, conexiones e historial de comandos: ya no se pierden los últimos cambios al cerrar, y si un archivo de configuración se daña se conserva una copia.
+- Importar, restaurar o sincronizar conexiones guarda primero las nuevas y borra después, y mantiene los saltos SSH y túneles entre ellas.
+- SFTP: seleccionar no repinta la lista (el doble clic y el arrastre funcionan siempre), una carpeta lenta no sustituye a la que ya se ve y «Ctrl+A» y borrar solo tocan lo visible con el filtro puesto.
+- Terminal: no se pierde la primera salida al conectar y la reconexión no repite preguntas ya contestadas.
+- Escritorio remoto: la espera entre reintentos crece de verdad y no quedan teclas pulsadas al cambiar de pestaña.
+- Borrar una conexión desde su ventana la manda a la papelera, y «Plegar todas» pliega también el árbol común.
+- Cortar solo borra el texto cuando ya está en el portapapeles.
+- El cierre por inactividad espera a que terminen las transferencias.
+- Visores: los registros grandes filtran sin mezclar resultados, el hexadecimal llega al final de los archivos grandes y los PDF largos gastan menos memoria.
 
 ## [2.2.0] - 2026-12-19
 

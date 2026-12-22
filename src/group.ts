@@ -13,7 +13,7 @@ import { clear, debounce, dirname, h, isWin, svg } from "./util";
 import type { Workspace } from "./workspace";
 import { CustomTab, Tab, TextTab } from "./tabs";
 import type { Conn } from "./api";
-import { settings } from "./settings";
+import { settings, update } from "./settings";
 import { fileIcon } from "./fileicon";
 import { displayName } from "./names";
 
@@ -238,9 +238,8 @@ export class Group {
     const showPreview = tt.lang.id === "markdown" && tt.mdMode !== "editor";
     if (showEditor && showPreview) {
       const split = h("div.split-md");
-      split.appendChild(view.dom);
       this.previewEl = h("div.md-preview");
-      split.appendChild(this.previewEl);
+      split.append(view.dom, mdSplitter(split, () => view.requestMeasure()), this.previewEl);
       host.appendChild(split);
     } else if (showPreview) {
       this.previewEl = h("div.md-preview.alone");
@@ -317,10 +316,74 @@ export class Group {
       if (/^https?:/i.test(href)) {
         import("@tauri-apps/plugin-opener").then(({ openUrl }) => openUrl(href)).catch(() => toast(href));
       } else if (href && tt.source.kind === "local" && !href.startsWith("#")) {
-        const p = dirname(tt.source.path) + (isWin ? "\\" : "/") + decodeURIComponent(href).replace(/\//g, isWin ? "\\" : "/");
+        const p = dirname(tt.source.path) + (isWin ? "\\" : "/") + safeDecode(href).replace(/\//g, isWin ? "\\" : "/");
         this.ws.openLocal(p);
       }
     }
+  }
+}
+
+/** 2.3: separador entre el código y la vista previa de Markdown. El reparto se recuerda. */
+function mdSplitter(split: HTMLElement, measure: () => void): HTMLElement {
+  const sp = h("div.splitter.md-splitter", {
+    role: "separator", tabindex: "0", "aria-orientation": "vertical", "aria-label": "Ancho del código y de la vista previa",
+    "aria-valuemin": "15", "aria-valuemax": "85",
+    title: "Arrastra para dar más espacio a un lado · doble clic: partes iguales",
+  });
+  let ratio = 0.5;
+  const set = (r: number) => {
+    ratio = Math.max(0.15, Math.min(0.85, r || 0.5));
+    split.style.setProperty("--md-a", String(ratio));
+    sp.setAttribute("aria-valuenow", String(Math.round(ratio * 100)));
+    measure();
+  };
+  set(settings.mdSplit);
+  sp.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const box = split.getBoundingClientRect();
+    const grab = e.clientX - (box.left + box.width * ratio);
+    sp.setPointerCapture(e.pointerId);
+    sp.classList.add("dragging");
+    document.body.classList.add("col-resize");
+    const move = (ev: PointerEvent) => {
+      let r = (ev.clientX - grab - box.left) / box.width;
+      // Imán en 25 / 50 / 75 %, como entre pestañas (Alt para mover libre).
+      const snap = ev.altKey ? undefined : [0.25, 0.5, 0.75].find((x) => Math.abs(r - x) < 0.02);
+      if (snap) r = snap;
+      sp.classList.toggle("snapped", !!snap);
+      set(r);
+    };
+    // También si se suelta fuera de la ventana o se cancela.
+    const up = () => {
+      sp.removeEventListener("pointermove", move);
+      sp.classList.remove("dragging", "snapped");
+      document.body.classList.remove("col-resize");
+      if (ratio !== settings.mdSplit) update({ mdSplit: ratio });
+    };
+    sp.addEventListener("pointermove", move);
+    sp.addEventListener("lostpointercapture", up, { once: true });
+  });
+  sp.addEventListener("dblclick", () => {
+    set(0.5);
+    update({ mdSplit: 0.5 });
+  });
+  sp.addEventListener("keydown", (e) => {
+    const d = e.key === "ArrowLeft" ? -0.05 : e.key === "ArrowRight" ? 0.05 : 0;
+    if (!d) return;
+    e.preventDefault();
+    set(ratio + d);
+    update({ mdSplit: ratio });
+  });
+  return sp;
+}
+
+/** «100%.md» no es una dirección codificada: se deja como está. */
+function safeDecode(s: string): string {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
   }
 }
 

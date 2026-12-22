@@ -11,6 +11,11 @@ import { h } from "./util";
 
 /** Tres líneas por versión: lo que más se nota. */
 const NOTES: Record<string, string[]> = {
+  "2.3.0": [
+    "Bitwarden carga muchas más conexiones (también saca la IP de las notas) y «No se cargan» dice qué corregir. Las VPN y las claves de dentro de los servidores salen en la página del cliente.",
+    "Ctrl K entiende «mxone de cliente ejemplo». Para añadir una conexión basta con pegar una IP o una web, y un clic en ella enseña su ficha con IP, usuario y contraseña.",
+    "Diseño nuevo con el color del cliente, terminal por bloques y F9 para presentar. En Markdown ya se puede mover la separación entre código y vista previa.",
+  ],
   "2.2.0": [
     "Página de cada cliente en su propia pestaña (clic en el nombre del cliente en el árbol): equipos, VPN, guía y «Comprobar todos».",
     "Iconos de color por tipo de conexión, borde del color del cliente y pestañas con miniatura, progreso de SFTP y «Deshacer» al cerrar.",

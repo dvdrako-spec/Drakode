@@ -39,6 +39,13 @@ export class LogTab extends CustomTab {
   private fInfo: FilterInfo | null = null;
   private cache = new Map<number, LogLine[]>();
   private pending = new Set<number>();
+  /** Cambia con cada filtro o crecimiento: los trozos pedidos antes ya no valen. */
+  private gen = 0;
+  /** Los filtros van de uno en uno: el servidor de registros solo recuerda el último. */
+  private filterTurn: Promise<unknown> = Promise.resolve();
+  private filterSeq = 0;
+  private ro: ResizeObserver;
+  private closed = false;
   private hl: RegExp | null = null;
   private opts = { regex: false, case: false, invert: false };
   private following = false;
@@ -81,7 +88,8 @@ export class LogTab extends CustomTab {
     this.scroller.addEventListener("scroll", () => this.onScroll());
     this.scroller.addEventListener("wheel", (e) => this.onWheel(e), { passive: false });
     this.scroller.addEventListener("keydown", (e) => this.onKey(e));
-    new ResizeObserver(() => this.layout()).observe(this.scroller);
+    this.ro = new ResizeObserver(() => this.layout());
+    this.ro.observe(this.scroller);
   }
 
   title() {
@@ -131,6 +139,11 @@ export class LogTab extends CustomTab {
       toast(errMsg(e), "error");
       throw e;
     }
+    if (this.closed) {
+      // Se cerró la pestaña mientras se descargaba.
+      api.logClose(this.info.id).catch(() => {});
+      return;
+    }
     this.count = this.info.lines;
     this.top = Math.max(0, this.count - this.visible());
     const profiles = await loadProfiles().catch(() => [] as Profile[]);
@@ -144,8 +157,8 @@ export class LogTab extends CustomTab {
     this.renderStats();
     this.layout();
     // Cuenta errores y avisos en segundo plano.
-    api.logFilter(this.info.id, "", false, false, false).then((fi) => {
-      if (!this.filtered) {
+    this.runFilter("", false, false, false).then((fi) => {
+      if (fi && !this.filtered) {
         this.fInfo = fi;
         this.renderStats();
       }
@@ -228,12 +241,32 @@ export class LogTab extends CustomTab {
     this.focusFilter();
   }
 
+  /** null = mientras esperaba se pidió otro filtro. */
+  private runFilter(q: string, regex: boolean, cs: boolean, invert: boolean): Promise<FilterInfo | null> {
+    const seq = ++this.filterSeq;
+    const run = this.filterTurn.catch(() => {}).then(async () => {
+      if (seq !== this.filterSeq || this.closed || !this.info) return null;
+      const fi = await api.logFilter(this.info.id, q, regex, cs, invert);
+      return seq === this.filterSeq ? fi : null;
+    });
+    this.filterTurn = run;
+    return run;
+  }
+
+  /** Olvida las líneas leídas (y las que estén en camino). */
+  private dropLines() {
+    this.gen++;
+    this.cache.clear();
+    this.pending.clear();
+  }
+
   async applyFilter() {
     if (!this.info) return;
     const q = this.filterInput.value;
     this.statsEl.textContent = q ? "Filtrando…" : "";
     try {
-      const fi = await api.logFilter(this.info.id, q, this.opts.regex, this.opts.case, this.opts.invert);
+      const fi = await this.runFilter(q, this.opts.regex, this.opts.case, this.opts.invert);
+      if (!fi) return;
       this.fInfo = fi;
       this.filtered = !!q;
       this.count = q ? fi.matched : fi.total;
@@ -249,7 +282,7 @@ export class LogTab extends CustomTab {
       }
       this.realHl = this.hl;
       this.onlyNewVs = "";
-      this.cache.clear();
+      this.dropLines();
       this.top = Math.max(0, this.count - this.visible());
       this.renderStats();
       this.layout();
@@ -359,14 +392,20 @@ export class LogTab extends CustomTab {
     if (!this.info || !base.info) return;
     this.statsEl.textContent = "Comparando…";
     try {
-      const fi = await api.logOnlyNew(this.info.id, base.info.id);
+      // Espera su turno y deja sin efecto cualquier filtro que estuviera en marcha.
+      const seq = ++this.filterSeq;
+      const [mine, theirs] = [this.info.id, base.info.id];
+      const run = this.filterTurn.catch(() => {}).then(() => api.logOnlyNew(mine, theirs));
+      this.filterTurn = run;
+      const fi = await run;
+      if (seq !== this.filterSeq) return;
       this.filterInput.value = "";
       this.fInfo = fi;
       this.filtered = true;
       this.count = fi.matched;
       this.hl = null;
       this.onlyNewVs = base.title() + (base.subtitle() ? ` · ${base.subtitle()}` : "");
-      this.cache.clear();
+      this.dropLines();
       this.top = 0;
       this.renderStats();
       this.layout();
@@ -595,8 +634,10 @@ export class LogTab extends CustomTab {
   private async fetchChunk(ci: number) {
     if (!this.info || this.pending.has(ci)) return;
     this.pending.add(ci);
+    const gen = this.gen;
     try {
       const lines = await api.logLines(this.info.id, ci * CHUNK, CHUNK, this.filtered);
+      if (gen !== this.gen || this.closed) return;
       this.cache.set(ci, lines);
       if (this.cache.size > 60) {
         const first = this.cache.keys().next().value as number;
@@ -605,7 +646,7 @@ export class LogTab extends CustomTab {
       this.paint();
     } catch {
     } finally {
-      this.pending.delete(ci);
+      if (gen === this.gen) this.pending.delete(ci);
     }
   }
 
@@ -638,6 +679,7 @@ export class LogTab extends CustomTab {
     const re = this.hl || followRe;
     if (re && line.text.length < 4000) {
       this.hl = re;
+      re.lastIndex = 0;
       let last = 0;
       let m: RegExpExecArray | null;
       let guard = 0;
@@ -713,6 +755,9 @@ export class LogTab extends CustomTab {
         this.info.size = r.size;
         this.count = this.filtered ? r.matched : r.lines;
         if (this.fInfo) this.fInfo.total = r.lines;
+        this.buckets = null;
+        this.gen++;
+        this.pending.clear();
         // descarta los bloques del final para volver a pedirlos
         const lastChunk = Math.floor(Math.max(0, this.count - 1) / CHUNK);
         for (const k of [...this.cache.keys()]) if (k >= lastChunk - 1 || r.rotated) this.cache.delete(k);
@@ -830,8 +875,11 @@ export class LogTab extends CustomTab {
     this.renderFaults();
   }
 
+  private groupSeq = 0;
   private async showGroup(g: FaultGroup) {
     if (!this.info) return;
+    const seq = ++this.groupSeq;
+    const id = this.info.id;
     this.selGroup = g;
     this.ctxIndex = 0;
     this.renderFaults();
@@ -855,8 +903,14 @@ export class LogTab extends CustomTab {
       else blocks.push([a, b]);
     }
     const hitSet = new Set(hits);
-    for (const [a, b] of blocks) {
-      const lines = await api.logContext(this.info.id, a, 0, b - a).catch(() => [] as LogLine[]);
+    // De 8 en 8: hasta 200 consultas una detrás de otra tardaban mucho.
+    const texts: LogLine[][] = [];
+    for (let i = 0; i < blocks.length; i += 8) {
+      texts.push(...await Promise.all(blocks.slice(i, i + 8).map(([a, b]) => api.logContext(id, a, 0, b - a).catch(() => [] as LogLine[]))));
+      // Se ha elegido otro grupo o se ha cerrado: esto ya no hace falta.
+      if (seq !== this.groupSeq || this.closed) return;
+    }
+    for (const lines of texts) {
       const blk = h("div", { style: { borderBottom: "1px dashed var(--border)", padding: "4px 0" } });
       for (const l of lines) {
         const row = this.lineRow(l, hitSet.has(l.n) ? ".hit" : "");
@@ -866,6 +920,7 @@ export class LogTab extends CustomTab {
       }
       view.appendChild(blk);
     }
+    this.bodyEl.querySelector("[data-ctx]")?.remove();
     this.ctxView = view;
     this.scroller.style.display = "none";
     const wrap = h("div.log-scroll", { "data-ctx": "1" }, view);
@@ -884,6 +939,7 @@ export class LogTab extends CustomTab {
   }
 
   private closeContext() {
+    this.groupSeq++;
     if (!this.ctxView) return;
     this.ctxView = null;
     this.bodyEl.querySelector("[data-ctx]")?.remove();
@@ -934,7 +990,9 @@ export class LogTab extends CustomTab {
   }
 
   dispose() {
+    this.closed = true;
     clearInterval(this.followTimer);
+    this.ro.disconnect();
     if (this.info) api.logClose(this.info.id).catch(() => {});
   }
 

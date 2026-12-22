@@ -57,6 +57,13 @@ pub fn lookup(conn: &Conn) -> Option<Secret> {
     providers().into_iter().find(|p| p.id() == want).and_then(|p| p.get(conn))
 }
 
+/// Como `lookup`, sin parar las demás tareas: con Bitwarden se llama a `bw`,
+/// que puede tardar varios segundos.
+pub async fn lookup_async(conn: &Conn) -> Option<Secret> {
+    let c = conn.clone();
+    tokio::task::spawn_blocking(move || lookup(&c)).await.ok().flatten()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

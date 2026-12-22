@@ -16,6 +16,8 @@ export interface Settings {
   /** 2.3: letra del editor ya subida al tamaño nuevo (una sola vez). */
   bigFont: boolean;
   wrap: boolean;
+  /** 2.3: Markdown, parte del ancho para el código (el resto, la vista previa). */
+  mdSplit: number;
   tabSize: number;
   insertSpaces: boolean;
   sidebar: boolean;
@@ -190,6 +192,7 @@ export const defaults: Settings = {
   present: { demo: true, quiet: true, hideTree: true, keys: false, light: false, zoom: 1.45, breakMin: 5 },
   bigFont: false,
   wrap: false,
+  mdSplit: 0.5,
   tabSize: 4,
   insertSpaces: true,
   sidebar: true,
@@ -260,8 +263,38 @@ export const settings: Settings = { ...defaults };
 export let recents: Recent[] = [];
 
 const listeners: (() => void)[] = [];
-export function onSettingsChange(fn: () => void) {
+/** Avisa de cada cambio. Devuelve la función para dejar de avisar. */
+export function onSettingsChange(fn: () => void): () => void {
   listeners.push(fn);
+  return () => {
+    const i = listeners.indexOf(fn);
+    if (i >= 0) listeners.splice(i, 1);
+  };
+}
+const notify = () => [...listeners].forEach((f) => f());
+
+// Se escribe solo lo que ha cambiado, encima de lo que haya en el disco: con
+// una pestaña sacada a otra ventana, cada una pisaba los ajustes de la otra.
+let pending: Partial<Settings> = {};
+let writing: Promise<void> = Promise.resolve();
+let recentsDirty = false;
+
+async function writePending() {
+  if (Object.keys(pending).length) {
+    const patch = pending;
+    pending = {};
+    try {
+      const disk = await api.loadStore<Partial<Settings>>("settings");
+      await api.saveStore("settings", { ...(disk && typeof disk === "object" ? disk : realSettings()), ...patch });
+    } catch {
+      // No se ha podido escribir: queda para la próxima vez.
+      pending = { ...patch, ...pending };
+    }
+  }
+  if (recentsDirty) {
+    recentsDirty = false;
+    await api.saveStore("recents", recents).catch(() => {});
+  }
 }
 
 /**
@@ -271,26 +304,49 @@ export function onSettingsChange(fn: () => void) {
 let kept: Partial<Settings> = {};
 export function setTemporary(patch: Partial<Settings>, restore: Partial<Settings>) {
   kept = { ...restore, ...kept };
-  apply(patch);
+  apply(patch, false);
 }
+/** Los ajustes de verdad, sin lo temporal de Presentar (para exportar y sincronizar). */
+export const realSettings = (): Settings => ({ ...settings, ...kept });
 export function endTemporary() {
   const back = kept;
   kept = {};
-  apply(back);
+  apply(back, false);
 }
 
-const persist = debounce(() => api.saveStore("settings", { ...settings, ...kept }).catch(() => {}), 300);
-const persistRecents = debounce(() => api.saveStore("recents", recents).catch(() => {}), 300);
+/** Escribe ya lo que esté pendiente (al salir). */
+export function flushSettings(): Promise<void> {
+  writing = writing.then(writePending);
+  return writing;
+}
+
+const persist = debounce(() => flushSettings(), 300);
+const persistRecents = () => {
+  recentsDirty = true;
+  persist();
+};
+
+/** Los ajustes que son un objeto se completan con los valores por defecto que falten. */
+function withDefaults(s: Partial<Settings>): Partial<Settings> {
+  const out = { ...s } as Record<string, unknown>;
+  const plain = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+  for (const [k, d] of Object.entries(defaults)) {
+    if (out[k] === null) delete out[k];
+    else if (plain(d) && k in out) out[k] = plain(out[k]) ? { ...d, ...(out[k] as object) } : { ...d };
+    else if (Array.isArray(d) && k in out && !Array.isArray(out[k])) out[k] = [...d];
+  }
+  return out as Partial<Settings>;
+}
 
 export async function loadSettings() {
   try {
     const s = await api.loadStore<Partial<Settings>>("settings");
-    if (s && typeof s === "object") Object.assign(settings, s);
-    settings.present = { ...defaults.present, ...(settings.present || {}) };
+    if (s && typeof s === "object") Object.assign(settings, withDefaults(s));
     // 2.3: letra más legible: quien seguía con la de fábrica (13) pasa a la nueva.
     if (!settings.bigFont) {
-      settings.bigFont = true;
-      if (settings.fontSize === 13) settings.fontSize = defaults.fontSize;
+      settings.bigFont = pending.bigFont = true;
+      if (settings.fontSize === 13) settings.fontSize = pending.fontSize = defaults.fontSize;
+      persist();
     }
   } catch {}
   try {
@@ -307,18 +363,22 @@ export function update(patch: Partial<Settings>) {
   apply(patch);
 }
 
-function apply(patch: Partial<Settings>) {
+/** `save` a false: solo en memoria (lo temporal de Presentar no va al disco). */
+function apply(patch: Partial<Settings>, save = true) {
   Object.assign(settings, patch);
-  persist();
-  applyTheme();
-  listeners.forEach((f) => f());
+  if (save) {
+    Object.assign(pending, patch);
+    persist();
+  }
+  if ("theme" in patch || "mica" in patch || "fontSize" in patch) applyTheme();
+  notify();
 }
 
 const media = window.matchMedia("(prefers-color-scheme: dark)");
 media.addEventListener("change", () => {
   if (settings.theme === "system") {
     applyTheme();
-    listeners.forEach((f) => f());
+    notify();
   }
 });
 

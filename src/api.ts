@@ -276,7 +276,10 @@ export const api = {
   syncApply: (connId: string, local: string, remote: string, actions: SyncAction[]) =>
     invoke<SyncApplied>("sync_apply", { connId, local, remote, actions }),
   configBackup: (req: BackupReq) => invoke<BackupReport>("config_backup", { req }),
-  connDelete: (id: string) => invoke<void>("conn_delete", { id }),
+  connDelete: (id: string) => {
+    if (document.body.classList.contains("demo")) return Promise.reject(new Error("En modo demo no se borran conexiones. Quítalo en Ajustes › General."));
+    return invoke<void>("conn_delete", { id });
+  },
   sftpTest: (conn: Conn, secret?: string, accept?: string) => invoke<string>("sftp_test", { conn, secret, accept }),
   sftpConnect: (id: string, secret?: string, accept?: string, keepalive?: number) =>
     invoke<Connected>("sftp_connect", { id, secret, accept, keepalive }),

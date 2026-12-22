@@ -30,6 +30,10 @@ interface State {
 
 let state: State = { device: "", hash: "", seen: "" };
 let busy = false;
+/** Cargando lo de la carpeta: esos cambios no son del usuario. */
+let loading = false;
+/** Hubo cambios mientras se comprobaba: mirar otra vez al acabar. */
+let again = false;
 let started = false;
 let lastError = "";
 
@@ -39,7 +43,7 @@ function path(): string {
 
 /** Huella corta de la configuración (sin la fecha ni lo que es de cada equipo). */
 function hashOf(cfg: ConfigFile): string {
-  const text = JSON.stringify({ a: cfg.ajustes, c: cfg.conexiones, p: cfg.perfiles, f: cfg.filtros, s: cfg.fragmentos });
+  const text = JSON.stringify({ a: Object.entries(cfg.ajustes).sort(([a], [b]) => (a < b ? -1 : 1)), c: [...cfg.conexiones].sort((a, b) => (a.id < b.id ? -1 : 1)), p: cfg.perfiles, f: cfg.filtros, s: cfg.fragmentos });
   let h1 = 0x811c9dc5;
   let h2 = 0;
   for (let i = 0; i < text.length; i++) {
@@ -84,7 +88,12 @@ async function machineName(): Promise<string> {
 
 /** Mira la carpeta: carga lo nuevo del otro equipo o sube lo nuestro. */
 export async function check(reason: "start" | "focus" | "change" | "manual" = "manual") {
-  if (!settings.syncDir.trim() || busy) return;
+  // En modo demo los datos que se ven son ficticios: no se sincroniza nada.
+  if (!settings.syncDir.trim() || settings.demoMode) return;
+  if (busy) {
+    if (reason === "change") again = true;
+    return;
+  }
   busy = true;
   try {
     const mine = await current();
@@ -122,12 +131,22 @@ export async function check(reason: "start" | "focus" | "change" | "manual" = "m
     lastError = m;
   } finally {
     busy = false;
+    if (again) {
+      again = false;
+      onChange();
+    }
   }
 }
 
 async function load(theirs: SyncFile) {
   const io = await import("./configio");
-  await io.applyConfig(theirs, "replace", io.SYNC_LOCAL);
+  loading = true;
+  try {
+    const r = await io.applyConfig(theirs, "replace", io.SYNC_LOCAL);
+    if (r.failed) toast(`${r.failed} conexiones de la carpeta compartida no se han podido guardar; las tuyas no se han borrado.`, "error", 9000);
+  } finally {
+    loading = false;
+  }
   // Lo que queda aquí tras cargar es la nueva referencia.
   state.hash = hashOf(await current());
   state.seen = theirs.exportado;
@@ -148,12 +167,12 @@ export async function startFolderSync() {
   if (started) return;
   started = true;
   onSettingsChange(() => {
-    if (!busy && settings.syncDir.trim()) onChange();
+    if (!loading && settings.syncDir.trim()) onChange();
   });
   const prev = app.remote.onConnChange;
   app.remote.onConnChange = () => {
     prev();
-    if (!busy && settings.syncDir.trim()) onChange();
+    if (!loading && settings.syncDir.trim()) onChange();
   };
   window.addEventListener("focus", () => check("focus"));
   if (settings.syncDir.trim()) await check("start");

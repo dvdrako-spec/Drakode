@@ -122,6 +122,8 @@ pub async fn ide_tool_install(tool: String) -> CmdResult<String> {
     let target = dir.join(exe(name));
     let tmp = dir.join(format!("{name}.descarga{}", if zip { ".zip" } else { "" }));
     let unpack = dir.join(format!("{name}-zip"));
+    // Comillas simples dobladas: una carpeta de usuario como «O'Neil» rompía la orden.
+    let q = |p: &Path| p.display().to_string().replace('\'', "''");
     let script = if zip {
         format!(
             "$ErrorActionPreference='Stop'; [Net.ServicePointManager]::SecurityProtocol='Tls12'; \
@@ -130,17 +132,17 @@ pub async fn ide_tool_install(tool: String) -> CmdResult<String> {
              Expand-Archive -Force '{tmp}' '{unpack}'; \
              $f = Get-ChildItem -Recurse '{unpack}' -Filter '{exe}' | Select-Object -First 1; \
              Copy-Item -Force $f.FullName '{target}'; Remove-Item -Recurse -Force '{unpack}'; Remove-Item -Force '{tmp}'",
-            tmp = tmp.display(),
-            unpack = unpack.display(),
-            target = target.display(),
+            tmp = q(&tmp),
+            unpack = q(&unpack),
+            target = q(&target),
             exe = exe(name)
         )
     } else {
         format!(
             "$ErrorActionPreference='Stop'; [Net.ServicePointManager]::SecurityProtocol='Tls12'; \
              Invoke-WebRequest -UseBasicParsing -Uri '{url}' -OutFile '{tmp}'; Move-Item -Force '{tmp}' '{target}'",
-            tmp = tmp.display(),
-            target = target.display()
+            tmp = q(&tmp),
+            target = q(&target)
         )
     };
     let out = tokio::task::spawn_blocking(move || {

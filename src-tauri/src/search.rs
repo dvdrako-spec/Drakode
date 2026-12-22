@@ -137,6 +137,15 @@ fn apply(re: &regex::Regex, q: &Query, text: &str, rep: &str) -> String {
 
 #[tauri::command]
 pub async fn folder_search(root: String, query: Query) -> CmdResult<SearchResult> {
+    blocking(move || search_in(root, query)).await
+}
+
+/// En un hilo aparte: una carpeta grande no para las terminales.
+async fn blocking<T: Send + 'static>(f: impl FnOnce() -> CmdResult<T> + Send + 'static) -> CmdResult<T> {
+    tokio::task::spawn_blocking(f).await.map_err(|e| E::msg(format!("La tarea se interrumpió: {e}")))?
+}
+
+fn search_in(root: String, query: Query) -> CmdResult<SearchResult> {
     let t0 = std::time::Instant::now();
     let re = build(&query)?;
     let rep = replacement(&query);
@@ -222,10 +231,20 @@ pub struct ReplaceResult {
 /// Conserva la codificación y los finales de línea de cada archivo.
 #[tauri::command]
 pub async fn folder_replace(root: String, query: Query, paths: Vec<String>) -> CmdResult<ReplaceResult> {
+    blocking(move || replace_in(root, query, paths)).await
+}
+
+fn replace_in(root: String, query: Query, paths: Vec<String>) -> CmdResult<ReplaceResult> {
     let re = build(&query)?;
     let rep = query.replace.clone().unwrap_or_default();
     let stamp = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
-    let backup = crate::store::backups_dir().join(&stamp);
+    let mut backup = crate::store::backups_dir().join(&stamp);
+    // Dos reemplazos en el mismo segundo no comparten copia de seguridad.
+    let mut k = 2;
+    while backup.exists() {
+        backup = crate::store::backups_dir().join(format!("{stamp}-{k}"));
+        k += 1;
+    }
     let rootp = PathBuf::from(&root);
     let mut changed = Vec::new();
     let mut errors = Vec::new();
@@ -248,11 +267,14 @@ pub async fn folder_replace(root: String, query: Query, paths: Vec<String>) -> C
             if let Some(parent) = dst.parent() {
                 std::fs::create_dir_all(parent)?;
             }
-            std::fs::write(&dst, &bytes)?;
             let new_text = apply(&re, &query, &d.text, &rep);
+            if encoding::loses(&new_text, d.encoding) {
+                return Err(std::io::Error::other("el texto nuevo tiene caracteres que no caben en Windows-1252; no se ha tocado"));
+            }
+            std::fs::write(&dst, &bytes)?;
+            manifest.push((p.clone(), dst.to_string_lossy().to_string()));
             let out = encoding::encode(&new_text, d.encoding, d.eol);
             crate::fsops::write_atomic(&path, &out)?;
-            manifest.push((p.clone(), dst.to_string_lossy().to_string()));
             Ok(Some(n))
         })();
         match res {

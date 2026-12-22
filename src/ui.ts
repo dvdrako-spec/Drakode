@@ -365,6 +365,7 @@ export function contextMenu(x: number, y: number, items: MenuItem[]) {
   openMenu = m;
   setTimeout(() => {
     const away = (e: Event) => {
+      if (openMenu !== m) return document.removeEventListener("mousedown", away, true);
       const t = e.target as Node;
       if (!m.contains(t) && !openSubs.some((s) => s.contains(t))) {
         closeMenu();
@@ -374,7 +375,8 @@ export function contextMenu(x: number, y: number, items: MenuItem[]) {
     document.addEventListener("mousedown", away, true);
   }, 0);
   const keys = (e: KeyboardEvent) => {
-    if (!openMenu) {
+    // Cerrado o sustituido por otro: con dos a la vez, las flechas saltaban de dos en dos.
+    if (openMenu !== m) {
       document.removeEventListener("keydown", keys, true);
       return;
     }
@@ -473,6 +475,11 @@ export function noticesPanel(anchor: HTMLElement) {
     list);
   const p = popover(anchor, content, 380);
   anchor.setAttribute("aria-expanded", "true");
-  new MutationObserver(() => { if (!p.isConnected) anchor.setAttribute("aria-expanded", "false"); }).observe(document.body, { childList: true });
+  const mo = new MutationObserver(() => {
+    if (p.isConnected) return;
+    anchor.setAttribute("aria-expanded", "false");
+    mo.disconnect();
+  });
+  mo.observe(document.body, { childList: true });
   markNoticesSeen();
 }

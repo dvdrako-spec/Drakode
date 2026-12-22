@@ -1,6 +1,6 @@
 [package]
 name = "drakode"
-version = "2.2.0"
+version = "2.3.0"
 description = "Drakode: editor ligero con archivos remotos SFTP y visor de logs"
 authors = ["Dany"]
 license = "MIT"
@@ -35,6 +35,7 @@ memchr = "2"
 similar = "2"
 anyhow = "1"
 flate2 = "1"
+futures-util = "0.3"
 tauri-plugin-single-instance = "2"
 base64 = "0.22"
 portable-pty = "0.9"

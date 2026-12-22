@@ -101,7 +101,9 @@ export class PdfTab extends CustomTab {
   onShow() {
     if (this.doc && this.zoom === null && Math.abs(this.scroller.clientWidth - this.lastWidth) > 24) this.layout();
   }
+  private closed = false;
   dispose() {
+    this.closed = true;
     this.observer?.disconnect();
     this.ro.disconnect();
     this.rendered.forEach((r) => r.cancel());
@@ -112,6 +114,7 @@ export class PdfTab extends CustomTab {
   private async load() {
     try {
       const [m, buf] = await Promise.all([pdfjs(), api.readBinary(this.path)]);
+      if (this.closed) return;
       const data = new Uint8Array(buf);
       this.size = data.length;
       this.task = m.getDocument({ data });
@@ -142,13 +145,16 @@ export class PdfTab extends CustomTab {
   }
 
   /** Coloca huecos del tamaño de cada página; se pintan al verse. */
+  private layoutSeq = 0;
   private async layout() {
     const doc = this.doc;
     if (!doc) return;
+    const seq = ++this.layoutSeq;
     this.observer?.disconnect();
     this.rendered.forEach((r) => r.cancel());
     this.rendered.clear();
     const first = await doc.getPage(1);
+    if (seq !== this.layoutSeq || !this.doc) return;
     const base = first.getViewport({ scale: 1 });
     this.lastWidth = this.scroller.clientWidth;
     this.scale = this.zoom ?? Math.max(0.3, Math.min(4, (this.lastWidth - 48) / base.width));
@@ -165,6 +171,12 @@ export class PdfTab extends CustomTab {
         const el = en.target as HTMLElement;
         const n = Number(el.dataset.page);
         if (en.isIntersecting) this.renderPage(n, el);
+        else if (this.rendered.has(n)) {
+          // Lejos de lo que se ve: se suelta la imagen (un PDF largo llenaba la memoria).
+          this.rendered.get(n)!.cancel();
+          this.rendered.delete(n);
+          el.replaceChildren();
+        }
       }
     }, { root: this.scroller, rootMargin: "600px 0px" });
     Array.from(this.pagesEl.children).forEach((c) => this.observer!.observe(c));
@@ -176,7 +188,8 @@ export class PdfTab extends CustomTab {
     if (!this.doc || this.rendered.has(n)) return;
     let cancelled = false;
     let task: { cancel(): void } | null = null;
-    this.rendered.set(n, { cancel: () => { cancelled = true; task?.cancel(); } });
+    const me = { cancel: () => { cancelled = true; task?.cancel(); } };
+    this.rendered.set(n, me);
     try {
       const m = await pdfjs();
       const page = await this.doc.getPage(n);
@@ -202,7 +215,10 @@ export class PdfTab extends CustomTab {
       const tl = new m.TextLayer({ textContentSource: page.streamTextContent(), container: textEl, viewport: vp });
       await tl.render();
     } catch (e) {
-      if (!cancelled && !String(errMsg(e)).includes("cancel")) toast(errMsg(e), "error");
+      if (cancelled) return;
+      // Que se pueda volver a intentar al pasar otra vez por la página.
+      if (this.rendered.get(n) === me) this.rendered.delete(n);
+      if (!String(errMsg(e)).includes("cancel")) toast(`Página ${n}: ${errMsg(e)}`, "error");
     }
   }
 

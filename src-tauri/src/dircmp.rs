@@ -104,8 +104,8 @@ pub async fn dir_compare(state: tauri::State<'_, Sftp>, left: Side, right: Side,
     if content {
         // Mismo tamaño pero fecha distinta: se mira el contenido (hasta 8 MB).
         for it in items.iter_mut().filter(|i| i.state == "diff" && i.left_size == i.right_size && i.left_size <= 8 * 1024 * 1024) {
-            let a = read_side(&state, &left, &it.rel).await?;
-            let b = read_side(&state, &right, &it.rel).await?;
+            // Uno sin permiso de lectura se queda como distinto y se sigue con los demás.
+            let (Ok(a), Ok(b)) = (read_side(&state, &left, &it.rel).await, read_side(&state, &right, &it.rel).await) else { continue };
             if a == b {
                 it.state = "same".into();
             }

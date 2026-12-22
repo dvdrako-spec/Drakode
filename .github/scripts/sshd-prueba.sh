@@ -35,6 +35,11 @@ Subsystem sftp $SFTP
 CFG
 sudo mkdir -p /run/sshd
 sudo /usr/sbin/sshd -f "$DIR/sshd_config"
+# Otro que solo admite teclado interactivo, como algunos equipos de red.
+KIPORT=$((PORT + 1))
+sed -e "s/^Port .*/Port $KIPORT/" -e "s/^PasswordAuthentication .*/PasswordAuthentication no/" \
+  -e "s/^KbdInteractiveAuthentication .*/KbdInteractiveAuthentication yes/" -e "s/sshd.pid/sshd-ki.pid/" "$DIR/sshd_config" > "$DIR/sshd_config_ki"
+sudo /usr/sbin/sshd -f "$DIR/sshd_config_ki"
 
 for i in $(seq 1 20); do
   (exec 3<>/dev/tcp/127.0.0.1/"$PORT") 2>/dev/null && break
@@ -43,6 +48,7 @@ done
 
 VARS="DRAKODE_TEST_HOST=127.0.0.1
 DRAKODE_TEST_PORT=$PORT
+DRAKODE_TEST_PORT_KI=$KIPORT
 DRAKODE_TEST_USER=drakode
 DRAKODE_TEST_PASS=$PASS
 DRAKODE_TEST_KEY=$DIR/id_ed25519

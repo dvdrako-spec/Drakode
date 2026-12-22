@@ -180,9 +180,9 @@ async fn get(url: &tauri::Url, accept: Option<&str>, auth: Option<&str>) -> CmdR
     if let (Some(fp), Some(a)) = (lock(&seen).clone(), accept) {
         if a == fp {
             // Aceptado: la pestaña web tampoco volverá a preguntar.
-            let mut m = known_web();
-            m.insert(key, fp);
-            let _ = crate::store::write_json("known_web.json", &m);
+            let _ = crate::store::update_json("known_web.json", |m: &mut HashMap<String, String>| {
+                m.insert(key, fp);
+            });
         }
     }
     request(&mut tls, &host_hdr, &path, auth).await

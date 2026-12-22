@@ -7,9 +7,10 @@
 //! - La interfaz recibe eventos «transfer» con el estado de cada elemento.
 
 use crate::error::{lock, CmdResult, E};
+use crate::fsops::local_name;
 use crate::sftp::{self, Live, Sftp};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -43,6 +44,40 @@ pub struct JobReq {
     #[serde(default)]
     #[ts(optional, as = "Option<String>")]
     pub to_conn: String,
+    /// Lo que ya se copió en intentos anteriores de esta misma petición.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub progress: Arc<Mutex<Copied>>,
+}
+
+/// Lo que esta transferencia ha copiado de verdad. Antes, al reanudar, se
+/// miraba solo el tamaño del destino: si allí había una versión vieja del
+/// archivo se daba por buena o se le pegaba el final de la nueva.
+#[derive(Debug, Default)]
+pub struct Copied {
+    /// Destinos terminados.
+    finished: HashSet<String>,
+    /// El destino que se quedó a medias y el tamaño que debía tener.
+    partial: Option<(String, u64)>,
+}
+
+impl Copied {
+    fn is_partial(&self, dst: &str, size: u64) -> bool {
+        self.partial.as_ref().is_some_and(|(d, s)| d == dst && *s == size)
+    }
+    fn finish(&mut self, dst: String) {
+        self.partial = None;
+        self.finished.insert(dst);
+    }
+}
+
+/// Desde dónde seguir un archivo a medias: 1 MB antes del final de lo que hay,
+/// por si lo último no llegó a escribirse bien antes del corte.
+fn resume_at(have: u64, size: u64) -> u64 {
+    if have > size {
+        return 0;
+    }
+    have.saturating_sub(1024 * 1024)
 }
 
 #[derive(Debug, Clone, Serialize, ts_rs::TS)]
@@ -72,6 +107,11 @@ pub struct Progress {
 }
 
 impl Progress {
+    #[cfg(test)]
+    pub fn for_test() -> Self {
+        Progress::new(1, &JobReq::default())
+    }
+
     fn new(id: u64, req: &JobReq) -> Self {
         let up = req.direction == "up";
         let name = if up { name_of(&req.local) } else { name_of(&req.remote) };
@@ -214,7 +254,15 @@ pub fn spawn_worker(app: AppHandle) {
                 t.notify.notified().await;
                 continue;
             };
-            run_job(&app, &t, job).await;
+            // En su propia tarea: un fallo interno en una no para la cola.
+            let (app2, t2, id, req) = (app.clone(), t.clone(), job.id, job.req.clone());
+            if tokio::spawn(async move { run_job(&app2, &t2, job).await }).await.is_err() {
+                let mut p = Progress::new(id, &req);
+                p.state = "error".into();
+                p.message = "Fallo interno en la transferencia".into();
+                emit(&app, &p);
+                lock(&t.parked).insert(id, (req, p));
+            }
         }
     });
 }
@@ -263,6 +311,15 @@ pub struct Hooks<'a> {
     pub ctl: &'a (dyn Fn() -> Option<Ctl> + Sync),
 }
 
+/// ¿Se ha pedido pausar o cancelar?
+fn check(hooks: &Hooks<'_>) -> CmdResult<()> {
+    match (hooks.ctl)() {
+        Some(Ctl::Cancel) => Err(E::code("cancelled", "Cancelado")),
+        Some(Ctl::Pause) => Err(E::code("paused", "En pausa")),
+        None => Ok(()),
+    }
+}
+
 const CHUNK: usize = 256 * 1024;
 
 /// (carpetas que crear en el destino, archivos: (origen, destino, bytes)).
@@ -273,10 +330,20 @@ fn local_tree(root: &Path, remote_root: &str) -> std::io::Result<Plan<PathBuf, S
     let mut files = Vec::new();
     let mut stack = vec![(root.to_path_buf(), remote_root.to_string())];
     while let Some((ld, rd)) = stack.pop() {
-        for ent in std::fs::read_dir(&ld)?.flatten() {
+        for ent in std::fs::read_dir(&ld)? {
+            let ent = ent?;
             let name = ent.file_name().to_string_lossy().to_string();
             let r = sftp::join(&rd, &name);
-            let m = ent.metadata()?;
+            let m = if ent.file_type()?.is_symlink() {
+                // Un enlace roto o que vuelve a una carpeta de más arriba se salta.
+                let Ok(m) = std::fs::metadata(ent.path()) else { continue };
+                if m.is_dir() && std::fs::canonicalize(&ld)?.starts_with(std::fs::canonicalize(ent.path())?) {
+                    continue;
+                }
+                m
+            } else {
+                ent.metadata()?
+            };
             if m.is_dir() {
                 dirs.push(r.clone());
                 stack.push((ent.path(), r));
@@ -334,11 +401,7 @@ impl Meter {
     fn add(&mut self, n: usize, p: &mut Progress, hooks: &Hooks<'_>) -> CmdResult<()> {
         p.done += n as u64;
         self.moved += n as u64;
-        match (hooks.ctl)() {
-            Some(Ctl::Cancel) => return Err(E::code("cancelled", "Cancelado")),
-            Some(Ctl::Pause) => return Err(E::code("paused", "En pausa")),
-            None => {}
-        }
+        check(hooks)?;
         if self.last.elapsed().as_millis() > 200 {
             let secs = self.start.elapsed().as_secs_f64().max(0.001);
             p.speed = (self.moved as f64 / secs) as u64;
@@ -374,20 +437,19 @@ async fn upload(l: &Live, req: &JobReq, p: &mut Progress, hooks: &Hooks<'_>) -> 
     let mut meter = Meter::new();
     for (src, dst, size) in files {
         // Al reanudar: lo que ya está entero se salta; lo que está a medias sigue.
+        check(hooks)?;
+        if req.resume && lock(&req.progress).finished.contains(&dst) {
+            p.done += size;
+            p.files_done += 1;
+            continue;
+        }
         let mut offset = 0u64;
-        if req.resume {
+        if req.resume && lock(&req.progress).is_partial(&dst, size) {
             if let Ok(m) = l.sftp()?.metadata(dst.clone()).await {
-                let have = m.size.unwrap_or(0);
-                if have == size {
-                    p.done += size;
-                    p.files_done += 1;
-                    continue;
-                }
-                if have < size {
-                    offset = have;
-                }
+                offset = resume_at(m.size.unwrap_or(0), size);
             }
         }
+        lock(&req.progress).partial = Some((dst.clone(), size));
         let mut fin = tokio::fs::File::open(&src).await.map_err(|e| E::io(&src.to_string_lossy(), e))?;
         let flags = if offset > 0 { OpenFlags::CREATE | OpenFlags::WRITE } else { OpenFlags::CREATE | OpenFlags::TRUNCATE | OpenFlags::WRITE };
         let mut fout = l.sftp()?.open_with_flags(dst.clone(), flags).await.map_err(|e| E::msg(format!("«{dst}»: {e}")))?;
@@ -409,6 +471,7 @@ async fn upload(l: &Live, req: &JobReq, p: &mut Progress, hooks: &Hooks<'_>) -> 
             }
         }
         fout.shutdown().await.map_err(|e| E::msg(format!("«{dst}»: {e}")))?;
+        lock(&req.progress).finish(dst);
         p.files_done += 1;
     }
     Ok(())
@@ -425,13 +488,16 @@ async fn server_to_server(from: &Live, to: &Live, req: &JobReq, p: &mut Progress
     let mut dirs: Vec<String> = Vec::new();
     let mut files: Vec<(String, String, u64)> = Vec::new();
     if meta.is_dir() {
-        let mut stack = vec![(src_root.clone(), target.clone())];
-        while let Some((sd, dd)) = stack.pop() {
+        let mut stack = vec![(src_root.clone(), target.clone(), vec![])];
+        while let Some((sd, dd, chain)) = stack.pop() {
+            check(hooks)?;
             dirs.push(dd.clone());
             for e in sftp::list(from, &sd).await? {
                 let d = sftp::join(&dd, &e.name);
                 if e.dir {
-                    stack.push((e.path, d));
+                    if let Some(c) = sftp::enter_dir(from, &e, &chain).await {
+                        stack.push((e.path, d, c));
+                    }
                 } else {
                     files.push((e.path, d, e.size));
                 }
@@ -450,20 +516,20 @@ async fn server_to_server(from: &Live, to: &Live, req: &JobReq, p: &mut Progress
     }
     let mut meter = Meter::new();
     for (src, dst, size) in files {
+        // Al reanudar: lo que ya está entero se salta; lo que está a medias sigue.
+        check(hooks)?;
+        if req.resume && lock(&req.progress).finished.contains(&dst) {
+            p.done += size;
+            p.files_done += 1;
+            continue;
+        }
         let mut offset = 0u64;
-        if req.resume {
+        if req.resume && lock(&req.progress).is_partial(&dst, size) {
             if let Ok(m) = to.sftp()?.metadata(dst.clone()).await {
-                let have = m.size.unwrap_or(0);
-                if have == size {
-                    p.done += size;
-                    p.files_done += 1;
-                    continue;
-                }
-                if have < size {
-                    offset = have;
-                }
+                offset = resume_at(m.size.unwrap_or(0), size);
             }
         }
+        lock(&req.progress).partial = Some((dst.clone(), size));
         let mut fin = from.sftp()?.open(src.clone()).await.map_err(|e| E::msg(format!("«{src}»: {e}")))?;
         let flags = if offset > 0 { OpenFlags::CREATE | OpenFlags::WRITE } else { OpenFlags::CREATE | OpenFlags::TRUNCATE | OpenFlags::WRITE };
         let mut fout = to.sftp()?.open_with_flags(dst.clone(), flags).await.map_err(|e| E::msg(format!("«{dst}»: {e}")))?;
@@ -485,6 +551,7 @@ async fn server_to_server(from: &Live, to: &Live, req: &JobReq, p: &mut Progress
             }
         }
         fout.shutdown().await.map_err(|e| E::msg(format!("«{dst}»: {e}")))?;
+        lock(&req.progress).finish(dst);
         p.files_done += 1;
     }
     Ok(())
@@ -507,15 +574,18 @@ async fn download(l: &Live, req: &JobReq, p: &mut Progress, hooks: &Hooks<'_>) -
         }
         files.push((remote.clone(), dst, meta.size.unwrap_or(0)));
     } else {
-        let target = Path::new(&req.local).join(name_of(&remote));
+        let target = Path::new(&req.local).join(local_name(&name_of(&remote)));
         if meta.is_dir() {
-            let mut stack = vec![(remote.clone(), target.clone())];
-            while let Some((rd, ld)) = stack.pop() {
+            let mut stack = vec![(remote.clone(), target.clone(), vec![])];
+            while let Some((rd, ld, chain)) = stack.pop() {
+                check(hooks)?;
                 std::fs::create_dir_all(&ld).map_err(|e| E::io(&ld.to_string_lossy(), e))?;
                 for e in sftp::list(l, &rd).await? {
-                    let lp = ld.join(&e.name);
+                    let lp = ld.join(local_name(&e.name));
                     if e.dir {
-                        stack.push((e.path, lp));
+                        if let Some(c) = sftp::enter_dir(l, &e, &chain).await {
+                            stack.push((e.path, lp, c));
+                        }
                     } else {
                         files.push((e.path, lp, e.size));
                     }
@@ -532,23 +602,26 @@ async fn download(l: &Live, req: &JobReq, p: &mut Progress, hooks: &Hooks<'_>) -
     let mut meter = Meter::new();
     for (src, dst, size) in files {
         let tmp = part_path(&dst);
-        let mut offset = 0u64;
-        if req.resume {
-            if std::fs::metadata(&dst).map(|m| m.len() == size).unwrap_or(false) && !tmp.exists() {
-                p.done += size;
-                p.files_done += 1;
-                continue;
-            }
-            offset = std::fs::metadata(&tmp).map(|m| m.len()).unwrap_or(0);
-            if offset > size {
-                offset = 0;
-            }
+        let key = dst.to_string_lossy().to_string();
+        check(hooks)?;
+        if req.resume && lock(&req.progress).finished.contains(&key) {
+            p.done += size;
+            p.files_done += 1;
+            continue;
         }
+        let mut offset = 0u64;
+        if req.resume && lock(&req.progress).is_partial(&key, size) {
+            offset = resume_at(std::fs::metadata(&tmp).map(|m| m.len()).unwrap_or(0), size);
+        }
+        lock(&req.progress).partial = Some((key.clone(), size));
         let mut fin = l.sftp()?.open(src.clone()).await.map_err(|e| E::msg(format!("«{src}»: {e}")))?;
         let mut fout = if offset > 0 {
             fin.seek(std::io::SeekFrom::Start(offset)).await.map_err(|e| E::msg(format!("«{src}»: {e}")))?;
             p.done += offset;
-            tokio::fs::OpenOptions::new().append(true).open(&tmp).await.map_err(|e| E::io(&tmp.to_string_lossy(), e))?
+            let mut f = tokio::fs::OpenOptions::new().write(true).open(&tmp).await.map_err(|e| E::io(&tmp.to_string_lossy(), e))?;
+            f.set_len(offset).await?;
+            f.seek(std::io::SeekFrom::Start(offset)).await?;
+            f
         } else {
             tokio::fs::File::create(&tmp).await.map_err(|e| E::io(&tmp.to_string_lossy(), e))?
         };
@@ -571,11 +644,42 @@ async fn download(l: &Live, req: &JobReq, p: &mut Progress, hooks: &Hooks<'_>) -
         }
         fout.flush().await?;
         drop(fout);
-        if dst.exists() {
-            let _ = std::fs::remove_file(&dst);
-        }
+        // `rename` sustituye al que hubiera: si falla, el anterior sigue ahí.
         std::fs::rename(&tmp, &dst).map_err(|e| E::io(&dst.to_string_lossy(), e))?;
+        lock(&req.progress).finish(key);
         p.files_done += 1;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resume_only_what_was_copied() {
+        let mut c = Copied::default();
+        assert!(!c.is_partial("/a", 10), "un archivo viejo del servidor no es una copia a medias");
+        c.partial = Some(("/a".into(), 10));
+        assert!(c.is_partial("/a", 10));
+        assert!(!c.is_partial("/a", 11), "el origen ha cambiado: desde el principio");
+        c.finish("/a".into());
+        assert!(c.finished.contains("/a") && !c.is_partial("/a", 10));
+        const MB: u64 = 1024 * 1024;
+        assert_eq!(resume_at(3 * MB, 9 * MB), 2 * MB);
+        assert_eq!(resume_at(10, 9 * MB), 0);
+        assert_eq!(resume_at(10 * MB, 9 * MB), 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn upload_tree_skips_loops() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir(d.path().join("sub")).unwrap();
+        std::fs::write(d.path().join("sub/a.txt"), "a").unwrap();
+        std::os::unix::fs::symlink(d.path(), d.path().join("sub/vuelta")).unwrap();
+        std::os::unix::fs::symlink("/no/existe", d.path().join("roto")).unwrap();
+        let (dirs, files) = local_tree(d.path(), "/r").unwrap();
+        assert_eq!((dirs.len(), files.len()), (2, 1));
+    }
 }

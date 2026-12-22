@@ -99,7 +99,9 @@ pub async fn rdp_open(host: String, port: u16, user: String, name: String, monit
     let rdp = rdp_file(&addr, &user, monitor, full.unwrap_or(true));
     let safe: String = name.chars().map(|c| if c.is_alphanumeric() { c } else { '-' }).collect();
     let file = crate::store::cache_dir().join(format!("rdp-{safe}.rdp"));
-    std::fs::write(&file, rdp.as_bytes()).map_err(|e| E::io(&file.to_string_lossy(), e))?;
+    // UTF-16 con BOM: con UTF-8, mstsc lee mal las tildes y la ñ del usuario.
+    let bytes = crate::encoding::encode(&rdp, crate::encoding::Encoding::Utf16Le, crate::encoding::Eol::Crlf);
+    std::fs::write(&file, bytes).map_err(|e| E::io(&file.to_string_lossy(), e))?;
     #[cfg(windows)]
     {
         std::process::Command::new("mstsc.exe").arg(&file).spawn().map_err(|e| E::msg(format!("No se pudo abrir el Escritorio remoto: {e}")))?;

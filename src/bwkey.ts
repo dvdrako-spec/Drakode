@@ -405,7 +405,7 @@ export async function revealPassword(c: Conn) {
       h("div.buttons", null, h("span.grow"),
         h("button.btn", { onclick: () => { copyFromVault(c, "password"); close(); } }, "Copiar"),
         h("button.btn.primary", { onclick: () => close() }, "Cerrar")));
-    close = modal(d, () => {});
+    close = modal(d, () => close());
     const t = setTimeout(() => close(), 15000);
     const done = close;
     close = () => { clearTimeout(t); field.textContent = ""; done(); };

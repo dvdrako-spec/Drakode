@@ -29,6 +29,8 @@ pub struct Terms {
 enum Cmd {
     Data(Vec<u8>),
     Resize(u32, u32),
+    /// El programa local terminó: hay que soltar la consola.
+    Exited,
     Close,
 }
 
@@ -51,7 +53,7 @@ struct TermEvent {
 // seguidos, se juntan y se mandan como mucho cada BATCH_WAIT o al llegar a
 // BATCH_MAX bytes.
 
-const BATCH_WAIT: std::time::Duration = std::time::Duration::from_millis(30);
+const BATCH_WAIT: std::time::Duration = std::time::Duration::from_millis(16);
 const BATCH_MAX: usize = 16 * 1024;
 
 /// Lo que sale de una terminal hacia la interfaz, en orden.
@@ -167,6 +169,8 @@ pub fn asks_for_secret(line: &[u8]) -> bool {
     RE.is_match(&String::from_utf8_lossy(tail))
 }
 
+const MAX_LOG_LINE: usize = 64 * 1024;
+
 impl SessionLog {
     pub fn open(spec: &LogSpec, title: &str) -> std::io::Result<Self> {
         let path = log_path(spec);
@@ -183,6 +187,14 @@ impl SessionLog {
 
     pub fn feed(&mut self, bytes: &[u8]) {
         for &b in bytes {
+            // Un título de ventana (OSC) sin cerrar se tragaba el resto de la sesión.
+            if b == b'\n' && self.state != 0 {
+                self.state = 0;
+            }
+            // Una línea sin fin (un binario por pantalla) no crece sin límite.
+            if self.line.len() >= MAX_LOG_LINE {
+                self.flush_line();
+            }
             match self.state {
                 1 => {
                     self.state = match b {
@@ -337,6 +349,7 @@ pub async fn term_open(
                     Some(Cmd::Resize(c, r)) => {
                         let _ = ch.window_change(c, r, 0, 0).await;
                     }
+                    Some(Cmd::Exited) => {}
                     Some(Cmd::Close) | None => {
                         by_user = true;
                         let _ = ch.eof().await;
@@ -391,10 +404,18 @@ pub async fn term_open_local(app: AppHandle, terms: State<'_, Terms>, cols: u32,
     let master = pair.master;
     let id = terms.next.fetch_add(1, Ordering::Relaxed) + 1;
     let (tx, mut rx) = unbounded_channel::<Cmd>();
+    let gone = tx.clone();
     terms.map.lock().await.insert(id, tx);
     let slog = std::sync::Arc::new(std::sync::Mutex::new(open_log(&log, "PowerShell (este equipo)")));
     let log_file = lock(&slog).as_ref().map(|l| l.path.to_string_lossy().to_string()).unwrap_or_default();
     let mut killer = child.clone_killer();
+    // Espera al programa aparte: en Windows la consola no avisa de que acabó
+    // hasta que se suelta, y al escribir «exit» la pestaña se quedaba colgada.
+    let (code_tx, code_rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = code_tx.send(child.wait().ok().map(|s| s.exit_code()));
+        let _ = gone.send(Cmd::Exited);
+    });
 
     // Lectura (hilo propio: la API es bloqueante).
     let out = spawn_batcher(id, app_sink(app));
@@ -412,7 +433,7 @@ pub async fn term_open_local(app: AppHandle, terms: State<'_, Terms>, cols: u32,
                 }
             }
         }
-        let code = child.wait().ok().map(|s| s.exit_code());
+        let code = code_rx.recv_timeout(std::time::Duration::from_secs(3)).ok().flatten();
         if let Some(l) = lock(&slog2).as_mut() {
             l.close();
         }
@@ -431,6 +452,7 @@ pub async fn term_open_local(app: AppHandle, terms: State<'_, Terms>, cols: u32,
                 Cmd::Resize(c, r) => {
                     let _ = master.resize(PtySize { rows: r as u16, cols: c as u16, pixel_width: 0, pixel_height: 0 });
                 }
+                Cmd::Exited => break,
                 Cmd::Close => {
                     let _ = killer.kill();
                     break;
@@ -533,6 +555,18 @@ mod tests {
         assert!(lines[2].ends_with("] abd"), "{}", lines[2]);
         assert!(lines[3].ends_with("] ñandú"));
         assert!(lines[1].starts_with('['));
+    }
+
+    #[test]
+    fn session_log_survives_odd_output() {
+        let dir = tempfile::tempdir().unwrap();
+        let spec = LogSpec { dir: dir.path().to_string_lossy().to_string(), client: "c".into(), host: "h".into() };
+        let mut l = SessionLog::open(&spec, "prueba").unwrap();
+        l.feed(b"\x1b]0;titulo sin cerrar\nsigue aqui\n");
+        l.feed(&vec![b'x'; MAX_LOG_LINE * 2]);
+        assert!(l.line.len() <= MAX_LOG_LINE);
+        l.close();
+        assert!(std::fs::read_to_string(&l.path).unwrap().contains("] sigue aqui"));
     }
 
     #[test]
