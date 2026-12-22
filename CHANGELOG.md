@@ -5,6 +5,18 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ## [Sin publicar]
 
+### Corregido
+- Revisión completa del código. Guardar: lo que se escribe mientras se guarda (o se sube al servidor) sigue contando como cambio sin guardar, y dos guardados seguidos no se pisan.
+- Ajustes, conexiones e historial de comandos: ya no se pierden los últimos cambios al cerrar, y si un archivo de configuración se daña se conserva una copia.
+- Importar, restaurar o sincronizar conexiones guarda primero las nuevas y borra después, y mantiene los saltos SSH y túneles entre ellas.
+- SFTP: seleccionar no repinta la lista (el doble clic y el arrastre funcionan siempre), una carpeta lenta no sustituye a la que ya se ve y «Ctrl+A» y borrar solo tocan lo visible con el filtro puesto.
+- Terminal: no se pierde la primera salida al conectar y la reconexión no repite preguntas ya contestadas.
+- Escritorio remoto: la espera entre reintentos crece de verdad y no quedan teclas pulsadas al cambiar de pestaña.
+- Borrar una conexión desde su ventana la manda a la papelera, y «Plegar todas» pliega también el árbol común.
+- Cortar solo borra el texto cuando ya está en el portapapeles.
+- El cierre por inactividad espera a que terminen las transferencias.
+- Visores: los registros grandes filtran sin mezclar resultados, el hexadecimal llega al final de los archivos grandes y los PDF largos gastan menos memoria.
+
 ## [2.2.0] - 2026-12-19
 
 ### Añadido
