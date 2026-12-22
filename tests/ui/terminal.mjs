@@ -47,26 +47,28 @@ await Promise.all(["dark", "light"].map(async (theme) => {
   const ctx = await browser.newContext({ viewport: { width: 1200, height: 700 }, deviceScaleFactor: out ? 2 : 1 });
   await ctx.addInitScript(`window.__DRAKODE_SETTINGS__ = { theme: "${theme}", termGpu: "off" };\n${mock}`);
   const p = await ctx.newPage();
-  p.setDefaultTimeout(6000);
+  p.setDefaultTimeout(15000);
   p.on("pageerror", (e) => errors.push(e.message));
   await p.goto(`http://127.0.0.1:${server.address().port}/`);
   await p.waitForSelector(".titlebar");
-  await p.getByText("MX-ONE - Cliente Ejemplo").first().waitFor();
-  await p.waitForTimeout(600);
-  await p.keyboard.press("Control+k");
-  await p.keyboard.type("mxone cliente ejemplo");
-  await p.waitForTimeout(400);
-  await p.keyboard.press("Enter");
+  // Doble clic en el árbol: el buscador se carga al vuelo y perdería lo primero que se escribe.
+  await p.getByText("MX-ONE - Cliente Ejemplo", { exact: true }).first().dblclick();
   const rows = p.locator(".term-host .xterm-rows > div");
   await rows.filter({ hasText: "dany@pruebas" }).first().waitFor();
+  // Se aparta el ratón del árbol para que se cierre la ficha de la conexión.
+  await p.mouse.move(900, 600);
+  await p.waitForFunction(() => !document.querySelector(".conn-card"));
   await p.locator(".term-host .xterm-screen").click({ position: { x: 300, y: 300 } });
   for (let i = 1; i <= 3; i++) {
     await p.keyboard.type("ls -l");
-    await p.waitForTimeout(100);
+    // El comando ya repetido en pantalla: al pulsar Intro la app lee esa línea.
+    await p.waitForFunction((n) => [...document.querySelectorAll(".xterm-rows > div")].filter((r) => r.textContent.includes("$ ls -l")).length === n, i);
     await p.keyboard.press("Enter");
     await p.waitForFunction((n) => [...document.querySelectorAll(".xterm-rows > div")].filter((r) => r.textContent.includes("receptor")).length === n, i);
   }
   await p.mouse.move(600, 650);
+  // El aviso «Conectado a…» se va a los 4 s y cambia el alto de la terminal.
+  await p.waitForFunction(() => !document.querySelector(".term-banner").textContent);
   await p.waitForTimeout(200);
   if (out) await p.screenshot({ path: join(out, `terminal-${theme}.png`) });
   // Ni línea ni hora: nada dibujado encima de los comandos.
