@@ -1090,7 +1090,7 @@ export class RemoteView {
   }
 
   private previewTimer = 0;
-  private previewFor = "";
+  private previewFor = "sin pintar";
 
   /** 2.1: miniaturas de imágenes en la cuadrícula: solo las visibles, de 3 en 3. */
   private thumbs = lazyLoader(3);
@@ -1164,7 +1164,7 @@ export class RemoteView {
 
   private togglePreview() {
     update({ sftpPreview: !settings.sftpPreview });
-    this.previewFor = "";
+    this.previewFor = "sin pintar";
     this.render();
     this.schedulePreview();
   }
@@ -1626,6 +1626,8 @@ export class RemoteView {
       this.remote.list.appendChild(h("div.empty", { style: { height: "100%" } }, this.conns.length ? "Elige un servidor arriba, o abre uno desde el árbol de Conexiones" : "Crea una conexión para empezar"));
     }
     this.setFocus(this.focused);
+    // Sin nada elegido todavía, la vista previa salía como un hueco vacío.
+    if (settings.sftpPreview && !this.previewEl.childElementCount) this.renderPreview();
     this.renderQueue();
   }
 
