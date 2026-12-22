@@ -3,7 +3,7 @@
 import { api, BwEntry, Conn } from "./api";
 import { app } from "./app";
 import { bwState, onBwChange, unlock } from "./bwkey";
-import { hostPort } from "./connparse";
+import { hostPort, parsePasted } from "./connparse";
 import { norm, words } from "./connsearch";
 import { settings } from "./settings";
 import { modal, toast } from "./ui";
@@ -40,13 +40,12 @@ export async function saveAddress(c: Conn, text: string): Promise<boolean> {
   const v = text.trim();
   if (v === addressOf(c)) return true;
   if (c.protocol === "web") {
-    try {
-      const u = new URL(/^https?:\/\//i.test(v) ? v : `https://${v}`);
-      return store(c, { url: /^https?:\/\//i.test(v) ? v : `https://${v}`, host: u.hostname, port: Number(u.port) || (u.protocol === "http:" ? 80 : 443) });
-    } catch {
+    const p = /\s/.test(v) || !v ? null : parsePasted(/^https?:\/\//i.test(v) ? v : `https://${v}`);
+    if (!p?.url || !p.host) {
       toast("La dirección web no es válida", "error");
       return false;
     }
+    return store(c, { url: p.url, host: p.host, port: p.port || 443 });
   }
   const hp = hostPort(v);
   if (!hp) {
@@ -168,6 +167,9 @@ export async function pickEntry(query = ""): Promise<BwEntry | null> {
     const close = modal(d, () => fin(null));
     vaultEntries().then((l) => {
       all = l;
+      // Sin nada para lo que se propuso buscar: mejor la lista entera que un vacío.
+      const qs = words(query);
+      if (input.value === query && !l.some((e) => qs.every((q) => norm(`${e.name} ${e.user} ${e.host}`).includes(q)))) input.value = "";
       if (!over) render();
     }).catch((e) => {
       clear(list);

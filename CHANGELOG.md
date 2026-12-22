@@ -5,6 +5,22 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ## [Sin publicar]
 
+### Añadido
+- Buscador (Ctrl K) por equipo y cliente: «mxone de cliente ejemplo» enseña primero esa conexión y debajo las demás del cliente. Si el cliente no tiene ese equipo, lo dice y ofrece añadirlo o buscarlo en Bitwarden.
+- Ficha de la conexión con un clic: copiar la IP, el usuario y la contraseña, verla 15 segundos y corregir la IP o el usuario ahí mismo. El doble clic sigue conectando.
+- Página del cliente en «Lista»: dirección, usuario, contraseña y estado de todos los equipos, para corregirlos en la propia fila, con lo que falta en ámbar.
+- Bitwarden: al cargar conexiones, la lista «No se cargan» enseña las entradas mal escritas, dice qué corregir en cada una, las abre en la web de la bóveda y se puede copiar. Lo que es normal que no se cargue (VPN, SQL, programas) va aparte.
+
+### Cambiado
+- Nueva conexión: un campo para pegar una IP, `usuario@ip`, una web o el nombre de la entrada de Bitwarden rellena el resto, y lo menos usado queda en «Más opciones».
+- Bitwarden: volver a cargar el árbol respeta la IP y el usuario corregidos a mano mientras la entrada no cambie en la bóveda.
+- Bitwarden: Drakode carga solo la colección CLIENTES. Si la cuenta no la tiene (p. ej. una personal), lee la bóveda entera como antes.
+- Bitwarden: las carpetas de un mismo cliente o sede que solo cambian en mayúsculas o espacios se juntan en una, también las de las conexiones que ya tenías.
+
+### Corregido
+- Bitwarden: las entradas «- HTTP» sin esquema abren por http (puerto 80), las webs conservan la ruta (`/login`) y, con varias direcciones, se usa la que va con el protocolo.
+- Bitwarden: la nota de la guía CONEXIONES se actualiza al volver a cargar, salvo que la hayas cambiado a mano.
+
 ## [2.2.0] - 2026-12-19
 
 ### Añadido

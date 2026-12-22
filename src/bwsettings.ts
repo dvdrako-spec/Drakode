@@ -2,8 +2,9 @@
 // y una prueba del lector de nombres y de la nota «CLIENTE\CONEXIONES».
 // Drakode aún no abre la bóveda ni lee contraseñas.
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { api, BwImportPlan, BwNoteSection, BwPlannedConn, BwStatus } from "./api";
+import { api, BwImportPlan, BwNoteSection, BwPlannedConn, BwSkipped, BwStatus } from "./api";
 import { app } from "./app";
+import { writeClip } from "./clip";
 import { settings, update } from "./settings";
 import { confirm, prompt, toast } from "./ui";
 import { I } from "./icons";
@@ -208,12 +209,31 @@ async function importPreview(out: HTMLElement) {
   clear(out);
   const groups = new Map<string, BwPlannedConn[]>();
   for (const c of plan.conns) groups.set(c.group, [...(groups.get(c.group) || []), c]);
-  out.append(h("div", null, h("b", null, `${plan.conns.length} conexion${plan.conns.length === 1 ? "" : "es"} en ${groups.size} carpeta${groups.size === 1 ? "" : "s"}`),
-    h("span.muted", null, ` · guías CONEXIONES: ${plan.guides.length ? plan.guides.join(", ") : "ninguna"}${plan.skipped.length ? ` · ${plan.skipped.length} sin cargar (abajo)` : ""}`)));
+  out.append(h("div", null, h("b", null, `${plan.conns.length} ${plan.conns.length === 1 ? "conexión" : "conexiones"} en ${groups.size} carpeta${groups.size === 1 ? "" : "s"}`),
+    h("span.muted", null, ` · guías CONEXIONES: ${plan.guides.length ? plan.guides.join(", ") : "ninguna"}`)),
+    h("div.muted", null, plan.collection ? `Leída solo la colección ${plan.collection}.` : `Tu cuenta no tiene la colección CLIENTES: se ha leído la bóveda entera.${plan.ignored ? ` ${plan.ignored} ${plan.ignored === 1 ? "entrada que no parece una conexión se ha dejado" : "entradas que no parecen conexiones se han dejado"} fuera.` : ""}`));
+  if (plan.warning) out.append(h("div.err", null, plan.warning));
   if (plan.conns.length) {
     out.append(h("div", { style: { display: "flex", gap: "8px", flexWrap: "wrap" } },
       h("button.btn.small.danger", { onclick: () => apply(plan, true, out) }, "Sustituir todas mis conexiones"),
       h("button.btn.small", { onclick: () => apply(plan, false, out) }, "Añadir y actualizar (conservar las demás)")));
+  }
+  // 2.3: lo que hay que corregir en la bóveda, antes que la lista larga.
+  const fix = plan.skipped.filter((s) => s.fix);
+  const normal = plan.skipped.filter((s) => !s.fix);
+  if (fix.length) {
+    out.append(fold(`No se cargan · ${fix.length} por corregir`, fix.length <= 30,
+      h("div.muted", null, "Corrige el nombre o la IP en Bitwarden y vuelve a pulsar «Cargar conexiones…»."),
+      h("div", null, h("button.btn.small", { onclick: async () => {
+        await writeClip(fix.map((s) => `${s.name}\t${s.reason}`).join("\r\n"));
+        toast("Lista copiada");
+      } }, "Copiar la lista")),
+      ...fix.map((s) => skippedRow(s, true))));
+  }
+  if (plan.merged.length) {
+    out.append(fold(`Carpetas unidas · ${plan.merged.length}`, false,
+      h("div.muted", null, "Es la misma carpeta escrita de varias formas en Bitwarden. En Drakode queda una sola."),
+      ...plan.merged.map((m) => h("div.bw-line", null, h("b", null, m.folder.split("/").join(" › ")), h("span.muted", null, `también escrita ${m.variants.map((v) => `«${v}»`).join(", ")}`)))));
   }
   for (const [g, cs] of groups) {
     const sec = h("div.bw-sec", null, h("div.bw-sec-title", null, g.split("/").join(" › ")));
@@ -225,11 +245,21 @@ async function importPreview(out: HTMLElement) {
     }
     out.append(sec);
   }
-  if (plan.skipped.length) {
-    const sk = h("div.bw-sec", null, h("div.bw-sec-title", null, "No se cargan"));
-    for (const s of plan.skipped) sk.append(h("div.bw-line", null, h("span.mono", null, s.name), h("span.muted", null, ` · ${s.reason}`)));
-    out.append(sk);
+  if (normal.length) {
+    out.append(fold(`No son conexiones · ${normal.length}`, false,
+      h("div.muted", null, "VPN, SQL, programas y credenciales de dentro de un escritorio remoto: están bien así."),
+      ...normal.map((s) => skippedRow(s, false))));
   }
+}
+
+function fold(title: string, open: boolean, ...body: HTMLElement[]) {
+  return h("details.bw-sec", { open }, h("summary.bw-sec-title", null, title), ...body);
+}
+
+function skippedRow(s: BwSkipped, link: boolean) {
+  return h("div.bw-line.bw-skip", null,
+    h("div.grow", null, h("div.mono", null, s.name), h("div.muted", null, s.reason)),
+    link && s.id ? h("button.btn.small", { onclick: () => import("./bwkey").then((m) => m.openEntry(s.id)) }, "Abrir en Bitwarden") : null);
 }
 
 async function apply(plan: BwImportPlan, replace: boolean, out: HTMLElement) {
@@ -241,6 +271,8 @@ async function apply(plan: BwImportPlan, replace: boolean, out: HTMLElement) {
     const n = await api.bwImportApply(plan.conns, replace);
     // 2.0: 【ACCESO】 de cada cliente para la ficha y el menú «Acceso del cliente».
     await import("./bwkey").then((m) => m.saveAccess(plan.access || []));
+    // 2.3: si la carpeta del cliente cambia de mayúsculas o espacios, conserva su color y su historial.
+    await keepClientData(plan.conns.map((c) => c.group.split("/")[0]));
     await app.remote.reloadConns();
     app.sidebar.connsChanged();
     clear(out);
@@ -248,6 +280,22 @@ async function apply(plan: BwImportPlan, replace: boolean, out: HTMLElement) {
   } catch (e) {
     toast(errMsg(e), "error");
   }
+}
+
+async function keepClientData(clients: string[]) {
+  const key = (s: string) => s.replace(/\s+/g, "").toLowerCase();
+  const now = new Map(clients.map((c) => [key(c), c]));
+  const colors = { ...(settings.clientColors || {}) };
+  let changed = false;
+  for (const [name, color] of Object.entries(colors)) {
+    const to = now.get(key(name));
+    if (!to || to === name) continue;
+    colors[to] ||= color;
+    delete colors[name];
+    changed = true;
+  }
+  if (changed) update({ clientColors: colors });
+  await import("./cmdhistory").then((m) => m.renameClients((c) => now.get(key(c)) || c));
 }
 
 function kv(k: string, v: string) {

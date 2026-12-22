@@ -38,7 +38,10 @@ export function parsePasted(text: string): Parsed | null {
   if (web && !/\s/.test(t)) {
     try {
       const u = new URL(web[0]);
-      return { protocol: "web", url: web[0], host: u.hostname, port: port(u.port) || (u.protocol === "http:" ? 80 : 443) };
+      // «https://usuario:clave@equipo»: el usuario sirve; la contraseña se descarta.
+      const user = u.username ? decodeURIComponent(u.username) : undefined;
+      const clean = user || u.password ? web[0].replace(/\/\/[^/@]*@/, "//") : web[0];
+      return { protocol: "web", url: clean, ...(user ? { user } : {}), host: u.hostname, port: port(u.port) || (u.protocol === "http:" ? 80 : 443) };
     } catch {
       return null;
     }
@@ -76,7 +79,7 @@ export function parsePasted(text: string): Parsed | null {
   const ip = IP.exec(t);
   if (!ip && !web) return null;
   const user = /\b(?:usuario|user|login)\s*[:=]\s*(\S+)/i.exec(t)?.[1];
-  if (web) return { ...parsePasted(web[0].replace(/[),.;]+$/, "")), user };
+  if (web) return { ...parsePasted(web[0].replace(/[),.;]+$/, "")), ...(user ? { user } : {}) };
   if (!validHost(ip![0])) return null;
   const p = port(/^:(\d{1,5})\b/.exec(t.slice(ip!.index + ip![0].length))?.[1]) || port(/\b(?:puerto|port)\s*[:=]?\s*(\d{1,5})/i.exec(t)?.[1]);
   const protocol = /\brdp\b|escritorio remoto/i.test(t) ? "rdp" : /\bssh\b/i.test(t) ? "ssh" : byPort(p);

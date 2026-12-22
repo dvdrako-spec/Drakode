@@ -227,9 +227,9 @@ export function keyMenu(x: number, y: number) {
 }
 
 /** Dirección de la entrada en la web de la bóveda (bitwarden.com, .eu o Vaultwarden). */
-export function itemUrl(c: Conn): string {
+function itemUrl(id: string): string {
   const server = (settings.bitwarden?.server || "https://vault.bitwarden.com").replace(/\/+$/, "");
-  return `${server}/#/vault?itemId=${encodeURIComponent(c.secretRef || "")}`;
+  return `${server}/#/vault?itemId=${encodeURIComponent(id)}`;
 }
 
 export async function openItem(c: Conn) {
@@ -237,8 +237,13 @@ export async function openItem(c: Conn) {
     toast("Esta conexión no está enlazada a una entrada de Bitwarden");
     return;
   }
+  await openEntry(c.secretRef);
+}
+
+/** Abre una entrada de la bóveda en el navegador. */
+export async function openEntry(id: string) {
   const { openUrl } = await import("@tauri-apps/plugin-opener");
-  await openUrl(itemUrl(c)).catch((e) => toast(errMsg(e), "error"));
+  await openUrl(itemUrl(id)).catch((e) => toast(errMsg(e), "error"));
 }
 
 /** Texto corto del motivo para el diálogo de contraseña. */

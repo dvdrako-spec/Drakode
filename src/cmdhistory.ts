@@ -62,6 +62,20 @@ export async function forget(client: string) {
   scheduleSave();
 }
 
+/** 2.3: el cliente cambia de nombre de carpeta: su historial va con él. */
+export async function renameClients(to: (client: string) => string) {
+  const d = await load();
+  let changed = false;
+  for (const old of Object.keys(d)) {
+    const now = to(old);
+    if (now === old) continue;
+    d[now] = [...(d[now] || []), ...d[old]].sort((a, b) => b.at - a.at).slice(0, MAX_PER_CLIENT);
+    delete d[old];
+    changed = true;
+  }
+  if (changed) scheduleSave();
+}
+
 function when(at: number): string {
   const d = new Date(at);
   const today = new Date().toDateString() === d.toDateString();

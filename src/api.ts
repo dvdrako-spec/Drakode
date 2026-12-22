@@ -75,11 +75,13 @@ export interface BwStatus {
 }
 export interface BwPlannedConn { itemId: string; itemName: string; name: string; group: string; host: string; port: number; user: string; protocol: "ssh" | "rdp" | "web"; kind: string; url: string; notes: string }
 export interface BwAccess { client: string; text: string; entries: { name: string; id: string }[] }
-export interface BwImportPlan { conns: BwPlannedConn[]; skipped: { name: string; reason: string }[]; guides: string[]; access: BwAccess[] }
+export interface BwImportPlan { conns: BwPlannedConn[]; skipped: BwSkipped[]; guides: string[]; access: BwAccess[]; merged: { folder: string; variants: string[] }[]; collection: string; ignored: number; warning: string }
+/** 2.3: entrada que no se carga; `fix`: hay algo que corregir en la bóveda. */
+export interface BwSkipped { id: string; name: string; reason: string; fix: boolean }
 /** 2.3: entrada de la bóveda para elegirla de una lista (sin contraseña). */
 export interface BwEntry { id: string; name: string; user: string; host: string; port: number; url: string }
 export interface BwItemName { client: string; site: string; device: string; user: string; protocol: string; kind: "" | "ssh" | "rdp" | "web" }
-export interface BwHost { scheme: string; host: string; port: number | null }
+export interface BwHost { scheme: string; host: string; port: number | null; path: string }
 export interface BwNoteDevice { title: string; hosts: BwHost[]; entries: string[]; notes: string[]; vpn: boolean }
 export interface BwNoteSection { title: string; devices: BwNoteDevice[] }
 

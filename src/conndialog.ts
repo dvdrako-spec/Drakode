@@ -277,7 +277,7 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
     user.addEventListener("input", () => delete user.dataset.auto);
 
     // ----- 2.3: un solo campo para pegar -----
-    const smart = inp("", true, "text", "Pega aquí la IP, usuario@ip, una web o el nombre de la entrada de Bitwarden");
+    const smart = inp("", true, "text", "Pega la IP, usuario@ip, una web o la entrada de Bitwarden");
     smart.classList.add("smart");
     smart.setAttribute("aria-label", "Pegar los datos de la conexión");
     const smartMsg = h("div.smart-msg");

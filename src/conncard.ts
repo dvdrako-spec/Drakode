@@ -15,7 +15,7 @@ import { stripClient } from "./group";
 import { I } from "./icons";
 import { displayName } from "./names";
 import { settings } from "./settings";
-import { iconButton, isDialogOpen, toast } from "./ui";
+import { iconButton, toast } from "./ui";
 import { clear, errCode, errMsg, h } from "./util";
 
 type Menu = (x: number, y: number) => void;
@@ -26,6 +26,9 @@ let cardEl: HTMLElement | null = null;
 let pinned = false;
 
 const overlay = () => document.dispatchEvent(new Event("drakode-overlay"));
+
+/** ¿Hay un diálogo o un menú encima de la ficha? (isDialogOpen cuenta también la propia ficha). */
+const covered = () => !!document.querySelector("body > .scrim, body > .qo-scrim, body > .menu, body > .popover");
 
 export function hideCard() {
   clearTimeout(timer);
@@ -206,13 +209,20 @@ function body(c: Conn, menu: Menu, redraw: () => void): (HTMLElement | null)[] {
 let demoMod: typeof import("./anon") | null = null;
 import("./anon").then((m) => (demoMod = m));
 
+/** Un atajo (Ctrl K, Ctrl Tab…) cierra la ficha y sigue su camino; copiar y pegar no. */
+export function shortcutOverCard(e: KeyboardEvent) {
+  if (!pinned || covered()) return;
+  const edit = /^[acvxz]$/i.test(e.key);
+  if (((e.ctrlKey || e.metaKey) && !edit && !["Control", "Meta", "Shift", "Alt"].includes(e.key)) || /^F\d+$/.test(e.key)) hideCard();
+}
+
 document.addEventListener("mousedown", (e) => {
   // Con un diálogo encima (elegir la entrada, desbloquear) la ficha espera debajo.
-  if (cardEl?.contains(e.target as Node) || (pinned && isDialogOpen())) return;
+  if (cardEl?.contains(e.target as Node) || (pinned && covered())) return;
   hideCard();
 }, true);
 document.addEventListener("keydown", (e) => {
-  if (e.key !== "Escape" || !pinned || isDialogOpen() || (e.target as HTMLElement).closest?.(".inline-edit")) return;
+  if (e.key !== "Escape" || !pinned || covered() || (e.target as HTMLElement).closest?.(".inline-edit")) return;
   e.preventDefault();
   e.stopPropagation();
   hideCard();

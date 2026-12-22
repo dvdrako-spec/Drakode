@@ -1,4 +1,5 @@
 // Comandos y atajos de teclado.
+import { shortcutOverCard } from "./conncard";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { app } from "./app";
 import { setMode } from "./chrome";
@@ -129,6 +130,7 @@ function foldAllTabs() {
 /** Atajos globales (fase de captura, antes que el editor). */
 export function installShortcuts() {
   window.addEventListener("keydown", (e) => {
+    shortcutOverCard(e);
     if (isDialogOpen() || document.querySelector(".qo-scrim")) return;
     const ctrl = e.ctrlKey || e.metaKey;
     const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;

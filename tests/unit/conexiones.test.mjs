@@ -48,6 +48,7 @@ test("lo que se pega", () => {
   assert.deepEqual(parsePasted("admin@10.40.1.20:2222"), { protocol: undefined, host: "10.40.1.20", port: 2222, user: "admin" });
   assert.deepEqual(parsePasted("ssh -p 2222 -i clave root@equipo"), { protocol: "ssh", port: 2222, user: "root", host: "equipo" });
   assert.deepEqual(parsePasted("https://10.0.0.5:8443/login"), { protocol: "web", url: "https://10.0.0.5:8443/login", host: "10.0.0.5", port: 8443 });
+  assert.deepEqual(parsePasted("https://ana:clave@10.0.0.5/x"), { protocol: "web", url: "https://10.0.0.5/x", user: "ana", host: "10.0.0.5", port: 443 });
   assert.equal(parsePasted("mstsc /v:10.0.0.7").protocol, "rdp");
   const l = parsePasted("Servidor MiCC (escritorio remoto)\nIP: 10.0.0.8\nUsuario: Administrador\nContraseña: secreta");
   assert.deepEqual([l.protocol, l.host, l.user], ["rdp", "10.0.0.8", "Administrador"]);
