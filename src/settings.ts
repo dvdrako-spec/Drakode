@@ -9,7 +9,7 @@ export interface Settings {
   fontSize: number;
   /** 2.3: letra de la terminal en px (Ctrl + / Ctrl − dentro de ella). */
   termFontSize: number;
-  /** 2.3: comandos por bloques también a diario (al presentar, siempre). */
+  /** 2.3: líneas entre comandos y clic en un comando para destacarlo. */
   termBlocks: boolean;
   /** 2.3: qué hace el modo Presentar (F9). */
   present: PresentCfg;
@@ -185,8 +185,8 @@ export const defaults: Settings = {
   theme: "system",
   mica: true,
   fontSize: 14,
-  termFontSize: 13,
-  termBlocks: false,
+  termFontSize: 15,
+  termBlocks: true,
   present: { demo: true, quiet: true, hideTree: true, keys: false, light: false, zoom: 1.45, breakMin: 5 },
   bigFont: false,
   wrap: false,

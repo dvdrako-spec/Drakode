@@ -37,8 +37,8 @@ let demo: typeof import("./anon") | null = null;
 import("./anon").then((m) => (demo = m));
 listen<TermEvent>("term", (e) => live.get(e.payload.id)?.onEvent(e.payload));
 
-/** 2.3: letra de la terminal. Presentando se parte de 15 px como poco y se aumenta. */
-export const termFont = () => (P.on ? Math.round(Math.max(15, settings.termFontSize) * P.zoom) : settings.termFontSize || 13);
+/** 2.3: letra de la terminal (con el aumento de Presentar). */
+export const termFont = () => Math.round((settings.termFontSize || 15) * P.zoom);
 
 function theme() {
   // Selección bien visible en los dos temas (en la 1.1 casi no se veía en oscuro).
@@ -211,8 +211,6 @@ export class TerminalTab extends CustomTab {
 
   /** 2.3: aplica el tamaño de letra si ha cambiado. */
   applyFont() {
-    this.blocks.sync();
-    this.hl.palette = palette(isDark(), P.on);
     const n = termFont();
     if (this.term.options.fontSize === n) return;
     this.term.options.fontSize = n;
@@ -302,7 +300,7 @@ export class TerminalTab extends CustomTab {
       { label: app.ws.groups.length > 1 ? "Quitar la división" : "Dividir sesión", key: "Ctrl+\\", action: () => this.splitView() },
       { label: isFull() ? "Salir de pantalla completa" : "Pantalla completa", key: "F11", action: () => setFull(!isFull()) },
       { label: "Buscar en terminal", key: "Ctrl+F", action: () => this.openFind() },
-      ...(!this.blocks.on ? [] : [{ label: "Destacar el último comando", action: () => { if (!this.blocks.openLast()) toast("Aún no hay ningún comando que destacar"); this.term.focus(); } }]),
+      { label: "Destacar el último comando", action: () => { if (!this.blocks.openLast()) toast("Aún no hay ningún comando que destacar"); this.term.focus(); } },
     ];
     if (this.mode === "ssh") {
       items.push({ separator: true, label: "" });

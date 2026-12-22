@@ -49,7 +49,7 @@ export const commands = {
   zoomText(d: 1 | -1 | 0) {
     // Presentando se mueve el aumento, no la letra de cada día.
     if (document.body.classList.contains("pres")) return void import("./presentar").then((m) => m.zoomPresent(d));
-    if (isTerminal()) update({ termFontSize: d ? Math.max(9, Math.min(32, settings.termFontSize + d)) : 13 });
+    if (isTerminal()) update({ termFontSize: d ? Math.max(9, Math.min(32, settings.termFontSize + d)) : 15 });
     else commands.setFontSize(d ? settings.fontSize + d : 14);
   },
   async compare() {

@@ -14,17 +14,15 @@ export interface Palette {
 
 // 1.9: los mismos papeles con los colores de WebStorm (oscuro).
 const DARK: Palette = {
-  prompt: "67;69;74", title: "86;168;245", label: "122;126;133", dots: "67;69;74", ip: "106;171;115", error: "240;82;79", command: "229;192;123", value: "188;190;196",
+  prompt: "150;155;164", title: "86;168;245", label: "122;126;133", dots: "67;69;74", ip: "106;171;115", error: "240;82;79", command: "229;192;123", value: "188;190;196",
   cmd: "95;184;101", sudo: "240;82;79", opt: "86;168;245", str: "229;160;90", path: "199;125;187", vars: "255;121;198", op: "229;192;123", num: "42;172;184",
 };
 const LIGHT: Palette = {
-  prompt: "176;176;182", title: "10;95;204", label: "90;90;96", dots: "176;176;182", ip: "26;127;75", error: "196;48;43", command: "148;98;0", value: "29;29;31",
+  prompt: "104;108;116", title: "10;95;204", label: "90;90;96", dots: "176;176;182", ip: "26;127;75", error: "196;48;43", command: "148;98;0", value: "29;29;31",
   cmd: "26;127;75", sudo: "196;43;28", opt: "10;95;204", str: "176;84;0", path: "138;63;168", vars: "190;24;93", op: "148;98;0", num: "11;114;133",
 };
 
-export function palette(dark: boolean, presenting = false): Palette {
-  // Al presentar, el prompt se lee mejor de lejos.
-  if (presenting) return dark ? { ...DARK, prompt: "150;155;164" } : { ...LIGHT, prompt: "104;108;116" };
+export function palette(dark: boolean): Palette {
   return dark ? DARK : LIGHT;
 }
 
