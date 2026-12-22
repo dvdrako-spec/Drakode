@@ -7,7 +7,7 @@ import { hostPort, parsePasted } from "./connparse";
 import { norm, words } from "./connsearch";
 import { settings } from "./settings";
 import { modal, toast } from "./ui";
-import { clear, errMsg, h } from "./util";
+import { clear, errCode, errMsg, h } from "./util";
 
 /** ¿Se puede cambiar? (el árbol común es de solo lectura y el modo demo enseña datos falsos). */
 export function editable(c: Conn): boolean {
@@ -126,6 +126,36 @@ export function vaultEntries(): Promise<BwEntry[]> {
   return cache.list;
 }
 
+/**
+ * 2.3.1: por qué no se han leído las entradas y cómo seguir. Sin la colección
+ * CLIENTES (cuenta personal), leer la bóveda entera se pide aquí; `retry`
+ * vuelve a intentarlo.
+ */
+export function vaultProblem(e: unknown, retry: () => void): HTMLElement {
+  const code = errCode(e);
+  const run = (label: string, fn: () => Promise<unknown>) => {
+    const b = h("button.btn.small", { type: "button", onclick: async () => {
+      b.setAttribute("disabled", "");
+      try {
+        await fn();
+        retry();
+      } catch (err) {
+        b.removeAttribute("disabled");
+        toast(errMsg(err), "error");
+      }
+    } }, label);
+    return b;
+  };
+  if (code === "bw_no_collection") {
+    return h("div.vault-ask", { role: "alert" },
+      h("b", null, "Tu cuenta no tiene la colección CLIENTES"),
+      h("div", null, "Para seguir hay que leer la bóveda entera, también lo que no sea de clientes. Las contraseñas no se enseñan ni se guardan. El permiso vale hasta que cierres Drakode o cambies de cuenta."),
+      h("div.muted", null, "¿Es la cuenta de la empresa? Entonces no lo des: sincroniza Bitwarden o pide acceso a la colección."),
+      run("Leer la bóveda entera", () => api.bwAllowWholeVault()));
+  }
+  return h("div.vault-ask", { role: "alert" }, h("div.err", null, errMsg(e)), run("Reintentar", async () => {}));
+}
+
 /** Lista con buscador para elegir una entrada de la bóveda. */
 export async function pickEntry(query = ""): Promise<BwEntry | null> {
   if (!bwState().unlocked && !(await unlock())) return null;
@@ -152,7 +182,8 @@ export async function pickEntry(query = ""): Promise<BwEntry | null> {
       if (!hits.length) list.append(h("div.side-note", null, all.length ? "Ninguna entrada coincide" : "La bóveda está vacía"));
       else if (hits.length > 80) list.append(h("div.side-note", null, `Y ${hits.length - 80} más: escribe algo para acotar`));
     };
-    input.addEventListener("input", render);
+    // Mientras no haya lista (leyendo, o falta el permiso) no se borra lo que dice.
+    input.addEventListener("input", () => all.length && render());
     input.addEventListener("keydown", (e) => {
       if (e.key !== "Enter") return;
       e.preventDefault();
@@ -165,7 +196,7 @@ export async function pickEntry(query = ""): Promise<BwEntry | null> {
       input, list,
       h("div.buttons", null, h("span.grow"), h("button.btn", { type: "button", onclick: () => fin(null) }, "Cancelar")));
     const close = modal(d, () => fin(null));
-    vaultEntries().then((l) => {
+    const read = () => vaultEntries().then((l) => {
       all = l;
       // Sin nada para lo que se propuso buscar: mejor la lista entera que un vacío.
       const qs = words(query);
@@ -173,8 +204,13 @@ export async function pickEntry(query = ""): Promise<BwEntry | null> {
       if (!over) render();
     }).catch((e) => {
       clear(list);
-      list.append(h("div.side-note.err", null, errMsg(e)));
+      list.append(vaultProblem(e, () => {
+        clear(list);
+        list.append(h("div.side-note", null, "Leyendo la bóveda…"));
+        read();
+      }));
     });
+    read();
   });
 }
 

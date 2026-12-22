@@ -7,7 +7,7 @@ import { api, Conn, normConn, Profile } from "./api";
 import { app } from "./app";
 import { refreshChrome } from "./chrome";
 import { addConns, replaceConns } from "./connstore";
-import { defaults, realSettings, settings, update } from "./settings";
+import { defaults, flushSettings, realSettings, settings, settingsError, update } from "./settings";
 import type { Settings } from "./settings";
 import { ask, toast } from "./ui";
 import { basename, errMsg, joinLocal } from "./util";
@@ -182,6 +182,7 @@ export async function applyConfig(cfg: ConfigFile, mode: "add" | "replace", keep
   // Seguridad: nunca se toma de un archivo qué programa ejecutar para Bitwarden.
   if (patch.bitwarden) patch.bitwarden = { ...settings.bitwarden, ...patch.bitwarden, cli: settings.bitwarden.cli };
   update({ ...patch, ...keep });
+  if (!(await flushSettings(true))) throw new Error(`No se ha importado nada: los ajustes no se han podido guardar (${settingsError()}).`);
 
   // Conexiones personales.
   const mine = (await api.connList()).filter((c) => !c.temporary && !c.shared);

@@ -62,6 +62,12 @@ class SettingsTab extends CustomTab {
     this.render();
   }
 
+  /** 2.3.1: un ajuste ha cambiado sin tocarlo aquí: se vuelve a pintar lo que se ve. */
+  settingsReset(keys: string[]) {
+    if (!this.query && (["perfiles", "pruebas", "acerca"].includes(this.section) || (this.section === "bitwarden" && !keys.includes("bitwarden")))) return;
+    this.render();
+  }
+
   /** 2.0: buscador de Ajustes (filtra las opciones de todas las secciones). */
   private query = "";
   private searchInput: HTMLInputElement | null = null;

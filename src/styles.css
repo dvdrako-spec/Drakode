@@ -1075,6 +1075,7 @@ body.term-full .body { padding: 0; }
 .conn-section .lock { display: grid; place-items: center; }
 .conn-section .meta { margin-left: auto; font-weight: 500; }
 .side-note.err { color: var(--danger); }
+.vault-ask { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 8px; font-size: 13px; line-height: 1.45; }
 /* Abrir varias */
 .pick-tools { display: flex; align-items: center; gap: 6px; }
 .pick-list { display: flex; flex-direction: column; gap: 1px; max-height: 50vh; overflow: auto; border: 1px solid var(--border); border-radius: 10px; padding: 4px; }

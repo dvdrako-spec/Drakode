@@ -603,8 +603,6 @@ pub struct ImportPlan {
     /// 2.3: entradas de la bóveda que no tienen pinta de ser conexiones
     /// (solo al leerla entera): se cuentan, pero no se nombran.
     pub ignored: usize,
-    /// 2.3: aviso para enseñar en la vista previa.
-    pub warning: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]

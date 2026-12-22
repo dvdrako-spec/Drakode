@@ -107,3 +107,5 @@ jobs:
         with:
           name: capturas
           path: capturas
+      - name: Ajustes y Bitwarden (dos ventanas, fallo de disco, permiso)
+        run: node tests/ui/ajustes.mjs

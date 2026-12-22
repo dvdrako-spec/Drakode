@@ -5,6 +5,16 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ## [Sin publicar]
 
+### Cambiado
+- Bitwarden: si la cuenta no tiene la colección CLIENTES, Drakode pide permiso antes de leer la bóveda entera (al cargar conexiones y al elegir una entrada). Vale hasta cerrar Drakode o cambiar de cuenta. Con varias colecciones de clientes, le pide a Bitwarden solo esas.
+
+### Corregido
+- Ajustes: si un cambio no se puede guardar, Drakode lo dice, vuelve a lo que había y deja reintentarlo, también al cerrar. Antes se perdía sin avisar.
+- Ajustes: dos ventanas que cambian cosas a la vez ya no se pisan, y lo que se cambia en una se ve en la otra.
+- Ajustes: si el archivo no se puede leer al arrancar o está dañado, se avisa, y no se sustituye por los de fábrica mientras no se pueda leer.
+- Bitwarden: si las colecciones no se pueden consultar no se lee ninguna entrada, y se explica por qué en vez de decir que la entrada no existe.
+- Bitwarden: si los accesos VPN de los clientes no se pueden guardar al cargar el árbol, se avisa y siguen los de antes.
+
 ## [2.3.0] - 2026-12-22
 
 ### Añadido
