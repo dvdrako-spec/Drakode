@@ -762,6 +762,36 @@ fn protocol_problem(n: &ItemName) -> String {
     format!("acaba en «{}» y tiene que acabar en el protocolo: SSH, RDP o WEB", n.user)
 }
 
+/// 2.3: ¿es un protocolo mal tecleado («SHS», «RPD», «WEBS»)?
+fn protocol_typo(word: &str) -> bool {
+    let w = word.to_uppercase();
+    let sorted = |s: &str| {
+        let mut v: Vec<char> = s.chars().collect();
+        v.sort_unstable();
+        v
+    };
+    // Una letra de más: al quitarla queda el protocolo.
+    let drops = |long: &str, short: &str| long.char_indices().any(|(i, c)| format!("{}{}", &long[..i], &long[i + c.len_utf8()..]) == short);
+    ["SSH", "RDP", "WEB", "HTTP", "HTTPS"].iter().any(|p| {
+        let swapped = w.chars().zip(p.chars()).filter(|(a, b)| a != b).count();
+        sorted(&w) == sorted(p) || (w.chars().count() == p.len() && swapped == 1) || drops(&w, p) || drops(p, &w)
+    })
+}
+
+/// 2.3: «EQUIPO - USUARIO - LO QUE SEA», sin dirección: no es una conexión, es un
+/// usuario y contraseña de otra cosa. Se apunta ese final como tipo.
+fn other_kind(n: &mut ItemName, it: &VaultItem) -> bool {
+    let Some((device, user)) = n.device.rsplit_once(" - ").map(|(d, u)| (d.to_string(), u.to_string())) else { return false };
+    // Si el final es el usuario de la entrada, lo que falta es el protocolo.
+    let ends_in_user = !it.username.trim().is_empty() && same(&n.user, it.username.trim());
+    if !n.protocol.is_empty() || !it.uris.is_empty() || ends_in_user || protocol_typo(&n.user) {
+        return false;
+    }
+    n.protocol = std::mem::replace(&mut n.user, user);
+    n.device = device;
+    true
+}
+
 /// Monta las conexiones a partir de las entradas: carpetas cliente › sede,
 /// equipo, usuario y protocolo del nombre; IP y puerto de la URI de la
 /// entrada o, si no la tiene, de la guía «CLIENTE\CONEXIONES».
@@ -850,9 +880,16 @@ pub fn plan_import(items: &[VaultItem], collection: &str) -> ImportPlan {
             continue;
         }
         if n.kind.is_empty() {
-            let (why, fix) =
-                if n.protocol.is_empty() { (protocol_problem(&n), true) } else { (format!("{} no es una conexión de Drakode", n.protocol), false) };
-            creds.push((n, AccessEntry { id: it.id.clone(), ..entry(&name) }));
+            let other = other_kind(&mut n, it);
+            let (why, fix) = if n.protocol.is_empty() {
+                (protocol_problem(&n), true)
+            } else if other {
+                (format!("«{}» no es SSH, RDP ni WEB: su usuario y contraseña salen en la página del cliente", n.protocol), false)
+            } else {
+                (format!("{} no es una conexión de Drakode", n.protocol), false)
+            };
+            let kind = n.protocol.clone();
+            creds.push((n, AccessEntry { id: it.id.clone(), kind, ..entry(&name) }));
             plan.skipped.push(skip(it, &name, why, fix));
             continue;
         }
@@ -939,7 +976,7 @@ pub fn plan_import(items: &[VaultItem], collection: &str) -> ImportPlan {
     // remoto de ese servidor: el del mismo bloque de la guía o el del mismo
     // equipo («MICC-01 CONSOLA - … - .EXE» va con «MICC-01 - … - RDP»).
     for (c, (n, dev)) in plan.conns.iter_mut().zip(&origin).filter(|(c, _)| c.protocol == "rdp") {
-        for (cred, e) in creds.iter().filter(|(k, _)| matches!(k.protocol.as_str(), ".EXE" | "EXE" | "SQL" | "WEB" | "HTTP" | "HTTPS")) {
+        for (cred, e) in creds.iter().filter(|(k, _)| k.kind == "web" || (k.kind.is_empty() && !matches!(k.protocol.as_str(), "" | "VPN" | "TELNET"))) {
             let block = dev.is_some_and(|d| d.entries.iter().any(|x| entry_key(x) == entry_key(&e.name)));
             let place = folder_key(&cred.client) == folder_key(&n.client)
                 && (cred.site.is_empty() || n.site.is_empty() || folder_key(&cred.site) == folder_key(&n.site));
@@ -1332,6 +1369,31 @@ DEMO LANMEDIA\\TORRE > PORTAL WEB - ADMIN - WEB
         assert_eq!(p.access[0].client, "CLIENTE Ñ");
         let m: Vec<_> = p.merged.iter().map(|m| (m.folder.as_str(), m.variants.len())).collect();
         assert_eq!(m, [("CLIENTE Ñ", 2), ("CLIENTE Ñ/TORRE", 1)]);
+    }
+
+    #[test]
+    fn finales_que_no_son_protocolo() {
+        let it = |id: &str, name: &str, user: &str, uris: &[&str]| VaultItem {
+            id: id.into(),
+            name: name.into(),
+            username: user.into(),
+            uris: uris.iter().map(|u| u.to_string()).collect(),
+            ..Default::default()
+        };
+        let items = [
+            it("1", "CLI > BUZON - SOPORTE - LICENCIAS WEB2", "soporte", &[]),
+            it("2", "CLI > PC - ANA - RPD", "ana", &[]),
+            it("3", "CLI > PC - PLANTA 2 - ANA", "ana", &[]),
+            it("4", "CLI > PC - ANA - ESCRITORIO", "ana", &["10.0.0.5"]),
+        ];
+        let plan = plan_import(&items, "CLIENTES");
+        assert!(plan.conns.is_empty());
+        let mut fix: Vec<(&str, bool)> = plan.skipped.iter().map(|s| (s.id.as_str(), s.fix)).collect();
+        fix.sort_unstable();
+        assert_eq!(fix, [("1", false), ("2", true), ("3", true), ("4", true)]);
+        let c = &plan.access[0].creds;
+        assert_eq!(c.len(), 4);
+        assert!(c.iter().any(|e| e.id == "1" && e.kind == "LICENCIAS WEB2"));
     }
 
     #[test]

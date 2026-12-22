@@ -7,7 +7,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ### Añadido
 - Bitwarden: al cargar conexiones, la lista «No se cargan» enseña las entradas mal escritas, dice qué corregir en cada una, las abre en la web de la bóveda y se puede copiar. Lo que es normal que no se cargue (VPN, SQL, programas) va aparte.
-- Página del cliente: todas sus VPN en «Acceso VPN» y, en «Otros usuarios y contraseñas», los programas, SQL y webs de dentro de sus servidores, con botones para copiar el usuario y la contraseña y leer la nota de Bitwarden. En el escritorio remoto de ese servidor, también con clic derecho.
+- Página del cliente: todas sus VPN en «Acceso VPN» y, en «Otros usuarios y contraseñas», los programas, SQL y webs de dentro de sus servidores y las entradas que acaban en otra cosa que no es SSH, RDP ni WEB, con botones para copiar el usuario y la contraseña y leer la nota de Bitwarden. En el escritorio remoto de ese servidor, también con clic derecho.
 
 ### Cambiado
 - Bitwarden: Drakode carga solo la colección CLIENTES. Si la cuenta no la tiene (p. ej. una personal), lee la bóveda entera como antes.
