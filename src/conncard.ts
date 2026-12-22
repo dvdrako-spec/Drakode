@@ -5,6 +5,7 @@
 import { api, Conn } from "./api";
 import { app } from "./app";
 import { unlock, bwState, accessCached, copyFromVault, openItem } from "./bwkey";
+import { credRow } from "./clientcreds";
 import { writeClip } from "./clip";
 import { connMenuFor, connState, openConn } from "./connections";
 import { addressOf, editable, editInPlace, linkEntry, saveAddress, saveUser } from "./connedit";
@@ -196,6 +197,7 @@ function body(c: Conn, menu: Menu, redraw: () => void): (HTMLElement | null)[] {
     h("div.cc-lines", null, ...lines),
     h("div.cc-foot", null, h("span", null, `${kind} · ${status}`), c.secretSource === "bitwarden" && c.secretRef ? h("button.cc-link", { onclick: () => openItem(c) }, "Abrir en Bitwarden") : null),
     c.notes ? h("div.cc-notes", null, h("div.cc-label", null, "Guía"), c.notes.split("\n").slice(0, 6).join("\n").slice(0, 320)) : null,
+    c.inner?.length ? h("div.cc-inner", null, h("span.cc-label", null, "Dentro del servidor"), ...c.inner.map(credRow)) : null,
     access,
     p === "cred" ? null : h("div.cc-actions", null,
       btn(state === "on" ? "Ir a la sesión" : "Conectar", () => { hideCard(); openConn(c); }, true),

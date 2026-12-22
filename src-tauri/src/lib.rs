@@ -357,6 +357,7 @@ pub fn run() {
             gpu_info,
             clip::clip_seq,
             bitwarden::bw_copy_item,
+            bitwarden::bw_note,
             startup_paths,
             app_version,
             machine_name,

@@ -8,7 +8,7 @@
   });
   const conns = [
     C("c1", "MX-ONE - Cliente Ejemplo", "10.129.10.10", "Cliente Ejemplo", "ssh", "mxone", { secretSource: "bitwarden", secretRef: "e1", notes: "Entrar por la VPN del cliente y luego SSH." }),
-    C("c2", "MiCC - Cliente Ejemplo", "10.129.10.20", "Cliente Ejemplo", "rdp", "micc"),
+    C("c2", "MiCC - Cliente Ejemplo", "10.129.10.20", "Cliente Ejemplo", "rdp", "micc", { inner: [{ id: "k1", name: "Cliente Ejemplo > MICC CONSOLA - ADMIN - .EXE", kind: ".EXE", note: true }, { id: "k2", name: "Cliente Ejemplo > MICC DATOS - SA - SQL", kind: "SQL", note: false }] }),
     C("c3", "OAS1 - Cliente Ejemplo", "10.129.10.31", "Cliente Ejemplo/Torre", "ssh", "generic", { user: "" }),
     C("c4", "Portal Web - Cliente Ejemplo", "10.129.0.50", "Cliente Ejemplo", "web"),
     C("c5", "MX-ONE - Hospital Norte", "10.40.0.10", "Hospital Norte/Torre", "ssh", "mxone"),
@@ -25,6 +25,12 @@
     { id: "e1", name: "CLIENTE EJEMPLO > MX-ONE - admin - SSH", user: "admin", host: "10.129.10.10", port: 22, protocol: "ssh", url: "", group: "Cliente Ejemplo", device: "MX-ONE" },
     { id: "e2", name: "HOSPITAL NORTE\\TORRE > OAS1 - root - SSH", user: "root", host: "10.40.0.31", port: 22, protocol: "ssh", url: "", group: "Hospital Norte/Torre", device: "OAS1" },
   ];
+  const cred = (id, name, kind, note) => ({ id, name: `Cliente Ejemplo > ${name}`, kind, note });
+  store["bw-access"] = [{
+    client: "Cliente Ejemplo", text: "",
+    entries: [cred("v1", "FORTICLIENT - ANA - VPN", "VPN", true)],
+    creds: [cred("k1", "MICC CONSOLA - ADMIN - .EXE", ".EXE", true), cred("k2", "MICC DATOS - SA - SQL", "SQL", false), cred("k3", "CENTRALITA - ADMIN - WEB", "WEB", true)],
+  }];
   const callbacks = new Map();
   let cb = 1;
   let termN = 1;
