@@ -547,7 +547,11 @@ mod tests {
     #[test]
     fn paths_from_the_command_line() {
         let v = |a: &[&str]| super::args_paths(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>(), std::path::Path::new("/trabajo"));
-        assert_eq!(v(&["drakode", "--algo", "a.txt", "/x/b.txt"]), vec!["/trabajo/a.txt", "/x/b.txt"]);
+        // En Windows la relativa se une con «\».
+        let rel = format!("/trabajo{}a.txt", std::path::MAIN_SEPARATOR);
+        assert_eq!(v(&["drakode", "--algo", "a.txt", "/x/b.txt"]), vec![rel.as_str(), "/x/b.txt"]);
+        #[cfg(windows)]
+        assert_eq!(v(&["drakode", "C:\""]), vec!["C:\\"]);
         assert_eq!(v(&["drakode", "/con espacio\""]), vec!["/con espacio"]);
         assert!(v(&["drakode"]).is_empty());
     }
