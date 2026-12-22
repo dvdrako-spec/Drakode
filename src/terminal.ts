@@ -116,7 +116,7 @@ export class TerminalTab extends CustomTab {
   private steps: import("./connsteps").ConnSteps | null = null;
   /** 1.7: grabación para reproducir (asciicast). */
   rec: import("./recorder").Recording | null = null;
-  /** 2.3: comandos por bloques. */
+  /** 2.3: destacar un comando con un clic. */
   readonly blocks: Blocks;
   private gl: { dispose(): void } | null = null;
 

@@ -215,9 +215,8 @@ body.detached .tb-present { display: none; }
 /* ---------- árbol: cada cliente con su color ---------- */
 .conn-folder.top .foicon svg { color: var(--gc); fill: color-mix(in srgb, var(--gc) 45%, transparent); stroke: var(--gc); }
 
-/* ---------- terminal por bloques ---------- */
+/* ---------- terminal: destacar un comando ---------- */
 .term-host { position: relative; }
-.tb-mark { pointer-events: none; box-shadow: inset 0 1px 0 color-mix(in srgb, var(--c) 34%, transparent); text-align: right; padding-right: 10px; color: var(--muted); font: 12px var(--font-ui, sans-serif); display: flex; align-items: center; justify-content: flex-end; box-sizing: border-box; }
 .tb-hover { position: absolute; left: 4px; right: 10px; border-radius: 6px; pointer-events: none; background: color-mix(in srgb, var(--c) 20%, transparent); opacity: 0; z-index: 4; }
 .tb-hover.on { opacity: 1; }
 .tb-can .xterm, .tb-can .xterm-screen { cursor: pointer; }
