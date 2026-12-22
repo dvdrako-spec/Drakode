@@ -9,8 +9,10 @@ use tauri::{AppHandle, Emitter, Manager};
 
 const ID: &str = "drakode-tray";
 
+// `get_window` y no `get_webview_window`: con una pestaña web abierta la ventana
+// tiene varios navegadores dentro y la segunda no la encuentra.
 fn show_main(app: &AppHandle) {
-    if let Some(w) = app.get_webview_window("main") {
+    if let Some(w) = app.get_window("main") {
         let _ = w.unminimize();
         let _ = w.show();
         let _ = w.set_focus();
@@ -28,7 +30,13 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
         let id = ev.id().as_ref().to_string();
         match id.as_str() {
             "show" => show_main(app),
-            "quit" => app.exit(0),
+            // Como la X de la ventana: pregunta por lo que haya sin guardar.
+            "quit" => {
+                show_main(app);
+                for (_, w) in app.windows() {
+                    let _ = w.close();
+                }
+            }
             _ => {
                 show_main(app);
                 let _ = app.emit("tray", id);

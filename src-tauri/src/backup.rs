@@ -54,7 +54,7 @@ pub fn backup_dir(base: &Path, client: &str, host: &str, stamp: &str) -> PathBuf
 
 /// Dónde va un archivo del servidor dentro de la copia (se respeta su ruta).
 pub fn local_for(dir: &Path, remote: &str) -> PathBuf {
-    remote.split('/').filter(|p| !p.is_empty() && *p != "." && *p != "..").fold(dir.to_path_buf(), |p, part| p.join(safe(part)))
+    remote.split('/').filter(|p| !p.is_empty() && *p != "." && *p != "..").fold(dir.to_path_buf(), |p, part| p.join(crate::fsops::local_name(part)))
 }
 
 fn cmd_file(i: usize, cmd: &str) -> String {
@@ -101,13 +101,15 @@ pub async fn run(l: &Live, req: &BackupReq, dir: &Path) -> CmdResult<BackupRepor
         };
         let mut files: Vec<(String, u64)> = Vec::new();
         if meta.is_dir() {
-            let mut stack = vec![path.to_string()];
-            while let Some(d) = stack.pop() {
+            let mut stack = vec![(path.to_string(), vec![])];
+            while let Some((d, chain)) = stack.pop() {
                 match sftp::list(l, &d).await {
                     Ok(list) => {
                         for e in list {
                             if e.dir {
-                                stack.push(e.path);
+                                if let Some(c) = sftp::enter_dir(l, &e, &chain).await {
+                                    stack.push((e.path, c));
+                                }
                             } else {
                                 files.push((e.path, e.size));
                             }

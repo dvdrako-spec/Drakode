@@ -114,9 +114,9 @@ fn known() -> HashMap<String, String> {
 }
 
 fn remember(host: &str, fp: &str) {
-    let mut m = known();
-    m.insert(host.to_string(), fp.to_string());
-    let _ = crate::store::write_json("known_rdp.json", &m);
+    let _ = crate::store::update_json("known_rdp.json", |m: &mut HashMap<String, String>| {
+        m.insert(host.to_string(), fp.to_string());
+    });
 }
 
 pub fn cert_fingerprint(der: &[u8]) -> String {
@@ -373,6 +373,8 @@ async fn begin(
         .await
         .map_err(|_| E::code("timeout", format!("Sin respuesta de {}:{port} en 15 s", conn.host)))?
         .map_err(|e| E::code("connect", format!("No se pudo conectar con {}:{port}: {e}", conn.host)))?;
+    // Ratón y teclado salen al momento, sin esperar a juntar paquetes.
+    let _ = tcp.set_nodelay(true);
     let client_addr = tcp.local_addr().map_err(|e| E::msg(e.to_string()))?;
 
     let mut connector = ClientConnector::new(config(&conn.user, secret.as_str(), size, look.scale, look.low), client_addr);
@@ -424,7 +426,7 @@ async fn native_tls(tcp: tokio::net::TcpStream, host: &str) -> Result<(Tls, Vec<
 /// Abre la conexión RDP hasta dejarla lista (TCP, TLS con el certificado
 /// comprobado, NLA). `tx`: canales de portapapeles y resolución dinámica (la
 /// prueba de conexión no los necesita).
-async fn establish(
+async fn establish_inner(
     app: &AppHandle,
     conn: &crate::sftp::Conn,
     secret: &Secret,
@@ -520,6 +522,22 @@ async fn establish(
     Ok((framed, result))
 }
 
+/// `establish_inner` con un límite: un equipo que acepta la conexión y luego
+/// no contesta dejaba la pestaña en «Conectando…» para siempre.
+async fn establish(
+    app: &AppHandle,
+    conn: &crate::sftp::Conn,
+    secret: &Secret,
+    accept: Option<String>,
+    size: DesktopSize,
+    look: Look,
+    tx: Option<UnboundedSender<Cmd>>,
+) -> CmdResult<(ironrdp_tokio::TokioFramed<Tls>, ironrdp_connector::ConnectionResult)> {
+    tokio::time::timeout(std::time::Duration::from_secs(60), establish_inner(app, conn, secret, accept, size, look, tx))
+        .await
+        .map_err(|_| E::code("timeout", format!("{} acepta la conexión pero no contesta (60 s)", conn.host)))?
+}
+
 /// Puerto RDP de la conexión (22 o vacío: 3389).
 pub fn rdp_port(conn: &crate::sftp::Conn) -> u16 {
     if conn.port == 0 || conn.port == 22 {
@@ -543,16 +561,27 @@ pub async fn rdp_connect(
     let conn = crate::sftp::conn_by_id(&app, &conn_id).ok_or_else(|| E::msg("La conexión ya no existe"))?;
     let secret: Secret = match password {
         Some(p) if !p.is_empty() => Secret::new(p),
-        _ => match lock(&rdps.secrets).get(&conn_id).cloned().or_else(|| crate::secrets::lookup(&conn)) {
-            Some(s) => s,
-            None => return Err(E::code("need_secret", "Escribe la contraseña")),
-        },
+        _ => {
+            // El candado se suelta antes de llamar a `bw`, que tarda.
+            let remembered = lock(&rdps.secrets).get(&conn_id).cloned();
+            let found = match remembered {
+                Some(s) => Some(s),
+                None => crate::secrets::lookup_async(&conn).await,
+            };
+            found.ok_or_else(|| E::code("need_secret", "Escribe la contraseña"))?
+        }
     };
     let (w, h) = fit(opts.width, opts.height);
     let (tx, rx) = unbounded_channel::<Cmd>();
     let (framed, result) =
         establish(&app, &conn, &secret, accept, DesktopSize { width: w, height: h }, Look { scale: opts.scale, low: opts.low_bandwidth }, Some(tx.clone()))
-            .await?;
+            .await
+            .inspect_err(|e| {
+                // La recordada ya no vale: que la próxima vez se vuelva a pedir.
+                if e.code == "auth_failed" {
+                    lock(&rdps.secrets).remove(&conn_id);
+                }
+            })?;
 
     // Conectado: la contraseña queda en memoria para reconectar.
     lock(&rdps.secrets).insert(conn_id.clone(), secret);
@@ -583,7 +612,7 @@ pub async fn rdp_check(app: AppHandle, rdps: tauri::State<'_, Rdps>, conn_id: St
     let secret: Secret = match password {
         Some(p) if !p.is_empty() => Secret::new(p),
         // 2.2: «Comprobar todos» no manda contraseña: se pide al gestor (Bitwarden).
-        _ => match crate::secrets::lookup(&conn) {
+        _ => match crate::secrets::lookup_async(&conn).await {
             Some(s) => s,
             None => return Err(E::code("need_secret", "Escribe la contraseña")),
         },
@@ -609,16 +638,36 @@ fn connector_err(e: &ironrdp_connector::ConnectorError) -> E {
 
 // ---------- sesión ----------
 
-/// Junta los rectángulos que cambian y los manda cada ~33 ms.
+type Rect = (u16, u16, u16, u16);
+
+/// Junta los rectángulos que cambian y los manda cada ~33 ms. Los que están
+/// lejos van por separado: unir el reloj de una esquina con el cursor de la
+/// otra mandaba la pantalla entera.
 #[derive(Default)]
-struct Dirty(Option<(u16, u16, u16, u16)>);
+struct Dirty(Vec<Rect>);
+
+fn area(r: &Rect) -> u64 {
+    (r.2 as u64 + 1).saturating_sub(r.0 as u64) * (r.3 as u64 + 1).saturating_sub(r.1 as u64)
+}
+
+fn union(a: &Rect, b: &Rect) -> Rect {
+    (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3))
+}
 
 impl Dirty {
+    const MAX: usize = 12;
+
     fn add(&mut self, r: &InclusiveRectangle) {
-        self.0 = Some(match self.0 {
-            None => (r.left, r.top, r.right, r.bottom),
-            Some((l, t, rr, b)) => (l.min(r.left), t.min(r.top), rr.max(r.right), b.max(r.bottom)),
-        });
+        let mut new = (r.left, r.top, r.right, r.bottom);
+        // Se une con los que no obliguen a mandar mucho de más.
+        while let Some(i) = self.0.iter().position(|o| area(&union(o, &new)) <= (area(o) + area(&new)) * 5 / 4) {
+            new = union(&self.0.swap_remove(i), &new);
+        }
+        self.0.push(new);
+        if self.0.len() > Self::MAX {
+            let all = self.0.iter().skip(1).fold(self.0[0], |a, b| union(&a, b));
+            self.0 = vec![all];
+        }
     }
 }
 
@@ -691,18 +740,29 @@ async fn session(
     let mut db = Database::new();
     let mut dirty = Dirty::default();
     let mut tick = tokio::time::interval(std::time::Duration::from_millis(33));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    // Al cerrar se espera un poco a que el equipo se despida, no para siempre.
+    let mut give_up = tokio::time::Instant::now();
     let mut local_text = String::new();
     let mut user_closed = false;
 
     macro_rules! write {
         ($bytes:expr) => {
-            writer.write_all(&$bytes).await.map_err(|e| format!("Se cortó la conexión: {e}"))?
+            match tokio::time::timeout(std::time::Duration::from_secs(if user_closed { 3 } else { 30 }), writer.write_all(&$bytes)).await {
+                Ok(Ok(())) => {}
+                _ if user_closed => return Ok(()),
+                Ok(Err(e)) => return Err(format!("Se cortó la conexión: {e}")),
+                Err(_) => return Err("Se cortó la conexión: el equipo dejó de contestar".into()),
+            }
         };
     }
 
     loop {
         let outputs: Vec<ActiveStageOutput> = tokio::select! {
             r = reader.read_pdu() => {
+                if user_closed && r.is_err() {
+                    return Ok(());
+                }
                 let (action, payload) = r.map_err(|e| format!("Se cortó la conexión: {e}"))?;
                 stage.process(&mut image, action, &payload, reader.last_read_at()).map_err(|e| format!("{e}"))?
             }
@@ -711,6 +771,7 @@ async fn session(
                 match cmd {
                     Cmd::Close => {
                         user_closed = true;
+                        give_up = tokio::time::Instant::now() + std::time::Duration::from_secs(3);
                         stage.graceful_shutdown().map_err(|e| format!("{e}"))?
                     }
                     Cmd::Input(evs) => {
@@ -760,7 +821,7 @@ async fn session(
                         }
                         ClipEvent::DataRequest(fmt) => {
                             let resp = if fmt == ClipboardFormatId::CF_UNICODETEXT {
-                                OwnedFormatDataResponse::new_unicode_string(&local_text)
+                                OwnedFormatDataResponse::new_unicode_string(&crlf(&local_text))
                             } else {
                                 OwnedFormatDataResponse::new_error()
                             };
@@ -778,8 +839,10 @@ async fn session(
                     },
                 }
             }
-            _ = tick.tick() => {
-                if let Some((l, t, r, b)) = dirty.0.take() {
+            _ = tokio::time::sleep_until(give_up), if user_closed => return Ok(()),
+            // Sin cambios no hay reloj: una sesión quieta no gasta procesador.
+            _ = tick.tick(), if !dirty.0.is_empty() => {
+                for (l, t, r, b) in std::mem::take(&mut dirty.0) {
                     let f = frame(&image, l, t, r, b);
                     if !f.is_empty() {
                         let _ = frames.send(InvokeResponseBody::Raw(f));
@@ -841,6 +904,11 @@ async fn session(
             }
         }
     }
+}
+
+/// Windows espera CRLF: con saltos sueltos, el Bloc de notas pegaba todo en una línea.
+fn crlf(s: &str) -> String {
+    s.replace("\r\n", "\n").replace('\n', "\r\n")
 }
 
 fn clip_out<F>(stage: &mut ActiveStage, f: F) -> Vec<ActiveStageOutput>
@@ -973,6 +1041,26 @@ mod tests {
     fn even_width() {
         assert_eq!(fit(1365, 767), (1364, 767));
         assert_eq!(fit(50, 50), (200, 200));
+    }
+
+    #[test]
+    fn far_changes_are_sent_apart() {
+        let r = |left, top, right, bottom| InclusiveRectangle { left, top, right, bottom };
+        let mut d = Dirty::default();
+        d.add(&r(0, 0, 63, 63));
+        d.add(&r(64, 0, 127, 63));
+        assert_eq!(d.0, vec![(0, 0, 127, 63)], "los pegados se unen");
+        d.add(&r(1800, 1000, 1863, 1063));
+        assert_eq!(d.0.len(), 2);
+        for i in 0..40u16 {
+            d.add(&r(i * 40, (i % 7) * 150, i * 40 + 3, (i % 7) * 150 + 3));
+        }
+        assert!(d.0.len() <= Dirty::MAX);
+    }
+
+    #[test]
+    fn clipboard_line_ends() {
+        assert_eq!(crlf("a\nb\r\nc"), "a\r\nb\r\nc");
     }
 
     #[test]

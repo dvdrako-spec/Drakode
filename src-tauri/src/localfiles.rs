@@ -57,11 +57,15 @@ pub async fn powershell_admin(cwd: String) -> CmdResult<()> {
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let out = std::process::Command::new("powershell.exe")
-            .args(["-NoProfile", "-NonInteractive", "-EncodedCommand", &encode_ps(&outer)])
-            .creation_flags(CREATE_NO_WINDOW)
-            .output()
-            .map_err(|e| E::msg(format!("No se pudo lanzar PowerShell: {e}")))?;
+        // En un hilo aparte: espera a que se conteste el aviso de Windows.
+        let run = move || {
+            std::process::Command::new("powershell.exe")
+                .args(["-NoProfile", "-NonInteractive", "-EncodedCommand", &encode_ps(&outer)])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+        };
+        let out =
+            tokio::task::spawn_blocking(run).await.map_err(|e| E::msg(e.to_string()))?.map_err(|e| E::msg(format!("No se pudo lanzar PowerShell: {e}")))?;
         if !out.status.success() {
             let err = String::from_utf8_lossy(&out.stderr);
             if err.contains("cancel") {

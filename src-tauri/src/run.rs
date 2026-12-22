@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::{ChildStdin, Command};
 
@@ -21,7 +21,7 @@ use tokio::process::{ChildStdin, Command};
 pub struct Runs {
     next: AtomicU64,
     kill: tokio::sync::Mutex<HashMap<u64, tokio::sync::oneshot::Sender<()>>>,
-    stdin: tokio::sync::Mutex<HashMap<u64, ChildStdin>>,
+    stdin: tokio::sync::Mutex<HashMap<u64, Arc<tokio::sync::Mutex<ChildStdin>>>>,
 }
 
 /// Envoltorio de PowerShell. Las comillas simples de la ruta ya van dobladas.
@@ -169,6 +169,11 @@ pub async fn run_script(app: AppHandle, runs: State<'_, Runs>, path: String) -> 
         (c, format!("powershell {name}"), if cfg!(windows) { "Windows PowerShell".into() } else { "PowerShell".into() })
     } else if cfg!(windows) && (lower.ends_with(".bat") || lower.ends_with(".cmd")) {
         let mut c = Command::new("cmd.exe");
+        // Con /S y comillas de más, cmd quita solo las de fuera: así valen las
+        // rutas con «&», paréntesis o espacios.
+        #[cfg(windows)]
+        c.raw_arg(format!("/D /S /C \"\"{path}\"\""));
+        #[cfg(not(windows))]
         c.args(["/D", "/C"]).arg(&path);
         (c, format!("cmd /c {name}"), "Símbolo del sistema".into())
     } else {
@@ -181,7 +186,7 @@ pub async fn run_script(app: AppHandle, runs: State<'_, Runs>, path: String) -> 
     let (ktx, krx) = tokio::sync::oneshot::channel::<()>();
     runs.kill.lock().await.insert(id, ktx);
     if let Some(si) = child.stdin.take() {
-        runs.stdin.lock().await.insert(id, si);
+        runs.stdin.lock().await.insert(id, Arc::new(tokio::sync::Mutex::new(si)));
     }
     let t0 = std::time::Instant::now();
     let app = Arc::new(app);
@@ -224,8 +229,16 @@ pub async fn run_script(app: AppHandle, runs: State<'_, Runs>, path: String) -> 
                 None
             }
         };
-        let _ = so.await;
-        let _ = se.await;
+        // Lo que quede por leer. Con límite: un programa que el script dejó
+        // abierto mantiene la salida y el panel se quedaba en «Ejecutando…».
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            let _ = so.await;
+            let _ = se.await;
+        })
+        .await;
+        let runs = app2.state::<Runs>();
+        runs.kill.lock().await.remove(&id);
+        runs.stdin.lock().await.remove(&id);
         let _ = app2.emit("run", RunEvent { id, kind: "exit", text: String::new(), code, ms: t0.elapsed().as_millis() });
     });
     Ok(RunInfo { id, command, interpreter })
@@ -233,10 +246,11 @@ pub async fn run_script(app: AppHandle, runs: State<'_, Runs>, path: String) -> 
 
 #[tauri::command]
 pub async fn run_stop(runs: State<'_, Runs>, id: u64) -> CmdResult<()> {
-    runs.stdin.lock().await.remove(&id);
-    if let Some(tx) = runs.kill.lock().await.remove(&id) {
+    let kill = runs.kill.lock().await.remove(&id);
+    if let Some(tx) = kill {
         let _ = tx.send(());
     }
+    runs.stdin.lock().await.remove(&id);
     Ok(())
 }
 
@@ -244,16 +258,23 @@ pub async fn run_stop(runs: State<'_, Runs>, id: u64) -> CmdResult<()> {
 /// `close` cierra la entrada (equivale a Ctrl+Z / fin de datos).
 #[tauri::command]
 pub async fn run_input(runs: State<'_, Runs>, id: u64, text: String, close: bool) -> CmdResult<()> {
-    let mut map = runs.stdin.lock().await;
     if close {
-        map.remove(&id);
+        runs.stdin.lock().await.remove(&id);
         return Ok(());
     }
-    let si = map.get_mut(&id).ok_or_else(|| E::msg("El script ya no acepta datos"))?;
+    // Se suelta la lista antes de escribir: si el script no lee, la escritura
+    // espera y no debe impedir pararlo ni usar los demás.
+    let si = runs.stdin.lock().await.get(&id).cloned().ok_or_else(|| E::msg("El script ya no acepta datos"))?;
+    let mut si = si.lock().await;
     let line = if cfg!(windows) { format!("{text}\r\n") } else { format!("{text}\n") };
-    si.write_all(line.as_bytes()).await.map_err(|e| E::msg(format!("No se pudo enviar: {e}")))?;
-    si.flush().await.map_err(|e| E::msg(e.to_string()))?;
-    Ok(())
+    let send = async {
+        si.write_all(line.as_bytes()).await?;
+        si.flush().await
+    };
+    match tokio::time::timeout(std::time::Duration::from_secs(10), send).await {
+        Ok(r) => r.map_err(|e| E::msg(format!("No se pudo enviar: {e}"))),
+        Err(_) => Err(E::msg("El script no está leyendo lo que se le escribe")),
+    }
 }
 
 #[cfg(test)]

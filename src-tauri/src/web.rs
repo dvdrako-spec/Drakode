@@ -76,6 +76,28 @@ pub fn client_of(group: &str, name: &str) -> String {
     }
 }
 
+/// Nombre para un archivo descargado: como `safe_name`, sin perder la
+/// extensión al recortar los nombres largos.
+fn file_name(s: &str) -> String {
+    let s = crate::fsops::local_name(s.trim());
+    if s.chars().count() <= 120 {
+        return s;
+    }
+    let ext = s.rsplit_once('.').map(|(_, e)| e).filter(|e| !e.is_empty() && e.chars().count() <= 10);
+    let stem: String = s.chars().take(100).collect();
+    match ext {
+        Some(e) => format!("{}.{e}", stem.trim_end_matches(['.', ' '])),
+        None => stem,
+    }
+}
+
+/// Protocolos de Windows que una web no debe poder lanzar.
+fn blocked_scheme(s: &str) -> bool {
+    ["ms-msdt", "search-ms", "search", "ms-officecmd", "ms-appinstaller", "ms-settings", "shell", "javascript", "vbscript", "ldap"]
+        .contains(&s.to_ascii_lowercase().as_str())
+}
+
+#[cfg(windows)]
 fn known() -> HashMap<String, String> {
     crate::store::read_json("known_web.json").unwrap_or_default()
 }
@@ -160,7 +182,13 @@ pub async fn web_open(
     let start = if cfg!(windows) { Url::parse("about:blank").expect("url fija") } else { target.clone() };
     let mut b = WebviewBuilder::new(&label, WebviewUrl::External(start)).data_directory(data_dir).devtools(devtools.unwrap_or(false));
     if !via.trim().is_empty() {
-        let p = crate::tunnels::socks_local(&app, &via).await?;
+        let p = match crate::tunnels::socks_local(&app, &via).await {
+            Ok(p) => p,
+            Err(e) => {
+                forget(&webs, &label);
+                return Err(e);
+            }
+        };
         b = b.proxy_url(Url::parse(&format!("socks5://127.0.0.1:{p}")).expect("url fija"));
     }
     let (a1, l1) = (app.clone(), label.clone());
@@ -168,6 +196,9 @@ pub async fn web_open(
         // 2.0: enlaces a programas (fortinet://, globalprotect://, msteams:…) los abre
         // Windows con su programa; dentro de la pestaña no se podían abrir.
         if !matches!(u.scheme(), "http" | "https" | "about" | "data" | "blob" | "file") {
+            if blocked_scheme(u.scheme()) {
+                return false;
+            }
             let _ = tauri_plugin_opener::open_url(u.as_str(), None::<&str>);
             emit(&a1, &l1, "external", u.to_string(), String::new(), true);
             return false;
@@ -196,7 +227,7 @@ pub async fn web_open(
                     .or_else(|| url.path_segments().and_then(|mut s| s.next_back().map(str::to_string)).filter(|n| !n.is_empty()))
                     .unwrap_or_else(|| "descarga".into());
                 let _ = std::fs::create_dir_all(&d4);
-                *destination = unique(&d4, &safe_name(&name));
+                *destination = unique(&d4, &file_name(&name));
             }
             DownloadEvent::Finished { url, path, success } => {
                 emit(&a4, &l4, "download", path.map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(), url.to_string(), success);
@@ -224,9 +255,10 @@ pub async fn web_open(
         }
     });
 
-    let wv = window
-        .add_child(b, LogicalPosition::new(x, y), LogicalSize::new(width.max(1.0), height.max(1.0)))
-        .map_err(|e| E::msg(format!("No se pudo abrir el navegador: {e}")))?;
+    let wv = window.add_child(b, LogicalPosition::new(x, y), LogicalSize::new(width.max(1.0), height.max(1.0))).map_err(|e| {
+        forget(&webs, &label);
+        E::msg(format!("No se pudo abrir el navegador: {e}"))
+    })?;
     #[cfg(windows)]
     win::setup(&app, &wv, &label, target.clone());
     #[cfg(not(windows))]
@@ -257,7 +289,7 @@ fn popup(app: &AppHandle, parent: &str, dl: &Path, url: &Url, features: tauri::w
                         .or_else(|| url.path_segments().and_then(|mut s| s.next_back().map(str::to_string)).filter(|n| !n.is_empty()))
                         .unwrap_or_else(|| "descarga".into());
                     let _ = std::fs::create_dir_all(&d1);
-                    *destination = unique(&d1, &safe_name(&name));
+                    *destination = unique(&d1, &file_name(&name));
                 }
                 DownloadEvent::Finished { url, path, success } => {
                     emit(&a1, &p1, "download", path.map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(), url.to_string(), success);
@@ -313,10 +345,14 @@ pub async fn web_nav(app: AppHandle, label: String, action: String, url: Option<
     r.map_err(|e| E::msg(e.to_string()))
 }
 
+fn forget(webs: &Webs, label: &str) {
+    lock(&webs.conns).remove(label);
+    lock(&webs.dirs).remove(label);
+}
+
 #[tauri::command]
 pub async fn web_close(app: AppHandle, webs: tauri::State<'_, Webs>, label: String) -> CmdResult<()> {
-    lock(&webs.conns).remove(&label);
-    lock(&webs.dirs).remove(&label);
+    forget(&webs, &label);
     if let Some(w) = app.get_webview(&label) {
         let _ = w.close();
     }
@@ -342,9 +378,9 @@ pub async fn web_devtools(app: AppHandle, label: String) -> CmdResult<()> {
 /// que se cortó, en la pestaña o en la ventanita donde ocurrió.
 #[tauri::command]
 pub async fn web_cert_accept(app: AppHandle, label: String, host: String, fingerprint: String, uri: Option<String>, target: Option<String>) -> CmdResult<()> {
-    let mut m = known();
-    m.insert(host, fingerprint);
-    crate::store::write_json("known_web.json", &m)?;
+    crate::store::update_json("known_web.json", |m: &mut HashMap<String, String>| {
+        m.insert(host, fingerprint);
+    })?;
     let w = match target.as_deref().filter(|t| !t.is_empty()).and_then(|t| app.get_webview(t)) {
         Some(w) => w,
         None => webview(&app, &label)?,
@@ -366,21 +402,29 @@ pub async fn web_login(app: AppHandle, webs: tauri::State<'_, Webs>, label: Stri
     let url = w.url().map_err(|e| E::msg(e.to_string()))?;
     let host = url.host_str().unwrap_or("").to_string();
     let conn = lock(&webs.conns).get(&label).cloned().unwrap_or_default();
+    let mut password = password.map(Secret::new);
+    if password.is_none() && !lock(&webs.logins).contains_key(&conn) {
+        // 1.5.5: la contraseña de Bitwarden, si la bóveda está desbloqueada. Se
+        // busca sin tener cogido `logins`: `bw` tarda segundos y la ventana lo
+        // necesita en cada carga de página (se quedaba congelada).
+        password = match crate::sftp::conn_by_id(&app, &conn) {
+            Some(c) => crate::secrets::lookup_async(&c).await,
+            None => None,
+        };
+        if password.is_none() {
+            return Err(E::code("need_secret", "Escribe la contraseña"));
+        }
+    }
     {
         let mut logins = lock(&webs.logins);
         match password {
-            Some(p) => {
-                logins.insert(conn, Login { host, user, pass: Secret::new(p), tries: 1 });
+            Some(pass) => {
+                logins.insert(conn, Login { host, user, pass, tries: 1 });
             }
             None => {
-                if !logins.contains_key(&conn) {
-                    // 1.5.5: la contraseña de Bitwarden, si la bóveda está desbloqueada.
-                    let saved = crate::sftp::conn_by_id(&app, &conn);
-                    let pass = saved.as_ref().and_then(crate::secrets::lookup).ok_or_else(|| E::code("need_secret", "Escribe la contraseña"))?;
-                    logins.insert(conn.clone(), Login { host: host.clone(), user: user.clone(), pass, tries: 1 });
-                }
                 let l = logins.get_mut(&conn).ok_or_else(|| E::code("need_secret", "Escribe la contraseña"))?;
                 l.host = host;
+                l.user = user;
                 // 2.0: un solo intento por clic en «Entrar» (antes 2 y en cada
                 // carga de página: en el 2.º paso metía la contraseña en el token).
                 l.tries = 1;
@@ -716,7 +760,11 @@ mod win {
             }
         })
         .map_err(|e| E::msg(e.to_string()))?;
-        let json = rx.await.map_err(|_| E::msg("Sin respuesta del navegador"))?.map_err(|e| E::msg(format!("No se pudo capturar: {e}")))?;
+        let json = tokio::time::timeout(std::time::Duration::from_secs(15), rx)
+            .await
+            .map_err(|_| E::msg("La captura tardó demasiado"))?
+            .map_err(|_| E::msg("Sin respuesta del navegador"))?
+            .map_err(|e| E::msg(format!("No se pudo capturar: {e}")))?;
         let v: serde_json::Value = serde_json::from_str(&json).map_err(|e| E::msg(e.to_string()))?;
         use base64::Engine;
         base64::engine::general_purpose::STANDARD.decode(v["data"].as_str().unwrap_or("")).map_err(|e| E::msg(e.to_string()))
@@ -737,6 +785,10 @@ mod tests {
     fn folder_names() {
         assert_eq!(safe_name("ACME: sede/1"), "ACME_ sede_1");
         assert_eq!(safe_name(".."), "web");
+        let long = file_name(&format!("{}.pdf", "informe ".repeat(40)));
+        assert!(long.ends_with(".pdf") && long.chars().count() < 120, "{long}");
+        assert_eq!(file_name("informe (1).pdf"), "informe (1).pdf");
+        assert!(blocked_scheme("ms-msdt") && !blocked_scheme("fortinet"));
     }
 
     #[test]

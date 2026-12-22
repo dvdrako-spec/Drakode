@@ -30,7 +30,11 @@ pub struct Session {
     pub size: u64,
     pub remote: Option<(String, String, u64)>, // (conn, ruta, bytes ya traídos)
     pub filter: Option<Filter>,
+    /// `file` es una copia convertida o descomprimida de `src`.
     pub utf16: bool,
+    pub src: PathBuf,
+    /// Un «Seguir el final» cada vez: dos a la vez repetían líneas.
+    pub busy: Arc<tokio::sync::Mutex<()>>,
     pub display: String,
 }
 
@@ -211,11 +215,39 @@ fn short_hash(s: &str) -> String {
     hex::encode(&Sha256::digest(s.as_bytes())[..8])
 }
 
+fn cache_key(src: &Path) -> String {
+    src.to_string_lossy().to_string()
+}
+
+/// Baja un registro del servidor a `dst`, por bloques. Devuelve los bytes.
+async fn fetch_remote(l: &crate::sftp::Live, path: &str, dst: &Path) -> CmdResult<u64> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let size = crate::sftp::remote_size(l, path).await?;
+    let mut fin = l.sftp()?.open(path.to_string()).await.map_err(|e| E::msg(format!("«{path}»: {e}")))?;
+    let mut fout = tokio::fs::File::create(dst).await?;
+    let mut buf = vec![0u8; 256 * 1024];
+    let mut got = 0u64;
+    loop {
+        let n = fin.read(&mut buf).await.map_err(|e| E::msg(format!("«{path}»: {e}")))?;
+        if n == 0 {
+            break;
+        }
+        fout.write_all(&buf[..n]).await?;
+        got += n as u64;
+        if got >= size.max(1) * 4 {
+            break; // el archivo crece sin parar: suficiente por ahora
+        }
+    }
+    fout.flush().await?;
+    Ok(got)
+}
+
 /// Prepara el índice (lo pesado) sin tocar el mapa de registros.
 fn prepare_session(file: PathBuf, display: String, remote: Option<(String, String, u64)>) -> CmdResult<Session> {
-    let (file, utf16) = maybe_transcode(&file, &display).map_err(|e| E::io(&display, e))?;
+    let src = file;
+    let (file, utf16) = maybe_transcode(&src, &cache_key(&src)).map_err(|e| E::io(&display, e))?;
     let (offsets, size) = build_index(&file).map_err(|e| E::io(&display, e))?;
-    Ok(Session { file, offsets, size, remote, filter: None, utf16, display })
+    Ok(Session { file, offsets, size, remote, filter: None, utf16, src, busy: Default::default(), display })
 }
 
 async fn open_session(logs: &Logs, file: PathBuf, display: String, remote: Option<(String, String, u64)>) -> CmdResult<LogInfo> {
@@ -235,36 +267,26 @@ pub async fn log_open_local(state: tauri::State<'_, Logs>, path: String) -> CmdR
 pub async fn log_open_remote(logs: tauri::State<'_, Logs>, sftp: tauri::State<'_, Sftp>, id: String, path: String) -> CmdResult<LogInfo> {
     let l = sftp.get(&id).await?;
     let display = format!("{}:{}", l.conn.name, path);
-    let cache = crate::store::cache_dir().join(format!("remoto-{}.log", short_hash(&format!("{id}:{path}"))));
-    let size = crate::sftp::remote_size(&l, &path).await?;
-    // Descarga por bloques hacia la caché.
-    {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let mut fin = l.sftp()?.open(path.clone()).await.map_err(|e| E::msg(format!("«{path}»: {e}")))?;
-        let mut fout = tokio::fs::File::create(&cache).await?;
-        let mut buf = vec![0u8; 256 * 1024];
-        let mut got = 0u64;
-        loop {
-            let n = fin.read(&mut buf).await.map_err(|e| E::msg(format!("«{path}»: {e}")))?;
-            if n == 0 {
-                break;
-            }
-            fout.write_all(&buf[..n]).await?;
-            got += n as u64;
-            if got >= size.max(1) * 4 {
-                break; // el archivo crece sin parar: suficiente por ahora
-            }
-        }
-        fout.flush().await?;
-        let _ = got;
-    }
-    let fetched = std::fs::metadata(&cache).map(|m| m.len()).unwrap_or(0);
+    // Nombre propio por pestaña: el mismo registro abierto dos veces no se mezcla.
+    let cache = crate::store::cache_dir().join(format!("remoto-{}-{}.log", short_hash(&format!("{id}:{path}")), crate::sftp::new_id()));
+    let fetched = fetch_remote(&l, &path, &cache).await?;
     open_session(&logs, cache, display, Some((id, path, fetched))).await
 }
 
 #[tauri::command]
 pub async fn log_close(state: tauri::State<'_, Logs>, id: u64) -> CmdResult<()> {
-    lock(&state.sessions).remove(&id);
+    let s = lock(&state.sessions).remove(&id);
+    // Lo bajado de un servidor ya no hace falta: fuera de la caché.
+    if let Some(s) = s {
+        let s = lock(&s);
+        if s.remote.is_some() {
+            for p in [&s.src, &s.file] {
+                if p.starts_with(crate::store::cache_dir()) {
+                    let _ = std::fs::remove_file(p);
+                }
+            }
+        }
+    }
     Ok(())
 }
 
@@ -391,7 +413,17 @@ fn extend_after_growth(s: &mut Session, old_size: u64) -> std::io::Result<()> {
         let re = f.re.clone();
         let invert = f.invert;
         let mut add = Vec::new();
-        let tmp = Session { file: s.file.clone(), offsets: s.offsets.clone(), size: s.size, remote: None, filter: None, utf16: false, display: String::new() };
+        let tmp = Session {
+            file: s.file.clone(),
+            offsets: s.offsets.clone(),
+            size: s.size,
+            remote: None,
+            filter: None,
+            utf16: false,
+            src: PathBuf::new(),
+            busy: Default::default(),
+            display: String::new(),
+        };
         scan(&tmp, from, |i, b| {
             if re.is_match(b) != invert {
                 add.push(i as u32)
@@ -413,7 +445,17 @@ fn reindex_all(s: &mut Session) -> std::io::Result<()> {
         let re = f.re.clone();
         let invert = f.invert;
         let mut m = Vec::new();
-        let tmp = Session { file: s.file.clone(), offsets: s.offsets.clone(), size: s.size, remote: None, filter: None, utf16: false, display: String::new() };
+        let tmp = Session {
+            file: s.file.clone(),
+            offsets: s.offsets.clone(),
+            size: s.size,
+            remote: None,
+            filter: None,
+            utf16: false,
+            src: PathBuf::new(),
+            busy: Default::default(),
+            display: String::new(),
+        };
         scan(&tmp, 0, |i, b| {
             if re.is_match(b) != invert {
                 m.push(i as u32)
@@ -430,23 +472,32 @@ fn reindex_all(s: &mut Session) -> std::io::Result<()> {
 #[tauri::command]
 pub async fn log_refresh(logs: tauri::State<'_, Logs>, sftp: tauri::State<'_, Sftp>, id: u64) -> CmdResult<RefreshInfo> {
     let sh = logs.get(id)?;
-    let (remote, file, utf16, display) = {
+    let busy = lock(&sh).busy.clone();
+    let _turn = busy.lock().await;
+    let (remote, file, utf16, src) = {
         let s = lock(&sh);
-        (s.remote.clone(), s.file.clone(), s.utf16, s.display.clone())
+        (s.remote.clone(), s.file.clone(), s.utf16, s.src.clone())
     };
     let mut rotated = false;
+    let mut again = false;
     if let Some((conn, rpath, fetched)) = remote {
         let l = sftp.get(&conn).await?;
         let rsize = crate::sftp::remote_size(&l, &rpath).await?;
-        if rsize < fetched {
-            // Rotado o truncado: se descarga de nuevo desde el principio.
-            let bytes = crate::sftp::read_from(&l, &rpath, 0, 1 << 34).await?;
-            let n = bytes.len() as u64;
-            tokio::fs::write(&file, bytes).await?;
-            rotated = true;
+        if rsize < fetched || (utf16 && rsize > fetched) {
+            // Rotado o truncado: se descarga de nuevo desde el principio. También
+            // los UTF-16 que crecen: lo que se ve es su copia en UTF-8 y pegarle
+            // los bytes nuevos tal cual la estropeaba.
+            rotated = rsize < fetched;
+            again = true;
+            let n = fetch_remote(&l, &rpath, &src).await?;
+            if utf16 {
+                let p = src.clone();
+                blocking(move || maybe_transcode(&p, &cache_key(&p)).map_err(E::from)).await?;
+            }
             lock(&sh).remote = Some((conn, rpath, n));
         } else if rsize > fetched {
-            let bytes = crate::sftp::read_from(&l, &rpath, fetched, rsize - fetched).await?;
+            // Como mucho 64 MB por vuelta: el resto, en la siguiente.
+            let bytes = crate::sftp::read_from(&l, &rpath, fetched, (rsize - fetched).min(64 << 20)).await?;
             use tokio::io::AsyncWriteExt;
             let mut f = tokio::fs::OpenOptions::new().append(true).open(&file).await?;
             f.write_all(&bytes).await?;
@@ -455,8 +506,7 @@ pub async fn log_refresh(logs: tauri::State<'_, Logs>, sftp: tauri::State<'_, Sf
         }
     } else if utf16 {
         // Local UTF-16: se vuelve a convertir entero si cambió.
-        let d = display.clone();
-        let _ = blocking(move || maybe_transcode(Path::new(&d), &d).map_err(E::from)).await;
+        let _ = blocking(move || maybe_transcode(&src, &cache_key(&src)).map_err(E::from)).await;
     }
 
     blocking(move || {
@@ -465,9 +515,9 @@ pub async fn log_refresh(logs: tauri::State<'_, Logs>, sftp: tauri::State<'_, Sf
         let now = std::fs::metadata(&s.file).map(|m| m.len()).unwrap_or(0);
         let old_size = s.size;
         let mut grew = false;
-        if now < old_size || rotated {
+        if now < old_size || again {
             reindex_all(s).map_err(|e| E::io(&s.display, e))?;
-            rotated = true;
+            rotated |= now < old_size;
             grew = true;
         } else if now > old_size {
             extend_after_growth(s, old_size).map_err(|e| E::io(&s.display, e))?;
@@ -509,12 +559,40 @@ pub struct FaultReport {
 
 const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
+/// Segundos en un calendario de meses de 31 días (solo para comparar).
+fn approx_secs(y: i64, mo: i64, d: i64, h: i64, mi: i64, se: i64) -> i64 {
+    ((((y * 12 + (mo - 1)) * 31 + (d - 1)) * 24 + h) * 60 + mi) * 60 + se
+}
+
+/// (año, ahora) en el calendario de `approx_secs`. Se mira el reloj como mucho
+/// una vez por minuto: esto se llama en cada línea del registro.
+fn today() -> (i64, i64) {
+    use chrono::{Datelike, Timelike};
+    use std::time::{Duration, Instant};
+    type Seen = Option<(Instant, (i64, i64))>;
+    thread_local!(static LAST: std::cell::Cell<Seen> = const { std::cell::Cell::new(None) });
+    if let Some((at, v)) = LAST.get() {
+        if at.elapsed() < Duration::from_secs(60) {
+            return v;
+        }
+    }
+    let n = chrono::Local::now();
+    let v = (n.year() as i64, approx_secs(n.year() as i64, n.month() as i64, n.day() as i64, n.hour() as i64, 0, 0));
+    LAST.set(Some((Instant::now(), v)));
+    v
+}
+
 /// Extrae la fecha y hora de una línea: syslog («Nov 24 21:39:51»),
 /// ISO («2026-11-24T21:39:51» / «2026-11-24 21:39:51») o «24/11/2026 21:39:51».
 /// Devuelve segundos en un calendario aproximado (sirve para comparar).
 pub fn parse_time(line: &[u8], year: i64) -> Option<i64> {
-    let s = std::str::from_utf8(&line[..line.len().min(40)]).ok()?;
-    let secs = |y: i64, mo: i64, d: i64, h: i64, mi: i64, se: i64| -> i64 { ((((y * 12 + (mo - 1)) * 31 + (d - 1)) * 24 + h) * 60 + mi) * 60 + se };
+    let head = &line[..line.len().min(40)];
+    // El corte (o una letra en otra codificación) no estropea la fecha de delante.
+    let s = match std::str::from_utf8(head) {
+        Ok(s) => s,
+        Err(e) => std::str::from_utf8(&head[..e.valid_up_to()]).ok()?,
+    };
+    let secs = approx_secs;
     let hms = |t: &str| -> Option<(i64, i64, i64)> {
         let mut it = t.split(':');
         let h = it.next()?.parse().ok()?;
@@ -529,7 +607,10 @@ pub fn parse_time(line: &[u8], year: i64) -> Option<i64> {
             let mut parts = rest.splitn(3, ' ').filter(|p| !p.is_empty());
             let d: i64 = parts.next()?.parse().ok()?;
             let (h, mi, se) = hms(parts.next()?)?;
-            return Some(secs(year, mo as i64 + 1, d, h, mi, se));
+            let t = secs(year, mo as i64 + 1, d, h, mi, se);
+            // syslog no dice el año: en enero, lo de diciembre es del año pasado.
+            let (this_year, today) = today();
+            return Some(if year == this_year && t > today + 2 * 86400 { secs(year - 1, mo as i64 + 1, d, h, mi, se) } else { t });
         }
     }
     let b = s.as_bytes();
@@ -538,15 +619,15 @@ pub fn parse_time(line: &[u8], year: i64) -> Option<i64> {
         let y = s[0..4].parse().ok()?;
         let mo = s[5..7].parse().ok()?;
         let d = s[8..10].parse().ok()?;
-        let (h, mi, se) = hms(&s[11..19])?;
+        let (h, mi, se) = hms(s.get(11..19)?)?;
         return Some(secs(y, mo, d, h, mi, se));
     }
     // dd/mm/yyyy hh:mm:ss
     if b.len() >= 19 && b[2] == b'/' && b[5] == b'/' {
         let d = s[0..2].parse().ok()?;
         let mo = s[3..5].parse().ok()?;
-        let y = s[6..10].parse().ok()?;
-        let (h, mi, se) = hms(s[11..].split(' ').next()?)?;
+        let y = s.get(6..10)?.parse().ok()?;
+        let (h, mi, se) = hms(s.get(11..)?.split(' ').next()?)?;
         return Some(secs(y, mo, d, h, mi, se));
     }
     None
@@ -555,14 +636,14 @@ pub fn parse_time(line: &[u8], year: i64) -> Option<i64> {
 fn time_label(line: &str) -> String {
     // HH:MM de la marca de tiempo, si se reconoce.
     let head: String = line.chars().take(40).collect();
-    let re = regex::Regex::new(r"\b(\d{2}:\d{2})(:\d{2})?\b").unwrap();
-    re.captures(&head).map(|c| c[1].to_string()).unwrap_or_default()
+    static RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"\b(\d{2}:\d{2})(:\d{2})?\b").unwrap());
+    RE.captures(&head).map(|c| c[1].to_string()).unwrap_or_default()
 }
 
 pub fn find_faults_in(s: &Session, groups: &[Group], period_secs: Option<i64>) -> CmdResult<FaultReport> {
     let t0 = std::time::Instant::now();
     let regs = profiles::compile_group_list(groups)?;
-    let set = regex::bytes::RegexSet::new(regs.iter().map(|r| r.as_str())).map_err(|e| E::msg(e.to_string()))?;
+    let set = regex::bytes::RegexSetBuilder::new(regs.iter().map(|r| r.as_str())).size_limit(50 << 20).build().map_err(|e| E::msg(e.to_string()))?;
     let year = chrono::Datelike::year(&chrono::Local::now()) as i64;
 
     // 1.ª pasada (solo si hay periodo): la hora de referencia es la más reciente del log.
@@ -730,8 +811,11 @@ pub fn normalize(line: &[u8]) -> u64 {
     let t = txt.trim_end();
     // salta la marca de tiempo inicial (syslog, ISO o dd/mm/aaaa hh:mm:ss)
     let skip = {
-        let re = regex::Regex::new(r"^(?:[A-Z][a-z]{2}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}|\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?(?:Z|[+-]\d{2}:?\d{2})?|\d{2}/\d{2}/\d{4}\s+\d{2}:\d{2}:\d{2})\s*").unwrap();
-        re.find(t).map(|m| m.end()).unwrap_or(0)
+        // Se compila una vez: antes se hacía en cada línea del registro.
+        static RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+            regex::Regex::new(r"^(?:[A-Z][a-z]{2}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}|\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?(?:Z|[+-]\d{2}:?\d{2})?|\d{2}/\d{2}/\d{4}\s+\d{2}:\d{2}:\d{2})\s*").unwrap()
+        });
+        RE.find(t).map(|m| m.end()).unwrap_or(0)
     };
     let mut h = std::collections::hash_map::DefaultHasher::new();
     let mut in_num = false;
@@ -921,7 +1005,7 @@ mod tests {
         let p = dir.path().join("messages");
         std::fs::write(&p, text).unwrap();
         let (offsets, size) = build_index(&p).unwrap();
-        (dir, Session { file: p, offsets, size, remote: None, filter: None, utf16: false, display: "t".into() })
+        (dir, Session { file: p, offsets, size, remote: None, filter: None, utf16: false, src: PathBuf::new(), busy: Default::default(), display: "t".into() })
     }
 
     #[tokio::test]
@@ -999,6 +1083,15 @@ mod tests {
         assert!(parse_time(b"2026-11-24T21:39:51.123Z x", 2026).is_some());
         assert!(parse_time(b"24/11/2026 21:39:51 x", 2026).is_some());
         assert!(parse_time(b"sin fecha", 2026).is_none());
+        // Bytes raros junto a la fecha: antes podía fallar por dentro.
+        assert!(parse_time("2026-11-24T21:39:5ñ x".as_bytes(), 2026).is_none());
+        assert!(parse_time("24/11/202ñ 21:39:51".as_bytes(), 2026).is_none());
+        assert!(parse_time(b"Nov 24 21:39:51 mx caf\xe9", 2026).is_some());
+        // Lo que saldría en el futuro es del año pasado.
+        let (y, now) = today();
+        let far = chrono::Local::now() + chrono::Duration::days(40);
+        let line = far.format("%b %d 10:00:00 mx").to_string();
+        assert!(parse_time(line.as_bytes(), y).unwrap() < now);
         let a = parse_time(b"Nov 24 21:39:51", 2026).unwrap();
         let b = parse_time(b"Nov 24 22:39:51", 2026).unwrap();
         assert_eq!(b - a, 3600);

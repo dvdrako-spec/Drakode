@@ -170,15 +170,37 @@ pub fn encode(text: &str, encoding: Encoding, eol: Eol) -> Vec<u8> {
             v
         }
         Encoding::Windows1252 => {
-            let (b, _, _) = encoding_rs::WINDOWS_1252.encode(&text);
-            b.into_owned()
+            let (b, _, lost) = encoding_rs::WINDOWS_1252.encode(&text);
+            if !lost {
+                return b.into_owned();
+            }
+            // Lo que no cabe se guarda como «?» (la librería pondría «&#8594;»).
+            let mut v = Vec::with_capacity(text.len());
+            let mut tmp = [0u8; 4];
+            for c in text.chars() {
+                let (b, _, lost) = encoding_rs::WINDOWS_1252.encode(c.encode_utf8(&mut tmp));
+                v.extend_from_slice(if lost { b"?" } else { &b });
+            }
+            v
         }
     }
+}
+
+/// ¿Se perdería algo al guardar este texto con esa codificación?
+pub fn loses(text: &str, encoding: Encoding) -> bool {
+    encoding == Encoding::Windows1252 && encoding_rs::WINDOWS_1252.encode(text).2
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_does_not_fit_in_1252() {
+        assert_eq!(encode("a→ñ€", Encoding::Windows1252, Eol::Lf), b"a?\xf1\x80");
+        assert!(loses("a→", Encoding::Windows1252));
+        assert!(!loses("añ€", Encoding::Windows1252) && !loses("→", Encoding::Utf8));
+    }
 
     #[test]
     fn volver_a_abrir_con_otra_codificacion() {

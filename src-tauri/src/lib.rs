@@ -38,7 +38,7 @@ use tauri::{Emitter, Manager};
 
 /// Aplica Mica (Windows 11) o lo quita. En Windows 10 no hace nada.
 #[tauri::command]
-fn set_mica(window: tauri::WebviewWindow, enabled: bool, dark: bool) -> Result<bool, String> {
+fn set_mica(window: tauri::Window, enabled: bool, dark: bool) -> Result<bool, String> {
     #[cfg(windows)]
     {
         use tauri::window::{Effect, EffectsBuilder};
@@ -124,14 +124,26 @@ fn windows_build() -> u32 {
     })
 }
 
-fn args_paths(args: &[String]) -> Vec<String> {
-    args.iter().skip(1).filter(|a| !a.starts_with('-')).cloned().collect()
+fn args_paths(args: &[String], cwd: &std::path::Path) -> Vec<String> {
+    args.iter()
+        .skip(1)
+        .filter(|a| !a.starts_with('-'))
+        // «"C:\"» llega como «C:"»: la barra final se come la comilla.
+        .map(|a| match a.strip_suffix('"') {
+            Some(p) if p.ends_with(':') => format!("{p}\\"),
+            Some(p) => p.to_string(),
+            None => a.clone(),
+        })
+        .filter(|a| !a.is_empty())
+        // Relativas a la carpeta desde la que se llamó, no a la de Drakode.
+        .map(|a| cwd.join(&a).to_string_lossy().to_string())
+        .collect()
 }
 
 /// Rutas pasadas al abrir Drakode («Abrir con…» o arrastrar sobre el icono).
 #[tauri::command]
 async fn startup_paths() -> Result<Vec<String>, String> {
-    Ok(args_paths(&std::env::args().collect::<Vec<_>>()))
+    Ok(args_paths(&std::env::args().collect::<Vec<_>>(), &std::env::current_dir().unwrap_or_default()))
 }
 
 #[tauri::command]
@@ -252,7 +264,6 @@ async fn context_menu_set(enable: bool) -> Result<(), String> {
     }
 }
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
 /// Si algo falla por dentro, se apunta en diagnostico.log en vez de perderse.
 /// La interfaz guarda un borrador de emergencia de las pestañas sin guardar,
 /// así que aunque Drakode llegara a cerrarse se pueden recuperar al reabrir.
@@ -272,6 +283,7 @@ fn install_panic_hook() {
     }));
 }
 
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let _ = START.set(std::time::Instant::now());
     install_panic_hook();
@@ -293,10 +305,10 @@ pub fn run() {
     builder
         // Una sola ventana: «Abrir con Drakode» con Drakode ya abierto pasa la ruta
         // a la ventana existente (casi instantáneo) en vez de arrancar otro Drakode.
-        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-            let paths = args_paths(&argv);
+        .plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
+            let paths = args_paths(&argv, std::path::Path::new(&cwd));
             let _ = app.emit("open-paths", paths);
-            if let Some(w) = app.get_webview_window("main") {
+            if let Some(w) = app.get_window("main") {
                 let _ = w.unminimize();
                 let _ = w.set_focus();
             }
@@ -528,4 +540,15 @@ pub fn run() {
         ])
         .run(context)
         .expect("error al iniciar Drakode");
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn paths_from_the_command_line() {
+        let v = |a: &[&str]| super::args_paths(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>(), std::path::Path::new("/trabajo"));
+        assert_eq!(v(&["drakode", "--algo", "a.txt", "/x/b.txt"]), vec!["/trabajo/a.txt", "/x/b.txt"]);
+        assert_eq!(v(&["drakode", "/con espacio\""]), vec!["/con espacio"]);
+        assert!(v(&["drakode"]).is_empty());
+    }
 }

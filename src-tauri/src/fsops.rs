@@ -30,6 +30,9 @@ pub struct Entry {
     /// segundos desde 1970
     pub modified: i64,
     pub hidden: bool,
+    /// Es un enlace simbólico (`dir` dice si lleva a una carpeta).
+    #[ts(optional, as = "Option<bool>")]
+    pub link: bool,
 }
 
 #[derive(Serialize)]
@@ -112,19 +115,67 @@ pub async fn write_text_file(path: String, text: String, encoding: Encoding, eol
     Ok(modified_secs(&m))
 }
 
+/// Nombre de un archivo del servidor para guardarlo aquí. En Windows hay
+/// nombres válidos en Linux que no se pueden crear («a:b», «con», «x.») o que
+/// se saldrían de la carpeta («..\\x»).
+pub fn local_name(name: &str) -> String {
+    local_name_for(name, cfg!(windows))
+}
+
+fn local_name_for(name: &str, windows: bool) -> String {
+    if name == "." || name == ".." || name.is_empty() {
+        return "_".repeat(name.len().max(1));
+    }
+    if !windows {
+        return name.replace(['/', '\0'], "_");
+    }
+    let mut s: String = name.chars().map(|c| if c.is_control() || r#"\/:*?"<>|"#.contains(c) { '_' } else { c }).collect();
+    if s.ends_with(['.', ' ']) {
+        s.pop();
+        s.push('_');
+    }
+    let stem = s.split('.').next().unwrap_or("").trim_end().to_uppercase();
+    let port = stem.len() == 4 && (stem.starts_with("COM") || stem.starts_with("LPT")) && stem.ends_with(|c: char| c.is_ascii_digit() && c != '0');
+    if port || matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL") {
+        s.insert(0, '_');
+    }
+    s
+}
+
 /// Escribe a un temporal en la misma carpeta y lo renombra, para no dejar
 /// archivos a medias si algo falla.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let dir = path.parent().unwrap_or(Path::new("."));
     let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-    let tmp = dir.join(format!(".{name}.drakode-tmp"));
+    // Nombre propio en cada guardado: dos a la vez no se mezclan.
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = dir.join(format!(".{name}.{}-{n}.drakode-tmp", std::process::id()));
     // 1.5.3: un archivo de solo lectura no se toca (antes quedaba un temporal
     // de solo lectura huérfano que no se podía borrar).
     let orig = std::fs::metadata(path).ok();
     if orig.as_ref().is_some_and(|m| m.permissions().readonly()) {
         return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "el archivo es de solo lectura"));
     }
-    std::fs::write(&tmp, bytes)?;
+    // Un enlace se escribe a través de él; renombrar encima lo sustituiría.
+    let link = std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink());
+    if link {
+        return std::fs::write(path, bytes);
+    }
+    let mut f = match std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp) {
+        Ok(f) => f,
+        // Sin sitio: escribir encima dejaría el original a medias.
+        Err(e) if e.kind() == std::io::ErrorKind::StorageFull => return Err(e),
+        // La carpeta no deja crear archivos, pero quizá sí escribir en este.
+        Err(_) => return std::fs::write(path, bytes),
+    };
+    // Si falla aquí (disco lleno, red caída) el original sigue intacto.
+    let wrote = std::io::Write::write_all(&mut f, bytes).and_then(|_| f.sync_all());
+    drop(f);
+    if let Err(e) = wrote {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
     // Conserva los permisos del original si existía.
     if let Some(m) = orig {
         let _ = std::fs::set_permissions(&tmp, m.permissions());
@@ -160,6 +211,7 @@ pub async fn list_dir(path: String) -> CmdResult<Vec<Entry>> {
             Ok(m) => m,
             Err(_) => continue,
         };
+        let link = ent.file_type().is_ok_and(|t| t.is_symlink());
         out.push(Entry {
             hidden: is_hidden(&name, &meta),
             name,
@@ -167,6 +219,7 @@ pub async fn list_dir(path: String) -> CmdResult<Vec<Entry>> {
             dir: meta.is_dir(),
             size: if meta.is_dir() { 0 } else { meta.len() },
             modified: modified_secs(&meta),
+            link,
         });
     }
     sort_entries(&mut out);
@@ -214,7 +267,9 @@ pub async fn create_dir(path: String) -> CmdResult<()> {
 
 #[tauri::command]
 pub async fn rename_path(from: String, to: String) -> CmdResult<()> {
-    if Path::new(&to).exists() {
+    // Cambiar solo mayúsculas/minúsculas: en Windows el destino «existe» porque es el mismo.
+    let same = cfg!(windows) && from.to_lowercase() == to.to_lowercase();
+    if !same && Path::new(&to).exists() {
         return Err(E::msg(format!("Ya existe «{to}»")));
     }
     std::fs::rename(&from, &to).map_err(|e| E::io(&from, e))
@@ -307,6 +362,44 @@ mod tests {
         std::fs::write(&p, enc.finish().unwrap()).unwrap();
         let e = read_text_file(p.to_string_lossy().to_string(), None).await.err().unwrap();
         assert_eq!(e.code, "too_big");
+    }
+
+    #[test]
+    fn names_from_the_server() {
+        let w = |n: &str| local_name_for(n, true);
+        assert_eq!(w(".bashrc"), ".bashrc");
+        assert_eq!(w("log 10:20.txt"), "log 10_20.txt");
+        assert_eq!(w("..\\..\\x.exe"), ".._.._x.exe");
+        assert_eq!(w(".."), "__");
+        assert_eq!(w("fin."), "fin_");
+        assert_eq!(w("con.txt"), "_con.txt");
+        assert_eq!(w("com1"), "_com1");
+        assert_eq!(w("comodo"), "comodo");
+        assert_eq!(w("console.log"), "console.log");
+        assert_eq!(local_name_for("a:b", false), "a:b");
+    }
+
+    #[tokio::test]
+    async fn save_leaves_no_leftovers() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("a.txt");
+        for i in 0..5 {
+            write_atomic(&p, format!("v{i}").as_bytes()).unwrap();
+        }
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "v4");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn save_keeps_links() {
+        let dir = tempfile::tempdir().unwrap();
+        let (p, l) = (dir.path().join("real.txt"), dir.path().join("enlace.txt"));
+        std::fs::write(&p, "a").unwrap();
+        std::os::unix::fs::symlink(&p, &l).unwrap();
+        write_atomic(&l, b"b").unwrap();
+        assert!(std::fs::symlink_metadata(&l).unwrap().file_type().is_symlink());
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "b");
     }
 
     #[tokio::test]
