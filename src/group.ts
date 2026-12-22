@@ -316,10 +316,19 @@ export class Group {
       if (/^https?:/i.test(href)) {
         import("@tauri-apps/plugin-opener").then(({ openUrl }) => openUrl(href)).catch(() => toast(href));
       } else if (href && tt.source.kind === "local" && !href.startsWith("#")) {
-        const p = dirname(tt.source.path) + (isWin ? "\\" : "/") + decodeURIComponent(href).replace(/\//g, isWin ? "\\" : "/");
+        const p = dirname(tt.source.path) + (isWin ? "\\" : "/") + safeDecode(href).replace(/\//g, isWin ? "\\" : "/");
         this.ws.openLocal(p);
       }
     }
+  }
+}
+
+/** «100%.md» no es una dirección codificada: se deja como está. */
+function safeDecode(s: string): string {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
   }
 }
 

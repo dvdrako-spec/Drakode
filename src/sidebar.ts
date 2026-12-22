@@ -118,8 +118,8 @@ export class Sidebar {
     }
     this.view = v;
     if (settings.sideView !== v) update({ sideView: v });
-    clear(this.paneHost);
     if (v === "files") {
+      clear(this.paneHost);
       this.paneHost.appendChild(this.explorerEl);
     } else {
       let p = this.panels.get(v);
@@ -127,8 +127,12 @@ export class Sidebar {
         if (v === "search") p = new (await import("./foldersearch")).FolderSearchPanel();
         else if (v === "snippets") p = new (await import("./snippets")).SnippetsPanel();
         else p = new (await import("./connections")).ConnPanel();
+        // Si se pidió dos veces mientras se cargaba, vale la primera.
+        p = this.panels.get(v) || p;
         this.panels.set(v, p);
+        if (this.view !== v) return;
       }
+      clear(this.paneHost);
       this.paneHost.appendChild(p.el);
       p.onShow();
     }
@@ -188,6 +192,7 @@ export class Sidebar {
   }
 
   close() {
+    this.loadSeq++;
     this.root = { kind: "none" };
     this.nodes = [];
     this.render();
@@ -203,20 +208,26 @@ export class Sidebar {
     return list;
   }
 
-  async load() {
+  private loadSeq = 0;
+  /** false = mientras se leía se abrió otra carpeta. */
+  async load(): Promise<boolean> {
+    const seq = ++this.loadSeq;
     const r = this.root;
     if (r.kind === "none") {
       this.render();
-      return;
+      return true;
     }
     try {
       const list = await this.list(r.path);
+      if (seq !== this.loadSeq || this.root !== r) return false;
       this.nodes = list.map((e) => ({ entry: e, children: null, open: false, depth: 0 }));
     } catch (e) {
+      if (seq !== this.loadSeq || this.root !== r) return false;
       toast(errMsg(e), "error");
       this.nodes = [];
     }
     this.render();
+    return true;
   }
 
   /** Recarga conservando las carpetas abiertas. */
@@ -227,9 +238,11 @@ export class Sidebar {
       if (n.children) walk(n.children);
     });
     walk(this.nodes);
-    await this.load();
+    if (!(await this.load())) return;
+    const seq = this.loadSeq;
     const reopen = async (ns: Node[]) => {
       for (const n of ns) {
+        if (seq !== this.loadSeq) return;
         if (n.entry.dir && openPaths.has(n.entry.path)) {
           await this.expand(n, false);
           if (n.children) await reopen(n.children);
@@ -237,6 +250,7 @@ export class Sidebar {
       }
     };
     await reopen(this.nodes);
+    if (seq !== this.loadSeq) return;
     this.renderTree();
   }
 
@@ -273,7 +287,10 @@ export class Sidebar {
   async reveal(path: string) {
     if (this.root.kind !== "local" || !path) return;
     const root = this.root.path;
-    if (!path.toLowerCase().startsWith(root.toLowerCase())) return;
+    const base = root.replace(/[\\/]+$/, "").toLowerCase();
+    const rest = path.toLowerCase();
+    // «clientes2» no está dentro de «clientes».
+    if (!rest.startsWith(base) || !/^[\\/]/.test(rest.slice(base.length))) return;
     const parts = path.slice(root.length).replace(/^[\\/]+/, "").split(/[\\/]/);
     let level = this.nodes;
     let cur = root;
@@ -368,7 +385,7 @@ export class Sidebar {
       const where = r.connName ? `${r.connName} · ${remoteParent(r.path)}` : dirname(r.path);
       return h("button.recent", {
         title: r.path,
-        onclick: () => this.openRecent(r),
+        onclick: () => this.openRecent(r).catch((e) => toast(errMsg(e), "error")),
         oncontextmenu: (e: MouseEvent) => {
           e.preventDefault();
           contextMenu(e.clientX, e.clientY, [{ label: "Quitar de recientes", action: () => { removeRecent(r); this.render(); } }]);

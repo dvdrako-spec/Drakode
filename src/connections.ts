@@ -732,7 +732,14 @@ export class ConnPanel implements SidePanel {
     items.push({ label: "Plegar todas", action: () => {
       const set = new Set<string>();
       const walk = (x: Folder) => x.folders.forEach((s) => { set.add(s.path); walk(s); });
-      walk(this.tree(app.remote.conns));
+      walk(this.tree(app.remote.conns.filter((c) => !c.shared)));
+      // El árbol común guarda sus carpetas con «t:» delante.
+      const mine = [...set];
+      set.clear();
+      walk(this.tree(app.remote.conns.filter((c) => c.shared)));
+      const team = [...set].map((k) => `t:${k}`);
+      set.clear();
+      [...mine, ...team].forEach((k) => set.add(k));
       update({ connFolded: [...set] });
       this.render();
     } });

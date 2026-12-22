@@ -40,7 +40,9 @@ export function titlebar(): { el: HTMLElement; tabs: HTMLElement; renderWhere: (
     const list = h("div.pop-list");
     renderTaskList(list);
     popover(b, h("div", null, h("div.pop-head", null, "En segundo plano"), list), 360);
-    import("./tasks").then((m) => m.onTasks(() => { if (list.isConnected) renderTaskList(list); }));
+    import("./tasks").then((m) => {
+      const off = m.onTasks(() => (list.isConnected ? renderTaskList(list) : off()));
+    });
   });
   const bell: HTMLElement = iconButton(I.bell, "Notificaciones", null, () => noticesPanel(bell), "tb-btn.tb-bell");
   const bellN = h("span.bell-n");

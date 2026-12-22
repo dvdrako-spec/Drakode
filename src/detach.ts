@@ -9,6 +9,8 @@ import { errMsg } from "./util";
 
 interface Handoff {
   ref: SessionRef;
+  /** Por si la ventana nueva no encuentra la conexión en su lista. */
+  conn?: Conn;
   term?: { termId: number; logFile: string; screen: string };
 }
 
@@ -18,7 +20,7 @@ export async function detachTab(t: Tab) {
     toast("Esta pestaña no se puede sacar a otra ventana");
     return;
   }
-  const handoff: Handoff = { ref };
+  const handoff: Handoff = { ref, conn: t.tabConn() || undefined };
   const term = t as unknown as { release?: () => Handoff["term"] | null };
   if (term.release && (ref.type === "term" || ref.type === "pwsh")) {
     const r = term.release();
@@ -45,7 +47,8 @@ export async function receiveHandoff(): Promise<boolean> {
     return true;
   }
   document.body.classList.add("detached");
-  await openRef(h.ref, h.term);
+  if (h.conn && !app.remote.conns.some((c) => c.id === h.conn!.id)) app.remote.conns.push(h.conn);
+  await openRef(h.ref, h.term).catch((e) => toast(errMsg(e), "error", 9000));
   return true;
 }
 

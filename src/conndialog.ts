@@ -219,13 +219,13 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
       note.textContent = proto === "ssh"
         ? "Drakode guarda el nombre, la IP, el puerto y el usuario. La contraseña se pide al conectar y no se guarda en disco."
         : proto === "rdp" ? "Se abre en una pestaña de Drakode (o con mstsc, según los ajustes). La contraseña se pide al conectar y no se guarda en disco."
-        : proto === "web" ? "Se abre en tu navegador. Si pasa por el SSH del cliente, Drakode abre el túnel y cambia la dirección."
+        : proto === "web" ? `Se abre en ${settings.webMode === "browser" ? "tu navegador" : "una pestaña de Drakode"}. Si pasa por el SSH del cliente, Drakode abre el túnel solo.`
         : "Guarda un usuario y una nota para tenerlos a mano (copiar con clic derecho). Nunca la contraseña.";
       submitBtn.textContent = existing ? "Guardar" : proto === "ssh" ? "Guardar y conectar" : "Guardar";
     };
 
-    const collect = (): Conn => ({
-      ...c,
+    const collect = (base: Conn = c): Conn => ({
+      ...base,
       protocol: proto,
       name: name.value.trim() || host.value.trim() || url.value.trim(),
       host: host.value.trim(),
@@ -249,8 +249,16 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
     });
 
     const msg = h("div");
+    /** Fallo en lo escrito, o "" si se puede usar. */
+    const badPort = (conn: Conn): string => {
+      if (proto !== "ssh" && proto !== "rdp") return "";
+      return conn.port >= 1 && conn.port <= 65535 ? "" : "El puerto va de 1 a 65535";
+    };
+    const say = (cls: "ok" | "err", text: string) => msg.replaceChildren(h(`div.${cls}`, null, text));
     const test = async () => {
       const conn = collect();
+      const bad = conn.host ? badPort(conn) : "Falta el servidor";
+      if (bad) return say("err", bad);
       clear(msg);
       msg.appendChild(h("div.ok", null, "Probando…"));
       if (conn.jump && !(await rv.ensureConnected(conn.jump))) {
@@ -258,24 +266,27 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
         msg.appendChild(h("div.err", null, "No se pudo abrir el bastión."));
         return;
       }
-      try {
-        const home = await api.sftpTest(conn, secret.value || undefined);
-        clear(msg);
-        msg.appendChild(h("div.ok", null, `Conexión correcta. Carpeta de inicio: ${home}`));
-      } catch (e) {
-        clear(msg);
-        if (errCode(e) === "hostkey_unknown") {
-          const fp = errMsg(e);
-          if (await rv.askHostKey(conn, fp)) {
-            try {
-              const home = await api.sftpTest(conn, secret.value || undefined, fp);
-              msg.appendChild(h("div.ok", null, `Conexión correcta. Carpeta de inicio: ${home}`));
-            } catch (e2) {
-              msg.appendChild(h("div.err", null, errMsg(e2)));
-            }
-          }
-        } else msg.appendChild(h("div.err", null, errMsg(e)));
+      let pw = secret.value || undefined;
+      let accept: string | undefined;
+      // Como al conectar: pregunta por la huella (nueva o cambiada) y la contraseña.
+      for (let i = 0; i < 6; i++) {
+        try {
+          const home = await api.sftpTest(conn, pw, accept);
+          return say("ok", `Conexión correcta. Carpeta de inicio: ${home}`);
+        } catch (e) {
+          const code = errCode(e);
+          if (code === "hostkey_unknown" || code === "hostkey_changed") {
+            const [fp, old] = errMsg(e).split("|");
+            if (!(await rv.askHostKey(conn, fp, code === "hostkey_changed" ? old : undefined))) return say("err", "No se aceptó la huella del servidor.");
+            accept = fp;
+          } else if (code === "need_secret") {
+            const v = await prompt("Probar la conexión", conn.auth === "key" ? "Frase de paso de la clave (no se guarda)" : `Contraseña de ${conn.user ? conn.user + "@" : ""}${conn.host} (no se guarda)`, "", { password: true, okLabel: "Probar" });
+            if (!v) return say("err", "Hace falta la contraseña para probar.");
+            pw = v;
+          } else return say("err", errMsg(e));
+        }
       }
+      say("err", "No se pudo probar la conexión.");
     };
 
     const submit = async () => {
@@ -286,6 +297,8 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
         msg.appendChild(h("div.err", null, proto === "web" ? "Falta la dirección" : needHost ? "Falta el servidor" : "Falta el nombre"));
         return;
       }
+      const bad = badPort(conn);
+      if (bad) return say("err", bad);
       for (const t of conn.tunnels) {
         if (!t.bindPort && t.kind !== "local") {
           clear(msg);
@@ -344,9 +357,14 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
       h("div.buttons", null,
         testBtn,
         existing ? h("button.btn.danger", { type: "button", onclick: async () => {
-          if (await confirm(`¿Borrar la conexión «${c.name}»?`, "Se quita de la lista. No afecta al servidor.", "Borrar", true)) {
-            await rv.disconnect(c.id);
-            await api.connDelete(c.id);
+          if (await confirm(`¿Borrar la conexión «${c.name}»?`, "Va a la papelera 30 días. No afecta al servidor.", "Borrar", true)) {
+            try {
+              await (await import("./trash")).toTrash([c]);
+              await rv.disconnect(c.id);
+              await api.connDelete(c.id);
+            } catch (e) {
+              return say("err", errMsg(e));
+            }
             await rv.reloadConns();
             if (rv.current?.id === c.id) rv.current = null;
             rv.render();
@@ -362,32 +380,44 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
     // 2.0: editar una conexión abre un inspector a la derecha, encima de la sesión
     // (no la redimensiona), y cada campo se guarda al salir de él.
     const inspector = !!existing && !existing.shared && !existing.temporary;
-    let saveQuiet = async () => {};
+    let saveQuiet = async (_last = false) => {};
     if (inspector) {
       d.classList.add("inspector");
-      saveQuiet = async () => {
-        const conn = collect();
+      let turn: Promise<void> = Promise.resolve();
+      // De uno en uno: si no, un guardado viejo podía llegar después del nuevo.
+      saveQuiet = (last = false) => (turn = turn.then(() => saveNow(last)));
+      const saveNow = async (last: boolean) => {
+        // Encima de la conexión como está ahora (puede haberse enlazado a Bitwarden mientras).
+        const conn = collect(rv.conns.find((x) => x.id === c.id) || c);
         if (!conn.name || (!conn.host && !conn.url)) return;
+        const bad = badPort(conn);
+        if (bad) {
+          if (last) toast(`No se ha guardado: ${bad.toLowerCase()}`, "error");
+          else say("err", bad);
+          return;
+        }
         if (!conn.host) conn.host = conn.url || conn.name;
         try {
           await api.connSave(conn);
           await rv.reloadConns();
           app.sidebar.connsChanged?.();
           saved.textContent = "Guardado";
+          clear(msg);
           setTimeout(() => (saved.textContent = ""), 1500);
         } catch (e) {
+          if (last) toast(errMsg(e), "error");
           clear(msg);
           msg.appendChild(h("div.err", null, errMsg(e)));
         }
       };
       const saved = h("span.insp-saved", { "aria-live": "polite" });
-      d.prepend(h("div.insp-head", null, h("span.insp-title", null, "Se guarda al salir de cada campo"), saved, iconButton(I.x, "Cerrar", "Esc", () => saveQuiet().then(() => fin(collect())), "icon-btn")));
+      d.prepend(h("div.insp-head", null, h("span.insp-title", null, "Se guarda al salir de cada campo"), saved, iconButton(I.x, "Cerrar", "Esc", () => saveQuiet(true).then(() => fin(collect())), "icon-btn")));
       d.addEventListener("change", (e) => {
         if ((e.target as HTMLElement).closest("input[type=password]")) return;
         saveQuiet();
       });
     }
-    const close = modal(d, () => (inspector ? saveQuiet().then(() => fin(collect())) : fin(null)), { side: inspector });
+    const close = modal(d, () => (inspector ? saveQuiet(true).then(() => fin(collect())) : fin(null)), { side: inspector });
     setTimeout(() => (existing ? name : proto === "web" ? url : host).focus(), 0);
   });
 }

@@ -34,6 +34,16 @@ export function installHistoryPanel() {
   };
 }
 
+/** Texto de una versión, o null (y aviso) si no se puede leer. */
+async function read(t: TextTab, id: Version["id"]): Promise<string | null> {
+  try {
+    return await api.historyRead(t.historyKey(), id);
+  } catch (e) {
+    toast(errMsg(e), "error");
+    return null;
+  }
+}
+
 async function fill(t: TextTab, body: HTMLElement) {
   let versions: Version[] = [];
   try {
@@ -57,14 +67,16 @@ async function fill(t: TextTab, body: HTMLElement) {
       desc ? h("div.vd", null, desc) : null,
       h("div.vb", null,
         h("button.btn.small", { onclick: async () => {
-          const text = await api.historyRead(t.historyKey(), v.id);
+          const text = await read(t, v.id);
+          if (text === null) return;
           const m = await import("./compare");
           m.compareWithVersion(t, text, v.ts, KIND[v.kind] || v.kind);
         } }, "Comparar"),
         h("button.btn.small", { onclick: async () => {
           const ok = await confirm("¿Restaurar esta versión?", "Se sustituye el contenido del editor (puedes deshacerlo con Ctrl+Z). No se sube ni se guarda hasta que pulses Guardar.", "Restaurar");
           if (!ok) return;
-          const text = await api.historyRead(t.historyKey(), v.id);
+          const text = await read(t, v.id);
+          if (text === null) return;
           app.ws.replaceContent(t, text);
           toast("Versión restaurada en el editor. Guarda para aplicarla.");
         } }, "Restaurar"),

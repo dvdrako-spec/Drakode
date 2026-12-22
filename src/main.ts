@@ -11,6 +11,7 @@ import { installHistoryPanel } from "./historyview";
 import { I } from "./icons";
 import { RemoteView } from "./remote";
 import { FilesTab, filesActive, openFiles } from "./filestab";
+import { flushHistory } from "./cmdhistory";
 import { flushSettings, loadSettings, onSettingsChange, settings } from "./settings";
 import { Sidebar } from "./sidebar";
 import { titlebar, Toolbar } from "./toolbar";
@@ -264,6 +265,7 @@ async function main() {
       await ws.clearDrafts().catch(() => {});
       // Los ajustes se guardan con retardo: los últimos no se pierden al salir.
       await flushSettings();
+      await flushHistory();
       await win.destroy();
     } catch (e) {
       toast(errMsg(e), "error");

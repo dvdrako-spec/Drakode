@@ -9,6 +9,7 @@ import { CustomTab, StatusItem } from "./workspace";
 const ROW = 16;
 const CHUNK = 64 * 1024;
 const LINE_H = 20;
+const MAX_PX = 16_000_000;
 
 export class HexTab extends CustomTab {
   type = "hex" as const;
@@ -21,6 +22,12 @@ export class HexTab extends CustomTab {
   private chunks = new Map<number, Uint8Array>();
   private loading = new Set<number>();
   private sel = -1;
+  /** Trozos que han fallado y cuándo se pueden volver a pedir. */
+  private failed = new Map<number, number>();
+  private ro: ResizeObserver;
+  /** Primera fila que se ve. */
+  private first = 0;
+  private lock = false;
 
   constructor(public conn: string, public connName: string, public path: string) {
     super();
@@ -35,12 +42,23 @@ export class HexTab extends CustomTab {
     this.rows = h("div.hex-rows");
     this.spacer = h("div.hex-spacer", null, this.rows);
     this.scroller = h("div.hex-scroll", { tabindex: "0" }, this.spacer);
-    this.scroller.addEventListener("scroll", () => this.render());
+    this.scroller.addEventListener("scroll", () => {
+      if (!this.lock) this.first = this.rowAt(this.scroller.scrollTop);
+      this.lock = false;
+      this.render();
+    });
+    this.scroller.addEventListener("wheel", (e) => {
+      if (!this.scaled() || e.ctrlKey) return;
+      // Con el archivo comprimido en la barra, la rueda va por filas.
+      e.preventDefault();
+      this.toRow(this.first + Math.round(e.deltaMode === 1 ? e.deltaY : e.deltaY / LINE_H));
+    }, { passive: false });
     this.el = h("div.hex-tab", null,
       h("div.term-bar", null, h("span.term-where", null, `${connName ? connName + ":" : ""}${path}`), h("span.grow"), this.info, goto),
       h("div.hex-head", null, h("span.hex-off", null, "Posición"), h("span.hex-bytes", null, Array.from({ length: ROW }, (_, i) => i.toString(16).toUpperCase().padStart(2, "0")).join(" ")), h("span.hex-asc", null, "Texto")),
       this.scroller);
-    new ResizeObserver(() => this.render()).observe(this.scroller);
+    this.ro = new ResizeObserver(() => this.render());
+    this.ro.observe(this.scroller);
     this.load(0);
   }
 
@@ -62,9 +80,37 @@ export class HexTab extends CustomTab {
   onShow() {
     this.render();
   }
+  dispose() {
+    this.ro.disconnect();
+  }
+
+  private total() {
+    return Math.ceil(this.size / ROW);
+  }
+  /** El navegador no pinta cajas de más de ~33 millones de píxeles (unos 26 MB de archivo). */
+  private scaled() {
+    return this.total() * LINE_H > MAX_PX;
+  }
+  private maxRow() {
+    return Math.max(0, this.total() - Math.floor(this.scroller.clientHeight / LINE_H) + 1);
+  }
+  private rowAt(top: number): number {
+    if (!this.scaled()) return Math.floor(top / LINE_H);
+    const range = MAX_PX - this.scroller.clientHeight;
+    return Math.round((top / Math.max(1, range)) * this.maxRow());
+  }
+  private toRow(row: number) {
+    this.first = Math.max(0, Math.min(Math.round(row), this.maxRow()));
+    const top = this.scaled() ? (this.first / Math.max(1, this.maxRow())) * (MAX_PX - this.scroller.clientHeight) : this.first * LINE_H;
+    const before = this.scroller.scrollTop;
+    this.lock = true;
+    this.scroller.scrollTop = top;
+    if (this.scroller.scrollTop === before) this.lock = false;
+    this.render();
+  }
 
   private async load(chunk: number) {
-    if (this.loading.has(chunk) || this.chunks.has(chunk)) return;
+    if (this.loading.has(chunk) || this.chunks.has(chunk) || (this.failed.get(chunk) || 0) > Date.now()) return;
     this.loading.add(chunk);
     try {
       const r = await api.hexRead(this.conn, this.path, chunk * CHUNK, CHUNK);
@@ -75,11 +121,13 @@ export class HexTab extends CustomTab {
       this.chunks.set(chunk, a);
       // No guardar demasiado en memoria.
       if (this.chunks.size > 64) this.chunks.delete(this.chunks.keys().next().value!);
-      this.spacer.style.height = `${Math.ceil(this.size / ROW) * LINE_H}px`;
+      this.failed.delete(chunk);
+      this.spacer.style.height = `${Math.min(MAX_PX, this.total() * LINE_H)}px`;
       this.info.textContent = fmtSize(this.size);
       this.render();
       app.ws.renderStatus();
     } catch (e) {
+      this.failed.set(chunk, Date.now() + 5000);
       toast(errMsg(e), "error");
     } finally {
       this.loading.delete(chunk);
@@ -96,16 +144,14 @@ export class HexTab extends CustomTab {
   goTo(off: number) {
     const o = Math.max(0, Math.min(off, Math.max(0, this.size - 1)));
     this.sel = o;
-    this.scroller.scrollTop = Math.floor(o / ROW) * LINE_H - this.scroller.clientHeight / 3;
-    this.render();
+    this.toRow(Math.floor(o / ROW) - Math.floor(this.scroller.clientHeight / LINE_H / 3));
     app.ws.renderStatus();
   }
 
   private render() {
-    const top = this.scroller.scrollTop;
-    const first = Math.floor(top / LINE_H);
+    const first = this.first;
     const count = Math.ceil(this.scroller.clientHeight / LINE_H) + 2;
-    this.rows.style.transform = `translateY(${first * LINE_H}px)`;
+    this.rows.style.transform = `translateY(${this.scaled() ? this.scroller.scrollTop : first * LINE_H}px)`;
     const frag = document.createDocumentFragment();
     for (let r = first; r < first + count; r++) {
       const off = r * ROW;
