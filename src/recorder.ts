@@ -114,7 +114,7 @@ class PlayerTab extends CustomTab {
       cols: head.width || 120,
       rows: head.height || 32,
       fontFamily: '"JetBrains Mono Variable", "JetBrains Mono", Consolas, monospace',
-      fontSize: settings.termFontSize || 15,
+      fontSize: settings.termFontSize || 13,
       lineHeight: 1.2,
       disableStdin: true,
       scrollback: 20000,

@@ -23,6 +23,7 @@ export class Blocks {
   private down: { x: number; y: number } | null = null;
 
   constructor(private term: Terminal, private host: HTMLElement) {
+    this.sync();
     this.hover = h("div.tb-hover");
     host.appendChild(this.hover);
     host.addEventListener("mousedown", (e) => {
@@ -52,9 +53,20 @@ export class Blocks {
     return this.term.buffer.active;
   }
 
+  /** A diario, solo si se activa en Ajustes: la sesión se queda como es. Al presentar, siempre. */
+  get on() {
+    return settings.termBlocks || P.on;
+  }
+
+  /** Al empezar o terminar de presentar, o al cambiar Ajustes. */
+  sync() {
+    this.host.classList.toggle("tb-on", this.on);
+    if (!this.on) this.close();
+  }
+
   /** ¿Se puede? No en programas a pantalla completa ni si el equipo usa el ratón. */
   private usable() {
-    return settings.termBlocks && this.buf.type === "normal" && this.term.modes.mouseTrackingMode === "none";
+    return this.on && this.buf.type === "normal" && this.term.modes.mouseTrackingMode === "none";
   }
 
   /** Se va a mandar un Intro: si la línea es un comando, empieza un bloque. */
@@ -65,7 +77,7 @@ export class Blocks {
     const sp = splitPrompt(this.text(y));
     if (!sp?.command.trim()) return;
     this.learn(sp.prompt);
-    if (!settings.termBlocks || this.marks.some((m) => m.line === y)) return;
+    if (this.marks.some((m) => m.line === y)) return;
     const marker = this.term.registerMarker(y - cur);
     if (!marker) return;
     this.marks.push(marker);

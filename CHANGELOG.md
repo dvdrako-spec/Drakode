@@ -7,7 +7,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ### Añadido
 - Modo Presentar (F9 o el botón de arriba) para formaciones y reuniones: letra grande, sin árbol ni avisos y con datos ficticios en la terminal, el árbol y las pestañas. Barra con foco, lupa, lápiz, teclas en pantalla (nunca lo que el equipo no repite, como las contraseñas), tema claro para proyector y telón con cuenta atrás. Al terminar, todo vuelve a como estaba.
-- Terminal por bloques: un clic en un comando ya ejecutado lo destaca y apaga el resto; ↑ y ↓ pasan a otro y Esc vuelve. Se puede quitar en Ajustes.
+- Terminal por bloques al presentar: un clic en un comando ya ejecutado lo destaca y apaga el resto; ↑ y ↓ pasan a otro y Esc vuelve. A diario la terminal se queda como estaba; quien los quiera siempre los activa en Ajustes.
 - Inicio con las sesiones abiertas en miniatura, los clientes y el buscador.
 - El logo se dibuja mientras conecta y se pone en rojo si falla.
 - Tamaño de letra de la terminal en Ajustes y con Ctrl +, Ctrl - y Ctrl 0 (antes era fijo).
@@ -19,7 +19,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 ### Cambiado
 - El marco de la ventana toma el color del cliente con el que se trabaja y los botones principales dejan de ser azules.
 - Página del cliente con cabecera de su color, y Archivos y Ajustes con filas y controles más grandes. La transferencia en marcha se ve de lejos.
-- Letra más grande por defecto: 15 en la terminal y 14 en el editor.
+- Letra del editor más grande por defecto: 14.
 - Nueva conexión: un campo para pegar una IP, `usuario@ip`, una web o el nombre de la entrada de Bitwarden rellena el resto, y lo menos usado queda en «Más opciones».
 - Bitwarden: volver a cargar el árbol respeta la IP y el usuario corregidos a mano mientras la entrada no cambie en la bóveda.
 - Bitwarden: Drakode carga solo la colección CLIENTES. Si la cuenta no la tiene (p. ej. una personal), lee la bóveda entera como antes.
