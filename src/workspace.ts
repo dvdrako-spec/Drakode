@@ -20,6 +20,8 @@ import { CustomTab, SessionRef, StatusItem, Tab, TAB_COLORS, TabRef, TextTab } f
 import { baseExtensions, langC, langExt, roC, tabC, tabExt, wrapC, wsC } from "./editorext";
 import { whitespaceExt } from "./editmenu";
 import { nppC, nppExt } from "./npp";
+import { colorMenus, lineMarksExt, markedCount } from "./linemarks";
+import { foldPattern } from "./foldtext";
 import { formatForSave, hasLsp, ideC, ideClose, ideExt } from "./ide";
 import { renderBreadcrumbs, updateBreadcrumbs } from "./breadcrumbs";
 
@@ -385,6 +387,7 @@ export class Workspace {
     if (u.docChanged || u.selectionSet || u.transactions.some((tr) => tr.effects.length)) {
       this.renderStatus();
       updateBreadcrumbs(g.content, u.view);
+      g.find?.syncFilter();
       if (!u.docChanged && u.transactions.some((tr) => tr.effects.length)) g.updateStructure();
     }
   };
@@ -449,6 +452,7 @@ export class Workspace {
       doc,
       extensions: [
         baseExtensions(this.onUpdate),
+        lineMarksExt(),
         langC.of(langExt(t.lang)),
         wrapC.of(settings.wrap ? EditorView.lineWrapping : []),
         roC.of([EditorState.readOnly.of(t.readonly), EditorView.editable.of(!t.readonly)]),
@@ -526,6 +530,7 @@ export class Workspace {
     g.renderTabs();
     g.renderContent();
     if (t instanceof TextTab) {
+      g.find?.syncFilter();
       g.find?.apply();
       setTimeout(() => g.view?.focus(), 0);
     }
@@ -952,7 +957,7 @@ export class Workspace {
     const sel = v ? v.state.sliceDoc(v.state.selection.main.from, v.state.selection.main.to) : "";
     const q = (await prompt("Buscar en las pestañas abiertas", "Texto a buscar", sel.includes("\n") ? "" : sel))?.trim();
     if (!q) return;
-    const ql = q.toLocaleLowerCase("es");
+    const re = new RegExp(foldPattern(q), "iu"); // sin mirar mayúsculas ni tildes
     const hits: MenuItem[] = [];
     let total = 0;
     for (const t of this.allTabs()) {
@@ -960,7 +965,7 @@ export class Workspace {
       const st = t.group?.active === t && t.group.view ? t.group.view.state : t.state;
       for (let n = 1; n <= st.doc.lines; n++) {
         const line = st.doc.line(n).text;
-        if (!line.toLocaleLowerCase("es").includes(ql)) continue;
+        if (!re.test(line)) continue;
         total++;
         if (hits.length < 40) {
           hits.push({ label: `${t.title()} · ${n}: ${line.trim().slice(0, 70)}`, action: () => { this.activate(t); this.goToLine(n, 1); } });
@@ -1512,6 +1517,8 @@ export class Workspace {
       const line = st.doc.lineAt(sel.head);
       const selLen = Math.abs(sel.to - sel.from);
       items.push({ text: `Ln ${fmtNum(line.number)}, Col ${sel.head - line.from + 1}${selLen ? ` (${fmtNum(selLen)} sel.)` : ""}`, tip: "Ir a la línea (Ctrl+G)", onClick: () => this.askGoToLine() });
+      const marked = markedCount(st);
+      if (marked) items.push({ text: `${fmtNum(marked)} ${marked === 1 ? "marcada" : "marcadas"}`, tip: "Líneas marcadas con color: ver solo esas (Ctrl+9)", onClick: (e) => { if (this.view) contextMenu(e.clientX, e.clientY - 200, colorMenus(this.view)[2].items!); } });
       if (t.lang.id === "markdown") items.push({ text: `${fmtNum(wordCount(st.doc.toString()))} palabras` });
       else items.push({ text: settings.insertSpaces ? `Espacios: ${settings.tabSize}` : `Tabulación: ${settings.tabSize}`, tip: "Sangría", onClick: (e) => this.indentMenu(e) });
       items.push({ text: ENCODING_LABEL[t.encoding], tip: "Codificación al guardar", onClick: (e) => this.encodingMenu(t, e) });

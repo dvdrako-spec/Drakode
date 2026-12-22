@@ -2,7 +2,7 @@
 // marcar con colores, ver el fin de línea, macros, autocompletar palabras,
 // hash y reemplazar en todas las pestañas.
 import { completeAnyWord, autocompletion } from "@codemirror/autocomplete";
-import { Compartment, EditorSelection, Extension, Prec, RangeSet, RangeSetBuilder, StateEffect, StateField } from "@codemirror/state";
+import { Compartment, EditorSelection, EditorState, Extension, Prec, RangeSet, RangeSetBuilder, StateEffect, StateField } from "@codemirror/state";
 import { Decoration, DecorationSet, EditorView, gutter, GutterMarker, keymap, runScopeHandlers, ViewPlugin, ViewUpdate, WidgetType } from "@codemirror/view";
 import { deleteLine, moveLineDown, moveLineUp, toggleComment } from "@codemirror/commands";
 import { app } from "./app";
@@ -102,7 +102,7 @@ export const MARK_COLORS: [string, string][] = [
 ];
 const addStyle = StateEffect.define<{ style: number; text: string }>();
 const clearStyle = StateEffect.define<number>(); // -1 = todos
-const markDecos = MARK_COLORS.map((_, i) => Decoration.mark({ class: `cm-mk cm-mk-${i}` }));
+const markDecos = MARK_COLORS.map((_, i) => Decoration.mark({ class: `cm-mk cm-mk-${i}`, mk: i }));
 
 interface StyleState { words: { style: number; text: string }[]; decos: DecorationSet }
 
@@ -147,6 +147,12 @@ export function markWithStyle(v: EditorView, style: number) {
   }
   if (!text || text.includes("\n")) return toast("Selecciona una palabra o un texto de una línea");
   v.dispatch({ effects: addStyle.of({ style, text }) });
+}
+
+/** Textos marcados de este documento (para ver solo sus líneas). */
+export const stylesOf = (st: EditorState): DecorationSet => st.field(styles, false)?.decos || Decoration.none;
+export function styledRanges(st: EditorState, fn: (from: number, style: number) => void) {
+  stylesOf(st).between(0, st.doc.length, (from, _to, d) => { fn(from, d.spec.mk); });
 }
 
 export function clearStyles(v: EditorView, style = -1) {

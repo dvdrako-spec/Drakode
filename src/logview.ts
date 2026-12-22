@@ -11,6 +11,8 @@ import { renderMarkdown } from "./markdown";
 import { CustomTab, StatusItem, TabRef } from "./workspace";
 import { Bookmark, detectProfile, follow, levelOf, loadBookmarks, loadProfiles, storeBookmarks } from "./logshared";
 import { followNumber } from "./logfollow";
+import { foldPattern } from "./foldtext";
+import { MARK_COLORS } from "./npp";
 
 // Se siguen pudiendo importar desde aquí.
 export { detectProfile, invalidateProfiles, loadProfiles } from "./logshared";
@@ -19,6 +21,8 @@ export { followNumber, setFollowTerm } from "./logfollow";
 const ROW = 22;
 const CHUNK = 200;
 const MAX_PX = 8_000_000;
+/** Tope de líneas que se marcan o copian de una vez. */
+const MAX_MARK = 50_000;
 
 export class LogTab extends CustomTab {
   type = "log" as const;
@@ -47,7 +51,15 @@ export class LogTab extends CustomTab {
   private ro: ResizeObserver;
   private closed = false;
   private hl: RegExp | null = null;
-  private opts = { regex: false, case: false, invert: false };
+  private opts = { regex: false, case: false, invert: false, accents: false };
+  /** 2.3.1: líneas marcadas con color (número de línea → color y texto). */
+  private marks = new Map<number, { c: number; text: string }>();
+  /** Viendo solo las marcadas: su color (-1 = todas). null = no. */
+  private colorView: number | null = null;
+  private colorLines: LogLine[] = [];
+  /** Líneas elegidas con clic y Mayús+clic (posiciones de la vista, no números de línea). */
+  private range: { a: number; b: number } | null = null;
+  private longest = 0;
   private following = false;
   private followTimer: number | undefined;
   private scrollLock = false;
@@ -197,6 +209,7 @@ export class LogTab extends CustomTab {
       h("label.field", null, svg(I.filter), this.filterInput),
       chip("Expresión regular", "regex", ".*", true),
       chip("Distinguir mayúsculas", "case", "Aa"),
+      chip("Distinguir tildes (como ≠ cómo)", "accents", "Tildes"),
       chip("Ocultar coincidencias (mostrar las demás)", "invert", "Ocultar coincidencias"),
       h("button.chip", { onclick: (e: MouseEvent) => this.savedMenu(e.clientX, e.clientY + 10) }, "Filtros guardados ▾"),
       followBtn,
@@ -264,18 +277,22 @@ export class LogTab extends CustomTab {
     if (!this.info) return;
     const q = this.filterInput.value;
     this.statsEl.textContent = q ? "Filtrando…" : "";
+    // Sin distinguir tildes se busca con una expresión regular equivalente.
+    const fold = !this.opts.regex && !this.opts.accents;
     try {
-      const fi = await this.runFilter(q, this.opts.regex, this.opts.case, this.opts.invert);
+      const fi = await this.runFilter(q && fold ? foldPattern(q) : q, this.opts.regex || fold, this.opts.case, this.opts.invert);
       if (!fi) return;
+      this.colorView = null;
+      this.range = null;
       this.fInfo = fi;
       this.filtered = !!q;
       this.count = q ? fi.matched : fi.total;
       this.hl = null;
       if (q && !this.opts.invert) {
         try {
-          let src = this.opts.regex ? q.replace(/^\(\?i\)/, "") : q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+          const src = fold ? foldPattern(q) : this.opts.regex ? q.replace(/^\(\?i\)/, "") : q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
           const ci = !this.opts.case || /^\(\?i\)/.test(q);
-          this.hl = new RegExp(src, ci ? "gi" : "g");
+          this.hl = new RegExp(src, (ci ? "gi" : "g") + (fold ? "u" : ""));
         } catch {
           this.hl = null;
         }
@@ -297,6 +314,16 @@ export class LogTab extends CustomTab {
     clear(s);
     if (!this.info) return;
     const total = this.fInfo?.total ?? this.info.lines;
+    if (this.colorView !== null) {
+      const chip = (c: number, label: string, el: Node | string) =>
+        h("button.chip", { "aria-pressed": String(this.colorView === c), "aria-label": label, "data-tip": label, onclick: () => this.showColor(c) }, el);
+      s.append(h("span", null, h("b", null, fmtNum(this.count)), ` ${this.count === 1 ? "marcada" : "marcadas"} de ${fmtNum(total)} líneas`), chip(-1, "Todas las marcadas", "Todas"));
+      MARK_COLORS.forEach(([sw, name], c) => { if (this.markCount(c)) s.append(chip(c, `Solo ${name.toLowerCase()} (${fmtNum(this.markCount(c))})`, h("i.cdot", { style: { background: sw } }))); });
+      s.append(h("span.grow"),
+        h("button.chip", { onclick: () => this.copyLines(this.colorLines) }, "Copiar"),
+        h("button.chip", { "data-tip": "Volver a ver todas las líneas (Esc)", onclick: () => this.showColor(null) }, "Ver todo"));
+      return;
+    }
     s.append(h("span", null, h("b", null, fmtNum(this.count)), this.filtered ? ` de ${fmtNum(total)} líneas` : " líneas"));
     if (this.fInfo) {
       s.append(h("span.lvl.err", null, "ERROR"), h("span", null, fmtNum(this.fInfo.errors)));
@@ -308,6 +335,7 @@ export class LogTab extends CustomTab {
     }
     if (follow().term) s.append(h("span.only-new", null, `Siguiendo «${follow().term}»`));
     s.append(h("span.grow"));
+    if (this.marks.size) s.append(h("button.chip", { "data-tip": "Ver solo las líneas marcadas con color (Ctrl+9)", onclick: () => this.showColor(-1) }, `${fmtNum(this.marks.size)} ${this.marks.size === 1 ? "marcada" : "marcadas"}`));
     s.append(h("span", null, `Abierto en ${(this.info.ms / 1000).toFixed(1).replace(".", ",")} s · solo se carga lo que ves`));
   }
 
@@ -402,6 +430,8 @@ export class LogTab extends CustomTab {
       this.filterInput.value = "";
       this.fInfo = fi;
       this.filtered = true;
+      this.colorView = null;
+      this.range = null;
       this.count = fi.matched;
       this.hl = null;
       this.onlyNewVs = base.title() + (base.subtitle() ? ` · ${base.subtitle()}` : "");
@@ -572,6 +602,117 @@ export class LogTab extends CustomTab {
     }, 200);
   }
 
+  // ----- líneas marcadas con color (como el editor) -----
+
+  private markCount(c: number) {
+    let n = 0;
+    for (const m of this.marks.values()) if (c < 0 || m.c === c) n++;
+    return n;
+  }
+
+  /** Líneas de la vista entre dos posiciones (también las que no están a la vista). */
+  private async linesAt(a: number, b: number): Promise<LogLine[]> {
+    const end = Math.min(b, a + MAX_MARK - 1, this.count - 1);
+    if (b > end && end === a + MAX_MARK - 1) toast(`Son muchas líneas: solo se usan las primeras ${fmtNum(MAX_MARK)}`);
+    if (this.colorView !== null) return this.colorLines.slice(a, end + 1);
+    const out: LogLine[] = [];
+    while (a <= end) {
+      const part = await api.logLines(this.info!.id, a, Math.min(2000, end - a + 1), this.filtered);
+      if (!part.length) break;
+      out.push(...part);
+      a += part.length;
+    }
+    return out;
+  }
+
+  private chosen(): Promise<LogLine[]> {
+    return this.range ? this.linesAt(Math.min(this.range.a, this.range.b), Math.max(this.range.a, this.range.b)) : Promise.resolve([]);
+  }
+
+  /** Pinta unas líneas; si ya eran todas de ese color, se lo quita. c < 0 lo quita siempre. */
+  private paintLines(lines: LogLine[], c: number) {
+    if (!lines.length) return void toast("Haz clic en una línea primero (Mayús+clic: hasta otra)");
+    const off = c < 0 || lines.every((l) => this.marks.get(l.n)?.c === c);
+    for (const l of lines) off ? this.marks.delete(l.n) : this.marks.set(l.n, { c, text: l.text });
+    if (this.colorView !== null) return this.showColor(this.colorView);
+    this.renderStats();
+    this.paint();
+  }
+
+  private async copyLines(lines: LogLine[]) {
+    if (!lines.length) return;
+    toast((await writeClip(lines.map((l) => l.text).join("\n"))) ? `${fmtNum(lines.length)} ${lines.length === 1 ? "línea copiada" : "líneas copiadas"}` : "No se pudo copiar");
+  }
+
+  /** Enseña solo las líneas de un color (-1: todas las marcadas; null: todo). */
+  showColor(c: number | null) {
+    if (c !== null && !this.markCount(c)) {
+      if (this.markCount(-1)) c = -1;
+      else {
+        if (this.colorView === null) toast("No hay líneas marcadas. Haz clic en una (Mayús+clic: hasta otra) y pulsa Ctrl+1 a Ctrl+8.", "info", 5000);
+        c = null;
+      }
+    }
+    if (c === null && this.colorView === null) return;
+    this.closeContext();
+    if (c !== null) this.setFollow(false);
+    this.colorView = c;
+    this.range = null;
+    if (c === null) {
+      this.colorLines = [];
+      this.count = this.filtered ? this.fInfo?.matched ?? 0 : this.info?.lines ?? 0;
+      // Vuelve a la línea que se estaba mirando (con un filtro no se sabe en qué posición cae).
+      this.top = !this.filtered && this.focusLine ? this.focusLine - 1 - Math.floor(this.visible() / 2) : 0;
+      this.top = Math.max(0, Math.min(this.top, this.maxTop()));
+    } else {
+      this.colorLines = [...this.marks].filter(([, m]) => c! < 0 || m.c === c).map(([n, m]) => ({ n, text: m.text })).sort((a, b) => a.n - b.n);
+      this.count = this.colorLines.length;
+      this.top = Math.min(this.top, this.maxTop());
+    }
+    this.renderStats();
+    this.layout();
+  }
+
+  private lineMenu(e: MouseEvent, line: LogLine, i: number) {
+    e.preventDefault();
+    e.stopPropagation();
+    const r = this.range;
+    if (!r || i < Math.min(r.a, r.b) || i > Math.max(r.a, r.b)) this.pick(line, i, false);
+    const sel = window.getSelection();
+    const text = sel && !sel.isCollapsed && this.rows.contains(sel.anchorNode) ? sel.toString() : "";
+    const colors = (fn: () => Promise<LogLine[]>) => MARK_COLORS.map(([sw, name], c) => ({ label: name, key: fn === chosen ? `Ctrl+${c + 1}` : undefined, swatch: sw, action: async () => this.paintLines(await fn(), c) }));
+    const chosen = () => this.chosen();
+    contextMenu(e.clientX, e.clientY, [
+      ...(text ? [{ label: "Copiar el texto seleccionado", key: "Ctrl+C", action: () => { writeClip(text); } }] : []),
+      { label: "Copiar la línea o líneas elegidas", action: async () => this.copyLines(await this.chosen()) },
+      { separator: true, label: "" },
+      { label: "Marcar líneas con color", items: [...colors(chosen), { separator: true, label: "" }, { label: "Quitar el color de estas líneas", action: async () => this.paintLines(await this.chosen(), -1) }] },
+      ...(this.filtered && this.colorView === null ? [{ label: "Marcar todo lo filtrado", items: colors(() => this.linesAt(0, this.count - 1)) }] : []),
+      { label: "Ver solo las líneas marcadas", disabled: !this.marks.size, items: [
+        { label: `Todas las marcadas (${fmtNum(this.marks.size)})`, key: "Ctrl+9", action: () => this.showColor(-1) },
+        ...MARK_COLORS.flatMap(([sw, name], c) => (this.markCount(c) ? [{ label: `${name} (${fmtNum(this.markCount(c))})`, swatch: sw, action: () => this.showColor(c) }] : [])),
+      ] },
+      { label: "Quitar todos los colores", disabled: !this.marks.size, action: () => {
+        this.marks.clear();
+        if (this.colorView !== null) this.showColor(null);
+        this.renderStats();
+        this.paint();
+      } },
+      { separator: true, label: "" },
+      { label: "Marcador con nota", key: "Ctrl+F2", action: () => this.toggleBookmark(line.n) },
+    ]);
+  }
+
+  private pick(line: LogLine, i: number, extend: boolean) {
+    this.range = { a: extend && this.range ? this.range.a : i, b: i };
+    this.focusLine = line.n;
+    app.ws.changed();
+    this.rows.querySelectorAll<HTMLElement>(".lrow").forEach((r) => {
+      const at = Number(r.dataset.i);
+      r.classList.toggle("focus", r.dataset.i !== undefined && at >= Math.min(this.range!.a, i) && at <= Math.max(this.range!.a, i));
+    });
+  }
+
   // ----- desplazamiento virtual -----
 
   private visible() {
@@ -614,6 +755,14 @@ export class LogTab extends CustomTab {
   }
 
   private onKey(e: KeyboardEvent) {
+    const ctrl = (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey;
+    if (ctrl && e.key >= "1" && e.key <= "9") {
+      e.preventDefault();
+      if (e.key === "9") this.showColor(this.colorView === null ? -1 : null);
+      else this.chosen().then((l) => this.paintLines(l, Number(e.key) - 1)).catch((x) => toast(errMsg(x), "error"));
+      return;
+    }
+    if (e.key === "Escape" && this.colorView !== null) return this.showColor(null);
     const v = this.visible();
     const map: Record<string, number> = { ArrowDown: 1, ArrowUp: -1, PageDown: v - 1, PageUp: -(v - 1) };
     if (e.key in map) this.scrollTo(this.top + map[e.key]);
@@ -656,6 +805,10 @@ export class LogTab extends CustomTab {
     const first = this.top;
     const out: HTMLElement[] = [];
     for (let i = first; i < Math.min(first + v, this.count); i++) {
+      if (this.colorView !== null) {
+        out.push(this.lineRow(this.colorLines[i], "", i));
+        continue;
+      }
       const ci = Math.floor(i / CHUNK);
       const chunk = this.cache.get(ci);
       if (!chunk) {
@@ -665,14 +818,18 @@ export class LogTab extends CustomTab {
       }
       const line = chunk[i - ci * CHUNK];
       if (!line) continue;
-      out.push(this.lineRow(line));
+      out.push(this.lineRow(line, "", i));
     }
+    // El ancho no baja al pasar a líneas más cortas: la barra de abajo no salta.
+    this.inner.style.minWidth = `calc(116px + ${this.longest}ch)`;
     clear(this.rows);
     this.rows.append(...out);
     this.rows.style.top = `${this.scroller.scrollTop}px`;
   }
 
-  private lineRow(line: LogLine, cls = ""): HTMLElement {
+  /** i = posición en la vista (sin ella, la fila no se puede elegir para marcar). */
+  private lineRow(line: LogLine, cls = "", i = -1): HTMLElement {
+    if (i >= 0) this.longest = Math.max(this.longest, Math.min(line.text.length, 20_000));
     const lvl = levelOf(line.text);
     const lt = h("span.lt");
     const followRe = follow().re;
@@ -696,15 +853,23 @@ export class LogTab extends CustomTab {
     } else lt.textContent = line.text;
     if (re === followRe && this.hl === followRe) this.hl = this.realHl;
     const bm = this.bookmarks.find((b) => b.n === line.n);
-    return h(`div.lrow${lvl ? "." + lvl : ""}${cls}${line.n === this.focusLine ? ".focus" : ""}${bm ? ".bm" : ""}`, {
+    const mk = this.marks.get(line.n);
+    const r = this.range;
+    const on = i >= 0 && r ? i >= Math.min(r.a, r.b) && i <= Math.max(r.a, r.b) : line.n === this.focusLine;
+    return h(`div.lrow${lvl ? "." + lvl : ""}${cls}${on ? ".focus" : ""}${bm ? ".bm" : ""}${mk ? `.cm-lmk.cm-lmk-${mk.c}` : ""}`, {
+      "data-i": i >= 0 ? String(i) : undefined,
+      oncontextmenu: i >= 0 ? (e: MouseEvent) => this.lineMenu(e, line, i) : undefined,
+      // Mayús+clic elige líneas: sin esto, el navegador seleccionaría también el texto.
+      onmousedown: i >= 0 ? (e: MouseEvent) => { if (e.shiftKey && e.button === 0) { e.preventDefault(); this.scroller.focus({ preventScroll: true }); } } : undefined,
       title: bm?.note || undefined,
-      onclick: () => {
+      onclick: (e: MouseEvent) => {
+        if (i >= 0) return this.pick(line, i, e.shiftKey);
         this.focusLine = line.n;
         app.ws.changed();
         this.rows.querySelectorAll(".lrow.focus").forEach((r) => r.classList.remove("focus"));
       },
       ondblclick: () => {
-        if (this.filtered) this.jumpToLine(line.n);
+        if (this.filtered || this.colorView !== null) this.jumpToLine(line.n);
       },
     }, h("span.ln", { title: "Clic: marcador con nota", onclick: (e: MouseEvent) => { e.stopPropagation(); this.focusLine = line.n; this.toggleBookmark(line.n); } }, fmtNum(line.n)), lt);
   }
@@ -718,6 +883,8 @@ export class LogTab extends CustomTab {
 
   /** Sale del filtro y va a una línea concreta del archivo completo. */
   async jumpToLine(n: number) {
+    this.showColor(null);
+    this.range = null;
     if (this.filtered) {
       this.filterInput.value = "";
       await this.applyFilter();
@@ -731,6 +898,7 @@ export class LogTab extends CustomTab {
   // ----- seguir el final -----
 
   setFollow(on: boolean) {
+    if (on) this.showColor(null);
     this.following = on;
     this.followNote.style.display = on ? "" : "none";
     this.el.querySelectorAll<HTMLElement>(".log-filter .chip").forEach((b) => {
@@ -753,7 +921,9 @@ export class LogTab extends CustomTab {
       if (r.grew) {
         this.info.lines = r.lines;
         this.info.size = r.size;
-        this.count = this.filtered ? r.matched : r.lines;
+        if (this.colorView === null) this.count = this.filtered ? r.matched : r.lines;
+        // El archivo ha empezado de nuevo: los números de línea ya no son los mismos.
+        if (r.rotated) { this.marks.clear(); this.range = null; }
         if (this.fInfo) this.fInfo.total = r.lines;
         this.buckets = null;
         this.gen++;

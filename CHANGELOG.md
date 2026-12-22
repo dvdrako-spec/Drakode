@@ -5,6 +5,18 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ## [Sin publicar]
 
+### Añadido
+- Editor y registros grandes: marcar líneas enteras con uno de 8 colores (Ctrl+1 a Ctrl+8 o clic derecho) y ver solo las marcadas, todas o las de un color (Ctrl+9). Esas líneas se copian o, en el editor, se llevan a un documento nuevo. En los registros, Mayús+clic elige varias líneas y se puede marcar de golpe todo lo filtrado.
+- Buscar (Ctrl+F): lista de todas las líneas encontradas, «Filtrar» para ver solo esas y «Marcar» para ponerles color. Al escribir va a la primera coincidencia, y ↑ y ↓ recuperan lo buscado antes.
+
+### Cambiado
+- Buscar no distingue tildes: «como» encuentra «cómo» (botón «Tildes» para distinguirlas). Al reemplazar sí las distingue, salvo que se quite. También en el filtro de los registros y al buscar en las pestañas abiertas.
+- Buscar sin expresión regular toma el texto tal cual: en `C:\nuevo`, `\n` ya no es un salto de línea.
+- Barras de desplazamiento de documentos y registros más anchas y siempre a la vista. Lo buscado se marca en ámbar y los números de línea se leen mejor.
+
+### Corregido
+- En el tema oscuro, la selección del editor tapaba el texto seleccionado.
+
 ## [2.3.0] - 2026-12-22
 
 ### Añadido
