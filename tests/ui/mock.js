@@ -78,6 +78,7 @@
     "plugin:event|unlisten": () => null,
     "plugin:event|emit": () => null,
   };
+  window.__DRAKODE_MOCK__.handlers = handlers;
   window.__TAURI_INTERNALS__ = {
     metadata: { currentWindow: { label: "main" }, currentWebview: { windowLabel: "main", label: "main" } },
     transformCallback: (fn) => { const id = cb++; callbacks.set(id, fn); return id; },

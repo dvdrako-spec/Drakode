@@ -164,6 +164,10 @@ export class TextTab extends Tab {
   mdMode: "editor" | "split" | "preview" = "editor";
   readonly = false;
   mtime = 0;
+  /** 2.3.1: archivo del servidor en el que ya se ha elegido escribir encima (no admite reemplazo seguro). */
+  overwriteOk = "";
+  /** 2.3.1: guardado sin confirmar: lo que se envió, para comprobar si llegó. */
+  unconfirmed: { path: string; text: string; encoding: Encoding; eol: Eol } | null = null;
   externalChange = false;
   /** 1.5.3: el archivo local ya no existe en el disco (se borró o se movió fuera). */
   deletedOutside = false;

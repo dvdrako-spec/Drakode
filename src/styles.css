@@ -354,6 +354,8 @@ select.input { padding: 0 6px; }
 .scrim { position: fixed; inset: 0; z-index: 800; background: var(--scrim); display: flex; align-items: center; justify-content: center; }
 .dialog { width: 460px; max-width: calc(100vw - 32px); max-height: calc(100vh - 40px); overflow: auto; padding: 24px; border-radius: 14px; background: var(--bg); border: 1px solid var(--border-strong); box-shadow: var(--shadow-lg); display: flex; flex-direction: column; gap: 14px; }
 .dialog.small { width: 380px; }
+/* Con tres botones no caben en una fila. */
+.dialog.small:has(.buttons > :nth-child(4)) { width: 460px; }
 .dialog h2 { margin: 0; font-size: 16px; font-weight: 600; }
 .dialog p { margin: 0; color: var(--text-3); line-height: 1.45; user-select: text; white-space: pre-line; overflow-wrap: anywhere; }
 .dialog .head { display: flex; align-items: center; gap: 10px; }

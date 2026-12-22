@@ -71,6 +71,12 @@ pub fn classify(l: &Tree, r: &Tree) -> Vec<CmpItem> {
     out
 }
 
+/// La lista y si está a medias.
+fn cut(w: sync::Walk) -> (Tree, bool) {
+    let part = w.truncated || !w.unknown.is_empty();
+    (w.tree, part)
+}
+
 async fn tree(state: &Sftp, side: &Side, exclude: &[String]) -> CmdResult<(Tree, bool)> {
     if side.conn.is_empty() {
         let root = PathBuf::from(&side.path);
@@ -79,10 +85,10 @@ async fn tree(state: &Sftp, side: &Side, exclude: &[String]) -> CmdResult<(Tree,
         }
         let ex = exclude.to_vec();
         let p = side.path.clone();
-        tokio::task::spawn_blocking(move || sync::local_tree(&root, &ex)).await.map_err(|e| E::msg(e.to_string()))?.map_err(|e| E::io(&p, e))
+        tokio::task::spawn_blocking(move || sync::local_tree(&root, &ex)).await.map_err(|e| E::msg(e.to_string()))?.map(cut).map_err(|e| E::io(&p, e))
     } else {
         let l = state.get(&side.conn).await?;
-        sync::remote_tree(&l, &side.path, exclude).await
+        sync::remote_tree(&l, &side.path, exclude).await.map(cut)
     }
 }
 

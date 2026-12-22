@@ -33,7 +33,8 @@ import type { TransferReq } from "./bindings/TransferReq";
 import type { Connected } from "./bindings/Connected";
 import type { SyncPlan } from "./bindings/SyncPlan";
 import type { SyncAction } from "./bindings/SyncAction";
-import type { SyncApplied } from "./bindings/SyncApplied";
+import type { SyncProgress } from "./bindings/SyncProgress";
+import type { Overwritten } from "./bindings/Overwritten";
 import type { RdmImport } from "./bindings/RdmImport";
 import type { BackupReq } from "./bindings/BackupReq";
 import type { BackupReport } from "./bindings/BackupReport";
@@ -47,7 +48,7 @@ import type { Perms } from "./bindings/Perms";
 import type { KnownHost } from "./bindings/KnownHost";
 export type { Perms, KnownHost };
 export type { ToolStatus, ScDiag, Side, CmpItem, CmpResult, HexChunk };
-export type { Conn, Entry, Tunnel, TunnelState, ExecOut, Progress, TransferReq, Connected, SyncPlan, SyncAction, SyncApplied, RdmImport, BackupReq, BackupReport };
+export type { Conn, Entry, Tunnel, TunnelState, ExecOut, Progress, TransferReq, Connected, SyncPlan, SyncAction, SyncProgress, RdmImport, BackupReq, BackupReport };
 export type Protocol = Conn["protocol"];
 /** Evento de ratón/teclado para el escritorio remoto (rdp.rs: InputEv). */
 export type RdpInput =
@@ -273,8 +274,8 @@ export const api = {
   importRdm: (path: string) => invoke<RdmImport>("import_rdm", { path }),
   syncPlan: (connId: string, local: string, remote: string, direction: "up" | "down", deleteExtra: boolean, exclude: string[]) =>
     invoke<SyncPlan>("sync_plan", { connId, local, remote, direction, deleteExtra, exclude }),
-  syncApply: (connId: string, local: string, remote: string, actions: SyncAction[]) =>
-    invoke<SyncApplied>("sync_apply", { connId, local, remote, actions }),
+  /** `chosen`: posiciones en `actions` del plan. Cómo va llega con el evento «sync». */
+  syncApply: (planId: string, chosen: number[]) => invoke<SyncProgress>("sync_apply", { planId, chosen }),
   configBackup: (req: BackupReq) => invoke<BackupReport>("config_backup", { req }),
   connDelete: (id: string) => {
     if (document.body.classList.contains("demo")) return Promise.reject(new Error("En modo demo no se borran conexiones. Quítalo en Ajustes › General."));
@@ -290,6 +291,10 @@ export const api = {
   filePeek: (id: string, path: string, max: number) => invoke<string>("file_peek", { id, path, max }),
   sftpWriteText: (id: string, path: string, text: string, encoding: Encoding, eol: Eol) =>
     invoke<number>("sftp_write_text", { id, path, text, encoding, eol }),
+  sftpOverwriteText: (id: string, path: string, text: string, encoding: Encoding, eol: Eol) =>
+    invoke<Overwritten>("sftp_overwrite_text", { id, path, text, encoding, eol }),
+  sftpCheckSaved: (id: string, path: string, text: string, encoding: Encoding, eol: Eol) =>
+    invoke<number | null>("sftp_check_saved", { id, path, text, encoding, eol }),
   sftpMkdir: (id: string, path: string) => invoke<void>("sftp_mkdir", { id, path }),
   sftpCreateFile: (id: string, path: string) => invoke<void>("sftp_create_file", { id, path }),
   sftpRename: (id: string, from: string, to: string) => invoke<void>("sftp_rename", { id, from, to }),

@@ -813,7 +813,9 @@ export class Workspace {
               { label: "Cancelar", value: "no" }, { label: "Sustituir", value: "yes", primary: true }], "no");
             if (ok !== "yes") return false;
           }
-          t.mtime = await api.sftpWriteText(s.connId, dest, text, t.encoding, t.eol);
+          const m = await this.putRemote(t, s, dest, text);
+          if (m === null) return false;
+          t.mtime = m;
         } catch (e) {
           toast(errMsg(e), "error");
           return false;
@@ -868,13 +870,20 @@ export class Workspace {
         this.afterSave(t);
         return true;
       } catch (e) {
-        toast(errMsg(e), "error");
-        return false;
+        const r = await ask("No se ha guardado", `${errMsg(e)}\n\nTus cambios siguen en la pestaña.`, [
+          { label: "Cerrar", value: false }, { label: "Guardar como…", value: true, primary: true }], false);
+        return r ? this.saveNow(t, true, false) : false;
       }
     }
     // remoto: comprobar si cambió en el servidor, guardar copia y subir
     const s = t.source;
     try {
+      // Un guardado anterior se quedó sin respuesta: si llegó, ese cambio es nuestro.
+      const u = t.unconfirmed;
+      if (u?.path === s.path) {
+        t.mtime = (await api.sftpCheckSaved(s.connId, u.path, u.text, u.encoding, u.eol)) ?? t.mtime;
+        t.unconfirmed = null;
+      }
       const st = await api.sftpStat(s.connId, s.path);
       if (st.exists && t.mtime && st.modified !== t.mtime) {
         const choice = await ask(
@@ -896,7 +905,9 @@ export class Workspace {
           return false;
         }
       }
-      t.mtime = await api.sftpWriteText(s.connId, s.path, text, t.encoding, t.eol);
+      const m = await this.putRemote(t, s, s.path, text);
+      if (m === null) return false;
+      t.mtime = m;
       t.saved = doc;
       await api.historyAdd(t.historyKey(), t.displayPath(), text, "subido").catch(() => null);
       toast(`Subido a ${s.connName}`);
@@ -912,6 +923,47 @@ export class Workspace {
         toast("La conexión se cerró. Vuelve a conectar desde Archivos remotos y guarda de nuevo.", "error");
       } else toast(errMsg(e), "error");
       return false;
+    }
+  }
+
+  /** 2.3.1: sube el texto sin arriesgar el archivo del servidor. Devuelve su
+   *  fecha, o null si no se ha guardado allí por decisión de la persona. */
+  private async putRemote(t: TextTab, s: { connId: string; connName: string }, path: string, text: string): Promise<number | null> {
+    const key = `${s.connId}:${path}`;
+    const overwrite = async () => {
+      const r = await api.sftpOverwriteText(s.connId, path, text, t.encoding, t.eol);
+      t.overwriteOk = key;
+      toast(`Escrito encima. La versión anterior está en ${r.backup}`, "info", 6000);
+      return r.modified;
+    };
+    if (t.overwriteOk === key) return overwrite();
+    try {
+      return await api.sftpWriteText(s.connId, path, text, t.encoding, t.eol);
+    } catch (e) {
+      if (errCode(e) === "unconfirmed") {
+        t.unconfirmed = { path, text, encoding: t.encoding, eol: t.eol };
+        toast(errMsg(e), "error", 6000);
+        const m = (await app.remote.ensureConnected(s.connId)) ? await api.sftpCheckSaved(s.connId, path, text, t.encoding, t.eol).catch(() => undefined) : undefined;
+        if (m === undefined) throw new Error("Resultado sin confirmar: no se ha podido volver a mirar en el servidor. Tus cambios siguen en la pestaña y se comprobará al guardar otra vez.");
+        t.unconfirmed = null;
+        if (m === null) throw new Error("Comprobado: el cambio no llegó a hacerse y el archivo del servidor no está a medias. Tus cambios siguen en la pestaña: guarda otra vez.");
+        return m;
+      }
+      if (errCode(e) !== "unsafe_replace") throw e;
+      const r = await ask("Este archivo no se puede cambiar de forma segura", `${errMsg(e)}\n\nSi escribes encima y se corta la conexión, puede quedar a medias. Antes se guarda en este equipo una copia de lo que hay ahora. En esta pestaña no se volverá a preguntar.`, [
+        { label: "Cancelar", value: "no" },
+        { label: "Escribir encima", value: "over", danger: true },
+        { label: "Guardar aquí…", value: "here", primary: true },
+      ], "no");
+      if (r === "over") return overwrite();
+      if (r === "here") {
+        const local = await saveDialog({ defaultPath: basename(path), title: "Guardar una copia en este equipo" });
+        if (local) {
+          await api.writeText(local, text, t.encoding, t.eol);
+          toast(`Copia guardada en ${local}. El archivo del servidor no ha cambiado.`, "info", 6000);
+        }
+      }
+      return null;
     }
   }
 

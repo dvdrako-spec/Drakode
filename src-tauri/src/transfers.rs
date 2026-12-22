@@ -16,6 +16,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
+use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::Notify;
 
 #[derive(Debug, Clone, Deserialize, Serialize, Default, ts_rs::TS)]
@@ -48,6 +49,26 @@ pub struct JobReq {
     #[serde(skip)]
     #[ts(skip)]
     pub progress: Arc<Mutex<Copied>>,
+    /// A quién avisar cuando acabe, bien o mal (lo usa la sincronización).
+    #[serde(skip)]
+    #[ts(skip)]
+    pub on_end: Option<UnboundedSender<End>>,
+}
+
+/// Cómo acabó una transferencia. Una pausa no es un final.
+#[derive(Debug, Clone, PartialEq)]
+pub struct End {
+    pub id: u64,
+    /// done | error | cancelled
+    pub state: String,
+    pub name: String,
+    pub message: String,
+}
+
+fn ended(req: &JobReq, p: &Progress) {
+    if let Some(tx) = &req.on_end {
+        let _ = tx.send(End { id: p.id, state: p.state.clone(), name: p.name.clone(), message: p.message.clone() });
+    }
 }
 
 /// Lo que esta transferencia ha copiado de verdad. Antes, al reanudar, se
@@ -204,10 +225,11 @@ pub async fn transfer_cancel(app: AppHandle, id: u64) -> CmdResult<()> {
     let t = app.state::<Arc<Transfers>>();
     let parked = lock(&t.parked).remove(&id);
     let queued = take_queued(&t, id).map(|j| (j.req.clone(), Progress::new(j.id, &j.req)));
-    if let Some((_, mut p)) = parked.or(queued) {
+    if let Some((req, mut p)) = parked.or(queued) {
         p.state = "cancelled".into();
         p.speed = 0;
         emit(&app, &p);
+        ended(&req, &p);
         return Ok(());
     }
     lock(&t.ctl).insert(id, Ctl::Cancel);
@@ -261,6 +283,7 @@ pub fn spawn_worker(app: AppHandle) {
                 p.state = "error".into();
                 p.message = "Fallo interno en la transferencia".into();
                 emit(&app, &p);
+                ended(&req, &p);
                 lock(&t.parked).insert(id, (req, p));
             }
         }
@@ -303,6 +326,9 @@ async fn run_job(app: &AppHandle, t: &Transfers, job: Job) {
         }
     }
     emit(app, &p);
+    if p.state != "paused" {
+        ended(&job.req, &p);
+    }
 }
 
 /// Avisos de progreso y órdenes (pausa/cancelar) para una transferencia.
@@ -458,6 +484,7 @@ async fn upload(l: &Live, req: &JobReq, p: &mut Progress, hooks: &Hooks<'_>) -> 
             fout.seek(std::io::SeekFrom::Start(offset)).await.map_err(|e| E::msg(format!("«{dst}»: {e}")))?;
             p.done += offset;
         }
+        let mut sent = offset;
         let mut buf = vec![0u8; CHUNK];
         loop {
             let n = fin.read(&mut buf).await?;
@@ -465,12 +492,17 @@ async fn upload(l: &Live, req: &JobReq, p: &mut Progress, hooks: &Hooks<'_>) -> 
                 break;
             }
             fout.write_all(&buf[..n]).await.map_err(|e| E::msg(format!("«{dst}»: {e}")))?;
+            sent += n as u64;
             if let Err(e) = meter.add(n, p, hooks) {
                 let _ = fout.shutdown().await;
                 return Err(e);
             }
         }
         fout.shutdown().await.map_err(|e| E::msg(format!("«{dst}»: {e}")))?;
+        let got = sftp::remote_size(l, &dst).await?;
+        if got != sent {
+            return Err(E::msg(format!("«{dst}» llegó con {got} bytes de {sent}")));
+        }
         lock(&req.progress).finish(dst);
         p.files_done += 1;
     }
@@ -625,6 +657,7 @@ async fn download(l: &Live, req: &JobReq, p: &mut Progress, hooks: &Hooks<'_>) -
         } else {
             tokio::fs::File::create(&tmp).await.map_err(|e| E::io(&tmp.to_string_lossy(), e))?
         };
+        let mut got = offset;
         let mut buf = vec![0u8; CHUNK];
         loop {
             let n = fin.read(&mut buf).await.map_err(|e| E::msg(format!("«{src}»: {e}")))?;
@@ -632,6 +665,7 @@ async fn download(l: &Live, req: &JobReq, p: &mut Progress, hooks: &Hooks<'_>) -
                 break;
             }
             fout.write_all(&buf[..n]).await?;
+            got += n as u64;
             if let Err(e) = meter.add(n, p, hooks) {
                 let _ = fout.flush().await;
                 drop(fout);
@@ -644,6 +678,7 @@ async fn download(l: &Live, req: &JobReq, p: &mut Progress, hooks: &Hooks<'_>) -
         }
         fout.flush().await?;
         drop(fout);
+        sftp::check_whole(l.sftp()?, &src, got, size).await?;
         // `rename` sustituye al que hubiera: si falla, el anterior sigue ahí.
         std::fs::rename(&tmp, &dst).map_err(|e| E::io(&dst.to_string_lossy(), e))?;
         lock(&req.progress).finish(key);

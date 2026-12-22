@@ -18,6 +18,7 @@ mod pruebas;
 mod rdm;
 mod rdp;
 mod run;
+mod safesave;
 mod search;
 mod secrets;
 mod sftp;
@@ -318,6 +319,7 @@ pub fn run() {
         .manage(sftp::Sftp::default())
         .manage(logs::Logs::default())
         .manage(Arc::new(transfers::Transfers::default()))
+        .manage(sync::Plans::default())
         .manage(term::Terms::default())
         .manage(run::Runs::default())
         .manage(tunnels::Tunnels::default())
@@ -439,6 +441,8 @@ pub fn run() {
             sftp::sftp_read_text,
             sftp::file_peek,
             sftp::sftp_write_text,
+            sftp::sftp_overwrite_text,
+            sftp::sftp_check_saved,
             sftp::sftp_mkdir,
             sftp::sftp_create_file,
             sftp::sftp_rename,

@@ -508,7 +508,7 @@ async function sftpTests(r: Runner, transfers: ReturnType<typeof transferWatcher
     await sleep(1100);
     const plan = await api.syncPlan(ID.linux, src, remote, "up", false, []);
     if (!plan.actions.some((a) => a.action === "upload" && a.rel === "prueba-texto.txt")) throw new Error("La sincronización no vio el archivo cambiado");
-    const res = await api.syncApply(ID.linux, src, remote, plan.actions);
+    const res = await api.syncApply(plan.id, plan.actions.map((_, i) => i));
     if (res.errors.length) throw new Error(res.errors.join(" · "));
     const same = await waitFor(async () => (await remoteSums(["prueba-texto.txt"]).catch(() => new Map())).get("prueba-texto.txt") === changed, 60_000, 1000);
     if (!same) throw new Error("El archivo cambiado no llegó igual al servidor");
