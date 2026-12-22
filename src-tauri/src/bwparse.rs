@@ -153,9 +153,17 @@ fn valid_ip(s: &str) -> bool {
     s.parse::<std::net::Ipv4Addr>().is_ok()
 }
 
+fn bad_scheme_re() -> &'static Regex {
+    static R: OnceLock<Regex> = OnceLock::new();
+    R.get_or_init(|| Regex::new(r"(?i)^(ssh|sftp|rdp|https?)\s*:\s*/?\s*([^/\s].*)$").unwrap())
+}
+
 /// Lee la URI de una entrada: `SSH://10.1.1.1:1009`, `https://portal`, `10.1.1.1:22`…
 pub fn parse_uri(uri: &str) -> Option<HostRef> {
     let uri = uri.trim();
+    // «SSH:10.1.1.1» y «https:/portal»: sin las dos barras, pero se entiende.
+    let fixed = bad_scheme_re().captures(uri).filter(|c| !c[2].chars().all(|x| x.is_ascii_digit())).map(|c| format!("{}://{}", &c[1], &c[2]));
+    let uri = fixed.as_deref().unwrap_or(uri);
     if let Some(c) = url_re().captures(uri) {
         if c.get(0)?.start() == 0 {
             return Some(url_host(&c));
@@ -419,6 +427,9 @@ pub struct VaultItem {
     pub uris: Vec<String>,
     /// Solo se usa en las entradas «CLIENTE\CONEXIONES».
     pub notes: String,
+    /// 2.3: direcciones que salen en la nota propia de las demás entradas (del
+    /// resto de esa nota no se guarda nada).
+    pub note_hosts: Vec<HostRef>,
 }
 
 /// Una conexión que se creará en el árbol.
@@ -689,7 +700,7 @@ pub fn plan_import(items: &[VaultItem], collection: &str) -> ImportPlan {
         if connections_client(&name).is_some() {
             continue;
         }
-        let Some(n) = parse_item_name(&name) else {
+        let Some(mut n) = parse_item_name(&name) else {
             // En la colección de clientes todo debería ser una conexión; en la
             // bóveda entera solo se nombra lo que lo parece.
             if !collection.is_empty() || looks_like_conn(it, &name) {
@@ -712,11 +723,20 @@ pub fn plan_import(items: &[VaultItem], collection: &str) -> ImportPlan {
         // Dirección: primero la URI de la entrada.
         let uris: Vec<HostRef> = it.uris.iter().filter_map(|u| parse_uri(u)).collect();
         let mut found = pick_host(&uris, &n.kind);
+        // 2.3: «… - RDP» con solo la página de un portal (https://portal/RDWeb): se abre como web.
+        let portal = n.kind == "rdp" && uris.iter().all(|h| h.scheme.starts_with("http")) && uris.iter().any(|h| !h.path.is_empty());
+        if portal {
+            n.kind = "web".into();
+            found = uris.iter().find(|h| !h.path.is_empty()).cloned();
+        }
         let mut notes: Vec<String> = Vec::new();
         // Si no, la guía del cliente: el equipo que nombra esta entrada, o el del mismo título.
-        let guide = guides.iter().filter(|(c, _)| folder_key(c) == folder_key(&n.client)).flat_map(|(_, s)| s.iter().flat_map(|x| x.devices.iter()));
-        let dev =
-            guide.clone().find(|d| d.entries.iter().any(|e| entry_key(e) == entry_key(&name))).or_else(|| guide.clone().find(|d| same(&d.title, &n.device)));
+        // El nombre exacto de la entrada vale en la guía de cualquier cliente (a
+        // veces la guía escribe el cliente de otra forma); el título, solo en la suya.
+        let mut all = guides.iter().flat_map(|(c, s)| s.iter().flat_map(move |x| x.devices.iter().map(move |d| (c, d))));
+        let mut own = guides.iter().filter(|(c, _)| folder_key(c) == folder_key(&n.client)).flat_map(|(_, s)| s.iter().flat_map(|x| x.devices.iter()));
+        let key = entry_key(&name);
+        let dev = all.find(|(_, d)| d.entries.iter().any(|e| entry_key(e) == key)).map(|(_, d)| d).or_else(|| own.find(|d| same(&d.title, &n.device)));
         if let Some(d) = dev {
             if found.is_none() {
                 found = pick_host(&d.hosts, &n.kind);
@@ -726,8 +746,24 @@ pub fn plan_import(items: &[VaultItem], collection: &str) -> ImportPlan {
             }
             notes.extend(d.notes.iter().cloned());
         }
+        // 2.3: por último, la nota de la propia entrada, si no deja dudas.
+        let mut several = false;
+        if found.is_none() {
+            let mut hosts: Vec<&str> = it.note_hosts.iter().map(|h| h.host.as_str()).collect();
+            hosts.sort_unstable();
+            hosts.dedup();
+            several = hosts.len() > 1;
+            if !several {
+                found = pick_host(&it.note_hosts, &n.kind);
+            }
+        }
         let Some(h) = found else {
-            plan.skipped.push(skip(it, &name, "sin IP: ponla en la URI de la entrada o en la nota CONEXIONES del cliente".into(), true));
+            let why = if several {
+                "su nota tiene varias direcciones: pon la buena en la URI de la entrada"
+            } else {
+                "sin IP: ponla en la URI de la entrada, en su nota o en la nota CONEXIONES del cliente"
+            };
+            plan.skipped.push(skip(it, &name, why.into(), true));
             continue;
         };
         // «… - HTTP» sin esquema en la URI es http, no https.
@@ -1059,7 +1095,7 @@ DEMO LANMEDIA\\TORRE > PORTAL WEB - ADMIN - WEB
             name: name.into(),
             username: user.into(),
             uris: if uri.is_empty() { vec![] } else { vec![uri.into()] },
-            notes: String::new(),
+            ..Default::default()
         }
     }
 
@@ -1200,5 +1236,29 @@ DEMO LANMEDIA\\TORRE > PORTAL WEB - ADMIN - WEB
         assert_eq!(by("6"), ("10.0.0.7", 443, "https://10.0.0.7"));
         let h = hosts_in("Entrar en https://10.0.0.8/admin). Luego https://10.0.0.9.");
         assert_eq!((h[0].path.as_str(), h[1].host.as_str()), ("/admin", "10.0.0.9"));
+    }
+
+    #[test]
+    fn direccion_en_la_nota_de_la_entrada() {
+        let noted = |id: &str, name: &str, note: &str| VaultItem { note_hosts: hosts_in(note), ..item(id, name, "a", "") };
+        let items = vec![
+            noted("1", "C > A - ADMIN - SSH", "Entrar a 10.0.0.1:1009 desde la VPN"),
+            noted("2", "C > B - ADMIN - RDP", "10.0.0.2 o por 10.0.0.3"),
+            noted("3", "C > D - ADMIN - WEB", "sin nada"),
+            item("4", "C > E - ADMIN - SSH", "a", "SSH:192.168.1.4"),
+            item("5", "C > PORTAL - ANA - RDP", "a", "https://portal.ejemplo.com/RDWeb"),
+            item("6", "C DE X > F - ADMIN - SSH", "a", ""),
+            VaultItem { notes: "【VOZ】\nF\n10.0.0.6\nC DE X > F - ADMIN - SSH".into(), ..item("g", r"C X\CONEXIONES", "", "") },
+        ];
+        let p = plan_import(&items, "CLIENTES");
+        let by = |id: &str| p.conns.iter().find(|c| c.item_id == id).map(|c| (c.host.as_str(), c.port, c.protocol.as_str()));
+        assert_eq!(by("1"), Some(("10.0.0.1", 1009, "ssh")));
+        assert_eq!((by("2"), by("3")), (None, None));
+        assert!(p.skipped.iter().any(|s| s.id == "2" && s.reason.contains("varias direcciones")));
+        assert_eq!(by("4"), Some(("192.168.1.4", 22, "ssh")));
+        assert_eq!(by("5"), Some(("portal.ejemplo.com", 443, "web")));
+        assert_eq!(by("6"), Some(("10.0.0.6", 22, "ssh")));
+        // Un equipo con puerto no es un esquema mal escrito.
+        assert_eq!(parse_uri("ssh:22").map(|h| (h.host, h.port)), Some(("ssh".into(), Some(22))));
     }
 }

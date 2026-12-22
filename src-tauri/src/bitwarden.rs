@@ -684,8 +684,12 @@ fn items_from(all: &serde_json::Value, cols: &[(String, String)]) -> Vec<VaultIt
                     .and_then(|u| u.as_array())
                     .map(|u| u.iter().map(|x| s(x.get("uri"))).filter(|x| !x.is_empty()).collect())
                     .unwrap_or_default(),
-                // Solo la nota de la guía; las demás no se leen.
+                // La nota entera solo de la guía; de las demás, solo sus direcciones.
                 notes: if is_guide { s(v.get("notes")) } else { String::new() },
+                note_hosts: match v.get("notes").and_then(|n| n.as_str()) {
+                    Some(n) if !is_guide => bwparse::hosts_in(&bwparse::fix_mojibake(n)),
+                    _ => Vec::new(),
+                },
                 name,
             }
         })
