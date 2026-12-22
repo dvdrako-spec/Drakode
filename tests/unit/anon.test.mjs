@@ -31,3 +31,9 @@ test("el mismo dato sale siempre igual y se puede deshacer en el prompt", () => 
   assert.equal(demoText("10.44.0.10"), demoText("10.44.0.10"));
   assert.equal(undoText(demoText("mxone@srvotro9:~$ ")), "mxone@srvotro9:~$ ");
 });
+test("la ficha de un escritorio remoto no enseña sus credenciales de dentro", () => {
+  const c = { id: "z1", name: "MiCC - Banca Ejemplo", group: "Banca Ejemplo", host: "10.44.0.20", user: "admin", protocol: "rdp", inner: [{ id: "k", name: "Banca Ejemplo > DATOS - ANA - SQL", kind: "SQL" }] };
+  const [d] = demoConnsAll([c]);
+  assert.doesNotMatch(JSON.stringify(d), /Banca Ejemplo|ANA/);
+  assert.equal(realConn(d).inner.length, 1);
+});

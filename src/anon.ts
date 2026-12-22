@@ -134,6 +134,8 @@ export function demoConn(c: Conn): Conn {
     user: fakeUser(c.user),
     notes: c.notes ? anonymize(swap(c.notes)) : c.notes,
     url: c.url ? c.url.replace(/\/\/([^/:]+)/, (_m, h: string) => `//${fakeHost(h)}`) : c.url,
+    // Las credenciales de dentro del servidor llevan nombres y usuarios de verdad.
+    inner: undefined,
   };
   real.set(d, c);
   return d;
