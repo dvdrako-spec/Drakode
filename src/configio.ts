@@ -6,6 +6,7 @@ import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialo
 import { api, Conn, normConn, Profile } from "./api";
 import { app } from "./app";
 import { refreshChrome } from "./chrome";
+import { addConns, replaceConns } from "./connstore";
 import { defaults, settings, update } from "./settings";
 import type { Settings } from "./settings";
 import { ask, toast } from "./ui";
@@ -27,6 +28,8 @@ export interface ConfigFile {
 
 /** Claves que nunca salen de este PC (contraseñas, sesiones, tokens). */
 const SECRET_KEY = /pass(word)?|contrase|secret(?!Source|Ref)|token|session|apikey|api_key|otp|clave/i;
+/** Se parecen por el nombre, pero no llevan secretos. */
+const NOT_SECRET = new Set<string>(["sessionLog"]);
 /** Ajustes que son de este PC y no se llevan a otro. */
 const LOCAL_ONLY: (keyof Settings)[] = ["skipVersion", "snippetsDir", "sessionLogDir", "backupDir", "webDownloads"];
 
@@ -36,7 +39,7 @@ export function sanitize<T>(v: T): T {
   if (v && typeof v === "object") {
     const out: Record<string, unknown> = {};
     for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
-      if (SECRET_KEY.test(k)) continue;
+      if (SECRET_KEY.test(k) && !NOT_SECRET.has(k)) continue;
       out[k] = sanitize(x);
     }
     return out as T;
@@ -83,7 +86,8 @@ export async function collectConfig(): Promise<ConfigFile> {
   for (const k of LOCAL_ONLY) delete ajustes[k];
   // La ruta de la CLI de Bitwarden es de este PC (y un programa que se ejecuta): no viaja.
   if (ajustes.bitwarden) ajustes.bitwarden = { ...ajustes.bitwarden, cli: "" };
-  const conexiones = app.remote.conns.filter((c) => !c.temporary && !c.shared);
+  // Las guardadas de verdad, no las que se ven: en modo demo son ficticias.
+  const conexiones = (await api.connList()).filter((c) => !c.temporary && !c.shared);
   return sanitize({
     app: "Drakode",
     tipo: "configuracion",
@@ -147,6 +151,7 @@ export async function importConfig() {
   if (!mode) return;
   try {
     const r = await applyConfig(cfg, mode as "add" | "replace");
+    if (r.failed) toast(`${r.failed} conexiones no se han podido guardar${mode === "replace" ? "; las tuyas no se han borrado" : ""}.`, "error", 9000);
     toast(`Configuración importada: ${r.added} conexiones. Copia de la anterior en ${basename(r.backup)}`, "info", 7000);
   } catch (e) {
     toast(errMsg(e), "error", 7000);
@@ -154,13 +159,14 @@ export async function importConfig() {
 }
 
 /** Ajustes que no se llevan de un equipo a otro al sincronizar con la carpeta (1.7). */
-export const SYNC_LOCAL: (keyof Settings)[] = [...LOCAL_ONLY, "syncDir", "lastVersion", "welcomeDone", "teamFile", "sideView", "sidebar", "connFolded"];
+export const SYNC_LOCAL: (keyof Settings)[] = [...LOCAL_ONLY, "syncDir", "lastVersion", "welcomeDone", "teamFile", "sideView", "sidebar", "connFolded", "connLastUsed", "testEnv", "demoMode", "mica", "termGpu"];
 
 /**
  * Aplica una configuración: guarda antes una copia de la actual y luego añade
  * o sustituye. `keepLocal`: ajustes de este equipo que no se tocan.
  */
-export async function applyConfig(cfg: ConfigFile, mode: "add" | "replace", keepLocal: (keyof Settings)[] = LOCAL_ONLY): Promise<{ added: number; backup: string }> {
+export async function applyConfig(cfg: ConfigFile, mode: "add" | "replace", keepLocal: (keyof Settings)[] = LOCAL_ONLY): Promise<{ added: number; failed: number; backup: string }> {
+  if (settings.demoMode) throw new Error("En modo demo no se cambia la configuración. Quítalo en Ajustes › General.");
   // Copia de seguridad de lo actual.
   const dir = joinLocal(joinLocal(await api.documentsDir(), "Drakode"), "copias-config");
   await api.createDir(dir).catch(() => {});
@@ -178,16 +184,12 @@ export async function applyConfig(cfg: ConfigFile, mode: "add" | "replace", keep
   update({ ...patch, ...keep });
 
   // Conexiones personales.
-  const mine = app.remote.conns.filter((c) => !c.temporary && !c.shared);
-  if (mode === "replace") for (const c of mine) await api.connDelete(c.id).catch(() => {});
+  const mine = (await api.connList()).filter((c) => !c.temporary && !c.shared);
   const sig = (c: Conn) => `${c.protocol}|${c.host}|${c.port}|${c.user}|${c.name}`.toLowerCase();
   const have = new Set(mode === "replace" ? [] : mine.map(sig));
-  let added = 0;
-  for (const raw of cfg.conexiones) {
-    const c = normConn(sanitize(raw));
-    if (c.shared || c.temporary || (!c.host && !c.url) || have.has(sig(c))) continue;
-    await api.connSave(mode === "replace" ? c : { ...c, id: "" }).then(() => added++).catch(() => {});
-  }
+  const incoming = cfg.conexiones.map((raw) => normConn(sanitize(raw)))
+    .filter((c) => !c.shared && !c.temporary && (c.host || c.url) && !have.has(sig(c)));
+  const saved = mode === "replace" ? await replaceConns(mine, incoming) : await addConns(incoming, new Set(mine.map((c) => c.id)));
   if (cfg.perfiles && cfg.perfiles.length) await api.profilesSave(cfg.perfiles).catch(() => {});
   if (cfg.filtros) await api.saveStore("filters", cfg.filtros).catch(() => {});
   if (cfg.fragmentos.length) {
@@ -204,6 +206,6 @@ export async function applyConfig(cfg: ConfigFile, mode: "add" | "replace", keep
   await app.remote.loadTeam();
   app.sidebar.connsChanged();
   refreshChrome();
-  return { added, backup };
+  return { added: saved.ids.size, failed: saved.failed.length, backup };
 }
 

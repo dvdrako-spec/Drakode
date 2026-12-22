@@ -114,7 +114,7 @@ export async function runActive() {
   // Un .ps1 en UTF-8 sin BOM con acentos: Windows PowerShell 5.1 lo leería mal.
   if (/\.ps1$/i.test(t.source.path) && t.encoding === "utf-8" && /[^\x00-\x7f]/.test(t.state.doc.toString())) {
     t.encoding = "utf-8-bom";
-    if (!(await app.ws.save(t, false, true))) return;
+    if (!(await app.ws.save(t))) return;
     toast("Guardado en UTF-8 con BOM para que PowerShell lea bien los acentos");
   }
   if (t.isDirty() && !(await app.ws.save(t))) return;

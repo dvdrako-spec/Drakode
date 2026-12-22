@@ -65,7 +65,7 @@ export class CompareTab extends CustomTab {
       h("span.sep"),
       this.chip("Ignorar espacios", this.ignoreWs, () => { this.ignoreWs = !this.ignoreWs; this.build(); }),
       this.chip("Solo cambios", this.onlyChanges, () => { this.onlyChanges = !this.onlyChanges; this.build(); }),
-      h("button.chip", { onclick: () => { [this.left, this.right] = [this.right, this.left]; this.build(); } }, "Intercambiar lados"),
+      h("button.chip", { onclick: () => this.swap() }, "Intercambiar lados"),
       h("span.grow"),
       h("button.btn.small", { onclick: () => this.takeAllLeft(), title: "La izquierda queda igual que la derecha" }, "Traer todo a la izquierda"),
     );
@@ -77,9 +77,23 @@ export class CompareTab extends CustomTab {
     this.mount();
   }
 
+  /** Texto de un lado: si es una pestaña abierta, el que tiene AHORA. */
+  private textOf(s: Side): string {
+    const t = s.tab;
+    if (!t || !t.group) return s.text;
+    return (t.group.active === t && t.group.view ? t.group.view.state : t.state).doc.toString();
+  }
+
+  private swap() {
+    // Lo editado en la izquierda se va con ella a la derecha.
+    if (this.mv) this.left.text = this.mv.a.state.doc.toString();
+    [this.left, this.right] = [this.right, this.left];
+    this.build();
+  }
+
   private mount() {
-    const prevA = this.mv?.a.state.doc.toString();
     this.mv?.destroy();
+    this.mv = null;
     clear(this.host);
     const lang = langFor(this.name).load();
     const ext = (editable: boolean) => [
@@ -91,13 +105,16 @@ export class CompareTab extends CustomTab {
       EditorView.updateListener.of((u) => {
         if (u.docChanged) {
           this.updateCount();
-          if (editable && this.left.tab && this.mv) app.ws.replaceContent(this.left.tab, this.mv.a.state.doc.toString());
+          if (editable && this.left.tab?.group) {
+            this.left.text = u.state.doc.toString();
+            app.ws.replaceContent(this.left.tab, this.left.text);
+          }
         }
       }),
     ];
     this.mv = new MergeView({
-      a: { doc: prevA ?? this.left.text, extensions: ext(!!this.left.tab) },
-      b: { doc: this.right.text, extensions: ext(false) },
+      a: { doc: this.textOf(this.left), extensions: ext(!!this.left.tab) },
+      b: { doc: this.textOf(this.right), extensions: ext(false) },
       parent: this.host,
       highlightChanges: true,
       gutter: true,
@@ -128,11 +145,13 @@ export class CompareTab extends CustomTab {
       return;
     }
     const a = this.mv.a;
-    a.dispatch({ changes: { from: 0, to: a.state.doc.length, insert: this.right.text } });
+    a.dispatch({ changes: { from: 0, to: a.state.doc.length, insert: this.mv.b.state.doc.toString() } });
     toast("Copiado. Guarda la pestaña para conservar el cambio.");
   }
 
   onShow() {
+    // La pestaña comparada puede haber cambiado mientras no se veía esta.
+    if (this.mv && (this.mv.a.state.doc.toString() !== this.textOf(this.left) || this.mv.b.state.doc.toString() !== this.textOf(this.right))) this.mount();
     requestAnimationFrame(() => {
       this.mv?.a.requestMeasure();
       this.mv?.b.requestMeasure();

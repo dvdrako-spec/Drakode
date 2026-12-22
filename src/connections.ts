@@ -4,6 +4,7 @@
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { api, Conn, normConn } from "./api";
 import { app } from "./app";
+import { addConns, replaceConns } from "./connstore";
 import { I } from "./icons";
 import { settings, update } from "./settings";
 import { SidePanel } from "./sidebar";
@@ -748,7 +749,11 @@ export class ConnPanel implements SidePanel {
       ? `Se borran sus ${mine.length} ${mine.length === 1 ? "conexión" : "conexiones"} (también las de sus subcarpetas). No afecta a los servidores ni a Bitwarden.`
       : "Se quita de tu árbol. No afecta al servidor ni a Bitwarden.";
     if (!(await confirm(title, text.replace("No afecta", "Va a la papelera 30 días (menú ⋯ › Papelera). No afecta"), "Borrar", true))) return;
-    await (await import("./trash")).toTrash(mine);
+    try {
+      await (await import("./trash")).toTrash(mine);
+    } catch (e) {
+      return toast(`No se ha borrado nada: la papelera no se puede escribir (${errMsg(e)})`, "error");
+    }
     let fail = 0;
     for (const c of mine) {
       await app.remote.disconnect(c.id).catch(() => {});
@@ -782,7 +787,9 @@ export class ConnPanel implements SidePanel {
     const n = await prompt("Renombrar carpeta", "Nombre nuevo", f.name, { okLabel: "Renombrar" });
     if (!n || n.trim() === f.name) return;
     const parent = f.path.split("/").slice(0, -1).join("/");
-    const to = parent ? `${parent}/${n.trim()}` : n.trim();
+    // «/» separa carpetas: «Voz/Datos» crearía una dentro de otra sin querer.
+    const clean = n.replace(/\s*\/\s*/g, "-").trim();
+    const to = parent ? `${parent}/${clean}` : clean;
     for (const c of this.all(f)) {
       const g = c.group.split("/").map((x) => x.trim()).filter(Boolean).join("/");
       await api.connSave({ ...c, group: to + g.slice(f.path.length) }).catch((e) => toast(errMsg(e), "error"));
@@ -855,12 +862,15 @@ function today() {
 export async function exportConns() {
   const dir = joinLocal(await api.documentsDir(), "Drakode");
   await api.createDir(dir).catch(() => {});
+  // En modo demo las que se ven son ficticias: se exportan las de verdad.
+  const conns = await api.connList().catch(() => null);
+  if (!conns) return toast("No se han podido leer las conexiones", "error");
   const path = await saveDialog({ title: "Exportar conexiones", defaultPath: joinLocal(dir, `drakode-conexiones-${today()}.json`), filters: [{ name: "Conexiones de Drakode", extensions: ["json"] }] });
   if (!path) return;
-  const data = { app: "Drakode", tipo: "conexiones", version: 2, exportado: new Date().toISOString(), usuariosPorTipo: settings.userByKind || {}, conexiones: app.remote.conns };
+  const data = { app: "Drakode", tipo: "conexiones", version: 2, exportado: new Date().toISOString(), usuariosPorTipo: settings.userByKind || {}, conexiones: conns };
   try {
     await api.writeText(path, JSON.stringify(data, null, 2) + "\n", "utf-8", "LF");
-    toast(`Exportadas ${app.remote.conns.length} conexiones a ${basename(path)} (sin contraseñas)`);
+    toast(`Exportadas ${conns.length} conexiones a ${basename(path)} (sin contraseñas)`);
   } catch (e) {
     toast(errMsg(e), "error");
   }
@@ -885,7 +895,7 @@ export async function importConns() {
   let users: Record<string, string> | null = null;
   try {
     const doc = await api.readText(path);
-    const j = JSON.parse(doc.text);
+    const j = JSON.parse(doc.text.replace(/^\uFEFF/, ""));
     list = Array.isArray(j) ? j : Array.isArray(j?.conexiones) ? j.conexiones : [];
     if (j && typeof j.usuariosPorTipo === "object") users = j.usuariosPorTipo;
   } catch (e) {
@@ -910,18 +920,18 @@ export async function importConns() {
   }
   const choice = await importScreen(basename(path), incoming.length, fresh, dups, mine.length);
   if (!choice) return;
-  let added = 0;
-  if (choice === "replace") {
-    await (await import("./trash")).toTrash(mine);
-    for (const c of mine) await api.connDelete(c.id).catch(() => {});
+  let r;
+  try {
+    if (choice === "replace") {
+      await (await import("./trash")).toTrash(mine);
+      r = await replaceConns(mine, [...fresh, ...dups.filter(([, m]) => m).map(([c]) => c)]);
+    } else r = await addConns(fresh, new Set(mine.map((c) => c.id)));
+  } catch (e) {
+    await app.remote.reloadConns();
+    return toast(errMsg(e), "error");
   }
-  const ids = new Set(choice === "replace" ? [] : mine.map((c) => c.id));
-  for (const c of choice === "replace" ? [...fresh, ...dups.filter(([, m]) => m).map(([c]) => c)] : fresh) {
-    try {
-      await api.connSave(ids.has(c.id) ? { ...c, id: "" } : c);
-      added++;
-    } catch {}
-  }
+  const added = r.ids.size;
+  if (r.failed.length) toast(`${r.failed.length} conexiones no se han podido guardar${choice === "replace" ? "; las tuyas no se han borrado" : ""}.`, "error", 9000);
   if (users && Object.keys(users).length && !Object.keys(settings.userByKind || {}).length) update({ userByKind: users });
   await app.remote.reloadConns();
   toast(choice === "replace" ? `Sustituidas: ${added} conexiones. Las de antes están en la papelera 30 días.` : `Añadidas ${added} conexiones${dups.length ? ` · ${dups.length} repetidas no se tocan` : ""}`, "info", 6000);
@@ -1031,13 +1041,7 @@ export async function importRdm() {
   }
   const ok = await ask("Importar de Remote Desktop Manager", text, [{ label: "Cancelar", value: false }, { label: `Importar ${fresh.length}`, value: true, primary: true }], false);
   if (!ok) return;
-  let added = 0;
-  for (const c of fresh) {
-    try {
-      await api.connSave({ ...c, id: "" });
-      added++;
-    } catch {}
-  }
+  const added = (await addConns(fresh, new Set(app.remote.conns.map((c) => c.id)))).ids.size;
   await app.remote.reloadConns();
   toast(`Importadas ${added} conexiones de Remote Desktop Manager`);
 }

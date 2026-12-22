@@ -11,7 +11,7 @@ import { installHistoryPanel } from "./historyview";
 import { I } from "./icons";
 import { RemoteView } from "./remote";
 import { FilesTab, filesActive, openFiles } from "./filestab";
-import { loadSettings, onSettingsChange, settings } from "./settings";
+import { flushSettings, loadSettings, onSettingsChange, settings } from "./settings";
 import { Sidebar } from "./sidebar";
 import { titlebar, Toolbar } from "./toolbar";
 import { initTooltips, toast } from "./ui";
@@ -251,13 +251,25 @@ async function main() {
 
   // Cerrar la ventana: preguntar por cambios sin guardar
   const win = getCurrentWindow();
+  let closing = false;
   win.onCloseRequested(async (ev) => {
     ev.preventDefault();
-    // 1.7: se guarda ANTES de preguntar (al cerrar, las pestañas aún están abiertas).
-    await ws.saveSessionNow();
-    const ok = (await remote.confirmQuit()) && (await ws.confirmQuit());
-    if (ok) await ws.clearDrafts();
-    if (ok) await win.destroy();
+    // Dos clics en la X no abren dos preguntas.
+    if (closing) return;
+    closing = true;
+    try {
+      // 1.7: se guarda ANTES de preguntar (al cerrar, las pestañas aún están abiertas).
+      await ws.saveSessionNow().catch(() => {});
+      if (!((await remote.confirmQuit()) && (await ws.confirmQuit()))) return;
+      await ws.clearDrafts().catch(() => {});
+      // Los ajustes se guardan con retardo: los últimos no se pierden al salir.
+      await flushSettings();
+      await win.destroy();
+    } catch (e) {
+      toast(errMsg(e), "error");
+    } finally {
+      closing = false;
+    }
   });
 
   window.addEventListener("focus", () => ws.checkExternalChanges());

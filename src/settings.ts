@@ -227,17 +227,68 @@ export const settings: Settings = { ...defaults };
 export let recents: Recent[] = [];
 
 const listeners: (() => void)[] = [];
-export function onSettingsChange(fn: () => void) {
+/** Avisa de cada cambio. Devuelve la función para dejar de avisar. */
+export function onSettingsChange(fn: () => void): () => void {
   listeners.push(fn);
+  return () => {
+    const i = listeners.indexOf(fn);
+    if (i >= 0) listeners.splice(i, 1);
+  };
+}
+const notify = () => [...listeners].forEach((f) => f());
+
+// Se escribe solo lo que ha cambiado, encima de lo que haya en el disco: con
+// una pestaña sacada a otra ventana, cada una pisaba los ajustes de la otra.
+let pending: Partial<Settings> = {};
+let writing: Promise<void> = Promise.resolve();
+let recentsDirty = false;
+
+async function writePending() {
+  if (Object.keys(pending).length) {
+    const patch = pending;
+    pending = {};
+    try {
+      const disk = await api.loadStore<Partial<Settings>>("settings");
+      await api.saveStore("settings", { ...(disk && typeof disk === "object" ? disk : settings), ...patch });
+    } catch {
+      // No se ha podido escribir: queda para la próxima vez.
+      pending = { ...patch, ...pending };
+    }
+  }
+  if (recentsDirty) {
+    recentsDirty = false;
+    await api.saveStore("recents", recents).catch(() => {});
+  }
 }
 
-const persist = debounce(() => api.saveStore("settings", settings).catch(() => {}), 300);
-const persistRecents = debounce(() => api.saveStore("recents", recents).catch(() => {}), 300);
+/** Escribe ya lo que esté pendiente (al salir). */
+export function flushSettings(): Promise<void> {
+  writing = writing.then(writePending);
+  return writing;
+}
+
+const persist = debounce(() => flushSettings(), 300);
+const persistRecents = () => {
+  recentsDirty = true;
+  persist();
+};
+
+/** Los ajustes que son un objeto se completan con los valores por defecto que falten. */
+function withDefaults(s: Partial<Settings>): Partial<Settings> {
+  const out = { ...s } as Record<string, unknown>;
+  const plain = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+  for (const [k, d] of Object.entries(defaults)) {
+    if (out[k] === null) delete out[k];
+    else if (plain(d) && k in out) out[k] = plain(out[k]) ? { ...d, ...(out[k] as object) } : { ...d };
+    else if (Array.isArray(d) && k in out && !Array.isArray(out[k])) out[k] = [...d];
+  }
+  return out as Partial<Settings>;
+}
 
 export async function loadSettings() {
   try {
     const s = await api.loadStore<Partial<Settings>>("settings");
-    if (s && typeof s === "object") Object.assign(settings, s);
+    if (s && typeof s === "object") Object.assign(settings, withDefaults(s));
   } catch {}
   try {
     const r = await api.loadStore<Recent[]>("recents");
@@ -249,16 +300,17 @@ export async function loadSettings() {
 
 export function update(patch: Partial<Settings>) {
   Object.assign(settings, patch);
+  Object.assign(pending, patch);
   persist();
-  applyTheme();
-  listeners.forEach((f) => f());
+  if ("theme" in patch || "mica" in patch || "fontSize" in patch) applyTheme();
+  notify();
 }
 
 const media = window.matchMedia("(prefers-color-scheme: dark)");
 media.addEventListener("change", () => {
   if (settings.theme === "system") {
     applyTheme();
-    listeners.forEach((f) => f());
+    notify();
   }
 });
 

@@ -42,11 +42,19 @@ export async function trackWindow() {
       if (await win.isFullscreen()) return;
       const max = await win.isMaximized();
       let b: Bounds;
-      if (max && last) b = { ...last, max: true };
-      else {
+      const m = await currentMonitor().catch(() => null);
+      if (max && last && (!m?.name || m.name === last.monitor)) b = { ...last, max: true };
+      else if (max && m) {
+        // Maximizada en otro monitor (o sin tamaño anterior): al abrir va a ESE
+        // monitor y, si se restaura, no ocupa toda la pantalla.
+        const w = last?.w ?? Math.round(m.size.width * 0.75);
+        const h = last?.h ?? Math.round(m.size.height * 0.75);
+        b = { x: m.position.x + 60, y: m.position.y + 60, w, h, max, monitor: m.name || undefined };
+      } else {
         const p = await win.outerPosition();
         const s = await win.outerSize();
-        const m = await currentMonitor().catch(() => null);
+        // Windows «aparca» en -32000 las ventanas que se están minimizando.
+        if (p.x <= -30000 || p.y <= -30000 || s.width < 300) return;
         b = { x: p.x, y: p.y, w: s.width, h: s.height, max, monitor: m?.name || undefined };
       }
       last = b;
