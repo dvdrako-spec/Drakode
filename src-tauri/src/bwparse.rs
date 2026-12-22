@@ -591,8 +591,8 @@ fn entry_key(name: &str) -> String {
     squash(&tight(&tight(&n, '\\'), '>')).to_lowercase()
 }
 
-/// 2.3: clave de una carpeta: sin mayúsculas ni espacios. «Kutxabank » y
-/// «KUTXA BANK» son la misma.
+/// 2.3: clave de una carpeta: sin mayúsculas ni espacios. «Nortebank » y
+/// «NORTE BANK» son la misma.
 pub fn folder_key(name: &str) -> String {
     name.chars().filter(|c| !c.is_whitespace()).flat_map(char::to_lowercase).collect()
 }
@@ -1201,9 +1201,9 @@ DEMO LANMEDIA\\TORRE > PORTAL WEB - ADMIN - WEB
 
     #[test]
     fn carpetas_que_ya_estaban() {
-        let like = ["KUTXABANK/TORRE".to_string(), "OTRO".to_string()];
-        assert_eq!(adopt_folders("Kutxabank/torre/Mis cosas", &like), "KUTXABANK/TORRE/Mis cosas");
-        assert_eq!(adopt_folders("kutxa bank", &like), "KUTXABANK");
+        let like = ["NORTEBANK/TORRE".to_string(), "OTRO".to_string()];
+        assert_eq!(adopt_folders("Nortebank/torre/Mis cosas", &like), "NORTEBANK/TORRE/Mis cosas");
+        assert_eq!(adopt_folders("norte bank", &like), "NORTEBANK");
         assert_eq!(adopt_folders("Casa / Lab", &like), "Casa / Lab");
         assert_eq!(adopt_folders("", &like), "");
     }

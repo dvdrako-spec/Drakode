@@ -118,7 +118,7 @@ export async function quickOpen(global = false) {
   for (const c of app.remote.conns) base.push(connItem(c));
 
   /**
-   * 2.3: «mxone de lanmedia»: la conexión, lo demás de ese cliente y su página.
+   * 2.3: «mxone de cliente ejemplo»: la conexión, lo demás de ese cliente y su página.
    * Si el cliente no tiene ese equipo, lo dice y ofrece añadirlo.
    */
   const byClient = (q: string): { items: Item[]; note: string; color: string } | null => {

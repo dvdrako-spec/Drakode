@@ -1248,7 +1248,7 @@ mod tests {
 
     #[test]
     fn entrada_del_mismo_equipo() {
-        let item = serde_json::json!({"name": "KUTXA\\TORRE > MX-ONE - admin - SSH", "login": {"uris": [{"uri": "ssh://10.1.1.10:22"}]}});
+        let item = serde_json::json!({"name": "NORTE\\TORRE > MX-ONE - admin - SSH", "login": {"uris": [{"uri": "ssh://10.1.1.10:22"}]}});
         assert!(item_matches(&item, "10.1.1.10"));
         assert!(item_matches(&item, "mx-one"));
         assert!(!item_matches(&item, "10.1.1.1"));

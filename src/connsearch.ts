@@ -1,4 +1,4 @@
-// 2.3: buscar conexiones como se dicen: «mxone de lanmedia», «micollab kutxa».
+// 2.3: buscar conexiones como se dicen: «mxone de cliente ejemplo», «micollab hospital».
 // Cada palabra puede ser del equipo o del cliente; valen los nombres a medias,
 // sin guiones ni tildes y con alguna errata. Si el cliente existe pero no tiene
 // ese equipo, se devuelve lo que sí tiene. Sin dependencias (tests/unit).
@@ -102,7 +102,7 @@ export function searchConns(conns: Conn[], query: string): ConnSearch {
       return s > 0;
     });
     if (!ok) continue;
-    // A igualdad, el nombre de cliente más completo («Lanmedia» antes que «Demo Lanmedia»)
+    // A igualdad, el nombre de cliente más completo («Ejemplo» antes que «Demo Ejemplo»)
     // y el equipo de nombre más corto («MX-ONE» antes que «MX-ONE PRE»).
     const cover = cliHits ? Math.min(1, cliHits / Math.max(1, d.cliN)) * 0.05 : 0;
     hits.push({ d, byClient: cliHits > 0, score: score / qs.length + cover - d.own.length * 0.01 });
