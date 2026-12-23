@@ -78,7 +78,7 @@ export interface BwPlannedConn { itemId: string; itemName: string; name: string;
 export interface BwEntryRef { name: string; id: string; kind?: string; note?: boolean }
 /** Acceso de un cliente. `entries`: VPN y 【ACCESO】. `creds` (2.3): lo que no es una conexión (programas, SQL, webs de dentro). */
 export interface BwAccess { client: string; text: string; entries: BwEntryRef[]; creds?: BwEntryRef[] }
-export interface BwImportPlan { conns: BwPlannedConn[]; skipped: BwSkipped[]; guides: string[]; access: BwAccess[]; merged: { folder: string; variants: string[] }[]; collection: string; ignored: number; warning: string }
+export interface BwImportPlan { conns: BwPlannedConn[]; skipped: BwSkipped[]; guides: string[]; access: BwAccess[]; merged: { folder: string; variants: string[] }[]; collection: string; ignored: number }
 /** 2.3: entrada que no se carga; `fix`: hay algo que corregir en la bóveda. */
 export interface BwSkipped { id: string; name: string; reason: string; fix: boolean }
 /** 2.3: entrada de la bóveda para elegirla de una lista (sin contraseña). */
@@ -256,6 +256,8 @@ export const api = {
   readForCompare: (path: string) => invoke<string>("read_for_compare", { path }),
   loadStore: <T>(name: string) => invoke<T | null>("load_store", { name }),
   saveStore: (name: string, value: unknown) => invoke<void>("save_store", { name, value }),
+  /** Guarda solo lo que cambia (`base`: todos, por si el archivo no existe o está dañado). */
+  saveSettings: (patch: object, base: object) => invoke<{ rev: number; value: Record<string, unknown> }>("save_settings", { patch, base }),
   appDataDir: () => invoke<string>("app_data_dir"),
   setMica: (enabled: boolean, dark: boolean) => invoke<boolean>("set_mica", { enabled, dark }),
   startupPaths: () => invoke<string[]>("startup_paths"),
@@ -391,6 +393,8 @@ export const api = {
   windowDetach: (handoff: string, title: string) => invoke<string>("window_detach", { handoff, title }),
   windowHandoff: () => invoke<string | null>("window_handoff"),
   bwEntries: () => invoke<BwEntry[]>("bw_entries"),
+  /** 2.3.1: permiso para leer la bóveda entera si no hay colección CLIENTES (hasta cerrar Drakode). */
+  bwAllowWholeVault: () => invoke<void>("bw_allow_whole_vault"),
   bwCheck: (ids: string[]) => invoke<BwCheck[]>("bw_check", { ids }),
   /** Escribe la contraseña de la conexión en la terminal (no pasa por aquí). */
   termTypeSecret: (id: number, connId: string, enter: boolean) => invoke<void>("term_type_secret", { id, connId, enter }),

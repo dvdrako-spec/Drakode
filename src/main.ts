@@ -13,10 +13,10 @@ import { renderClosed, renderHome, welcome } from "./inicio";
 import { RemoteView } from "./remote";
 import { FilesTab, filesActive, openFiles } from "./filestab";
 import { flushHistory } from "./cmdhistory";
-import { flushSettings, loadSettings, onSettingsChange, settings } from "./settings";
+import { flushSettings, loadSettings, onSettingsChange, onSettingsReset, retrySettings, settings, settingsError } from "./settings";
 import { Sidebar } from "./sidebar";
 import { titlebar, Toolbar } from "./toolbar";
-import { initTooltips, toast } from "./ui";
+import { ask, initTooltips, toast } from "./ui";
 import { errMsg, h } from "./util";
 import { TextTab, Workspace } from "./workspace";
 
@@ -99,6 +99,13 @@ async function main() {
   onSettingsChange(() => {
     sidebar.setVisible(settings.sidebar);
     refreshChrome();
+  });
+  // 2.3.1: lo que cambia sin tocarlo aquí se tiene que ver también.
+  onSettingsReset((keys) => {
+    ws.applySettings();
+    sidebar.connsChanged();
+    if (keys.includes("idleMinutes")) import("./idle").then((m) => m.startIdle());
+    for (const t of ws.allTabs()) (t as { settingsReset?: (k: string[]) => void }).settingsReset?.(keys);
   });
   sidebar.setVisible(settings.sidebar);
   // 1.6: abre el último panel (por defecto, Conexiones) sin cambiar si estaba escondido.
@@ -212,9 +219,18 @@ async function main() {
       // 1.7: se guarda ANTES de preguntar (al cerrar, las pestañas aún están abiertas).
       await ws.saveSessionNow().catch(() => {});
       if (!((await remote.confirmQuit()) && (await ws.confirmQuit()))) return;
-      await ws.clearDrafts().catch(() => {});
       // Los ajustes se guardan con retardo: los últimos no se pierden al salir.
-      await flushSettings();
+      while (!(await flushSettings())) {
+        const r = await ask("Hay cambios en los ajustes sin guardar", `${settingsError()}\n\nSi cierras ahora, se pierden.`, [
+          { label: "Cerrar igual", value: "close", danger: true },
+          { label: "No cerrar", value: "" },
+          { label: "Reintentar", value: "retry", primary: true },
+        ], "");
+        if (!r) return;
+        if (r === "close") break;
+        retrySettings();
+      }
+      await ws.clearDrafts().catch(() => {});
       await flushHistory();
       await win.destroy();
     } catch (e) {

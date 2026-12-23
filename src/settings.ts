@@ -1,6 +1,8 @@
 // Ajustes del usuario y archivos/carpetas recientes.
+import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api } from "./api";
-import { debounce } from "./util";
+import { debounce, errCode, errMsg } from "./util";
 import { P } from "./presentstate";
 
 export interface Settings {
@@ -275,26 +277,138 @@ const notify = () => [...listeners].forEach((f) => f());
 
 // Se escribe solo lo que ha cambiado, encima de lo que haya en el disco: con
 // una pestaña sacada a otra ventana, cada una pisaba los ajustes de la otra.
+// 2.3.1: la mezcla la hace Rust con un candado, avisa a las demás ventanas y,
+// si no se puede guardar, se vuelve a lo que hay en el disco y se dice.
 let pending: Partial<Settings> = {};
-let writing: Promise<void> = Promise.resolve();
+/** Lo que hay en el disco de cada ajuste que está por guardar. */
+let onDisk: Partial<Settings> = {};
+/** Cambios que no se pudieron guardar y se han deshecho («Reintentar»). */
+let lost: Partial<Settings> = {};
+let writing: Promise<unknown> = Promise.resolve();
+let inFlight = false;
 let recentsDirty = false;
+/** No se pudieron leer al arrancar: lo que se ve son los de fábrica. */
+let unread = false;
+/** Ya se ha avisado de que lo automático (paneles, últimas conexiones…) no se guarda. */
+let warned = false;
+let lastError = "";
+export const settingsError = () => lastError;
 
-async function writePending() {
-  if (Object.keys(pending).length) {
-    const patch = pending;
-    pending = {};
-    try {
-      const disk = await api.loadStore<Partial<Settings>>("settings");
-      await api.saveStore("settings", { ...(disk && typeof disk === "object" ? disk : realSettings()), ...patch });
-    } catch {
-      // No se ha podido escribir: queda para la próxima vez.
-      pending = { ...patch, ...pending };
+/**
+ * Lo que Drakode apunta solo, sin que nadie toque Ajustes. Si no se puede
+ * guardar no se deshace (se cerraría una carpeta en la cara, o los datos
+ * ficticios pasarían a reales): queda para la próxima vez.
+ */
+const AUTOMATIC = new Set<keyof Settings>(["sidebar", "sideView", "connFolded", "mdSplit", "demoMode", "connLastUsed", "openSets", "lastVersion"]);
+/** Cada ventana tiene lo suyo: no cambia porque cambie en otra. */
+const PER_WINDOW = new Set<keyof Settings>(["sidebar", "sideView", "connFolded", "mdSplit", "demoMode"]);
+
+interface Change { from: string; rev: number; patch: Partial<Settings> }
+let held: Change[] = [];
+
+const resetListeners: ((keys: (keyof Settings)[]) => void)[] = [];
+/** Avisa cuando un ajuste cambia sin tocarlo aquí: otra ventana, o no se pudo guardar. */
+export function onSettingsReset(fn: (keys: (keyof Settings)[]) => void) {
+  resetListeners.push(fn);
+}
+
+/** Pone en marcha valores que ya están en el disco. */
+function adopt(patch: Partial<Settings>) {
+  const keys = Object.keys(patch) as (keyof Settings)[];
+  if (!keys.length) return;
+  const now: Partial<Settings> = {};
+  // Lo que Presentar tiene cambiado se queda así hasta que termine.
+  for (const k of keys) Object.assign(k in kept ? kept : now, { [k]: patch[k] });
+  apply(now, false);
+  const shown = keys.filter((k) => !AUTOMATIC.has(k));
+  if (shown.length) resetListeners.forEach((f) => f(shown));
+}
+
+/** Lo que ha guardado otra ventana, salvo lo que aquí esté por guardar. */
+function fromOther(patch: Partial<Settings>) {
+  const now: Partial<Settings> = {};
+  for (const [k, v] of Object.entries(withDefaults(patch))) {
+    if (PER_WINDOW.has(k as keyof Settings)) continue;
+    Object.assign(k in pending ? onDisk : now, { [k]: v });
+  }
+  adopt(now);
+}
+
+async function writeSettings(quiet: boolean): Promise<boolean> {
+  if (!Object.keys(pending).length) return true;
+  const patch = pending;
+  const before = onDisk;
+  pending = {};
+  onDisk = {};
+  inFlight = true;
+  try {
+    const r = await api.saveSettings(patch, realSettings());
+    inFlight = false;
+    warned = false;
+    // Lo de otra ventana que llegó mientras tanto: si es anterior, manda lo de aquí.
+    const late = held;
+    held = [];
+    for (const c of late) fromOther(c.rev > r.rev ? c.patch : without(c.patch, patch));
+    if (unread) {
+      unread = false;
+      adopt(without(withDefaults(r.value), pending));
     }
+    return true;
+  } catch (e) {
+    inFlight = false;
+    lastError = errMsg(e);
+    const undo: Partial<Settings> = {};
+    let mine = false;
+    for (const k of Object.keys(patch) as (keyof Settings)[]) {
+      const old = { [k]: before[k] };
+      if (k in pending) Object.assign(onDisk, old);
+      else if (AUTOMATIC.has(k)) {
+        Object.assign(pending, { [k]: patch[k] });
+        Object.assign(onDisk, old);
+      } else {
+        mine = true;
+        Object.assign(undo, old);
+        if (!quiet) Object.assign(lost, { [k]: patch[k] });
+      }
+    }
+    adopt(undo);
+    const late = held;
+    held = [];
+    for (const c of late) fromOther(c.patch);
+    if (quiet) return false;
+    if (mine) say(`No se ha podido guardar el cambio en los ajustes: ${lastError}. Drakode sigue con lo que había antes.`, ["Reintentar", retrySettings]);
+    else if (!warned) say(`Drakode no puede guardar sus ajustes: ${lastError}. Lo volverá a intentar con el próximo cambio.`);
+    warned = true;
+    return false;
   }
-  if (recentsDirty) {
-    recentsDirty = false;
-    await api.saveStore("recents", recents).catch(() => {});
-  }
+}
+
+function without(patch: Partial<Settings>, other: object): Partial<Settings> {
+  return Object.fromEntries(Object.entries(patch).filter(([k]) => !(k in other)));
+}
+
+function say(msg: string, action?: [string, () => void]) {
+  import("./ui").then((m) => m.toast(msg, "error", 12000, action));
+}
+
+/** Vuelve a poner los cambios que se deshicieron por no poder guardarlos. */
+export function retrySettings() {
+  const again = lost;
+  lost = {};
+  const keys = Object.keys(again) as (keyof Settings)[];
+  if (!keys.length) return;
+  update(again);
+  resetListeners.forEach((f) => f(keys));
+}
+
+async function writeRecents() {
+  if (!recentsDirty) return;
+  recentsDirty = false;
+  await api.saveStore("recents", recents).catch((e) => {
+    recentsDirty = true;
+    if (!warned) say(`No se ha podido guardar la lista de recientes: ${errMsg(e)}`);
+    warned = true;
+  });
 }
 
 /**
@@ -314,10 +428,15 @@ export function endTemporary() {
   apply(back, false);
 }
 
-/** Escribe ya lo que esté pendiente (al salir). */
-export function flushSettings(): Promise<void> {
-  writing = writing.then(writePending);
-  return writing;
+/** Escribe ya lo que esté pendiente. False: no se ha podido (y se avisa, salvo con `quiet`). */
+export function flushSettings(quiet = false): Promise<boolean> {
+  const done = writing.then(async () => {
+    const ok = await writeSettings(quiet);
+    await writeRecents();
+    return ok;
+  });
+  writing = done;
+  return done;
 }
 
 const persist = debounce(() => flushSettings(), 300);
@@ -339,16 +458,25 @@ function withDefaults(s: Partial<Settings>): Partial<Settings> {
 }
 
 export async function loadSettings() {
+  await listen<Change>("settings-changed", (e) => {
+    if (e.payload.from === getCurrentWindow().label) return;
+    if (inFlight) held.push(e.payload);
+    else fromOther(e.payload.patch);
+  }).catch(() => {});
   try {
     const s = await api.loadStore<Partial<Settings>>("settings");
     if (s && typeof s === "object") Object.assign(settings, withDefaults(s));
     // 2.3: letra más legible: quien seguía con la de fábrica (13) pasa a la nueva.
     if (!settings.bigFont) {
-      settings.bigFont = pending.bigFont = true;
-      if (settings.fontSize === 13) settings.fontSize = pending.fontSize = defaults.fontSize;
-      persist();
+      update({ bigFont: true, ...(settings.fontSize === 13 ? { fontSize: defaults.fontSize } : {}) });
     }
-  } catch {}
+  } catch (e) {
+    if (errCode(e) === "json") say("El archivo de ajustes estaba dañado y Drakode empieza con los de fábrica. Hay una copia del dañado en «settings.json.danado», en la carpeta de datos.");
+    else {
+      unread = true;
+      say(`No se han podido leer tus ajustes: ${errMsg(e)}. Drakode usa los de fábrica y no toca el archivo hasta que pueda leerlo.`);
+    }
+  }
   try {
     const r = await api.loadStore<Recent[]>("recents");
     if (Array.isArray(r)) recents = r;
@@ -358,8 +486,12 @@ export async function loadSettings() {
 }
 
 export function update(patch: Partial<Settings>) {
-  // Si se cambia a mano mientras se presenta, eso es lo que se guarda.
-  for (const k of Object.keys(patch) as (keyof Settings)[]) delete kept[k];
+  for (const k of Object.keys(patch) as (keyof Settings)[]) {
+    if (!(k in pending)) Object.assign(onDisk, { [k]: k in kept ? kept[k] : settings[k] });
+    // Si se cambia a mano mientras se presenta, eso es lo que se guarda.
+    delete kept[k];
+    delete lost[k];
+  }
   apply(patch);
 }
 

@@ -6,7 +6,7 @@
 import { check, Update } from "@tauri-apps/plugin-updater";
 import { api } from "./api";
 import { app } from "./app";
-import { settings, update } from "./settings";
+import { flushSettings, settings, update } from "./settings";
 import { ask, toast } from "./ui";
 import { errMsg, fmtSize } from "./util";
 
@@ -52,6 +52,8 @@ export async function checkForUpdates(manual = false) {
     // Lo mismo que al cerrar: cambios sin guardar y transferencias en curso.
     if (!(await app.remote.confirmQuit()) || !(await app.ws.confirmQuit())) return;
     app.ws.saveSession();
+    // Al instalar, Drakode se cierra: los últimos cambios de Ajustes, antes.
+    if (!(await flushSettings())) return;
     let total = 0;
     let got = 0;
     let shown = 0;
