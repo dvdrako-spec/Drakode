@@ -16,6 +16,8 @@ import { folderIcon } from "./fileicon";
 import { failReason, lastUsed, markUsed, onConnState } from "./connstate";
 import { writeClip } from "./clip";
 import { connTile } from "./conntype";
+import { bridges, clientHopMenu, connHopMenu, hopConn, hopOf, isBridge, openHop, shortName } from "./route";
+import { clientTunnels, hasTunnels, openTunnels } from "./tunnelspanel";
 import { hideCard, leaveSoon, pinSoon, scheduleCard } from "./conncard";
 
 const QUICK_FOLDER = "Conexiones rápidas (sin guardar)";
@@ -25,7 +27,7 @@ interface Folder { name: string; path: string; folders: Map<string, Folder>; con
 /** 2.2: baldosa del tipo, con un punto si va por túnel. */
 function tileWithTun(c: Conn): HTMLElement {
   const t = connTile(c);
-  if (c.tunnels?.length || c.via) t.classList.add("tun");
+  if (c.tunnels?.length || hopOf(c)) t.classList.add("tun");
   return t;
 }
 
@@ -43,8 +45,8 @@ export function connIconFor(c: Conn): string {
 
 function typeLabel(c: Conn): string {
   const p = proto(c);
-  if (p === "rdp") return c.via ? "Escritorio remoto por túnel SSH" : "Escritorio remoto";
-  if (p === "web") return c.via ? "Web por túnel SSH" : "Web";
+  if (p === "rdp") return hopOf(c) ? "Escritorio remoto por túnel SSH" : "Escritorio remoto";
+  if (p === "web") return hopOf(c) ? "Web por túnel SSH" : "Web";
   if (p === "cred") return "Credencial";
   return c.tunnels?.length ? `SSH con ${c.tunnels.length} ${c.tunnels.length === 1 ? "túnel" : "túneles"}` : "SSH";
 }
@@ -54,10 +56,9 @@ export function sshCommand(c: Conn): string {
   const parts = ["ssh"];
   if (c.port && c.port !== 22) parts.push("-p", String(c.port));
   if (c.auth === "key" && c.keyPath) parts.push("-i", `"${c.keyPath}"`);
-  if (c.jump) {
-    const j = app.remote.conns.find((x) => x.id === c.jump);
-    if (j) parts.push("-J", `${j.user ? j.user + "@" : ""}${j.host}${j.port && j.port !== 22 ? ":" + j.port : ""}`);
-  }
+  const hops: string[] = [];
+  for (let j = hopConn(c); j && hops.length < 6; j = hopConn(j)) hops.unshift(`${j.user ? j.user + "@" : ""}${j.host}${j.port && j.port !== 22 ? ":" + j.port : ""}`);
+  if (hops.length) parts.push("-J", hops.join(","));
   for (const t of c.tunnels || []) {
     if (t.kind === "local") parts.push("-L", `${t.bindPort}:${t.host}:${t.port}`);
     else if (t.kind === "remote") parts.push("-R", `${t.bindPort}:${t.host}:${t.port}`);
@@ -74,9 +75,10 @@ export function sshCommand(c: Conn): string {
 export async function openMstsc(c: Conn): Promise<void> {
   let host = c.host;
   let port = c.port || 3389;
-  if (c.via) {
-    if (!(await app.remote.ensureConnected(c.via))) return;
-    port = await api.tunnelLocal(c.via, c.host, port);
+  const way = await openHop(c);
+  if (way.why) throw new Error(way.why);
+  if (way.hop) {
+    port = await api.tunnelLocal(way.hop, c.host, port);
     host = "127.0.0.1";
     toast(`Escritorio remoto por el túnel SSH (127.0.0.1:${port} → ${c.host})`);
   }
@@ -89,6 +91,8 @@ export async function openMstsc(c: Conn): Promise<void> {
 /** Doble clic: SSH → terminal; RDP y web → pestaña (o mstsc / navegador, `external`); web → navegador; credencial → copia el usuario. */
 export async function openConn(c: Conn, external = false) {
   const p = proto(c);
+  // El puente no tiene terminal: se abre su ventana.
+  if (isBridge(c.id)) return (await import("./bridge")).openBridge();
   markUsed(c.id);
   try {
     if (p === "ssh") {
@@ -102,11 +106,12 @@ export async function openConn(c: Conn, external = false) {
     } else if (p === "web") {
       let url = c.url || c.host;
       if (!/^[a-z]+:\/\//i.test(url)) url = `https://${url}`;
-      if (c.via) {
+      const way = await openHop(c);
+      if (way.why) throw new Error(way.why);
+      if (way.hop) {
         const u = new URL(url);
         const dport = Number(u.port) || (u.protocol === "http:" ? 80 : 443);
-        if (!(await app.remote.ensureConnected(c.via))) return;
-        const lport = await api.tunnelLocal(c.via, u.hostname, dport);
+        const lport = await api.tunnelLocal(way.hop, u.hostname, dport);
         u.hostname = "127.0.0.1";
         u.port = String(lport);
         url = u.toString();
@@ -131,7 +136,7 @@ export async function openConn(c: Conn, external = false) {
  */
 export function mgmtWebItem(c: Conn): MenuItem {
   const addr = c.url || `https://${c.host}`;
-  const jump = c.jump ? app.remote.conns.find((x) => x.id === c.jump) : undefined;
+  const jump = hopConn(c);
   return {
     label: `Abrir la web de gestión (${addr.replace(/^https?:\/\//, "")}${jump ? " · por " + displayName(jump.name) : ""})`,
     // En modo demo se enseña la dirección ficticia pero se abre la de verdad.
@@ -158,7 +163,7 @@ export async function openWebVia(c: Conn, address?: string, external = false) {
     update({ webVia: { ...(settings.webVia || {}), [c.id]: url } });
   }
   if (!/^[a-z]+:\/\//i.test(url)) url = `https://${url}`;
-  const via = c.jump && app.remote.conns.some((x) => x.id === c.jump) && address ? c.jump : c.id;
+  const via = address && hopConn(c)?.id || c.id;
   if (settings.webMode !== "browser" && !external) {
     (await import("./webtab")).openWebTab(c, url, via);
     return;
@@ -291,6 +296,7 @@ export class ConnPanel implements SidePanel {
   /** 2.1: filtro rápido del árbol (no se guarda: al reiniciar se ven todas). */
   private only: "" | "rdp" | "ssh" | "web" | "mxone" | "on" = "";
   private onlyBtn!: HTMLElement;
+  private pinBtn!: HTMLElement;
 
   constructor() {
     panel = this;
@@ -351,9 +357,10 @@ export class ConnPanel implements SidePanel {
       const r = add.getBoundingClientRect();
       this.moreMenu(r.left, r.bottom + 4);
     }, "icon-btn");
+    this.pinBtn = iconButton(I.pin, "", null, () => app.sidebar.pin(settings.treeAuto !== false), "icon-btn.pin-btn");
     onConnState(() => this.render());
     this.el = h("div.side-pane.conn-pane", null,
-      h("div.side-head", null, h("div.side-title", null, "Conexiones"), add),
+      h("div.side-head", null, h("div.side-title", null, "Conexiones"), this.pinBtn, add),
       h("div.filter-wrap", null, this.filter, (this.onlyBtn = iconButton(I.filter, "Mostrar solo…", null, () => {
         const r = this.onlyBtn.getBoundingClientRect();
         this.onlyMenu(r.left, r.bottom + 4);
@@ -393,6 +400,12 @@ export class ConnPanel implements SidePanel {
   }
 
   onShow() {
+    const pinned = settings.treeAuto === false;
+    const tip = pinned ? "Esconder el árbol al conectar" : "Dejar el árbol fijo";
+    this.pinBtn.classList.toggle("on", pinned);
+    this.pinBtn.dataset.tip = tip;
+    this.pinBtn.setAttribute("aria-label", tip);
+    this.pinBtn.setAttribute("aria-pressed", String(pinned));
     this.render();
   }
 
@@ -537,6 +550,7 @@ export class ConnPanel implements SidePanel {
     const state = connState(c);
     const el = h(`div.node.conn-row${this.selected === c.id ? ".selected" : ""}`, {
       style: { paddingLeft: "6px" },
+      title: displayName(c.name),
       draggable: c.shared ? "false" : "true",
       tabindex: "-1",
       onclick: (e: MouseEvent) => {
@@ -564,7 +578,7 @@ export class ConnPanel implements SidePanel {
       indent(depth),
       h("span.chev"),
       tileWithTun(c),
-      h("span.label", null, c.production ? h("b.prod-tag", { "data-tip": "Equipo en producción: se confirman los comandos peligrosos" }, "PROD") : null, displayName(c.name)),
+      h("span.label", null, c.production ? h("b.prod-tag", { "data-tip": "Equipo en producción: se confirman los comandos peligrosos" }, "PROD") : null, shortName(c)),
       meta ? h("span.cmeta", null, meta) : null,
       p === "cred" ? null : h(`span.cstate.${state}`, { "aria-label": STATE_LABEL[state] }),
     );
@@ -579,6 +593,13 @@ export class ConnPanel implements SidePanel {
     const items: MenuItem[] = [{ title: true, label: `${typeLabel(c)} · ${c.user ? c.user + "@" : ""}${p === "web" ? c.url : c.host}` }];
     const openMore: MenuItem[] = [];
     const more: MenuItem[] = [];
+    if (isBridge(c.id)) {
+      items.push({ label: "Clientes que pasan por ella…", key: "Intro", action: () => openConn(c) },
+        on ? { label: "Desconectar", action: () => app.remote.disconnect(c.id) } : { label: "Conectar", action: () => app.remote.connect(c.id).then((ok) => { if (ok) toast(`${displayName(c.name)} responde`); }) },
+        { label: "Editar…", key: "F4", action: () => app.remote.editConnection(c) });
+      contextMenu(x, y, items);
+      return;
+    }
     if (p === "ssh") {
       items.push(
         { label: "Abrir terminal", key: "Intro", action: () => import("./terminal").then((m) => m.openTerminal(c.id)) },
@@ -599,19 +620,18 @@ export class ConnPanel implements SidePanel {
       );
       openMore.push({ label: "Una web por esta conexión…", action: () => openWebVia(c) });
       more.push({ label: "Copia de configuración", action: () => import("./backupcfg").then((m) => m.configBackup(c)) });
-      if (on && c.tunnels?.length) {
-        more.push({ label: "Ver los túneles abiertos", action: async () => {
-          const st = await api.tunnelStates(c.id).catch(() => []);
-          toast(st.length ? st.map((t) => `${t.ok ? "✓" : "✗"} ${t.label}${t.error ? " · " + t.error : ""}`).join("\n") : "Sin túneles abiertos", "info", 8000);
-        } });
-      }
+      more.push({ label: "Túneles…", action: () => openTunnels(c) });
       more.push({ label: "Instalar mi clave pública en el servidor…", action: () => import("./conndialog").then((m) => m.installPublicKey(c)) });
     } else {
       items.push({ label: p === "rdp" ? "Abrir Escritorio remoto" : p === "web" ? "Abrir la web" : "Copiar usuario", key: "Intro", action: () => openConn(c) });
       if (p === "web") openMore.push({ label: settings.webMode === "browser" ? "En una pestaña de Drakode" : "En el navegador de Windows", action: () => (settings.webMode === "browser" ? import("./webtab").then((m) => m.openWebTab(c)) : openConn(c, true)) });
       if (p === "rdp") openMore.push({ label: settings.rdpMode === "mstsc" ? "En una pestaña de Drakode" : "Con mstsc (Windows)", action: () => (settings.rdpMode === "mstsc" ? import("./rdp").then((m) => m.openRdp(c)) : openConn(c, true)) });
     }
+    // 2.4: apagado o reiniciando: esperar y entrar en cuanto conteste.
+    if (p !== "cred" && !on) openMore.push({ label: "Cuando responda", action: () => import("./waitfor").then((m) => m.waitFor(c)) });
     if (openMore.length) items.push({ label: "Abrir", items: openMore });
+    const hopMenu = connHopMenu(c);
+    if (hopMenu) more.unshift(hopMenu);
     if (p === "ssh") items.push(on ? { label: "Desconectar", action: () => app.remote.disconnect(c.id) } : { label: "Conectar sin abrir", action: () => app.remote.connect(c.id) });
 
     const copyItems: MenuItem[] = [];
@@ -699,6 +719,14 @@ export class ConnPanel implements SidePanel {
       if (!f.path.includes("/")) {
         items.push({ label: "Página del cliente", action: () => import("./clientpage").then((m) => m.openClientPage(f.name)) });
         items.push({ label: "Comprobar todos los equipos", action: () => import("./clientpage").then((m) => { m.openClientPage(f.name); (app.ws.find(`client:${f.name}`) as InstanceType<typeof m.ClientTab> | undefined)?.checkAll(); }) });
+      }
+      if (!f.path.includes("/")) {
+        items.push(clientHopMenu(f.name));
+        if (hasTunnels(f.name)) items.push({ label: "Túneles", items: [
+          { label: "Encender todos", action: () => clientTunnels(f.name, true) },
+          { label: "Apagar todos", action: () => clientTunnels(f.name, false) },
+          { label: "Verlos…", action: () => openTunnels() },
+        ] });
       }
       items.push({ label: `Abrir todas (${all.filter((c) => proto(c) !== "cred").length})`, action: () => openList(all) });
       items.push({ label: "Abrir varias…", action: () => chooseAndOpen(f.path, all) });
@@ -856,6 +884,9 @@ export class ConnPanel implements SidePanel {
       { label: "Exportar conexiones…", action: () => exportConns() },
       { label: "Papelera…", action: () => import("./trash").then((m) => m.openTrash()) },
       { separator: true, label: "" },
+      { label: "Túneles…", action: () => openTunnels() },
+      { label: "Filas del árbol", items: ([["comfy", "Cómoda"], ["compact", "Compacta"]] as const).map(([k, l]) => ({ label: `${(settings.rowHeight || "comfy") === k ? "✓ " : ""}${l}`, action: () => { update({ rowHeight: k }); app.sidebar.setVisible(settings.sidebar); } })) },
+      { label: bridges().length ? "Mi máquina virtual…" : "Preparar mi máquina virtual…", action: () => import("./bridge").then((m) => m.openBridge()) },
       { label: "Árbol común del equipo…", action: () => import("./settingsview").then((m) => m.openSettings("conexiones")) },
       { label: "Generar una clave SSH…", action: () => import("./conndialog").then((m) => m.generateKey("drakode")) },
       { label: "Usuario por tipo de equipo…", action: () => import("./settingsview").then((m) => m.openSettings("conexiones")) },

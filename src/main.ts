@@ -2,6 +2,7 @@
 import "./styles.css";
 import "./diseno.css";
 import "./effects.css";
+import "./lienzo.css";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { listen } from "@tauri-apps/api/event";

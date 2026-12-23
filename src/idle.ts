@@ -41,7 +41,20 @@ async function closeForIdle(min: number) {
       n++;
     }
   }
+  const { inUse } = await import("./tunnelspanel");
+  const { hopOf } = await import("./route");
+  // 2.4: si un programa está usando un túnel, su equipo (y aquellos por los que pasa) siguen abiertos.
+  const keep = new Set<string>();
+  for (const id of app.remote.connected) {
+    if (!(await inUse(id))) continue;
+    for (let x: string = id; x && !keep.has(x);) {
+      keep.add(x);
+      const c = app.remote.conns.find((y) => y.id === x);
+      x = c ? hopOf(c) : "";
+    }
+  }
   for (const id of [...app.remote.connected]) {
+    if (keep.has(id)) continue;
     await app.remote.disconnect(id).catch(() => {});
     n++;
   }

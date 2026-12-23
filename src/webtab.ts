@@ -9,11 +9,13 @@ import { app } from "./app";
 import { I } from "./icons";
 import { extra, settings } from "./settings";
 import { P } from "./presentstate";
-import { ask, isDialogOpen, prompt, toast } from "./ui";
+import { ask, isDialogOpen, toast } from "./ui";
 import { errCode, errMsg, h, svg } from "./util";
 import { CustomTab, StatusItem } from "./workspace";
 import type { SessionRef } from "./tabs";
 import { keepWindowMode } from "./winrescue";
+import { accessHost, askAccess, offerSave } from "./access";
+import { destOf, direct, findRoute, hopOf, openHop } from "./route";
 
 interface WebEvent {
   label: string;
@@ -47,6 +49,15 @@ document.addEventListener("drakode-overlay", () => live.forEach((t) => t.syncVis
 
 const PING_EVERY = 30_000;
 
+function destUrl(url: string): { host: string; port: number } | null {
+  try {
+    const u = new URL(url);
+    return { host: u.hostname.replace(/^\[|\]$/g, ""), port: Number(u.port) || (u.protocol === "http:" ? 80 : 443) };
+  } catch {
+    return null;
+  }
+}
+
 const certChecked = new Set<string>();
 
 export class WebTab extends CustomTab {
@@ -68,6 +79,9 @@ export class WebTab extends CustomTab {
   private fails = 0;
   private downSince = 0;
   private closed = false;
+  private unhost: () => void;
+  /** 2.4: se está pidiendo el acceso en la pestaña (la web se aparta). */
+  private asking = false;
 
   /** `via`: SSH por el que sale (web de un equipo SSH); sin él, el de la conexión. */
   constructor(public conn: Conn, url?: string, public via?: string) {
@@ -98,6 +112,10 @@ export class WebTab extends CustomTab {
         !extra("f12") ? null : btn("F12", "Herramientas de desarrollador (también con F12 dentro de la página)", () => this.label && api.webDevtools(this.label).catch((e) => toast(errMsg(e), "error")))),
       this.banner,
       this.slot);
+    this.unhost = accessHost(conn.id, { el: this.slot, toggle: (on) => {
+      this.asking = on;
+      this.syncVisible();
+    } });
     this.ro = new ResizeObserver(() => this.place());
     this.ro.observe(this.slot);
     window.addEventListener("resize", this.onWinResize);
@@ -137,7 +155,7 @@ export class WebTab extends CustomTab {
     return this.conn;
   }
   tunnelInfo() {
-    const via = this.via || this.conn.via;
+    const via = this.via || hopOf(this.conn);
     if (!via) return null;
     const v = app.remote.conns.find((c) => c.id === via);
     const ok = !this.downSince && app.remote.connected.has(via);
@@ -163,13 +181,14 @@ export class WebTab extends CustomTab {
       { label: "Descargas de este cliente", action: () => this.openDownloads() },
     ];
     if (this.conn.user) items.push({ label: `Entrar como ${this.conn.user}`, action: () => this.login() });
+    items.push({ label: "Entrar con otro usuario…", action: () => this.login(true) });
     items.push({ label: "Captura de la página", action: () => this.capture() });
     if (extra("f12")) items.push({ label: "Herramientas de desarrollador (F12)", action: () => { if (this.label) api.webDevtools(this.label).catch((e) => toast(errMsg(e), "error")); } });
     return items;
   }
   status(): StatusItem[] {
     const s: StatusItem[] = [{ text: this.client ? `Cliente: ${this.client}` : "Web" }];
-    if (this.conn.via || this.via) s.push({ text: "Por el túnel SSH del cliente" });
+    if (this.via || hopOf(this.conn)) s.push({ text: "Por el túnel SSH del cliente" });
     if (this.downSince) s.push({ text: "No responde" });
     return s;
   }
@@ -184,6 +203,7 @@ export class WebTab extends CustomTab {
   }
   dispose() {
     this.closed = true;
+    this.unhost();
     this.ro.disconnect();
     window.removeEventListener("resize", this.onWinResize);
     clearInterval(this.pingTimer);
@@ -213,17 +233,31 @@ export class WebTab extends CustomTab {
 
   /** No se ha podido abrir: el motivo y un botón para volver a probar. */
   private failed(why: string) {
-    this.slot.replaceChildren(h("div.side-note", null, why, " ", h("button.btn.small", { onclick: () => this.open() }, "Reintentar")));
+    this.slot.replaceChildren(h("div.side-note", null, why, " ", h("button.btn.small", { onclick: () => this.open() }, "Reintentar"),
+      h("button.btn.small", { onclick: async () => {
+        const w = await import("./waitfor");
+        w.waitFor(this.conn, () => {
+          if (this.closed) return w.openAgain(this.conn);
+          app.ws.activate(this);
+          this.open();
+        });
+        this.slot.replaceChildren(h("div.side-note", null, "Esperando a que responda. Se abrirá en cuanto lo haga."));
+      } }, "Abrir cuando responda")));
   }
 
   private async openNow() {
     this.slot.replaceChildren(h("div.side-note", null, "Abriendo…"));
-    const viaId = this.via || this.conn.via;
-    if (viaId && !(await app.remote.ensureConnected(viaId))) {
-      this.failed("No se pudo abrir la conexión SSH por la que va esta web.");
+    // 2.4: por dónde se llega (directo, por el SSH del cliente o por la máquina virtual).
+    const dest = destUrl(this.url);
+    let way = await openHop(this.conn, this.via || "", dest || undefined);
+    if (this.closed) return;
+    // En directo no contesta: otro camino, si lo hay (si no, que lo diga el navegador).
+    if (!way.hop && destOf(this.conn).host === dest?.host && !(await direct(this.conn)) && (await findRoute(this.conn, true))) way = await openHop(this.conn, "", dest);
+    if (this.closed) return;
+    if (way.why) {
+      this.failed(way.why);
       return;
     }
-    if (this.closed) return;
     // Esperar a que la pestaña tenga sitio en pantalla.
     for (let i = 0; i < 10 && this.slot.clientWidth < 50; i++) await new Promise((r) => setTimeout(r, 30));
     try {
@@ -275,7 +309,7 @@ export class WebTab extends CustomTab {
       this.frozen = this.covered = false;
       this.slot.style.background = "";
     }
-    const want = this.shown && this.el.isConnected && !isDialogOpen() && !this.covered;
+    const want = this.shown && this.el.isConnected && !isDialogOpen() && !this.covered && !this.asking;
     if (want === this.visibleNow) return;
     this.visibleNow = want;
     api.webVisible(this.label, want).catch(() => {});
@@ -352,15 +386,27 @@ export class WebTab extends CustomTab {
     if (ok && this.label) await api.webCertAccept(this.label, host, fp, uri || null, target || null).catch((e) => toast(errMsg(e), "error"));
   }
 
-  private async login() {
+  /** Rellena usuario y contraseña en la página. `other`: pedirlos aunque haya unos guardados. */
+  private async login(other = false) {
     if (!this.label) return;
+    let user = this.conn.user;
+    if (!other) {
+      try {
+        await api.webLogin(this.label, user, null);
+        return;
+      } catch (e) {
+        if (errCode(e) !== "need_secret") return toast(errMsg(e), "error");
+      }
+    }
+    const a = await askAccess(this.conn, false, other ? "Se escriben en la página y no se guardan sin preguntarte." : "");
+    if (!a || !this.label) return;
+    if (a !== "retry") user = a.user;
     try {
-      await api.webLogin(this.label, this.conn.user, null);
+      await api.webLogin(this.label, user, a === "retry" ? null : a.password);
+      // La página no dice si ha entrado: se pregunta un poco después.
+      setTimeout(() => { if (!this.closed) offerSave(this.conn, false); }, 5000);
     } catch (e) {
-      if (errCode(e) !== "need_secret") return toast(errMsg(e), "error");
-      const p = await prompt(`Entrar en la web de ${this.conn.name}`, `Contraseña de «${this.conn.user}» en la web (se recuerda mientras Drakode esté abierto; no se guarda en disco)`, "", { password: true, okLabel: "Entrar" });
-      if (!p) return;
-      await api.webLogin(this.label, this.conn.user, p).catch((e2) => toast(errMsg(e2), "error"));
+      toast(errMsg(e), "error");
     }
   }
 

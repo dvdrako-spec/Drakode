@@ -13,11 +13,12 @@ import { lastUsed, onConnState, whenText } from "./connstate";
 import { realConn } from "./anon";
 import { autoColor, clientColor, inkOn, stripClient } from "./group";
 import { logoSvg } from "./logo";
+import { clientHop, clientHopMenu, hopConn } from "./route";
 import { I } from "./icons";
 import { displayName } from "./names";
 import { settings, update } from "./settings";
 import { CustomTab, StatusItem } from "./workspace";
-import { toast } from "./ui";
+import { contextMenu, toast } from "./ui";
 import { clear, errCode, errMsg, h, svg } from "./util";
 import { writeClip } from "./clip";
 
@@ -93,7 +94,9 @@ export class ClientTab extends CustomTab {
 
     const btn = (label: string, icon: string, fn: () => void, cls = "") => h(`button.cp-btn${cls}`, { onclick: fn }, svg(icon), h("span", null, label));
     // 2.3: cabecera entera del color del cliente, con el logo de fondo.
-    const head = h("header.cp-head", { style: { "--c": color, "--ci": inkOn(color) } },
+    const via = app.remote.conns.find((x) => x.id === clientHop(this.client));
+    const hopName = via ? stripClient(displayName(via.name), displayName(this.client)) : "";
+    const head: HTMLElement = h("header.cp-head", { style: { "--c": color, "--ci": inkOn(color) } },
       svg(logoSvg(300)),
       h("div.cp-title", null,
         h("h1", null, displayName(this.client)),
@@ -102,6 +105,10 @@ export class ClientTab extends CustomTab {
       h("div.segmented", { role: "radiogroup", "aria-label": "Vista de los equipos" }, view("cards", "Tarjetas"), view("list", "Lista")),
       btn("Añadir equipo", I.plus, () => app.remote.editConnection(undefined, { group: this.client })),
       btn(this.checking ? "Comprobando…" : "Comprobar todos", I.check, () => this.checkAll()),
+      btn(hopName ? `Por ${hopName}` : "Pasar por…", I.tunnel, () => {
+        const b = head.getBoundingClientRect();
+        contextMenu(b.right - 260, b.bottom, clientHopMenu(this.client).items!);
+      }),
       acc?.text ? btn("Copiar datos VPN", I.copy, () => copyText(acc.text, "Datos de la VPN")) : null,
       btn("Abrir varios…", I.bolt, () => import("./connections").then((m) => m.chooseAndOpen(this.client, conns)), ".primary"));
 
@@ -122,7 +129,7 @@ export class ClientTab extends CustomTab {
       } else if (k === "rdp") chip("RDP");
       else if (k === "web") chip("WEB");
       else if (k === "vpn") chip("VPN");
-      const via = c.via ? app.remote.conns.find((x) => x.id === c.via) : null;
+      const via = hopConn(c);
       if (via) chips.push(h("span.cp-chip.muted", null, `por ${stripClient(displayName(via.name), this.client)}`));
       return h("div.cp-card", { role: "button", tabindex: "0", onclick: open, title: `${c.name} · ${KIND_LABEL[k]}`, onkeydown: (e: KeyboardEvent) => e.key === "Enter" && open() },
         h("div.cp-card-top", null, connTile(c, "lg"),
@@ -204,7 +211,6 @@ export class ClientTab extends CustomTab {
 async function checkOne(c: Conn): Promise<Check> {
   const k = connKind(c);
   if (k === "vpn") return { state: "warn", text: "Credencial" };
-  if (c.via) return { state: "warn", text: "Por túnel: ábrela" };
   let host = c.host;
   let port = Number(c.port) || (k === "rdp" ? 3389 : k === "web" ? 443 : 22);
   if (k === "web") {
@@ -215,6 +221,13 @@ async function checkOne(c: Conn): Promise<Check> {
     } catch {
       return { state: "fail", text: "Dirección no válida" };
     }
+  }
+  const hop = hopConn(c);
+  if (hop) {
+    // 2.4: desde el equipo por el que pasa, si se puede abrir sin preguntar.
+    const name = stripClient(displayName(hop.name), displayName((c.group || "").split("/")[0]));
+    if (!app.remote.connected.has(hop.id) && !(await app.remote.connectQuiet(hop.id))) return { state: "warn", text: `Abre antes ${name}` };
+    return api.routeCheck(hop.id, host, port).then((ms) => ({ state: "ok" as const, text: `Responde por ${name} · ${ms} ms` }), () => ({ state: "fail" as const, text: `Sin respuesta por ${name}` }));
   }
   const p = await api.testProbe(host, port).catch((e) => ({ ok: false, ms: 0, error: errMsg(e) }));
   if (!p.ok) return { state: "fail", text: "Sin respuesta" };

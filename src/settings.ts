@@ -96,6 +96,14 @@ export interface Settings {
   termGpu?: "auto" | "on" | "off";
   /** 2.3.1: efectos animados: «auto» (si el equipo puede), siempre o nunca. */
   effects?: "auto" | "on" | "off";
+  /** 2.4: el árbol se esconde con una sesión delante (undefined = sí). */
+  treeAuto?: boolean;
+  /** 2.4: altura de las filas del árbol. */
+  rowHeight?: "comfy" | "compact";
+  /** 2.4: si un equipo no responde en directo, probar por un SSH del mismo cliente (undefined = sí). */
+  autoRoute?: boolean;
+  /** 2.4: equipos en los que no se ofrece guardar el usuario o la contraseña con que se ha entrado. */
+  noSaveAsk?: string[];
   /** Escritorio remoto a la resolución real de la pantalla (HiDPI). */
   rdpHiDpi: boolean;
   /** 1.5.2: equipos de la prueba de conexión (IP, puerto y usuario; nunca la contraseña). */

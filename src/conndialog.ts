@@ -9,6 +9,9 @@ import { settings } from "./settings";
 import { bwState, unlock } from "./bwkey";
 import { pickEntry, vaultEntries, vaultProblem } from "./connedit";
 import { isBwName, parsePasted } from "./connparse";
+import { forgetAccess, saveToVault } from "./access";
+import { clientHop, hopConn } from "./route";
+import { badTunnel, withPorts } from "./tunnelspanel";
 import { norm } from "./connsearch";
 import { confirm, iconButton, modal, prompt, toast } from "./ui";
 import { basename, clear, errCode, errMsg, h, joinLocal, svg } from "./util";
@@ -206,6 +209,7 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
         if (e.url && !url.value.trim() && proto === "web") url.value = e.url;
       }
       renderLink();
+      syncVault();
       checkPort();
       // En el inspector cada cambio se guarda solo.
       if (existing) d.dispatchEvent(new Event("change"));
@@ -261,7 +265,7 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
       const target = host.value.trim();
       const n = parseInt(port.value, 10);
       // Por túnel o bastión no se llega directamente: no se puede saber desde aquí.
-      if (existing || !target || !n || (proto !== "ssh" && proto !== "rdp") || (proto === "ssh" ? jump.value : via.value)) return;
+      if (existing || !target || !n || (proto !== "ssh" && proto !== "rdp") || (proto === "ssh" ? jump.value : via.value) || clientHop(group.value.split("/")[0])) return;
       if (!/^(\d{1,3}\.){3}\d{1,3}$|[a-z]/i.test(target)) return;
       portTimer = window.setTimeout(async () => {
         portState.className = "fstate";
@@ -412,6 +416,7 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
       url.placeholder = proto === "ssh" ? "https://127.0.0.1:443 o la del SBC, p. ej. https://10.0.0.5" : "https://10.0.0.5:8443";
       if (proto === "ssh") moreUrl.append(urlRow);
       else userRow.before(urlRow);
+      syncVault();
       viaRow.style.display = proto === "rdp" || proto === "web" ? "" : "none";
       renderLink();
       connectBtn.style.display = existing || proto === "cred" ? "none" : "";
@@ -439,7 +444,7 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
       kind: kind.value as Conn["kind"],
       group: group.value.split("/").map((x) => x.trim()).filter(Boolean).join("/"),
       commands: cmds.value.split("\n").map((x) => x.trim()).filter(Boolean),
-      tunnels: tunnels.filter((t) => t.bindPort > 0 || t.kind === "local"),
+      tunnels: tunnels.map((t) => ({ ...t })),
       jump: proto === "ssh" ? jump.value : "",
       via: proto === "rdp" || proto === "web" ? via.value : "",
       url: url.value.trim(),
@@ -467,7 +472,8 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
       if (bad) return say("err", bad);
       clear(msg);
       msg.appendChild(h("div.ok", null, "Probando…"));
-      if (conn.jump && !(await rv.ensureConnected(conn.jump))) {
+      const hop = conn.jump || hopConn(conn)?.id;
+      if (hop && !(await rv.ensureConnected(hop))) {
         clear(msg);
         msg.appendChild(h("div.err", null, "No se pudo abrir el bastión."));
         return;
@@ -505,14 +511,11 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
       }
       const bad = badPort(conn);
       if (bad) return say("err", bad);
-      for (const t of conn.tunnels) {
-        if (!t.bindPort && t.kind !== "local") {
-          clear(msg);
-          msg.appendChild(h("div.err", null, "Cada túnel necesita su puerto"));
-          return;
-        }
-      }
+      const badT = conn.tunnels.map(badTunnel).find(Boolean);
+      if (badT) return say("err", badT);
       try {
+        // 2.4: sin puerto escrito, uno libre que no use nadie.
+        conn.tunnels = await withPorts(conn.tunnels);
         // Sin host (web/credencial) el backend lo exige: se usa la URL o el nombre.
         if (!conn.host) conn.host = conn.url || conn.name;
         // 2.0: las creadas a mano (y las que no vienen de Bitwarden) son personales:
@@ -522,6 +525,9 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
         await rv.reloadConns();
         app.sidebar.connsChanged();
         fin(saved);
+        // 2.4: también en la cuenta personal de Bitwarden, si está marcado.
+        const pw = proto === "ssh" && !ref ? secret.value : !ref ? vaultPw.value : "";
+        if (inVault.checked && !vaultRow.hidden && pw) await saveToVault(saved.id, true, pw);
         if (!andConnect) return;
         const typed = proto === "ssh" && !ref ? secret.value : "";
         if (typed && !(await rv.connect(saved.id, typed))) return;
@@ -532,6 +538,23 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
         msg.appendChild(h("div.err", null, errMsg(e)));
       }
     };
+
+    // ----- 2.4: guardar también en Bitwarden (solo en la cuenta personal) -----
+    const inVault = h("input", { type: "checkbox" }) as HTMLInputElement;
+    const vaultPw = inp("", false, "password", "Contraseña del equipo");
+    const vaultPwField = field("Contraseña (se guarda solo en Bitwarden)", vaultPw);
+    const vaultRow = h("div.vault-row", { hidden: true }, h("label", null, inVault, h("span", null, "Guardar usuario y contraseña también en mi Bitwarden")), vaultPwField);
+    const syncVault = () => {
+      vaultRow.hidden = !canVault || !!ref || proto === "cred" || (proto === "ssh" && auth !== "password");
+      vaultPwField.hidden = !inVault.checked || proto === "ssh";
+    };
+    let canVault = false;
+    inVault.onchange = syncVault;
+    if (!existing) import("./bwkey").then((m) => m.account()).then((a) => {
+      canVault = a.writable;
+      inVault.checked = canVault;
+      syncVault();
+    });
 
     const importLink = h("a", { href: "#", style: { fontSize: "12px", textDecoration: "none" }, onclick: async (e: Event) => {
       e.preventDefault();
@@ -568,6 +591,7 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
       userRow,
       secretField,
       link,
+      vaultRow,
       more,
       note,
       msg,
@@ -610,7 +634,9 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
         // Encima de la conexión como está ahora (puede haberse enlazado a Bitwarden mientras).
         const conn = collect(rv.conns.find((x) => x.id === c.id) || c);
         if (!conn.name || (!conn.host && !conn.url)) return;
-        const bad = badPort(conn);
+        // Un túnel a medio escribir no se guarda, pero se dice.
+        const badT = conn.tunnels.map(badTunnel).find(Boolean) || "";
+        const bad = badPort(conn) || badT;
         if (bad) {
           if (last) toast(`No se ha guardado: ${bad.toLowerCase()}`, "error");
           else say("err", bad);
@@ -618,8 +644,10 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
         }
         if (!conn.host) conn.host = conn.url || conn.name;
         try {
+          conn.tunnels = await withPorts(conn.tunnels);
           await api.connSave(conn);
           await rv.reloadConns();
+          forgetAccess(conn.id);
           app.sidebar.connsChanged?.();
           saved.textContent = "Guardado";
           clear(msg);

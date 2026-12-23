@@ -7,9 +7,9 @@ import { logoDraw } from "./logo";
 import { displayName } from "./names";
 import { listen } from "@tauri-apps/api/event";
 import { api, Conn } from "./api";
-import { app } from "./app";
 import { I } from "./icons";
 import { flyToTab, fxOn } from "./effects";
+import { hopConn } from "./route";
 import { clear, errMsg, h, svg } from "./util";
 
 type StepId = "route" | "host" | "auth" | "ready";
@@ -61,14 +61,16 @@ export class ConnSteps {
   }
 
   private viaName(): string {
-    const id = this.conn.jump || this.conn.via;
-    return id ? app.remote.conns.find((c) => c.id === id)?.name || "" : "";
+    return hopConn(this.conn)?.name || "";
   }
 
   onStep(e: StepEv) {
     if (e.id !== this.conn.id || !this.el.isConnected) return;
     const s = this.steps.get(e.step);
     if (!s) return;
+    // 2.4: el camino puede encontrarse sobre la marcha (ruta automática).
+    const via = this.viaName();
+    this.sub.textContent = `${this.conn.user ? this.conn.user + "@" : ""}${this.conn.host}:${this.conn.port}${via ? " · por " + displayName(via) : ""}`;
     s.state = e.state;
     if (e.text) s.text = e.text;
     // Lo anterior ya pasó.
@@ -93,13 +95,15 @@ export class ConnSteps {
       // El backend ya dijo qué paso falló: los siguientes vuelven a «pendiente».
       const s = this.steps.get(at)!;
       if (reason) s.text = reason;
+      this.why = code;
       this.render();
       return;
     }
     if (code === "auth_failed" || code === "need_secret" || code === "locked") at = "auth";
-    else if (code === "timeout" || code === "connect" || code === "unreachable") at = "host";
+    else if (code === "via_dest" || code === "timeout" || code === "connect" || code === "unreachable") at = "host";
     else if (code === "need_jump") at = "route";
     if (!at) at = (["route", "host", "auth", "ready"] as StepId[]).find((k) => this.steps.get(k)?.state === "run") || "host";
+    this.why = code;
     const s = this.steps.get(at)!;
     s.state = "fail";
     s.text = reason || "No se ha conectado";
@@ -147,7 +151,9 @@ export class ConnSteps {
     }));
   }
 
+  private why = "";
   private hint(id: StepId): string {
+    if (this.why === "via_dest" || (id === "route" && this.why === "need_jump")) return "";
     if (id === "host") return "¿Está conectada la VPN del cliente? ¿Es correcta la IP? «Ver detalles» comprueba la red paso a paso.";
     if (id === "auth") return this.conn.secretSource === "bitwarden" ? "Revisa la entrada de Bitwarden de esta conexión (usuario y contraseña) o escríbela a mano al reintentar." : "Revisa el usuario y la contraseña o la clave.";
     if (id === "route") return "El equipo intermedio (bastión o SSH del cliente) no está disponible.";
@@ -188,6 +194,9 @@ export class ConnSteps {
     if (failed) {
       this.actions.append(...[
         h("button.btn.primary.small", { onclick: () => this.opts.onRetry() }, svg(I.retry), "Reintentar"),
+        // 2.4: apagado o reiniciando: esperar y entrar en cuanto conteste.
+        this.steps.get("host")?.state === "fail" || this.steps.get("route")?.state === "fail"
+          ? h("button.btn.small", { onclick: () => this.wait() }, "Conectar cuando responda") : null,
         this.conn.secretSource === "bitwarden" && this.steps.get("auth")?.state === "fail"
           ? h("button.btn.small", { onclick: () => import("./bwkey").then((m) => m.keyMenu(innerWidth / 2 - 150, 120)) }, svg(I.key), "Bitwarden")
           : null,
@@ -195,6 +204,13 @@ export class ConnSteps {
         // 2.1: texto anonimizado para pegar en una IA.
         h("button.btn.ghost.small", { onclick: () => this.askAI() }, "Preguntar a la IA")].filter((x): x is HTMLElement => !!x));
     }
+  }
+
+  private async wait() {
+    const w = await import("./waitfor");
+    w.waitFor(this.conn, () => (this.el.isConnected ? this.opts.onRetry() : w.openAgain(this.conn)));
+    clear(this.actions);
+    this.actions.append(h("span.muted", null, "Esperando a que responda. Se conectará en cuanto lo haga. "), h("button.btn.ghost.small", { onclick: () => { w.stopWaiting(this.conn.id); this.render(); } }, "Dejar de esperar"));
   }
 
   /** Diagnóstico de la conexión paso a paso (sin enviar contraseñas). */

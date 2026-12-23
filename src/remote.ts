@@ -13,6 +13,8 @@ import { fileIcon, folderIcon } from "./fileicon";
 import { displayName } from "./names";
 import { endTask, setTask } from "./tasks";
 import { markFailed, markOk } from "./connstate";
+import { askAccess, offerSave, syncOnce } from "./access";
+import { findRoute, hopOf, isBridge, loadRoutes, whyNot } from "./route";
 import { basename, clear, dirname, errCode, errMsg, fmtDate, fmtSize, h, joinLocal, joinRemote, remoteParent, svg } from "./util";
 
 interface PaneState {
@@ -118,6 +120,13 @@ export class RemoteView {
     this.el = h("div.remote", null, this.panesEl);
     this.local = this.makePane("local");
     this.remote = this.makePane("remote");
+    // 2.4: un túnel ha recuperado solo la sesión de su equipo.
+    listen<string>("conn-live", (e) => {
+      if (this.connected.has(e.payload)) return;
+      this.connected.add(e.payload);
+      markOk(e.payload);
+      this.onConnChange();
+    });
     listen<Progress>("transfer", (e) => this.onProgress(e.payload));
     // 1.9: refresco automático y seguir la carpeta de la terminal (solo con la vista a la vista).
     window.setInterval(() => this.tick().catch(() => {}), 1000);
@@ -143,6 +152,7 @@ export class RemoteView {
   }
 
   async init() {
+    await loadRoutes();
     if (settings.teamFile) await this.loadTeam();
     else await this.reloadConns();
     try {
@@ -252,14 +262,25 @@ export class RemoteView {
       return false;
     }
     this.setStatus(`Conectando con ${c.name}…`);
+    if (!depth && !secret && !accept) {
+      this.rerouted.delete(id);
+      await findRoute(c);
+    }
     try {
       const r = await api.sftpConnect(id, secret, accept, settings.keepAlive ?? 30);
       this.connected.add(id);
       markOk(id);
       this.onConnChange();
+      this.lastError.delete(id);
       const bad = r.tunnels.filter((t) => !t.ok);
       if (bad.length) toast(bad.map((t) => `${t.label}: ${t.error}`).join("\n"), "error", 9000);
-      else if (r.tunnels.length) toast(`Túneles abiertos: ${r.tunnels.map((t) => t.label).join(" · ")}`, "info", 5000);
+      offerSave(c);
+      // El puente no tiene archivos: solo sirve para pasar.
+      if (isBridge(id)) {
+        this.setStatus("");
+        app.toolbar.render();
+        return true;
+      }
       this.homes.set(id, r.home);
       if (!this.current || this.current.id === id || !this.connected.has(this.current.id)) {
         this.current = c;
@@ -287,44 +308,78 @@ export class RemoteView {
           return false;
         }
         this.setStatus(`Conectando primero con el bastión ${j.name}…`);
-        if (!(await this.connect(j.id))) return false;
+        const quiet = this.quiet.has(id);
+        if (quiet) this.quiet.add(j.id);
+        const ok = await this.connect(j.id).finally(() => quiet && this.quiet.delete(j.id));
+        if (!ok) {
+          if (await this.reroute(c)) return this.connectNow(id, secret, accept, depth + 1);
+          const why = this.lastError.get(j.id);
+          this.lastError.set(id, { code: "need_jump", msg: why ? whyNot(j, why.code, why.msg) : `No se ha podido abrir ${j.name}` });
+          return false;
+        }
         return this.connectNow(id, secret, accept, depth + 1);
       }
       if (code === "hostkey_unknown" || code === "hostkey_changed") {
+        if (this.quiet.has(id)) return false;
         const [fp, old] = msg.split("|");
         const ok = await this.askHostKey(c, fp, code === "hostkey_changed" ? old : undefined);
         if (ok && depth < 12) return this.connectNow(id, secret, fp, depth + 1);
         return false;
       }
       if (code === "need_secret" || code === "auth_failed") {
-        // 1.7: con Bitwarden, decir por qué se pide a mano y ofrecer arreglarlo;
-        // si el equipo rechaza la de Bitwarden, sincronizar y reintentar una vez.
-        if (c.auth !== "key" && c.secretSource === "bitwarden" && !secret && depth < 6) {
-          const bw = await import("./bwkey");
-          const r = code === "auth_failed" ? await bw.onAuthFailed(c) : await bw.explainAndFix(c);
-          if (r === "cancel") return false;
-          if (r === "retry") return this.connectNow(id, undefined, accept, depth + 1);
-        }
-        const label = c.auth === "key" ? `Frase de paso de la clave (${basename(c.keyPath)})` : `Contraseña de ${c.user ? c.user + "@" : ""}${c.host}`;
-        const s = await prompt(`Conectar con ${c.name}`, code === "auth_failed" ? `${msg}. ${label}` : `${label}. No se guarda.`, "", { password: true, okLabel: "Conectar" });
-        if (s === null) return false;
-        return this.connectNow(id, s, accept, depth);
+        if (this.quiet.has(id)) return false;
+        // Si el equipo rechaza la de Bitwarden, se sincroniza y se reintenta una vez.
+        if (code === "auth_failed" && !secret && c.auth !== "key" && (await syncOnce(c))) return this.connectNow(id, undefined, accept, depth + 1);
+        // 2.4: usuario y contraseña en la propia pestaña.
+        const a = await askAccess(c, code === "auth_failed" || (c.auth === "key" && !!secret));
+        if (!a) return false;
+        return this.connectNow(id, a === "retry" ? undefined : a.password, accept, depth);
       }
-      if (unreachable(code, msg)) {
-        markFailed(id, "No llega al equipo (¿VPN o IP?)");
-        toast(`No llega a ${c.name} (${c.host}:${c.port}). ¿Está conectada la VPN del cliente? ¿Es correcta la IP?\n${msg}`, "error", 9000);
+      if (unreachable(code, msg) || code === "via_dest") {
+        if (this.quiet.has(id)) return false;
+        if (await this.reroute(c)) return this.connectNow(id, secret, accept, depth + 1);
+        const why = whyNot(c, code, msg);
+        if (why !== msg) this.lastError.set(id, { code, msg: why });
+        markFailed(id, why !== msg ? why : "No llega al equipo (¿VPN o IP?)");
+        // Si hay una pestaña que ya lo cuenta, el aviso sobra.
+        if (!this.told(id)) toast(why !== msg ? why : `No llega a ${c.name} (${c.host}:${c.port}). ¿Está conectada la VPN del cliente? ¿Es correcta la IP?\n${msg}`, "error", 9000);
         return false;
       }
+      if (this.quiet.has(id)) return false;
       markFailed(id, msg);
       toast(msg, "error");
       return false;
     }
   }
 
+  /** Intentos de fondo (buscar un camino): ni preguntan ni avisan. */
+  private quiet = new Set<string>();
+  async connectQuiet(id: string): Promise<boolean> {
+    if (this.connecting.has(id)) return this.connect(id);
+    this.quiet.add(id);
+    try {
+      return await this.ensureConnected(id);
+    } finally {
+      this.quiet.delete(id);
+    }
+  }
+
+  private rerouted = new Set<string>();
+  /** Otro camino para llegar, una vez por intento. */
+  private async reroute(c: Conn): Promise<boolean> {
+    if (this.rerouted.has(c.id) || this.quiet.has(c.id)) return false;
+    this.rerouted.add(c.id);
+    return findRoute(c, true);
+  }
+
+  private told(id: string): boolean {
+    return app.ws.groups.some((g) => (g.active as unknown as { showsAccess?: string } | null)?.showsAccess === id);
+  }
+
   /** ¿La cadena de bastiones vuelve a una conexión por la que ya se ha pasado? */
   private jumpLoop(c: Conn): boolean {
     const seen = new Set<string>();
-    for (let x: Conn | undefined = c; x; x = x.jump ? this.conns.find((y) => y.id === x!.jump) : undefined) {
+    for (let x: Conn | undefined = c; x; x = this.conns.find((y) => y.id === hopOf(x!))) {
       if (seen.has(x.id)) return true;
       seen.add(x.id);
     }

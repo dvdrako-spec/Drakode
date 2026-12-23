@@ -154,40 +154,6 @@ export function flyToTab(from: Element | null, tab: number): boolean {
   return true;
 }
 
-// ---------- 2. el color recorre el marco ----------
-
-let sweepEl: HTMLElement | null = null;
-
-/** `from`: el color que tenía el marco. El nuevo ya está puesto en --frame. */
-export function sweepFrame(from: string, color: string) {
-  const root = document.documentElement;
-  sweepEl?.remove();
-  sweepEl = null;
-  if (!fxOn() || document.body.classList.contains("term-full") || document.querySelector("body > .fx-boot")) {
-    root.classList.remove("fx-sweep");
-    return;
-  }
-  const b = box(document.querySelector(".group.focused .tab.active") || document.querySelector(".tab.active")) || { x: innerWidth / 2, y: 0, w: 0, h: 0 };
-  const angle = Math.atan2(b.x + b.w / 2 - innerWidth / 2, innerHeight / 2 - b.y - b.h / 2) * 180 / Math.PI;
-  const wave = h("div.fx-wave", { style: { "--from": from, "--at": `${angle}deg`, "--glow": color || "var(--border-strong)" } });
-  const el = h("div.fx-frame", { "aria-hidden": "true" }, wave);
-  sweepEl = el;
-  root.classList.add("fx-sweep");
-  document.body.prepend(el);
-  watchFrames(600);
-  (async () => {
-    await run(wave, [{ "--fx-a": "0deg" }, { "--fx-a": "180deg" }] as Keyframe[], 600, "cubic-bezier(.65,0,.35,1)");
-    await run(wave, [{ opacity: 1 }, { opacity: 0 }], 220);
-    if (sweepEl !== el) return;
-    // El marco vuelve a pintarse él solo, sin la transición de siempre.
-    root.classList.add("fx-still");
-    root.classList.remove("fx-sweep");
-    el.remove();
-    sweepEl = null;
-    setTimeout(() => root.classList.remove("fx-still"), 80);
-  })();
-}
-
 // ---------- 3. arranque desde el logo ----------
 
 /** Tapa la ventana con el logo sin dibujar. play() lo dibuja y enseña la ventana desde él. */

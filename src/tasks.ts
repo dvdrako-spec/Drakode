@@ -43,28 +43,6 @@ export function endTask(id: string) {
   if (tasks.delete(id)) changed();
 }
 
-/** El botón de la barra de título. */
-export function tasksButton(onOpen: (el: HTMLElement) => void): HTMLElement {
-  const text = h("span.tt-text");
-  const bar = h("span.tt-bar", null, h("i"));
-  const btn = h("button.tb-tasks", { "aria-label": "Tareas en segundo plano", onclick: () => onOpen(btn) }, text, bar);
-  const render = () => {
-    const list = allTasks();
-    btn.classList.toggle("show", list.length > 0);
-    if (!list.length) return;
-    const first = list[0];
-    text.textContent = list.length === 1 ? first.label : `${first.label} · ${list.length - 1} más`;
-    const known = list.filter((t) => t.progress !== null);
-    const indet = known.length === 0;
-    bar.classList.toggle("indet", indet);
-    const i = bar.firstElementChild as HTMLElement;
-    i.style.width = indet ? "" : `${Math.round((known.reduce((a, t) => a + (t.progress || 0), 0) / known.length) * 100)}%`;
-  };
-  onTasks(render);
-  render();
-  return btn;
-}
-
 /** Lista de tareas (dentro del popover). */
 export function renderTaskList(host: HTMLElement) {
   clear(host);

@@ -27,6 +27,9 @@ import type { Conn } from "./bindings/Conn";
 import type { Entry } from "./bindings/Entry";
 import type { Tunnel } from "./bindings/Tunnel";
 import type { TunnelState } from "./bindings/TunnelState";
+import type { Routes } from "./bindings/Routes";
+import type { BwAccount } from "./bindings/BwAccount";
+import type { BwSaved } from "./bindings/BwSaved";
 import type { ExecOut } from "./bindings/ExecOut";
 import type { Progress } from "./bindings/Progress";
 import type { TransferReq } from "./bindings/TransferReq";
@@ -48,7 +51,7 @@ import type { Perms } from "./bindings/Perms";
 import type { KnownHost } from "./bindings/KnownHost";
 export type { Perms, KnownHost };
 export type { ToolStatus, ScDiag, Side, CmpItem, CmpResult, HexChunk };
-export type { Conn, Entry, Tunnel, TunnelState, ExecOut, Progress, TransferReq, Connected, SyncPlan, SyncAction, SyncProgress, RdmImport, BackupReq, BackupReport };
+export type { Conn, Entry, Tunnel, TunnelState, Routes, BwAccount, BwSaved, ExecOut, Progress, TransferReq, Connected, SyncPlan, SyncAction, SyncProgress, RdmImport, BackupReq, BackupReport };
 export type Protocol = Conn["protocol"];
 /** Evento de ratón/teclado para el escritorio remoto (rdp.rs: InputEv). */
 export type RdpInput =
@@ -211,6 +214,19 @@ export const api = {
   tunnelLocal: (connId: string, host: string, port: number) => invoke<number>("tunnel_local", { connId, host, port }),
   tunnelStates: (connId: string) => invoke<TunnelState[]>("tunnel_states", { connId }),
   tunnelStart: (connId: string, tunnel: Tunnel) => invoke<TunnelState>("tunnel_start", { connId, tunnel }),
+  /** 2.4: vuelve a comprobar si el destino contesta. */
+  tunnelCheck: (connId: string, key: string) => invoke<TunnelState>("tunnel_check", { connId, key }),
+  tunnelFreePort: () => invoke<number>("tunnel_free_port"),
+  // Por dónde se llega a cada equipo (2.4).
+  routesGet: () => invoke<Routes>("routes_get"),
+  routeClient: (client: string, via: string, conns: string[]) => invoke<void>("route_client", { client, via, conns }),
+  /** "" = directo; null = olvidarlo. */
+  routeLearn: (id: string, via: string | null) => invoke<void>("route_learn", { id, via }),
+  routeBridge: (id: string, on: boolean) => invoke<void>("route_bridge", { id, on }),
+  routeCheck: (hop: string, host: string, port: number) => invoke<number>("route_check", { hop, host, port }),
+  bridgeScript: () => invoke<string>("bridge_script"),
+  /** 2.4: entrar ahora con otro usuario o entrada de Bitwarden (null: como está guardada). */
+  connLogin: (connId: string, user: string | null, item = "", keep = false) => invoke<void>("conn_login", { connId, user, item, keep }),
   tunnelStop: (connId: string, key: string) => invoke<void>("tunnel_stop", { connId, key }),
   sshKeygen: (path: string, passphrase: string, comment: string) =>
     invoke<{ privatePath: string; publicPath: string; public: string }>("ssh_keygen", { path, passphrase, comment }),
@@ -378,6 +394,11 @@ export const api = {
   bwUnlock: (server: string, cli: string, email: string, password: string) => invoke<BwStatus>("bw_unlock", { server, cli, email, password }),
   bwLoginCode: (code: string) => invoke<BwStatus>("bw_login_code", { code }),
   bwLoginCancel: () => invoke<void>("bw_login_cancel"),
+  /** 2.4: qué cuenta está abierta y si Drakode puede guardar en ella. */
+  bwAccount: (cli: string) => invoke<BwAccount>("bw_account", { cli }),
+  bwLogout: (cli: string) => invoke<void>("bw_logout", { cli }),
+  /** Sin `password`: la que ha funcionado al conectar (está en memoria, no pasa por aquí). */
+  bwSave: (connId: string, withPassword: boolean, password?: string) => invoke<BwSaved>("bw_save", { connId, withPassword, password: password || null }),
   bwLock: () => invoke<void>("bw_lock"),
   bwImportPlan: () => invoke<BwImportPlan>("bw_import_plan"),
   bwImportApply: (conns: BwPlannedConn[], replace: boolean) => invoke<number>("bw_import_apply", { conns, replace }),
@@ -426,6 +447,8 @@ export interface BwSync {
   /** La última sincronización falló: se usa la copia local. */
   offline: boolean;
   error: string;
+  /** 2.4: cambios que esperan a tener red para guardarse. */
+  pending: number;
 }
 
 export interface BwCheck {

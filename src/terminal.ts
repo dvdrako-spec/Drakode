@@ -24,6 +24,8 @@ import { previewText } from "./tabs";
 import { dangerous, stripPrompt } from "./danger";
 import { colorCommand, MORE_RE, OutputHighlighter, palette, splitPrompt } from "./termcolor";
 import { markFailed, markOk } from "./connstate";
+import { accessHost } from "./access";
+import { hopConn } from "./route";
 import { endTask, setTask } from "./tasks";
 import { displayName } from "./names";
 import { Blocks } from "./termblocks";
@@ -59,7 +61,7 @@ function theme() {
   // Selección bien visible en los dos temas (en la 1.1 casi no se veía en oscuro).
   return isDark()
     // 1.9: colores de WebStorm (tema Islands oscuro).
-    ? { background: "#191a1c", foreground: "#bcbec4", cursor: "#ced0d6", cursorAccent: "#191a1c", selectionBackground: "#214283", selectionForeground: "#ffffff", selectionInactiveBackground: "#2b3a55",
+    ? { background: "#202124", foreground: "#bcbec4", cursor: "#ced0d6", cursorAccent: "#202124", selectionBackground: "#214283", selectionForeground: "#ffffff", selectionInactiveBackground: "#2b3a55",
       black: "#2b2d30", red: "#f0524f", green: "#5fb865", yellow: "#d6b04a", blue: "#3993d4", magenta: "#a771bf", cyan: "#2aacb8", white: "#bcbec4",
       brightBlack: "#6f737a", brightRed: "#ff6b68", brightGreen: "#6aab73", brightYellow: "#e5c07b", brightBlue: "#56a8f5", brightMagenta: "#c77dbb", brightCyan: "#2fc4cf", brightWhite: "#ffffff" }
     // 2.0: modo claro completo (texto #1E1F22, selección #D5E1FF) con los 16 colores legibles sobre blanco.
@@ -85,6 +87,9 @@ export const LOCAL_CONN: Conn = { id: "", name: "PowerShell", host: "este equipo
 /** 2.1: salida que marca la pestaña en rojo si no se está viendo. */
 const ERR_RE = /\b(error|failed|fail|denied|refused|fatal|critical|panic|alarm)\b|fall[oó]|denegad/i;
 
+/** El equipo está pidiendo una contraseña en la línea del cursor. */
+const ASKS_RE = /(pass(word|phrase|code)?|contrase|clave|senha|kennwort)[^\n]*[:>]\s*$/i;
+
 export class TerminalTab extends CustomTab {
   type = "terminal" as const;
   el: HTMLElement;
@@ -109,6 +114,11 @@ export class TerminalTab extends CustomTab {
   private flushTimer: number | undefined;
   private bannerTimer: number | undefined;
   private disposed = false;
+  private unhost: () => void;
+  /** Está a la vista contando cómo va la conexión con este equipo. */
+  get showsAccess(): string {
+    return this.mode === "ssh" ? this.conn.id : "";
+  }
   private offSettings: () => void;
   /** Último trozo de salida (para detectar «--More--» partido en dos). */
   private tail = "";
@@ -154,6 +164,7 @@ export class TerminalTab extends CustomTab {
     // 1.6: sin barra de arriba ni de comandos: la sesión ocupa todo. Lo que había
     // está en los botones flotantes (Group.addQuick) y en el menú ⋯ de la barra de título.
     this.el = h("div.term-tab", null, this.banner, this.findBar, this.host);
+    this.unhost = accessHost(conn.id, { el: this.el });
     this.term.open(this.host);
     // 2.0: dibujar con la tarjeta gráfica si la hay (más fluido con mucha salida).
     this.useGpu();
@@ -411,7 +422,7 @@ export class TerminalTab extends CustomTab {
   }
   tunnelInfo() {
     if (this.mode !== "ssh") return null;
-    const jump = this.conn.jump ? app.remote.conns.find((c) => c.id === this.conn.jump) : null;
+    const jump = hopConn(this.conn);
     if (!this.conn.tunnels?.length && !jump) return null;
     const parts: string[] = [];
     let ok = this.state === "open";
@@ -482,7 +493,7 @@ export class TerminalTab extends CustomTab {
     // La línea del cursor: es donde está la petición (debajo puede quedar texto viejo).
     const b = this.term.buffer.active;
     const line = b.getLine(b.baseY + b.cursorY)?.translateToString(true) || "";
-    if (!/(pass(word|phrase|code)?|contrase|clave|senha|kennwort)[^\n]*[:>]\s*$/i.test(line)) {
+    if (!ASKS_RE.test(line)) {
       const ok = await ask("¿Escribir la contraseña?", `No veo que el equipo esté pidiendo una contraseña ahora mismo:\n\n  ${line.trim().slice(-120) || "(línea vacía)"}\n\nSi la escribo y no la pide, se vería en pantalla.`, [
         { label: "Cancelar", value: false, primary: true },
         { label: "Escribirla igualmente", value: true },
@@ -653,6 +664,7 @@ export class TerminalTab extends CustomTab {
       this.cut = false;
       endTask(`reconnect-${this.n}`);
       if (this.mode === "ssh") markOk(this.conn.id);
+      if (this.backTo) this.goBack();
       this.pollTunnels();
       const msg = this.mode === "local" ? "PowerShell de este equipo" : this.mode === "tail" ? `Siguiendo ${this.tailPath} en directo (no se descarga). Ctrl+C lo para.` : `Conectado a ${this.conn.host}:${this.conn.port}`;
       if (this.guarded()) {
@@ -717,6 +729,7 @@ export class TerminalTab extends CustomTab {
         if (this.hl.pending) this.flushTimer = window.setTimeout(() => this.term.write(this.hl.flush()), 40);
       } else this.term.write(this.hl.flush() + text);
       if (!alt) this.liveColor();
+      this.checkAsk();
       this.autoMore(text);
       if (this.group?.active !== this) this.noteActivity(ERR_RE.test(text));
     } else {
@@ -724,8 +737,10 @@ export class TerminalTab extends CustomTab {
       this.term.write(this.hl.flush());
       live.delete(ev.id);
       this.state = "closed";
+      this.checkAsk();
       if (ev.dropped && this.mode !== "local") {
         this.cut = true;
+        this.backTo = this.promptDir();
         if (this.group?.active === this) dropScene(this.el, settings.autoReconnect);
       }
       if (ev.dropped && settings.autoReconnect && this.mode !== "local") {
@@ -744,6 +759,57 @@ export class TerminalTab extends CustomTab {
       this.group?.renderTabs();
       app.ws.changed();
     }
+  }
+
+  /** 2.4: carpeta en la que se estaba al cortarse («~/x» o absoluta), según el último prompt. */
+  private backTo = "";
+  private promptDir(): string {
+    const b = this.term.buffer.active;
+    if (this.mode !== "ssh" || b.type === "alternate") return "";
+    for (let y = b.cursorY + b.baseY, n = 0; y >= 0 && n < 400; y--, n++) {
+      const m = /^[[(]?[\w.-]+@[\w.-]+[: ]\s*([~/][^\s>$#\])]*)[\])]?\s*[>$#]/.exec(b.getLine(y)?.translateToString(true) || "");
+      if (m) return m[1] === "~" ? "" : m[1];
+    }
+    return "";
+  }
+  /** Vuelve a ella cuando el equipo ya espera órdenes, si no se ha empezado a escribir. */
+  private goBack() {
+    const dir = this.backTo;
+    this.backTo = "";
+    const t0 = Date.now();
+    const id = this.termId;
+    const look = () => {
+      if (this.termId !== id || this.state !== "open" || this.typingAt > t0 || Date.now() - t0 > 15_000) return;
+      // El aviso «[reconectado]» puede quedar debajo del prompt.
+      const b = this.term.buffer.active;
+      let y = b.baseY + b.cursorY;
+      while (y > 0 && /^(\[reconectado\])?\s*$/.test(b.getLine(y)?.translateToString(true) || "")) y--;
+      if (!/^[[(]?[\w.-]+@[\w.-]+[: ].*[>$#]\s*$/.test(b.getLine(y)?.translateToString(true) || "")) return void setTimeout(look, 300);
+      const q = (x: string) => `'${x.replace(/'/g, "'\\''")}'`;
+      this.send(` cd ${dir.startsWith("~/") ? `~/${q(dir.slice(2))}` : q(dir)}\r`);
+    };
+    setTimeout(look, 300);
+  }
+
+  /** 2.4: el equipo pide una contraseña (sudo, su…): un botón para escribirla. */
+  private askTimer = 0;
+  private askBtn: HTMLElement | null = null;
+  private checkAsk() {
+    if (this.mode !== "ssh") return;
+    clearTimeout(this.askTimer);
+    this.askTimer = window.setTimeout(() => {
+      const want = this.state === "open" && !this.disposed && ASKS_RE.test(this.beforeCursor());
+      if (want === !!this.askBtn) return;
+      this.askBtn?.remove();
+      this.askBtn = null;
+      if (!want) return;
+      this.askBtn = h("button.ask-pass", { type: "button", "data-tip": "Ctrl+Mayús+P", onmousedown: (e: Event) => e.preventDefault(), onclick: () => {
+        this.askBtn?.remove();
+        this.askBtn = null;
+        this.typeSecret();
+      } }, svg(I.key), "Escribir la contraseña");
+      this.el.appendChild(this.askBtn);
+    }, 120);
   }
 
   private reconnectTimer: number | undefined;
@@ -1350,6 +1416,8 @@ export class TerminalTab extends CustomTab {
 
   dispose() {
     this.disposed = true;
+    this.unhost();
+    clearTimeout(this.askTimer);
     this.offSettings();
     clearInterval(this.reconnectTimer);
     clearInterval(this.tunTimer);

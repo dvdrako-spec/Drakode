@@ -1,13 +1,13 @@
 // Barra de título propia y fila de iconos con tooltip y atajo.
-import { fxOn, sweepFrame } from "./effects";
+import { fxOn } from "./effects";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { app } from "./app";
 import { hasMacro, isRecording } from "./npp";
 import { colorMenus } from "./linemarks";
 import { I } from "./icons";
 import { isDark, settings, update } from "./settings";
-import { contextMenu, iconButton, MenuItem, noticeBadge, noticesPanel, onNotices, popover } from "./ui";
-import { renderTaskList, tasksButton } from "./tasks";
+import { contextMenu, iconButton, MenuItem } from "./ui";
+import { runningButton } from "./running";
 import { displayName } from "./names";
 import type { Conn } from "./api";
 import { clear, h, svg } from "./util";
@@ -37,26 +37,8 @@ export function titlebar(): { el: HTMLElement; tabs: HTMLElement; renderWhere: (
     tabsMenu(r.left, r.bottom + 4);
   }, "tb-more");
   const where = h("div.tb-where", { "data-tauri-drag-region": "" });
-  // 1.9: tareas en segundo plano y campana de notificaciones.
-  const tasks = tasksButton((b) => {
-    const list = h("div.pop-list");
-    renderTaskList(list);
-    popover(b, h("div", null, h("div.pop-head", null, "En segundo plano"), list), 360);
-    import("./tasks").then((m) => {
-      const off = m.onTasks(() => (list.isConnected ? renderTaskList(list) : off()));
-    });
-  });
-  const bell: HTMLElement = iconButton(I.bell, "Notificaciones", null, () => noticesPanel(bell), "tb-btn.tb-bell");
-  const bellN = h("span.bell-n");
-  const renderBell = () => {
-    const b = noticeBadge();
-    bellN.textContent = b.n > 9 ? "9+" : String(b.n);
-    bellN.classList.toggle("err", b.error);
-    if (b.n) bell.appendChild(bellN);
-    else bellN.remove();
-  };
-  onNotices(renderBell);
-  renderBell();
+  // 2.4: un solo texto para lo que está en marcha (subidas, túneles y avisos).
+  const running = runningButton();
   // 1.7: la llave cambia de color (verde, ámbar sin conexión, rojo bloqueada) y abre un menú.
   const key: HTMLElement = iconButton(I.key, "Bitwarden: desbloquear y ver el estado", null, () => {
     const r = key.getBoundingClientRect();
@@ -96,9 +78,8 @@ export function titlebar(): { el: HTMLElement; tabs: HTMLElement; renderWhere: (
     tabs,
     allTabs,
     h("div.tb-drag", { "data-tauri-drag-region": "" }),
-    tasks,
+    running,
     where,
-    bell,
     key,
     present,
     more,
@@ -111,9 +92,9 @@ export function titlebar(): { el: HTMLElement; tabs: HTMLElement; renderWhere: (
   el.addEventListener("dblclick", (e) => {
     if ((e.target as HTMLElement).hasAttribute("data-tauri-drag-region") || (e.target as HTMLElement).classList.contains("tabbar")) toggleMaximizeSafe();
   });
-  let frameColor = "";
   const renderWhere = () => {
     renderMenubar();
+    app.sidebar?.sync();
     clear(where);
     const t = app.ws.active;
     // 2.1: línea fina arriba con el color del cliente de la pestaña activa.
@@ -122,17 +103,11 @@ export function titlebar(): { el: HTMLElement; tabs: HTMLElement; renderWhere: (
     const client = conn ? (conn.group || "").split("/")[0].trim() : t && "client" in t ? String((t as { client: string }).client) : "";
     // 2.2 (maqueta v7-3B): borde del panel y de la pestaña activa con el color del cliente.
     const root = document.documentElement;
-    const frame = getComputedStyle(root).getPropertyValue("--frame").trim();
     const color = client ? clientColor(conn || app.remote?.conns.find((c) => (c.group || "").split("/")[0].trim() === client) || null) || autoColor(client) : "";
     root.style.setProperty("--client-line", color || "transparent");
     root.style.setProperty("--client-ink", color ? inkOn(color) : "#111316");
     root.classList.toggle("has-client", !!client);
     root.classList.toggle("fx-cut", !!t?.isCut() && fxOn());
-    // 2.3.1: el color del otro cliente sale de su pestaña y da la vuelta a la ventana.
-    if (color !== frameColor) {
-      frameColor = color;
-      sweepFrame(frame, color);
-    }
     const w = t?.where() || "";
     if (!w) return;
     const live = t!.live();

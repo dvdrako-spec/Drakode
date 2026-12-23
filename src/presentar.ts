@@ -97,7 +97,7 @@ async function stop() {
     const n = P.muted;
     P.muted = 0;
     toast(n === 1 ? "Llegó 1 aviso mientras presentabas" : `Llegaron ${n} avisos mientras presentabas`, "info", 9000, ["Ver", () => {
-      const bell = document.querySelector<HTMLElement>(".tb-bell");
+      const bell = document.querySelector<HTMLElement>(".now");
       if (bell) noticesPanel(bell);
     }]);
   }
