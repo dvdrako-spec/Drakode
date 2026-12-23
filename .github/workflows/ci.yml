@@ -45,6 +45,47 @@ jobs:
         working-directory: src-tauri
         run: cargo test
 
+  # 2.4: la máquina virtual como puente. Prepara un Windows con el mismo texto
+  # que Drakode da a copiar, pasa conexiones por él y lo deja como estaba.
+  puente-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: Preparar el puente (Windows PowerShell 5.1)
+        shell: powershell
+        run: |
+          $pw = 'Pu3nte-' + [guid]::NewGuid().ToString('N')
+          Write-Host "::add-mask::$pw"
+          $DrakodeOnlyLoad = $true
+          . ./src-tauri/recursos/puente-windows.ps1
+          $sec = ConvertTo-SecureString $pw -AsPlainText -Force
+          Prepare-Bridge -Password $sec
+          Prepare-Bridge -Password $sec
+          if ((Get-Service sshd).Status -ne 'Running') { throw 'sshd no arranca' }
+          if ((Get-Service sshd).StartType -ne 'Automatic') { throw 'sshd no arranca solo' }
+          $admins = Get-LocalGroupMember -SID 'S-1-5-32-544' -ErrorAction SilentlyContinue | Where-Object { $_.Name -like '*\drakode' }
+          if ($admins) { throw 'el usuario es administrador' }
+          $r = Get-NetFirewallRule -DisplayName 'Drakode puente SSH' | Get-NetFirewallAddressFilter
+          if ($r.RemoteAddress -ne 'LocalSubnet') { throw "cortafuegos: $($r.RemoteAddress)" }
+          "DRAKODE_TEST_BRIDGE_PORT=22" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+          "DRAKODE_TEST_BRIDGE_PASS=$pw" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Interfaz (la app la necesita para compilar)
+        run: npm ci && npm run build
+      - name: Pasar conexiones por el puente
+        working-directory: src-tauri
+        run: cargo test --lib -- --ignored --nocapture bridge_real
+      - name: Quitar el puente
+        shell: powershell
+        run: |
+          $DrakodeOnlyLoad = $true
+          . ./src-tauri/recursos/puente-windows.ps1
+          Prepare-Bridge -Remove
+          if (Get-LocalUser drakode -ErrorAction SilentlyContinue) { throw 'sigue el usuario' }
+
   # Prueba SFTP de verdad (antes solo a mano con #[ignore]): se levanta un
   # servidor OpenSSH en Linux con contraseña y con clave ed25519 protegida.
   sftp-real:
@@ -61,14 +102,14 @@ jobs:
       - name: Dependencias de Tauri en Linux
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev
+          sudo apt-get install -y -q libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev xvfb
 
       - name: Servidor SSH de prueba
         run: bash .github/scripts/sshd-prueba.sh
 
       - name: Pruebas contra el servidor (sftp_real, transfers_real)
         working-directory: src-tauri
-        run: cargo test --lib -- --ignored --nocapture _real
+        run: xvfb-run -a cargo test --lib -- --ignored --nocapture --test-threads=1 _real
 
       # Los tipos de src/bindings salen de Rust (ts-rs): si alguien cambia una
       # estructura y no los regenera con `cargo test`, la CI lo dice.

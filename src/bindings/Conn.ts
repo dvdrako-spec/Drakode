@@ -99,4 +99,9 @@ keepAlive?: number,
  * `user`, `url`) con lo que decía la bóveda al corregirlos. Al volver a
  * cargar el árbol se respetan mientras la bóveda siga diciendo lo mismo.
  */
-edited?: { [key in string]: string }, };
+edited?: { [key in string]: string }, 
+/**
+ * 2.4: por dónde pasa de verdad (la suya, la aprendida o la del cliente).
+ * Solo la rellena `conn_list` para la interfaz: no se guarda.
+ */
+route?: string, };

@@ -17,6 +17,7 @@ mod profiles;
 mod pruebas;
 mod rdm;
 mod rdp;
+mod routes;
 mod run;
 mod safesave;
 mod search;
@@ -393,6 +394,12 @@ pub fn run() {
             tunnels::tunnel_states,
             tunnels::tunnel_start,
             tunnels::tunnel_stop,
+            routes::routes_get,
+            routes::route_client,
+            routes::route_learn,
+            routes::bridge_script,
+            tunnels::tunnel_check,
+            tunnels::tunnel_free_port,
             tools::ssh_keygen,
             tools::ssh_pubkey,
             tools::rdp_open,
