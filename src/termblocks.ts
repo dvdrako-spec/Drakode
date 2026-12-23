@@ -21,7 +21,7 @@ export class Blocks {
   private refresh = 0;
   private down: { x: number; y: number } | null = null;
 
-  constructor(private term: Terminal, private host: HTMLElement) {
+  constructor(private term: Terminal, private host: HTMLElement, private toEditor: (text: string) => void) {
     this.hover = h("div.tb-hover");
     host.appendChild(this.hover);
     host.addEventListener("mousedown", (e) => {
@@ -216,17 +216,25 @@ export class Blocks {
       this.cells(l, pre);
     }
     if (full > end) pre.append(`\n… ${full - end} líneas más`);
-    const copy = h("button.tb-act", { onclick: () => {
+    const output = () => {
       const lines: string[] = [];
       for (let y = out; y <= full; y++) if (!b.getLine(y)?.isWrapped) lines.push(this.text(y));
-      writeClip(lines.join("\n")).then((ok) => { copy.lastChild!.textContent = ok ? "Copiada" : "No se pudo copiar"; }).catch(() => {});
+      return lines.join("\n");
+    };
+    const edit = h("button.tb-act", { onclick: () => {
+      const text = output();
+      this.close();
+      this.toEditor(text);
+    } }, svg(I.newFile), h("span", null, "Abrir en el editor"));
+    const copy = h("button.tb-act", { onclick: () => {
+      writeClip(output()).then((ok) => { copy.lastChild!.textContent = ok ? "Copiada" : "No se pudo copiar"; }).catch(() => {});
       this.term.focus();
     } }, svg(I.copy), h("span", null, "Copiar la salida"));
     const box = this.host.getBoundingClientRect();
     // Crece lo que quepa a lo ancho, sin partir las tablas.
     const grow = Math.max(1, Math.min(1.35, (box.width - 90) / (cols * size * 0.602)));
     const card = h("div.tb-card", { style: { fontSize: `${(size * grow).toFixed(1)}px` } },
-      h("div.tb-cmd", null, h("span.tb-prompt", null, head?.prompt || ""), h("b", null, head?.command || ""), h("span.grow"), copy),
+      h("div.tb-cmd", null, h("span.tb-prompt", null, head?.prompt || ""), h("b", null, head?.command || ""), h("span.grow"), edit, copy),
       pre);
     if (!this.view) {
       this.view = h("div.tb-view", { onmousedown: (e: MouseEvent) => {
@@ -252,7 +260,7 @@ export class Blocks {
   }
 
   /** Una fila con sus colores. */
-  private cells(line: IBufferLine, into: HTMLElement) {
+  cells(line: IBufferLine, into: HTMLElement) {
     const n = line.translateToString(true).length;
     let cell: IBufferCell | undefined;
     let run = "";

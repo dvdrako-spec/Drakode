@@ -839,7 +839,7 @@ export class Workspace {
       }
     }
     if (t.source.kind === "untitled" || saveAs) {
-      const base = t.source.kind === "local" ? t.source.path : t.source.kind === "remote" ? basename(t.source.path) : "sin-titulo.txt";
+      const base = t.source.kind === "local" ? t.source.path : t.source.kind === "remote" ? basename(t.source.path) : t.source.name ? `${t.source.name.replace(/[\\/:*?"<>|]+/g, "_")}.txt` : "sin-titulo.txt";
       const path = await saveDialog({ defaultPath: base, title: "Guardar como" });
       if (!path) return false;
       // Windows PowerShell 5.1 lee como ANSI los .ps1 UTF-8 sin BOM (acentos rotos).

@@ -25,6 +25,14 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 - En el tema oscuro, la selección del editor tapaba el texto seleccionado.
 ### Cambiado
 - Terminal: los comandos ya no se separan con una línea y la hora; el texto se ve seguido. El clic en un comando para destacarlo sigue igual y se quita en Ajustes.
+### Añadido
+- Terminal: «Filtrar» en la barra de buscar (Ctrl+F) deja solo las líneas con lo buscado, también las que van llegando, sin repetir el comando. Un clic en una línea vuelve a la terminal en ese punto. Las líneas se copian o se abren en el editor.
+- Terminal: al seleccionar una palabra o una IP (doble clic) se marcan las demás veces que sale.
+- Terminal: abrir la salida, lo seleccionado o la salida de un comando destacado en una pestaña del editor (menú ⋯ o clic derecho).
+
+### Corregido
+- Terminal: los botones flotantes tapaban la derecha de la barra de buscar. Buscar ya no distingue tildes.
+- Terminal: al guardar la salida en un archivo, las líneas largas ya no salen partidas.
 
 ## [2.3.0] - 2026-12-22
 

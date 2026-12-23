@@ -1,0 +1,15 @@
+/* 2.3.1: palabras repetidas y «solo las líneas con lo buscado» en la terminal. */
+.tr-hits { position: absolute; inset: 0; z-index: 5; pointer-events: none; overflow: hidden; }
+.tr-hits i { position: absolute; border-radius: 3px; background: rgba(255, 200, 61, 0.26); box-shadow: inset 0 0 0 1px rgba(255, 200, 61, 0.75); }
+:root:not(.dark) .tr-hits i { background: rgba(255, 184, 0, 0.3); box-shadow: inset 0 0 0 1px rgba(176, 120, 0, 0.7); }
+.tr-on .xterm { visibility: hidden; }
+.tr-view { position: absolute; inset: 0; z-index: 7; overflow: auto; padding: 6px 4px 8px 0; color: var(--text); cursor: default; outline: none; user-select: text; }
+.tr-row { padding: 0 10px; white-space: pre-wrap; overflow-wrap: anywhere; cursor: pointer; }
+.tr-row:hover { background: var(--bg-hover); }
+.tr-row mark { background: rgba(255, 200, 61, 0.34); color: inherit; border-radius: 2px; }
+:root:not(.dark) .tr-row mark { background: rgba(255, 184, 0, 0.4); }
+.tr-note { padding: 4px 10px 8px; font: 13px var(--font-ui, sans-serif); color: var(--muted); }
+.term-find { flex-wrap: wrap; }
+.term-find .chip { white-space: nowrap; }
+/* Los botones flotantes tapaban la derecha de la barra de buscar. */
+.term-tab.finding ~ .fab { display: none; }

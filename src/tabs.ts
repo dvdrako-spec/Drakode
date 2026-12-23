@@ -9,7 +9,7 @@ import { basename, isWin } from "./util";
 export type Source =
   | { kind: "local"; path: string }
   | { kind: "remote"; connId: string; connName: string; path: string }
-  | { kind: "untitled"; n: number };
+  | { kind: "untitled"; n: number; /** Nombre propio (la salida de una terminal). */ name?: string };
 
 /** 1.6: botón flotante discreto abajo a la derecha de la sesión. */
 export interface QuickAction {
@@ -186,7 +186,7 @@ export class TextTab extends Tab {
     super();
   }
   title() {
-    if (this.source.kind === "untitled") return `Sin título ${this.source.n}`;
+    if (this.source.kind === "untitled") return this.source.name || `Sin título ${this.source.n}`;
     return basename(this.source.path);
   }
   subtitle() {
