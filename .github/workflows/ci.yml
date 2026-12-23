@@ -100,6 +100,8 @@ jobs:
         run: |
           npm i --no-save playwright
           npx playwright install --with-deps chromium
+      - name: Terminal seguida (sin separadores) y destacar un comando
+        run: node tests/ui/terminal.mjs capturas
       - name: Capturas
         run: node tests/ui/capturas.mjs capturas
       - name: Guardar y sincronizar cuando algo falla

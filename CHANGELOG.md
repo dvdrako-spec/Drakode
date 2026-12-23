@@ -23,6 +23,8 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ### Corregido
 - En el tema oscuro, la selección del editor tapaba el texto seleccionado.
+### Cambiado
+- Terminal: los comandos ya no se separan con una línea y la hora; el texto se ve seguido. El clic en un comando para destacarlo sigue igual y se quita en Ajustes.
 
 ## [2.3.0] - 2026-12-22
 
