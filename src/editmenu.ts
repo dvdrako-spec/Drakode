@@ -9,11 +9,12 @@ import { app } from "./app";
 import { settings } from "./settings";
 import { contextMenu, MenuItem, toast } from "./ui";
 import { TextTab } from "./workspace";
-import { clearStyles, MARK_COLORS, markWithStyle, toggleBookmark, toggleEol } from "./npp";
+import { toggleBookmark, toggleEol } from "./npp";
+import { activeFilter, colorMenus, visibleText } from "./linemarks";
 
 function ro(v: EditorView) {
   if (v.state.readOnly) {
-    toast("Este archivo es de solo lectura");
+    toast(activeFilter(v.state) ? "Vuelve a ver todas las líneas (Esc) para modificar el texto" : "Este archivo es de solo lectura");
     return true;
   }
   return false;
@@ -100,7 +101,7 @@ function clipCopy(v: EditorView, cut: boolean): boolean {
   const sel = st.selection.ranges.filter((r) => !r.empty);
   let text: string;
   if (sel.length) {
-    text = sel.map((r) => st.sliceDoc(r.from, r.to)).join("\n");
+    text = sel.map((r) => visibleText(st, r.from, r.to)).join("\n");
   } else {
     const line = st.doc.lineAt(st.selection.main.head);
     text = line.text + "\n";
@@ -155,7 +156,7 @@ export function editorMenu(v: EditorView, x: number, y: number) {
     fn(v);
     v.focus();
   };
-  const copySel = () => v.state.selection.ranges.filter((r) => !r.empty).map((r) => v.state.sliceDoc(r.from, r.to)).join("\n");
+  const copySel = () => v.state.selection.ranges.filter((r) => !r.empty).map((r) => visibleText(v.state, r.from, r.to)).join("\n");
   const items: MenuItem[] = [
     { label: "Deshacer", key: "Ctrl+Z", disabled: readonly, action: run(undo) },
     { label: "Rehacer", key: "Ctrl+Y", disabled: readonly, action: run(redo) },
@@ -183,11 +184,7 @@ export function editorMenu(v: EditorView, x: number, y: number) {
     { label: "Insertar fecha y hora", key: "Ctrl+Alt+D", disabled: readonly, action: run(insertDateTime) },
     { label: "Convertir texto…", disabled: readonly, action: () => import("./transform").then((m) => m.transformMenu(x, y)) },
     // 2.1: como Notepad++.
-    { label: "Marcar con color", items: [
-      ...MARK_COLORS.map(([c, name], i) => ({ label: `Marcar con ${name.toLowerCase()}`, swatch: c, action: () => markWithStyle(v, i) })),
-      { separator: true, label: "" },
-      { label: "Quitar todos los colores", action: () => clearStyles(v) },
-    ] },
+    ...colorMenus(v),
     { label: "Poner / quitar marcador", key: "Ctrl+F2", action: run(toggleBookmark) },
     { label: "Preguntar a la IA sobre esto…", action: () => import("./aiprompt").then((m) => m.askAI({ what: `Revisar un texto o archivo (${text?.lang.label || "texto"})`, context: hasSel ? copySel() : v.state.doc.toString().slice(0, 6000) })) },
     { separator: true, label: "" },

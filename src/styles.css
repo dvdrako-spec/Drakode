@@ -1841,3 +1841,62 @@ body.term-full.has-client .main, :root.has-client body.term-full .main { border:
 .cp-fix, .cp-secret.lack .cc-link { height: 26px; padding: 0 10px; border: 0; border-radius: 7px; background: var(--warn-soft); color: var(--warn); font: 500 12px var(--font-ui); }
 /* 2.3: credenciales de dentro de un escritorio remoto, en su ficha */
 .cc-inner { display: flex; flex-direction: column; gap: 6px; max-height: 170px; overflow: auto; border-top: 1px solid var(--border); padding-top: 6px; }
+
+/* ---------- 2.3.1: leer y buscar mejor en documentos y registros ---------- */
+
+/* Barras de desplazamiento siempre a la vista en los documentos (vertical y
+   horizontal) y algo más claras en el resto. */
+.cm-scroller, .log-scroll, .md-preview, .pdf-scroll, .cm-mergeView, .hex-scroll { --bar: #7d838e; --bar-hover: #a9afba; --bar-track: rgba(255, 255, 255, 0.05); }
+:root:not(.dark) :is(.cm-scroller, .log-scroll, .md-preview, .pdf-scroll, .cm-mergeView, .hex-scroll) { --bar: #868c96; --bar-hover: #5f656f; --bar-track: rgba(0, 0, 0, 0.05); }
+:is(.cm-scroller, .log-scroll, .md-preview, .pdf-scroll, .cm-mergeView, .hex-scroll)::-webkit-scrollbar { width: 16px; height: 16px; }
+:is(.cm-scroller, .log-scroll, .md-preview, .pdf-scroll, .cm-mergeView, .hex-scroll)::-webkit-scrollbar-track { background: var(--bar-track); }
+:is(.cm-scroller, .log-scroll, .md-preview, .pdf-scroll, .cm-mergeView, .hex-scroll)::-webkit-scrollbar-thumb { background-color: var(--bar) !important; border: 3px solid transparent; border-radius: 8px; background-clip: content-box; min-height: 40px; min-width: 40px; }
+:is(.cm-scroller, .log-scroll, .md-preview, .pdf-scroll, .cm-mergeView, .hex-scroll)::-webkit-scrollbar-thumb:hover { background-color: var(--bar-hover) !important; }
+*:hover::-webkit-scrollbar-thumb, .xterm:hover .xterm-viewport::-webkit-scrollbar-thumb { background-color: rgba(140, 146, 158, 0.6); }
+
+/* Selección: va por DEBAJO del texto (antes lo tapaba). Para que se vea también
+   en la línea del cursor, el fondo de esa línea deja de ser opaco. */
+.cm-selectionLayer, :root.dark .cm-selectionLayer { z-index: -1 !important; mix-blend-mode: normal; }
+:root .cm-selectionBackground { background: #c3d7fb !important; }
+:root .cm-focused .cm-selectionBackground { background: #a9c8ff !important; }
+:root.dark .cm-selectionBackground { background: #2f4a78 !important; }
+:root.dark .cm-focused .cm-selectionBackground { background: #2d5aa8 !important; }
+:root.dark :is(.log-scroll, .md-preview, .out-body) ::selection { background: #2d5aa8; color: #ffffff; }
+:root:not(.dark) :is(.log-scroll, .md-preview, .out-body) ::selection { background: #a9c8ff; }
+.cm-activeLine { background: rgba(20, 60, 140, 0.05) !important; }
+:root.dark .cm-activeLine { background: rgba(255, 255, 255, 0.05) !important; }
+:root.dark { --gutter: #7b818b; }
+
+/* Lo buscado, en ámbar; donde se está, relleno. */
+:root.dark { --match: rgba(255, 200, 61, 0.3); --match-current: #ffc83d; }
+.cm-searchMatch-selected, .cm-searchMatch-selected * { color: #14161a !important; }
+.lrow.focus { background: rgba(127, 160, 220, 0.24); }
+
+/* Líneas marcadas con color (editor y registros). */
+/* En oscuro, un tono oscuro del color: encima de la selección no aclara el fondo. */
+.cm-lmk { box-shadow: inset 3px 0 0 var(--mk); }
+:root.dark :is(.cm-content, .log-rows) .cm-lmk { background: color-mix(in srgb, color-mix(in srgb, var(--mk) 48%, #000000) 50%, transparent) !important; }
+:root:not(.dark) :is(.cm-content, .log-rows) .cm-lmk { background: color-mix(in srgb, var(--mk) 32%, transparent) !important; }
+.lrow.cm-lmk.focus { outline: 1px solid var(--mk); outline-offset: -1px; }
+.cm-lmk-0 { --mk: #ffd60a; } .cm-lmk-1 { --mk: #30d158; } .cm-lmk-2 { --mk: #64d2ff; } .cm-lmk-3 { --mk: #ff9f0a; }
+.cm-lmk-4 { --mk: #ff6b9a; } .cm-lmk-5 { --mk: #bf5af2; } .cm-lmk-6 { --mk: #ff453a; } .cm-lmk-7 { --mk: #8e8e93; }
+.cdot { display: block; width: 12px; height: 12px; border-radius: 50%; }
+.log-stats .chip { display: inline-flex; align-items: center; }
+
+/* Franja de «ver solo»: el resto de paneles de CodeMirror siguen escondidos. */
+.cm-panels:has(.cm-colorbar) { display: block; background: var(--bg) !important; color: var(--text) !important; border-bottom: 1px solid var(--border) !important; }
+.cm-panels > :not(.cm-colorbar) { display: none; }
+.cm-colorbar { display: flex; align-items: center; gap: 6px; padding: 6px 12px; font: 12.5px var(--font-ui); }
+.cm-colorbar .chip { display: inline-flex; align-items: center; }
+
+/* Buscador: más opciones y la lista de líneas encontradas. */
+.find { width: 460px; max-width: calc(100% - 36px); }
+.find .chip:disabled { opacity: 0.45; }
+.find-list { max-height: 40vh; overflow: auto; display: flex; flex-direction: column; }
+.find-list:empty { display: none; }
+.find-list button { display: flex; gap: 10px; flex: none; padding: 3px 6px; border: 0; border-radius: 5px; background: transparent; color: var(--text); font: 12px var(--font-mono); text-align: left; }
+.find-list button:hover, .find-list button:focus-visible { background: var(--bg-hover); }
+.find-list .n { color: var(--muted); min-width: 34px; text-align: right; flex: none; }
+.find-list .t { white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+.find-list mark { background: var(--match); color: inherit; border-radius: 2px; }
+.log-scroll { outline: none; }

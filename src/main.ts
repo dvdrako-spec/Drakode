@@ -235,7 +235,7 @@ async function main() {
       e.preventDefault();
       // Clic derecho fuera de la selección: mueve el cursor allí (como el Bloc de notas).
       const pos = v.posAtCoords({ x: e.clientX, y: e.clientY });
-      if (pos !== null && !v.state.selection.ranges.some((r) => pos >= r.from && pos <= r.to)) v.dispatch({ selection: { anchor: pos } });
+      if (pos !== null && !v.state.selection.ranges.some((r) => pos >= r.from && pos <= r.to)) v.dispatch({ selection: { anchor: pos }, userEvent: "select.pointer" });
       import("./editmenu").then((m) => m.editorMenu(v, e.clientX, e.clientY));
       return;
     }

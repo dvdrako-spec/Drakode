@@ -1,7 +1,8 @@
 // Barra de título propia y fila de iconos con tooltip y atajo.
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { app } from "./app";
-import { hasMacro, isRecording, MARK_COLORS } from "./npp";
+import { hasMacro, isRecording } from "./npp";
+import { colorMenus } from "./linemarks";
 import { I } from "./icons";
 import { isDark, settings, update } from "./settings";
 import { contextMenu, iconButton, MenuItem, noticeBadge, noticesPanel, onNotices, popover } from "./ui";
@@ -299,11 +300,8 @@ export class Toolbar {
         // 2.1: como Notepad++: marcar con colores, marcadores, macros y reemplazar en todas.
         const v = () => app.ws.view;
         const npp = (fn: (m: typeof import("./npp"), v: import("@codemirror/view").EditorView) => unknown) => () => { const w = v(); if (w) import("./npp").then((m) => fn(m, w)); };
-        cur.push({ label: "Marcar con color", items: [
-          ...MARK_COLORS.map(([c, name], i) => ({ label: `Marcar con ${name.toLowerCase()}`, swatch: c, action: npp((m, w) => m.markWithStyle(w, i)) })),
-          { separator: true, label: "" },
-          { label: "Quitar todos los colores", action: npp((m, w) => m.clearStyles(w)) },
-        ] });
+        const w0 = v();
+        if (w0) cur.push(...colorMenus(w0));
         cur.push({ label: "Marcadores", items: [
           { label: "Poner / quitar marcador", key: "Ctrl+F2", action: npp((m, w) => m.toggleBookmark(w)) },
           { label: "Siguiente marcador", key: "F2", action: npp((m, w) => m.nextBookmark(w, 1)) },
