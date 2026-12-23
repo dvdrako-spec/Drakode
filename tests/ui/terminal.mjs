@@ -52,7 +52,7 @@ await Promise.all(["dark", "light"].map(async (theme) => {
   await p.goto(`http://127.0.0.1:${server.address().port}/`);
   await p.waitForSelector(".titlebar");
   // Doble clic en el árbol: el buscador se carga al vuelo y perdería lo primero que se escribe.
-  await p.getByText("MX-ONE - Cliente Ejemplo", { exact: true }).first().dblclick();
+  await p.getByTitle("MX-ONE - Cliente Ejemplo", { exact: true }).first().dblclick();
   const rows = p.locator(".term-host .xterm-rows > div");
   await rows.filter({ hasText: "dany@pruebas" }).first().waitFor();
   // Se aparta el ratón del árbol para que se cierre la ficha de la conexión.

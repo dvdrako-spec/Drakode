@@ -116,7 +116,14 @@ function ring(b: Box, color: string) {
 }
 
 const tabOf = (id: number) => document.querySelector<HTMLElement>(`.tab[data-tab="${id}"]`);
-const tileOf = (id: number) => tabOf(id)?.querySelector<HTMLElement>(".ktile, .ticon") || null;
+/** El icono de la pestaña o, sin él (2.4), su punto de conectada. */
+const tileOf = (id: number) => [...(tabOf(id)?.querySelectorAll<HTMLElement>(".ktile, .ticon, .tlive, .close") || [])].find((e) => e.offsetWidth) || null;
+/** Su sitio, con un tamaño que se vea aunque sea un punto. */
+function spot(el: Element | null): Box | null {
+  const b = box(el);
+  if (!b || b.w >= 14) return b;
+  return { x: b.x + b.w / 2 - 8, y: b.y + b.h / 2 - 8, w: 16, h: 16 };
+}
 const cssVar = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 
 /** El logo entero, ya dibujado, con los colores de ahora. */
@@ -136,7 +143,7 @@ export const landing = new Set<number>();
 /** `from`: el logo que hay en la pantalla. Devuelve false si no se puede (y no hace nada). */
 export function flyToTab(from: Element | null, tab: number): boolean {
   const a = box(from);
-  const b = box(tileOf(tab));
+  const b = spot(tileOf(tab));
   if (!fxOn() || !a || !b) return false;
   const color = cssVar("--c");
   landing.add(tab);
@@ -146,7 +153,7 @@ export function flyToTab(from: Element | null, tab: number): boolean {
     landing.delete(tab);
     tabOf(tab)?.classList.remove("fx-landing");
     const tile = tileOf(tab);
-    const at = box(tile);
+    const at = spot(tile);
     if (!tile || !at) return;
     ring(at, color);
     tile.animate([{ transform: "scale(1.5)" }, { transform: "none" }], { duration: 350, easing: POP });
@@ -246,7 +253,7 @@ export async function transferDone(tab: number) {
   const el = tabOf(tab);
   const tile = tileOf(tab);
   const T = box(el);
-  const I0 = box(tile);
+  const I0 = spot(tile);
   if (!fxOn() || !el || !tile || !T || !I0) return;
   const color = cssVar("--c");
   const mark = svg('<svg class="fx-check" aria-hidden="true"><circle r="0"/><path fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5"/></svg>') as SVGSVGElement;

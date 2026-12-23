@@ -355,6 +355,7 @@ export class Toolbar {
     menu.push({ label: "Ver", items: clean(view) });
     menu.push({ label: "Herramientas", items: clean(tools) });
     menu.push({ separator: true, label: "" });
+    menu.push({ label: "Túneles", action: () => import("./tunnelspanel").then((m) => m.openTunnels()) });
     menu.push({ label: "Ajustes", key: "Ctrl+,", action: () => commands.openSettings() });
     menu.push({ label: "Atajos de teclado", key: "F1", action: () => import("./shortcutsheet").then((m) => m.showShortcuts()) });
   }

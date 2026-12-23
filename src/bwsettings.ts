@@ -1,22 +1,17 @@
-// Ajustes › Bitwarden (1.5.4, preparación). De momento: servidor, CLI `bw`
+// Ajustes › Bitwarden: la cuenta abierta, la CLI `bw`, la carga de conexiones
 // y una prueba del lector de nombres y de la nota «CLIENTE\CONEXIONES».
-// Drakode aún no abre la bóveda ni lee contraseñas.
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { api, BwImportPlan, BwNoteSection, BwPlannedConn, BwSkipped, BwStatus } from "./api";
 import { app } from "./app";
+import * as bwkey from "./bwkey";
 import { writeClip } from "./clip";
 import { settings, update } from "./settings";
-import { confirm, prompt, toast } from "./ui";
+import { confirm, toast } from "./ui";
 import { I } from "./icons";
-import { clear, errCode, errMsg, h, svg } from "./util";
+import { clear, errMsg, h, svg } from "./util";
 import { vaultProblem } from "./connedit";
 
 type Row = (label: string, desc: string, control: HTMLElement) => void;
-
-const PRESETS: [string, string][] = [
-  ["https://vault.bitwarden.com", "Bitwarden (bitwarden.com)"],
-  ["https://vault.bitwarden.eu", "Bitwarden Europa (bitwarden.eu)"],
-];
 
 const STATUS: Record<string, string> = {
   unauthenticated: "Sin iniciar sesión",
@@ -24,43 +19,33 @@ const STATUS: Record<string, string> = {
   unlocked: "Sesión iniciada, bóveda desbloqueada",
 };
 
-function validUrl(u: string) {
-  return /^https?:\/\/[^\s/]+/i.test(u.trim());
-}
-
 export function bitwardenSection(body: HTMLElement, row: Row) {
-  const bw = settings.bitwarden || { server: PRESETS[0][0], cli: "" };
+  const bw = settings.bitwarden || { server: "https://vault.bitwarden.com", cli: "" };
   body.append(
     h("h2", null, "Bitwarden"),
-    h("p.desc", null, "Drakode pide las contraseñas a Bitwarden al conectar, solo leyendo y sin guardarlas nunca. La llave de arriba dice el estado: verde (lista), ámbar (sin internet: usa la copia local de bw, p. ej. con una VPN que corta la red), rojo (bloqueada). Sincroniza al desbloquear y cada 10 minutos mientras está desbloqueada. Drakode usa su propia sesión de «bw», separada de la que abras tú en la consola."),
+    h("p.desc", null, "Drakode pide las contraseñas a Bitwarden al conectar y nunca las escribe en el disco. La llave de arriba dice el estado: verde (lista), ámbar (sin internet: usa la copia local de bw, p. ej. con una VPN que corta la red), rojo (bloqueada). Sincroniza al desbloquear y cada 10 minutos mientras está desbloqueada. Drakode usa su propia sesión de «bw», separada de la que abras tú en la consola."),
   );
 
-  // ----- servidor -----
-  const custom = !PRESETS.some(([u]) => u === bw.server);
-  const urlIn = h("input.input", { value: custom ? bw.server : "", placeholder: "https://vw.tuempresa.com", style: { width: "260px", display: custom ? "" : "none" } }) as HTMLInputElement;
-  const sel = h("select.input", { style: { width: "260px" } },
-    ...PRESETS.map(([u, l]) => h("option", { value: u, selected: !custom && u === bw.server }, l)),
-    h("option", { value: "custom", selected: custom }, "Servidor propio (Vaultwarden…)")) as HTMLSelectElement;
-  const save = (server: string) => update({ bitwarden: { ...(settings.bitwarden || bw), server } });
-  sel.onchange = () => {
-    if (sel.value === "custom") {
-      urlIn.style.display = "";
-      urlIn.focus();
-    } else {
-      urlIn.style.display = "none";
-      save(sel.value);
-    }
+  // ----- cuenta (2.4: siempre se ve cuál está abierta) -----
+  const who = h("b.bw-who", { "aria-live": "polite" }, "Mirando…");
+  const what = h("small.muted");
+  const outBtn = h("button.btn.small", { style: { display: "none" }, onclick: async () => {
+    if (await bwkey.logout()) paintAccount();
+  } }, "Cerrar sesión");
+  const changeBtn = h("button.btn.small", { onclick: async () => {
+    await bwkey.changeAccount();
+    paintAccount();
+  } }, "Cambiar de cuenta…");
+  const paintAccount = async () => {
+    const a = await bwkey.account(true);
+    who.textContent = bwkey.accountText(a) || "Ninguna cuenta abierta";
+    what.textContent = !a.email ? "" : a.writable ? "Drakode puede guardar en ella" : "Drakode solo la lee";
+    outBtn.style.display = a.email ? "" : "none";
+    changeBtn.textContent = a.email ? "Cambiar de cuenta…" : "Iniciar sesión…";
+    repaint?.();
   };
-  urlIn.onchange = () => {
-    const v = urlIn.value.trim().replace(/\/+$/, "");
-    if (!validUrl(v)) {
-      toast("La dirección tiene que empezar por https://", "error");
-      return;
-    }
-    urlIn.value = v;
-    save(v);
-  };
-  row("Servidor", "El de tu cuenta. Para uno propio (Vaultwarden autoalojado) escribe su dirección.", h("div", { style: { display: "flex", flexDirection: "column", gap: "6px", alignItems: "flex-end" } }, sel, urlIn));
+  row("Cuenta abierta", "En la personal Drakode puede guardar lo que cambies aquí. En la de la empresa solo lee, nunca la modifica.",
+    h("div.bw-account", null, h("div", null, who, what), h("div", null, outBtn, changeBtn)));
 
   // ----- CLI -----
   const cliIn = h("input.input", { value: bw.cli, placeholder: "Automático (PATH, npm, winget, scoop)", style: { width: "260px" } }) as HTMLInputElement;
@@ -92,7 +77,8 @@ export function bitwardenSection(body: HTMLElement, row: Row) {
   body.append(out);
 
   // ----- sesión e importación (1.5.5) -----
-  sessionSection(body, row);
+  const repaint: (() => void) | undefined = sessionSection(body, row);
+  paintAccount();
 
   // ----- prueba del lector -----
   body.append(h("h3", null, "Probar el lector de tus entradas"),
@@ -128,17 +114,13 @@ export function bitwardenSection(body: HTMLElement, row: Row) {
 }
 
 function sessionSection(body: HTMLElement, row: Row) {
-  const cfg = () => settings.bitwarden || { server: PRESETS[0][0], cli: "" };
   body.append(h("h3", null, "Sesión y conexiones"),
-    h("p.desc", null, "Desbloquea Bitwarden una vez y durante 30 minutos Drakode rellena solo las contraseñas al conectar (SSH, escritorio remoto y web) y puede cargar tus carpetas de Conexiones. Solo lee: nunca cambia la bóveda ni guarda contraseñas; en cada conexión se guarda únicamente qué entrada usar."));
-  const email = h("input.input", { value: cfg().email || "", placeholder: "correo de la cuenta", style: { width: "260px" } }) as HTMLInputElement;
-  email.onchange = () => update({ bitwarden: { ...cfg(), email: email.value.trim() } });
-  row("Cuenta", "Solo hace falta la primera vez (para iniciar sesión en la CLI de Drakode).", email);
+    h("p.desc", null, "Desbloquea Bitwarden una vez y durante 30 minutos Drakode rellena solo las contraseñas al conectar (SSH, escritorio remoto y web) y puede cargar tus carpetas de Conexiones. En cada conexión se guarda únicamente qué entrada usar, nunca la contraseña."));
   const state = h("span.muted");
   const lockBtn = h("button.btn.small", { style: { display: "none" }, onclick: async () => {
     await api.bwLock().catch(() => {});
     paint(false, 0);
-    import("./bwkey").then((m) => m.refresh());
+    bwkey.refresh();
   } }, "Bloquear");
   const paint = (on: boolean, min: number) => {
     state.textContent = on ? `Desbloqueada · quedan ${min} min` : "Bloqueada";
@@ -148,43 +130,12 @@ function sessionSection(body: HTMLElement, row: Row) {
     importBtn.toggleAttribute("disabled", !on);
   };
   const unlock = async (): Promise<void> => {
-    const pw = await prompt("Desbloquear Bitwarden", `Contraseña maestra de ${email.value.trim() || "tu cuenta"} (no se guarda)`, "", { password: true, okLabel: "Desbloquear" });
-    if (!pw) return;
     unlockBtn.setAttribute("disabled", "");
-    state.textContent = "Desbloqueando…";
     try {
-      let call = () => api.bwUnlock(cfg().server, cfg().cli, email.value.trim(), pw);
-      // Bitwarden puede pedir un código (correo de dispositivo nuevo o dos
-      // pasos). El inicio de sesión se queda esperando: se pide solo el
-      // código, sin volver a pedir la contraseña.
-      for (;;) {
-        try {
-          const st = await call();
-          paint(st.unlocked, st.minutesLeft);
-          if (st.unlocked) {
-            toast("Bitwarden desbloqueado durante 30 minutos");
-            import("./bwkey").then(async (m) => { await m.refresh(); m.sync(true); });
-          }
-          else toast("Bitwarden no se ha desbloqueado", "error");
-          return;
-        } catch (e) {
-          if (errCode(e) !== "need_code") throw e;
-          state.textContent = "Esperando el código…";
-          const c = await prompt("Código de verificación", errMsg(e), "", { okLabel: "Seguir" });
-          if (!c || !c.trim()) {
-            await api.bwLoginCancel().catch(() => {});
-            paint(false, 0);
-            return;
-          }
-          state.textContent = "Comprobando el código…";
-          call = () => api.bwLoginCode(c.trim());
-        }
-      }
-    } catch (e) {
-      paint(false, 0);
-      toast(errMsg(e), "error");
+      await bwkey.unlock();
     } finally {
       unlockBtn.removeAttribute("disabled");
+      mirar();
     }
   };
   const unlockBtn = h("button.btn.small.primary", { onclick: () => unlock() }, "Desbloquear…");
@@ -193,7 +144,9 @@ function sessionSection(body: HTMLElement, row: Row) {
   row("Carpetas de Conexiones", "Crea el árbol cliente › sede › equipo con las entradas «CLIENTE\\SEDE > EQUIPO - USUARIO - PROTOCOLO» y la IP de la entrada o de su «CLIENTE\\CONEXIONES». Antes de guardar enseña lo que va a hacer.", importBtn);
   const out = h("div.bw-tree");
   body.append(out);
-  api.bwStatus(cfg().server, cfg().cli).then((st) => paint(st.unlocked, st.minutesLeft)).catch(() => paint(false, 0));
+  const mirar = () => { api.bwState().then((st) => paint(st.unlocked, st.minutesLeft)).catch(() => paint(false, 0)); };
+  mirar();
+  return mirar;
 }
 
 async function importPreview(out: HTMLElement) {
@@ -259,7 +212,7 @@ function fold(title: string, open: boolean, ...body: HTMLElement[]) {
 function skippedRow(s: BwSkipped, link: boolean) {
   return h("div.bw-line.bw-skip", null,
     h("div.grow", null, h("div.mono", null, s.name), h("div.muted", null, s.reason)),
-    link && s.id ? h("button.btn.small", { onclick: () => import("./bwkey").then((m) => m.openEntry(s.id)) }, "Abrir en Bitwarden") : null);
+    link && s.id ? h("button.btn.small", { onclick: () => bwkey.openEntry(s.id) }, "Abrir en Bitwarden") : null);
 }
 
 async function apply(plan: BwImportPlan, replace: boolean, out: HTMLElement) {

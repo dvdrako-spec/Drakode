@@ -214,6 +214,7 @@ class SettingsTab extends CustomTab {
       await app.remote.reloadConns();
     }));
     this.row("Esconder el árbol al conectar", "La sesión ocupa todo el ancho. El árbol vuelve al acercar el ratón al borde izquierdo, y se deja fijo con su chincheta o con Ctrl+B.", this.toggle(settings.treeAuto !== false, (v) => { update({ treeAuto: v }); app.sidebar.sync(); }));
+    this.row("Ruta automática", "Si no se llega directo a un equipo, prueba por los SSH del mismo cliente y por tu máquina virtual, y recuerda la que funciona.", this.toggle(settings.autoRoute !== false, (v) => update({ autoRoute: v })));
     this.row("Filas del árbol", "Compacta enseña más equipos a la vez.", this.select(settings.rowHeight || "comfy", [["comfy", "Cómoda"], ["compact", "Compacta"]], (v) => update({ rowHeight: v })));
     this.row("Barra lateral", "También con Ctrl+B.", this.toggle(settings.sidebar, (v) => { update({ sidebar: v }); app.sidebar.setVisible(v); }));
     this.row("Mostrar archivos ocultos", "Archivos ocultos y de sistema en el explorador.", this.toggle(settings.showHidden, (v) => { update({ showHidden: v }); app.sidebar.refresh(); }));
@@ -482,10 +483,12 @@ class SettingsTab extends CustomTab {
     }
 
     this.body.append(h("h3.sh3", null, "Tus conexiones"));
-    this.body.appendChild(h("div", { style: { display: "flex", gap: "8px", margin: "0 0 10px" } },
+    this.body.appendChild(h("div", { style: { display: "flex", flexWrap: "wrap", gap: "8px", margin: "0 0 10px" } },
       h("button.btn", { onclick: async () => { await app.remote.editConnection(); this.render(); } }, "Nueva conexión"),
       h("button.btn", { onclick: async () => { const m = await import("./connections"); await m.importConns(); this.render(); } }, "Importar…"),
-      h("button.btn", { onclick: async () => { const m = await import("./connections"); await m.exportConns(); } }, "Exportar…")));
+      h("button.btn", { onclick: async () => { const m = await import("./connections"); await m.exportConns(); } }, "Exportar…"),
+      h("button.btn", { onclick: () => import("./tunnelspanel").then((m) => m.openTunnels()) }, "Túneles…"),
+      h("button.btn", { onclick: () => import("./bridge").then((m) => m.openBridge()) }, "Mi máquina virtual…")));
     const box = h("div.box");
     if (!app.remote.conns.length) box.appendChild(h("div.side-note", null, "Aún no hay conexiones."));
     for (const c of app.remote.conns) {

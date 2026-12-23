@@ -52,8 +52,15 @@ export function leaveSoon() {
   }, 220);
 }
 
+/** Al abrir una conexión el ratón sigue en su fila: la ficha taparía la pestaña. */
+let opened = { id: "", at: 0 };
+export function justOpened(id: string) {
+  hideCard();
+  opened = { id, at: Date.now() };
+}
+
 export function scheduleCard(row: HTMLElement, c: Conn, menu: Menu) {
-  if (pinned) return;
+  if (pinned || (opened.id === c.id && Date.now() - opened.at < 6000)) return;
   hideCard();
   timer = window.setTimeout(() => {
     if (row.isConnected && row.matches(":hover")) show(row.getBoundingClientRect(), c, menu, false);

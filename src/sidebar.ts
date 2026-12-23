@@ -212,6 +212,7 @@ export class Sidebar {
   connsChanged() {
     const p = this.panels.get("conns");
     if (p && this.view === "conns") p.onShow();
+    document.dispatchEvent(new Event("drakode-conns"));
   }
 
   /** Soltar archivos del Explorador encima del árbol de una carpeta del servidor: súbelos ahí. */

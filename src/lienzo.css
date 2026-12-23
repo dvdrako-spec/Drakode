@@ -170,3 +170,13 @@ body.pres .now{display:none!important}
 .br-clients{display:grid;grid-template-columns:1fr 1fr;gap:2px 18px;max-height:180px;overflow:auto}.br-clients label{display:flex;gap:8px;align-items:center;font-size:13px;padding:4px 0}.br-clients input{accent-color:var(--text-3)}
 .vault-row{display:flex;flex-direction:column;gap:8px}.vault-row[hidden]{display:none}.vault-row>label:first-child{display:flex;gap:8px;align-items:center;font-size:13px;color:var(--text-3)}
 .cs-actions .muted{font-size:13px}
+.bw-account{display:flex;flex-direction:column;align-items:flex-end;gap:8px}.bw-account>div{display:flex;gap:6px;align-items:baseline;flex-wrap:wrap;justify-content:flex-end}.bw-who{font-weight:550;text-align:right;overflow-wrap:anywhere}
+.qo .qrow.active .qm,.qo .qrow.active .qr{color:var(--muted)}.qrow.active b.mk{color:inherit}
+.qo.wide{min-height:340px}
+.conn-item.s-nav.active,:root.dark .conn-item.s-nav.active{background:var(--sel);color:var(--text)}
+.side-filter{background:color-mix(in srgb,var(--text) 7%,transparent)!important}
+.cp-title{flex:1 0 100%}.cp-head>.grow{display:none}
+.toast.with-action:has(.btn~.btn){flex-wrap:wrap}.toast.with-action:has(.btn~.btn)>span{flex:1 0 calc(100% - 40px)}.toast.with-action:has(.btn~.btn)>.t-x{order:1}.toast.with-action:has(.btn~.btn)>.btn{order:2}
+.cp-title{margin-bottom:8px}
+.hm-clients,.hm-cards{grid-template-columns:repeat(auto-fill,minmax(210px,1fr))}
+.queue-list .qrow.live{--ci:var(--text);background:var(--fill)!important;color:var(--text)!important;border-radius:6px;min-height:40px}.queue-list .qrow.live .bar{height:4px}

@@ -10,10 +10,10 @@
 :root.dark {
   --c: #b3b8c0; --ci: #111316;
   --accent: #eceef1; --accent-hover: #ffffff; --accent-text: #14161a;
-  --bg-chrome: #191a1c; --up: #232529; --border: #303338; --border-strong: #454950;
+  --bg-chrome: #202124; --up: #232529; --border: #303338; --border-strong: #454950;
   --text: #eceef1; --text-2: #dfe1e5; --text-3: #c3c7ce; --muted: #a3a8b1;
-  --accent-soft: color-mix(in srgb, var(--c) 24%, #191a1c);
-  --sel-row: color-mix(in srgb, var(--c) 26%, #191a1c); --sel-row-dim: #2b2e33;
+  --accent-soft: color-mix(in srgb, var(--c) 24%, #202124);
+  --sel-row: color-mix(in srgb, var(--c) 26%, #202124); --sel-row-dim: #2b2e33;
 }
 :root:not(.dark) {
   --up: #f1f2f4; --border: #dcdee2; --border-strong: #b9bdc4; --muted: #5a5f68;

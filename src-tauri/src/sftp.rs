@@ -1761,6 +1761,24 @@ mod tests {
         let mut b = [0u8; 4];
         ch.read_exact(&mut b).await.unwrap();
         assert_eq!(&b, b"hola");
+        // Qué cuenta el servidor cuando el destino no está (Windows no lo hace como Linux).
+        let look = |host: &'static str, port: u16| {
+            let mv = &mv;
+            async move {
+                let t0 = std::time::Instant::now();
+                let r = tokio::time::timeout(Duration::from_secs(30), mv.handle.channel_open_direct_tcpip(host, port as u32, "127.0.0.1", 0)).await;
+                println!("{host}:{port} abrir: {:?} a los {} ms", r.as_ref().map(|x| x.as_ref().map(|_| ())), t0.elapsed().as_millis());
+                let Ok(Ok(mut ch)) = r else { return };
+                while let Ok(m) = tokio::time::timeout(Duration::from_secs(30), ch.wait()).await {
+                    println!("{host}:{port} {m:?} a los {} ms", t0.elapsed().as_millis());
+                    if m.is_none() {
+                        return;
+                    }
+                }
+                println!("{host}:{port} sigue abierto a los {} ms", t0.elapsed().as_millis());
+            }
+        };
+        tokio::join!(look("127.0.0.1", 1), look("10.255.255.1", 443), look("127.0.0.1", port), look("no-existe.invalid", 443));
         // Y si no llega, dice quién no llega y adónde.
         let e = crate::tunnels::open_direct(&mv, "127.0.0.1", 1, 0).await.err().unwrap();
         assert!(e.contains("Mi MV no llega a 127.0.0.1:1"), "{e}");

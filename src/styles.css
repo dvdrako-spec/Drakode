@@ -1163,10 +1163,10 @@ body.capturing .fab, body.capturing .toast-host, body.capturing .term-banner { v
   --accent-text: #ffffff;
   --sel-row: #2e436e;
   --sel-row-dim: #2b2d30;
-  --bg: #191a1c;
-  --bg-chrome: #191a1c;
-  --bg-toolbar: #191a1c;
-  --bg-tabs: #191a1c;
+  --bg: #202124;
+  --bg-chrome: #202124;
+  --bg-toolbar: #202124;
+  --bg-tabs: #202124;
   --bg-input: #1e1f22;
   --bg-hover: rgba(255, 255, 255, 0.06);
   --bg-pressed: #2b2d30;
@@ -1203,8 +1203,8 @@ body.capturing .fab, body.capturing .toast-host, body.capturing .term-banner { v
   --syn-heading: #56a8f5;
 }
 :root:not(.dark) { --sel-row: #d5e1ff; --sel-row-dim: #e8eaee; --frame: #f2f3f5; }
-:root.mica.dark { --frame: rgba(38, 40, 44, 0.94); --bg-chrome: #191a1c; }
-:root.dark .term-tab { background: #191a1c; }
+:root.mica.dark { --frame: rgba(38, 40, 44, 0.94); --bg-chrome: #202124; }
+:root.dark .term-tab { background: #202124; }
 
 /* Barra de título: el marco gris; las pestañas, con icono y la activa en gris claro. */
 .titlebar { height: 40px; }

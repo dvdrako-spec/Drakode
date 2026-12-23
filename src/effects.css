@@ -14,7 +14,7 @@
 .cs-wrap.finish .cs-draw path { transition-duration: 0.28s; }
 .cs-wrap.back { transition: opacity 0.35s ease; }
 .cs-wrap.back .cs-logo { transform: scale(1.25); transition: transform 0.35s ease; }
-.tab.fx-landing .ktile, .tab.fx-landing .ticon { opacity: 0; }
+.tab.fx-landing .ktile, .tab.fx-landing .ticon, .tab.fx-landing .tlive { opacity: 0; }
 
 
 /* 3. Arranque desde el logo. */
@@ -38,5 +38,3 @@
 .fx-mark { width: 190px; }
 .rdp-msg .fx-mark { width: 120px; }
 .tab.fx-cut .ktile { filter: grayscale(1); }
-:root.dark.has-client.fx-cut { --frame: #2b2c2f; }
-:root:not(.dark).has-client.fx-cut { --frame: #e3e4e7; }

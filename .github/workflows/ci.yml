@@ -156,6 +156,8 @@ jobs:
         run: node tests/ui/ajustes.mjs
       - name: Efectos animados (salen, se limpian y se apagan en PCs flojos)
         run: node tests/ui/efectos.mjs capturas
+      - name: Conexiones (rutas, puente, acceso, túneles y Bitwarden)
+        run: node tests/ui/conexiones.mjs capturas
       - uses: actions/upload-artifact@v4
         if: always()
         with:

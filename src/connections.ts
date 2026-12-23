@@ -18,7 +18,7 @@ import { writeClip } from "./clip";
 import { connTile } from "./conntype";
 import { bridges, clientHopMenu, connHopMenu, hopConn, hopOf, isBridge, openHop, shortName } from "./route";
 import { clientTunnels, hasTunnels, openTunnels } from "./tunnelspanel";
-import { hideCard, leaveSoon, pinSoon, scheduleCard } from "./conncard";
+import { hideCard, justOpened, leaveSoon, pinSoon, scheduleCard } from "./conncard";
 
 const QUICK_FOLDER = "Conexiones rápidas (sin guardar)";
 
@@ -562,7 +562,7 @@ export class ConnPanel implements SidePanel {
         if (e.detail < 2) pinSoon(el, c, (x, y) => this.connMenu(c, x, y));
       },
       ondblclick: () => {
-        hideCard();
+        justOpened(c.id);
         openConn(c);
       },
       ondragstart: (e: DragEvent) => e.dataTransfer?.setData("text/drakode-conn", c.id),

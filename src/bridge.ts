@@ -18,8 +18,8 @@ const USER = "drakode";
 export async function openBridge(client = "") {
   const cur: Conn | undefined = bridges()[0];
   const clients = [...new Set(app.remote.conns.map(clientName).filter(Boolean))].sort((a, b) => a.localeCompare(b, "es"));
-  const addr = h("input.input", { value: cur ? `${cur.host}${cur.port === 22 ? "" : ":" + cur.port}` : "", placeholder: "192.168.1.50", spellcheck: false, "aria-label": "IP de la máquina virtual" }) as HTMLInputElement;
-  const pass = h("input.input", { type: "password", autocomplete: "off", "aria-label": "Contraseña del puente" }) as HTMLInputElement;
+  const addr = h("input.input", { value: cur ? `${cur.host}${cur.port === 22 ? "" : ":" + cur.port}` : "", placeholder: "192.168.1.50", spellcheck: false }) as HTMLInputElement;
+  const pass = h("input.input", { type: "password", autocomplete: "off" }) as HTMLInputElement;
   const say = h("p.br-say", { role: "status" });
   const boxes = clients.map((c) => h("input", { type: "checkbox", value: c, checked: c === client || (!!cur && clientHop(c) === cur.id) }) as HTMLInputElement);
   let tested = "";
