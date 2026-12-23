@@ -27,10 +27,14 @@ function Prepare-Bridge {
     return
   }
 
-  # Si ya hay un servidor SSH con usuarios permitidos a mano, no se toca.
-  if ((Test-Path $conf) -and -not (Test-Path $keep) -and (Select-String -Path $conf -Pattern '^\s*(AllowUsers|AllowGroups)\s' -Quiet)) {
-    Write-Host "Este equipo ya tiene un servidor SSH configurado a mano ($conf). No he cambiado nada." -ForegroundColor Yellow
-    return
+  # Si ya hay un servidor SSH con usuarios permitidos a mano, no se toca. La linea
+  # AllowGroups con "openssh users" la trae Windows de serie (11 24H2 y Server 2025).
+  if ((Test-Path $conf) -and -not (Test-Path $keep)) {
+    $own = Select-String -Path $conf -Pattern '^\s*(AllowUsers|AllowGroups)\s' | Where-Object { $_.Line -notmatch '^\s*AllowGroups\s+administrators\s+"openssh users"\s*$' }
+    if ($own) {
+      Write-Host "Este equipo ya tiene un servidor SSH configurado a mano ($conf). No he cambiado nada." -ForegroundColor Yellow
+      return
+    }
   }
 
   Write-Host '1 de 4  Servidor SSH de Windows (la primera vez tarda unos minutos)...'

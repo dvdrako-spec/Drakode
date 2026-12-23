@@ -62,6 +62,7 @@ jobs:
           Write-Host "::add-mask::$pw"
           $DrakodeOnlyLoad = $true
           . ./src-tauri/recursos/puente-windows.ps1
+          Get-Content "$env:ProgramData\ssh\sshd_config" -ErrorAction SilentlyContinue | Where-Object { $_ -match '^\s*[A-Za-z]' }
           $sec = ConvertTo-SecureString $pw -AsPlainText -Force
           Prepare-Bridge -Password $sec
           Prepare-Bridge -Password $sec

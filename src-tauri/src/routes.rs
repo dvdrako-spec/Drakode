@@ -23,6 +23,8 @@ pub struct Routes {
     pub clients: BTreeMap<String, String>,
     /// Id de conexión → id de la conexión SSH por la que se llegó ("" = directo).
     pub learned: BTreeMap<String, String>,
+    /// Conexiones que son un puente (la máquina virtual con la VPN): van siempre directas.
+    pub bridges: Vec<String>,
 }
 
 /// El cliente de una conexión: la primera carpeta, sin contar mayúsculas.
@@ -43,7 +45,7 @@ impl Routes {
             return own.trim().to_string();
         }
         // El propio puente no pasa por sí mismo ni por otro puente.
-        if self.clients.values().any(|v| *v == c.id) || c.protocol == "cred" {
+        if self.bridges.contains(&c.id) || self.clients.values().any(|v| *v == c.id) || c.protocol == "cred" {
             return String::new();
         }
         let client = client_key(&c.group);
@@ -98,6 +100,33 @@ pub async fn route_learn(id: String, via: Option<String>) -> CmdResult<()> {
             None => r.learned.remove(&id),
         };
     })
+}
+
+/// Marca (o desmarca) una conexión como puente.
+#[tauri::command]
+pub async fn route_bridge(id: String, on: bool) -> CmdResult<()> {
+    crate::store::update_json(FILE, |r: &mut Routes| {
+        r.bridges.retain(|x| *x != id);
+        if on {
+            r.bridges.push(id);
+        } else {
+            r.clients.retain(|_, v| *v != id);
+            r.learned.retain(|_, v| *v != id);
+        }
+    })
+}
+
+/// ¿Se llega a `host:port` desde esa sesión SSH ya abierta? Devuelve los milisegundos.
+#[tauri::command]
+pub async fn route_check(state: tauri::State<'_, crate::sftp::Sftp>, hop: String, host: String, port: u16) -> CmdResult<u64> {
+    let live = state.get(&hop).await?;
+    let t0 = std::time::Instant::now();
+    let ch = tokio::time::timeout(std::time::Duration::from_secs(7), crate::tunnels::open_direct(&live, &host, port, 0))
+        .await
+        .map_err(|_| crate::error::E::code("via_dest", format!("{} no llega a {host}:{port}", live.conn.name)))?
+        .map_err(|e| crate::error::E::code("via_dest", e))?;
+    let _ = ch.close().await;
+    Ok(t0.elapsed().as_millis() as u64)
 }
 
 /// Lo que se pega en la máquina virtual (PowerShell como administrador).

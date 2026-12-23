@@ -210,6 +210,16 @@ pub struct Sftp {
     keepalive: std::sync::atomic::AtomicU64,
     /// 1.6: árbol común del equipo, leído del archivo compartido (solo lectura).
     team: Mutex<Vec<Conn>>,
+    /// 2.4: con qué usuario o entrada de Bitwarden se entra ahora, si no es lo
+    /// guardado en la conexión (se eligió en la pestaña). Solo en memoria.
+    logins: Mutex<HashMap<String, Login>>,
+}
+
+#[derive(Clone, Default)]
+struct Login {
+    user: String,
+    /// Otra entrada de la bóveda ("" = la de siempre).
+    item: String,
 }
 
 pub type Forwards = Arc<Mutex<HashMap<u32, crate::tunnels::Target>>>;
@@ -654,7 +664,39 @@ fn find_conn(state: &Sftp, id: &str) -> Option<Conn> {
     };
     let mut c = get(id)?;
     crate::routes::load().apply(&mut c, &|x| get(x).is_some());
+    if let Some(l) = lock(&state.logins).get(id) {
+        c.user = l.user.clone();
+        if !l.item.is_empty() {
+            c.secret_source = "bitwarden".into();
+            c.secret_ref = l.item.clone();
+        }
+    }
     Some(c)
+}
+
+/// 2.4: entrar en esta conexión con otro usuario u otra entrada de Bitwarden sin
+/// cambiar lo guardado. `user` None: como está guardada. Con `keep` no se olvida
+/// la contraseña con la que ya se entró (se acaba de guardar en la conexión).
+#[tauri::command]
+pub async fn conn_login(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Sftp>,
+    conn_id: String,
+    user: Option<String>,
+    item: Option<String>,
+    keep: Option<bool>,
+) -> CmdResult<()> {
+    if !keep.unwrap_or(false) {
+        lock(&state.secrets).remove(&conn_id);
+        crate::rdp::forget(&app, &conn_id);
+        crate::web::forget_login(&app, &conn_id);
+    }
+    let mut g = lock(&state.logins);
+    match user {
+        Some(user) => g.insert(conn_id, Login { user: user.trim().to_string(), item: item.unwrap_or_default() }),
+        None => g.remove(&conn_id),
+    };
+    Ok(())
 }
 
 #[tauri::command]
@@ -1676,6 +1718,7 @@ mod tests {
         port
     }
 
+    #[cfg(target_os = "linux")]
     async fn says_back(addr: &str) -> std::io::Result<()> {
         let mut s = tokio::net::TcpStream::connect(addr).await?;
         s.write_all(b"hola").await?;

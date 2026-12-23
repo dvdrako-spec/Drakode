@@ -3,6 +3,7 @@
 mod backup;
 mod bitwarden;
 mod bwparse;
+mod bwwrite;
 mod clip;
 mod diag;
 mod dircmp;
@@ -398,6 +399,12 @@ pub fn run() {
             routes::route_client,
             routes::route_learn,
             routes::bridge_script,
+            routes::route_bridge,
+            routes::route_check,
+            sftp::conn_login,
+            bwwrite::bw_account,
+            bwwrite::bw_logout,
+            bwwrite::bw_save,
             tunnels::tunnel_check,
             tunnels::tunnel_free_port,
             tools::ssh_keygen,

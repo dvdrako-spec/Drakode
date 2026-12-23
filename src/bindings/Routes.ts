@@ -8,4 +8,8 @@ clients: { [key in string]: string },
 /**
  * Id de conexión → id de la conexión SSH por la que se llegó ("" = directo).
  */
-learned: { [key in string]: string }, };
+learned: { [key in string]: string }, 
+/**
+ * Conexiones que son un puente (la máquina virtual con la VPN): van siempre directas.
+ */
+bridges: Array<string>, };
