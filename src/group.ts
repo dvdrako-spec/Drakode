@@ -3,6 +3,7 @@ import { realClient, realConn } from "./anon";
 import { EditorState } from "@codemirror/state";
 import { kindTile } from "./conntype";
 import { transferFrac } from "./transferprog";
+import { fxOn, landing } from "./effects";
 import { EditorView } from "@codemirror/view";
 import { FindPanel } from "./find";
 import { renderStructure, STRUCTURED } from "./lint";
@@ -124,7 +125,8 @@ export class Group {
     // Dentro del grupo basta con el equipo: el cliente ya sale en el grupo.
     const name = inGroup ? stripClient(full, this.ws.clientOf(t)) : full;
     const tip = t instanceof TextTab ? t.displayPath() : `${full}${t.where() ? " · " + t.where() : ""}${badge ? " · " + badge.tip : ""}`;
-    const el = h(`button.tab${t === this.active ? ".active" : ""}${dirty ? ".is-dirty" : ""}${t.pinned ? ".pinned" : ""}`, {
+    const el = h(`button.tab${t === this.active ? ".active" : ""}${dirty ? ".is-dirty" : ""}${t.pinned ? ".pinned" : ""}${landing.has(t.id) ? ".fx-landing" : ""}${t.isCut() && fxOn() ? ".fx-cut" : ""}`, {
+      "data-tab": String(t.id),
       style: inGroup ? tagStyle(t) : tabStyle(t),
       role: "tab",
       "aria-selected": String(t === this.active),

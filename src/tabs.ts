@@ -108,6 +108,10 @@ export abstract class Tab {
   connecting(): boolean {
     return false;
   }
+  /** 2.3.1: se ha cortado y aún no ha vuelto (el marco y el icono pierden el color). */
+  isCut(): boolean {
+    return false;
+  }
   /** 2.1: marca actividad si la pestaña no se está viendo; repinta solo al cambiar. */
   noteActivity(error: boolean) {
     if (this.group?.active === this) return;

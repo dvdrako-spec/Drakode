@@ -1465,10 +1465,14 @@ export class RemoteView {
     if (p.state === "error") toast(`${p.name}: ${p.message}`, "error");
   }
 
+  /** Las de esta tanda, para saber al final si han llegado todas. */
+  private batch = new Set<number>();
+
   private showProgress() {
     this.renderQueue();
     // 1.9: las transferencias también salen en las tareas de la barra de título.
     const act = [...this.transfers.values()].filter((t) => t.state === "running" || t.state === "queued");
+    act.forEach((t) => this.batch.add(t.id));
     if (act.length) {
       const total = act.reduce((a, t) => a + t.total, 0);
       const done = act.reduce((a, t) => a + t.done, 0);
@@ -1483,7 +1487,9 @@ export class RemoteView {
       setTransferFrac(total ? done / total : 0);
     } else {
       endTask("transfers");
-      setTransferFrac(null);
+      const ok = this.batch.size > 0 && [...this.batch].every((id) => this.transfers.get(id)?.state === "done");
+      this.batch.clear();
+      setTransferFrac(null, ok);
     }
   }
 

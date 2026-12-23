@@ -1,4 +1,5 @@
 // Barra de título propia y fila de iconos con tooltip y atajo.
+import { fxOn, sweepFrame } from "./effects";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { app } from "./app";
 import { hasMacro, isRecording } from "./npp";
@@ -110,6 +111,7 @@ export function titlebar(): { el: HTMLElement; tabs: HTMLElement; renderWhere: (
   el.addEventListener("dblclick", (e) => {
     if ((e.target as HTMLElement).hasAttribute("data-tauri-drag-region") || (e.target as HTMLElement).classList.contains("tabbar")) toggleMaximizeSafe();
   });
+  let frameColor = "";
   const renderWhere = () => {
     renderMenubar();
     clear(where);
@@ -120,10 +122,17 @@ export function titlebar(): { el: HTMLElement; tabs: HTMLElement; renderWhere: (
     const client = conn ? (conn.group || "").split("/")[0].trim() : t && "client" in t ? String((t as { client: string }).client) : "";
     // 2.2 (maqueta v7-3B): borde del panel y de la pestaña activa con el color del cliente.
     const root = document.documentElement;
+    const frame = getComputedStyle(root).getPropertyValue("--frame").trim();
     const color = client ? clientColor(conn || app.remote?.conns.find((c) => (c.group || "").split("/")[0].trim() === client) || null) || autoColor(client) : "";
     root.style.setProperty("--client-line", color || "transparent");
     root.style.setProperty("--client-ink", color ? inkOn(color) : "#111316");
     root.classList.toggle("has-client", !!client);
+    root.classList.toggle("fx-cut", !!t?.isCut() && fxOn());
+    // 2.3.1: el color del otro cliente sale de su pestaña y da la vuelta a la ventana.
+    if (color !== frameColor) {
+      frameColor = color;
+      sweepFrame(frame, color);
+    }
     const w = t?.where() || "";
     if (!w) return;
     const live = t!.live();

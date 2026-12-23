@@ -313,3 +313,5 @@ body.pres .pres-start { display: none; }
   .srow > :first-child { flex: 1 1 200px; min-width: 0; }
   .srow select, .srow input:not([type=checkbox]) { max-width: 100%; }
 }
+/* 2.3.1: con un aviso arriba, los botones flotantes no tapan el suyo («Reconectar»). */
+.content:has(.term-banner:not(:empty)) > .fab.top { top: 46px; }

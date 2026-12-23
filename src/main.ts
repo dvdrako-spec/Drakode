@@ -1,6 +1,7 @@
 // Arranque de Drakode: monta la ventana y conecta las piezas.
 import "./styles.css";
 import "./diseno.css";
+import "./effects.css";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { listen } from "@tauri-apps/api/event";
@@ -11,6 +12,7 @@ import { installShortcuts } from "./commands";
 import { installHistoryPanel } from "./historyview";
 import { renderClosed, renderHome, welcome } from "./inicio";
 import { RemoteView } from "./remote";
+import { bootScene, fxReady } from "./effects";
 import { FilesTab, filesActive, openFiles } from "./filestab";
 import { flushHistory } from "./cmdhistory";
 import { flushSettings, loadSettings, onSettingsChange, onSettingsReset, retrySettings, settings, settingsError } from "./settings";
@@ -54,6 +56,8 @@ async function main() {
   const statusSlot = h("div");
   const dropOverlay = h("div.drop-overlay", null, "Suelta para abrir");
   root.append(tb.el, bodySlot, statusSlot, dropOverlay);
+  // 2.3.1: el logo se dibuja y de él sale la ventana.
+  const boot = getCurrentWindow().label === "main" && (await fxReady()) ? bootScene(() => ws.isEmpty()) : null;
 
   const computeTitle = () => {
     const t = ws.active;
@@ -267,7 +271,7 @@ async function main() {
       // 1.7: donde estaba la última vez (con un límite: si tarda, se enseña igual).
       await Promise.race([import("./winstate").then((m) => m.restoreBounds()), new Promise((r) => setTimeout(r, 150))]).catch(() => {});
     }
-    win.show().catch(() => {});
+    win.show().catch(() => {}).then(() => boot?.play());
     const ui = Math.round(performance.now() - t0);
     Promise.all([api.startupMs(), api.startupMarks().catch(() => "")]).then(([total, marks]) => {
       setStartupTimes({ total, ui });

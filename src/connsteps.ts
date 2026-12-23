@@ -9,6 +9,7 @@ import { listen } from "@tauri-apps/api/event";
 import { api, Conn } from "./api";
 import { app } from "./app";
 import { I } from "./icons";
+import { flyToTab, fxOn } from "./effects";
 import { clear, errMsg, h, svg } from "./util";
 
 type StepId = "route" | "host" | "auth" | "ready";
@@ -31,7 +32,7 @@ export class ConnSteps {
 
   private draw: HTMLElement;
 
-  constructor(private conn: Conn, private opts: { onRetry: () => void; icon?: string }) {
+  constructor(private conn: Conn, private opts: { onRetry: () => void; icon?: string; /** Pestaña a la que vuela el logo al conectar. */ tab?: number; /** Vuelve tras un corte. */ again?: boolean }) {
     this.list = h("ol.cs-list");
     this.sub = h("div.cs-sub");
     this.actions = h("div.cs-actions");
@@ -110,6 +111,20 @@ export class ConnSteps {
     views.delete(this);
     for (const s of this.steps.values()) if (s.state !== "skip") s.state = "ok";
     this.render();
+    const { tab, again } = this.opts;
+    if (fxOn() && this.draw.offsetWidth) {
+      // 2.3.1: el logo se termina y vuela a su pestaña (o crece y se va, si vuelve de un corte).
+      this.el.classList.add("finish");
+      this.el.style.pointerEvents = "none";
+      if (again) this.el.querySelector(".cs-title")!.textContent = "Conexión recuperada";
+      setTimeout(() => {
+        const flew = !again && tab !== undefined && flyToTab(this.draw.firstElementChild, tab);
+        this.el.classList.add(flew ? "fly" : "back");
+        this.el.style.opacity = "0";
+        setTimeout(() => this.el.remove(), 380);
+      }, again ? 550 : 300);
+      return;
+    }
     // 2.3: el logo se completa y se desvanece encima de la terminal, que ya funciona debajo.
     this.el.classList.add("done");
     setTimeout(() => this.el.remove(), matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 650);

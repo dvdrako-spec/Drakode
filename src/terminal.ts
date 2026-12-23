@@ -13,6 +13,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { api, Conn, LogSpec, TunnelState } from "./api";
 import { app } from "./app";
+import { dropScene } from "./effects";
 import { I } from "./icons";
 import { isDark, onSettingsChange, settings, update } from "./settings";
 import { ask, confirm, contextMenu, iconButton, MenuItem, prompt, toast } from "./ui";
@@ -316,6 +317,10 @@ export class TerminalTab extends CustomTab {
   connecting() {
     return this.state === "connecting";
   }
+  private cut = false;
+  isCut() {
+    return this.cut;
+  }
   quick(): QuickAction[] {
     const out: QuickAction[] = [];
     if (this.mode === "ssh") out.push({ icon: I.bolt, label: "Comandos guardados", run: (b) => this.cmdsPopover(b) });
@@ -607,7 +612,7 @@ export class TerminalTab extends CustomTab {
       if (this.mode === "ssh" && !app.remote.connected.has(this.conn.id)) {
         const { ConnSteps } = await import("./connsteps");
         this.steps?.dispose();
-        this.steps = new ConnSteps(this.conn, { onRetry: () => this.start() });
+        this.steps = new ConnSteps(this.conn, { onRetry: () => this.start(), tab: this.id, again: this.cut });
         this.el.appendChild(this.steps.el);
         this.steps.start();
       } else this.setBanner(`Conectando con ${this.conn.host}:${this.conn.port}…`);
@@ -645,6 +650,7 @@ export class TerminalTab extends CustomTab {
       this.logFile = r.log;
       live.set(this.termId, this);
       this.state = "open";
+      this.cut = false;
       endTask(`reconnect-${this.n}`);
       if (this.mode === "ssh") markOk(this.conn.id);
       this.pollTunnels();
@@ -718,6 +724,10 @@ export class TerminalTab extends CustomTab {
       this.term.write(this.hl.flush());
       live.delete(ev.id);
       this.state = "closed";
+      if (ev.dropped && this.mode !== "local") {
+        this.cut = true;
+        if (this.group?.active === this) dropScene(this.el, settings.autoReconnect);
+      }
       if (ev.dropped && settings.autoReconnect && this.mode !== "local") {
         this.term.write("\r\n\x1b[33m[se cortó la conexión · reconectando…]\x1b[0m\r\n");
         this.autoReconnect(0);

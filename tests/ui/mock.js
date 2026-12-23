@@ -18,7 +18,7 @@
     C("c9", "Grabación de llamadas - servidor principal - Ayto Ejemplo", "172.30.101.40", "Ayto Ejemplo", "rdp"),
     ...Array.from({ length: 14 }, (_, i) => C(`x${i}`, `Servidor ${i + 1}`, `192.168.${i}.10`, ["Logística Sur", "Universidad Ejemplo", "Puerto Ejemplo", "Clínica Ejemplo"][i % 4])),
   ];
-  const store = { settings: { theme: "dark", welcomeDone: true, restoreTabs: "never", lastVersion: "9.9.9", autoUpdate: false, ...(window.__DRAKODE_SETTINGS__ || {}) } };
+  const store = { settings: { theme: "dark", welcomeDone: true, restoreTabs: "never", lastVersion: "9.9.9", autoUpdate: false, effects: "off", ...(window.__DRAKODE_SETTINGS__ || {}) } };
   // window.__DRAKODE_UNLOCKED__: bóveda abierta, para la ficha y la ventana de añadir.
   const unlocked = !!window.__DRAKODE_UNLOCKED__;
   const entries = [

@@ -13,6 +13,7 @@ import { api, BwMiss, BwSync, Conn } from "./api";
 import { app } from "./app";
 import { settings, update } from "./settings";
 import { ask, contextMenu, MenuItem, prompt, toast } from "./ui";
+import { keyUnlocked } from "./effects";
 import { errCode, errMsg, h } from "./util";
 
 let st: BwSync = { unlocked: false, minutesLeft: 0, lastOk: "", offline: false, error: "" };
@@ -192,6 +193,7 @@ async function doUnlock(): Promise<boolean> {
   }
   setBusy(null);
   await refresh();
+  keyUnlocked(keyEl);
   toast("Bitwarden desbloqueado durante 30 minutos");
   // Trae los cambios de la bóveda (sin bloquear: sin internet sigue con la copia local).
   sync(true).then((ok) => {

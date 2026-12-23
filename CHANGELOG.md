@@ -5,6 +5,24 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ## [Sin publicar]
 
+## [2.3.1] - 2026-12-23
+
+### Añadido
+- Seis efectos animados: al conectar, el logo vuela a su pestaña (también en el escritorio remoto); al cambiar de cliente, su color sale de la pestaña y recorre el marco; al arrancar, la ventana sale del logo; al desbloquear Bitwarden, la llave gira y los clientes aparecen en cascada; una subida o bajada que termina bien acaba en ✓; y si se corta la conexión, el logo se deshace y el marco pierde el color hasta que vuelve. No hacen esperar. En automático no salen en máquinas virtuales, en PCs justos ni con las animaciones de Windows desactivadas (Ajustes › General › Efectos animados).
+- Editor y registros grandes: marcar líneas enteras con uno de 8 colores (Ctrl+1 a Ctrl+8 o clic derecho) y ver solo las marcadas, todas o las de un color (Ctrl+9). Esas líneas se copian o, en el editor, se llevan a un documento nuevo. En los registros, Mayús+clic elige varias líneas y se puede marcar de golpe todo lo filtrado.
+- Buscar (Ctrl+F): lista de todas las líneas encontradas, «Filtrar» para ver solo esas y «Marcar» para ponerles color. Al escribir va a la primera coincidencia, y ↑ y ↓ recuperan lo buscado antes.
+- Terminal: «Filtrar» en la barra de buscar (Ctrl+F) deja solo las líneas con lo buscado, también las que van llegando, sin repetir el comando. Un clic en una línea vuelve a la terminal en ese punto. Las líneas se copian o se abren en el editor.
+- Terminal: al seleccionar una palabra o una IP (doble clic) se marcan las demás veces que sale.
+- Terminal: abrir la salida, lo seleccionado o la salida de un comando destacado en una pestaña del editor (menú ⋯ o clic derecho).
+
+### Cambiado
+- Buscar no distingue tildes: «como» encuentra «cómo» (botón «Tildes» para distinguirlas). Al reemplazar sí las distingue, salvo que se quite. También en el filtro de los registros y al buscar en las pestañas abiertas.
+- Buscar sin expresión regular toma el texto tal cual: en `C:\nuevo`, `\n` ya no es un salto de línea.
+- Barras de desplazamiento de documentos y registros más anchas y siempre a la vista. Lo buscado se marca en ámbar y los números de línea se leen mejor.
+- Terminal: los comandos ya no se separan con una línea y la hora; el texto se ve seguido. El clic en un comando para destacarlo sigue igual y se quita en Ajustes.
+- Bitwarden: si la cuenta no tiene la colección CLIENTES, Drakode pide permiso antes de leer la bóveda entera (al cargar conexiones y al elegir una entrada). Vale hasta cerrar Drakode o cambiar de cuenta. Con varias colecciones de clientes, le pide a Bitwarden solo esas.
+- Logo reforzado: el mismo dibujo con el trazo más grueso y el animal relleno. El icono de Windows pasa a fondo marino y en pequeño lleva solo la D del animal, para que no se pierda en la barra de tareas.
+
 ### Corregido
 - Guardar en este equipo nunca escribe encima del original: si no se puede cambiar de golpe, el archivo se queda como estaba, se explica por qué y se ofrece «Guardar como». En Windows se conservan los permisos y atributos del archivo.
 - Guardar en el servidor tampoco. Si el servidor no permite hacerlo de forma segura (archivo de otro usuario, carpeta sin permiso, equipos antiguos), avisa y deja elegir: guardar aquí una copia o escribir encima, haciendo antes una copia de lo que había. Si se corta justo al guardar, dice «sin confirmar» y lo comprueba al volver a conectar.
@@ -12,38 +30,15 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 - Copia de configuración: ningún archivo a medias se queda con su nombre, y la carpeta termina en «INCOMPLETA» hasta que todo ha llegado. `manifiesto.json` dice qué ha pasado con cada archivo, se distingue «no existe» de «sin permiso» y el límite de tamaño cuenta lo que llega de verdad.
 - Subir archivos (y copiar de un servidor a otro): mientras suben se llaman `.drakode-part` y solo sustituyen al que había cuando han llegado enteros. Si el servidor no permite sustituirlo así, la cola ofrece «Escribir encima» con copia previa.
 - Bajar archivos: se comprueba que han llegado enteros antes de darlos por terminados.
-### Añadido
-- Editor y registros grandes: marcar líneas enteras con uno de 8 colores (Ctrl+1 a Ctrl+8 o clic derecho) y ver solo las marcadas, todas o las de un color (Ctrl+9). Esas líneas se copian o, en el editor, se llevan a un documento nuevo. En los registros, Mayús+clic elige varias líneas y se puede marcar de golpe todo lo filtrado.
-- Buscar (Ctrl+F): lista de todas las líneas encontradas, «Filtrar» para ver solo esas y «Marcar» para ponerles color. Al escribir va a la primera coincidencia, y ↑ y ↓ recuperan lo buscado antes.
-
-### Cambiado
-- Buscar no distingue tildes: «como» encuentra «cómo» (botón «Tildes» para distinguirlas). Al reemplazar sí las distingue, salvo que se quite. También en el filtro de los registros y al buscar en las pestañas abiertas.
-- Buscar sin expresión regular toma el texto tal cual: en `C:\nuevo`, `\n` ya no es un salto de línea.
-- Barras de desplazamiento de documentos y registros más anchas y siempre a la vista. Lo buscado se marca en ámbar y los números de línea se leen mejor.
-
-### Corregido
 - En el tema oscuro, la selección del editor tapaba el texto seleccionado.
-### Cambiado
-- Terminal: los comandos ya no se separan con una línea y la hora; el texto se ve seguido. El clic en un comando para destacarlo sigue igual y se quita en Ajustes.
-### Añadido
-- Terminal: «Filtrar» en la barra de buscar (Ctrl+F) deja solo las líneas con lo buscado, también las que van llegando, sin repetir el comando. Un clic en una línea vuelve a la terminal en ese punto. Las líneas se copian o se abren en el editor.
-- Terminal: al seleccionar una palabra o una IP (doble clic) se marcan las demás veces que sale.
-- Terminal: abrir la salida, lo seleccionado o la salida de un comando destacado en una pestaña del editor (menú ⋯ o clic derecho).
-
-### Corregido
 - Terminal: los botones flotantes tapaban la derecha de la barra de buscar. Buscar ya no distingue tildes.
 - Terminal: al guardar la salida en un archivo, las líneas largas ya no salen partidas.
-### Cambiado
-- Bitwarden: si la cuenta no tiene la colección CLIENTES, Drakode pide permiso antes de leer la bóveda entera (al cargar conexiones y al elegir una entrada). Vale hasta cerrar Drakode o cambiar de cuenta. Con varias colecciones de clientes, le pide a Bitwarden solo esas.
-
-### Corregido
 - Ajustes: si un cambio no se puede guardar, Drakode lo dice, vuelve a lo que había y deja reintentarlo, también al cerrar. Antes se perdía sin avisar.
 - Ajustes: dos ventanas que cambian cosas a la vez ya no se pisan, y lo que se cambia en una se ve en la otra.
 - Ajustes: si el archivo no se puede leer al arrancar o está dañado, se avisa, y no se sustituye por los de fábrica mientras no se pueda leer.
 - Bitwarden: si las colecciones no se pueden consultar no se lee ninguna entrada, y se explica por qué en vez de decir que la entrada no existe.
 - Bitwarden: si los accesos VPN de los clientes no se pueden guardar al cargar el árbol, se avisa y siguen los de antes.
-### Cambiado
-- Logo reforzado: el mismo dibujo con el trazo más grueso y el animal relleno. El icono de Windows pasa a fondo marino y en pequeño lleva solo la D del animal, para que no se pierda en la barra de tareas.
+- Terminal: los botones flotantes tapaban el de «Reconectar» del aviso de arriba.
 
 ## [2.3.0] - 2026-12-22
 

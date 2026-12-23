@@ -110,10 +110,12 @@ jobs:
         run: node tests/ui/guardar.mjs capturas
       - name: Editor y registros (buscar, marcar líneas, selección, barras)
         run: node tests/ui/editor.mjs capturas
+      - name: Ajustes y Bitwarden (dos ventanas, fallo de disco, permiso)
+        run: node tests/ui/ajustes.mjs
+      - name: Efectos animados (salen, se limpian y se apagan en PCs flojos)
+        run: node tests/ui/efectos.mjs capturas
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: capturas
           path: capturas
-      - name: Ajustes y Bitwarden (dos ventanas, fallo de disco, permiso)
-        run: node tests/ui/ajustes.mjs

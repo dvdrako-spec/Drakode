@@ -94,6 +94,8 @@ export interface Settings {
   demoMode?: boolean;
   /** 2.0: terminal acelerado por la tarjeta gráfica: «auto» (si la hay), siempre o nunca. */
   termGpu?: "auto" | "on" | "off";
+  /** 2.3.1: efectos animados: «auto» (si el equipo puede), siempre o nunca. */
+  effects?: "auto" | "on" | "off";
   /** Escritorio remoto a la resolución real de la pantalla (HiDPI). */
   rdpHiDpi: boolean;
   /** 1.5.2: equipos de la prueba de conexión (IP, puerto y usuario; nunca la contraseña). */

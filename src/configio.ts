@@ -159,7 +159,7 @@ export async function importConfig() {
 }
 
 /** Ajustes que no se llevan de un equipo a otro al sincronizar con la carpeta (1.7). */
-export const SYNC_LOCAL: (keyof Settings)[] = [...LOCAL_ONLY, "syncDir", "lastVersion", "welcomeDone", "teamFile", "sideView", "sidebar", "connFolded", "connLastUsed", "testEnv", "demoMode", "mica", "termGpu", "mdSplit"];
+export const SYNC_LOCAL: (keyof Settings)[] = [...LOCAL_ONLY, "syncDir", "lastVersion", "welcomeDone", "teamFile", "sideView", "sidebar", "connFolded", "connLastUsed", "testEnv", "demoMode", "mica", "termGpu", "effects", "mdSplit"];
 
 /**
  * Aplica una configuración: guarda antes una copia de la actual y luego añade
