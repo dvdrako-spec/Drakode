@@ -33,7 +33,8 @@ import type { TransferReq } from "./bindings/TransferReq";
 import type { Connected } from "./bindings/Connected";
 import type { SyncPlan } from "./bindings/SyncPlan";
 import type { SyncAction } from "./bindings/SyncAction";
-import type { SyncApplied } from "./bindings/SyncApplied";
+import type { SyncProgress } from "./bindings/SyncProgress";
+import type { Overwritten } from "./bindings/Overwritten";
 import type { RdmImport } from "./bindings/RdmImport";
 import type { BackupReq } from "./bindings/BackupReq";
 import type { BackupReport } from "./bindings/BackupReport";
@@ -47,7 +48,7 @@ import type { Perms } from "./bindings/Perms";
 import type { KnownHost } from "./bindings/KnownHost";
 export type { Perms, KnownHost };
 export type { ToolStatus, ScDiag, Side, CmpItem, CmpResult, HexChunk };
-export type { Conn, Entry, Tunnel, TunnelState, ExecOut, Progress, TransferReq, Connected, SyncPlan, SyncAction, SyncApplied, RdmImport, BackupReq, BackupReport };
+export type { Conn, Entry, Tunnel, TunnelState, ExecOut, Progress, TransferReq, Connected, SyncPlan, SyncAction, SyncProgress, RdmImport, BackupReq, BackupReport };
 export type Protocol = Conn["protocol"];
 /** Evento de ratón/teclado para el escritorio remoto (rdp.rs: InputEv). */
 export type RdpInput =
@@ -77,7 +78,7 @@ export interface BwPlannedConn { itemId: string; itemName: string; name: string;
 export interface BwEntryRef { name: string; id: string; kind?: string; note?: boolean }
 /** Acceso de un cliente. `entries`: VPN y 【ACCESO】. `creds` (2.3): lo que no es una conexión (programas, SQL, webs de dentro). */
 export interface BwAccess { client: string; text: string; entries: BwEntryRef[]; creds?: BwEntryRef[] }
-export interface BwImportPlan { conns: BwPlannedConn[]; skipped: BwSkipped[]; guides: string[]; access: BwAccess[]; merged: { folder: string; variants: string[] }[]; collection: string; ignored: number; warning: string }
+export interface BwImportPlan { conns: BwPlannedConn[]; skipped: BwSkipped[]; guides: string[]; access: BwAccess[]; merged: { folder: string; variants: string[] }[]; collection: string; ignored: number }
 /** 2.3: entrada que no se carga; `fix`: hay algo que corregir en la bóveda. */
 export interface BwSkipped { id: string; name: string; reason: string; fix: boolean }
 /** 2.3: entrada de la bóveda para elegirla de una lista (sin contraseña). */
@@ -255,6 +256,8 @@ export const api = {
   readForCompare: (path: string) => invoke<string>("read_for_compare", { path }),
   loadStore: <T>(name: string) => invoke<T | null>("load_store", { name }),
   saveStore: (name: string, value: unknown) => invoke<void>("save_store", { name, value }),
+  /** Guarda solo lo que cambia (`base`: todos, por si el archivo no existe o está dañado). */
+  saveSettings: (patch: object, base: object) => invoke<{ rev: number; value: Record<string, unknown> }>("save_settings", { patch, base }),
   appDataDir: () => invoke<string>("app_data_dir"),
   setMica: (enabled: boolean, dark: boolean) => invoke<boolean>("set_mica", { enabled, dark }),
   startupPaths: () => invoke<string[]>("startup_paths"),
@@ -273,8 +276,8 @@ export const api = {
   importRdm: (path: string) => invoke<RdmImport>("import_rdm", { path }),
   syncPlan: (connId: string, local: string, remote: string, direction: "up" | "down", deleteExtra: boolean, exclude: string[]) =>
     invoke<SyncPlan>("sync_plan", { connId, local, remote, direction, deleteExtra, exclude }),
-  syncApply: (connId: string, local: string, remote: string, actions: SyncAction[]) =>
-    invoke<SyncApplied>("sync_apply", { connId, local, remote, actions }),
+  /** `chosen`: posiciones en `actions` del plan. Cómo va llega con el evento «sync». */
+  syncApply: (planId: string, chosen: number[]) => invoke<SyncProgress>("sync_apply", { planId, chosen }),
   configBackup: (req: BackupReq) => invoke<BackupReport>("config_backup", { req }),
   connDelete: (id: string) => {
     if (document.body.classList.contains("demo")) return Promise.reject(new Error("En modo demo no se borran conexiones. Quítalo en Ajustes › General."));
@@ -290,6 +293,10 @@ export const api = {
   filePeek: (id: string, path: string, max: number) => invoke<string>("file_peek", { id, path, max }),
   sftpWriteText: (id: string, path: string, text: string, encoding: Encoding, eol: Eol) =>
     invoke<number>("sftp_write_text", { id, path, text, encoding, eol }),
+  sftpOverwriteText: (id: string, path: string, text: string, encoding: Encoding, eol: Eol) =>
+    invoke<Overwritten>("sftp_overwrite_text", { id, path, text, encoding, eol }),
+  sftpCheckSaved: (id: string, path: string, text: string, encoding: Encoding, eol: Eol) =>
+    invoke<number | null>("sftp_check_saved", { id, path, text, encoding, eol }),
   sftpMkdir: (id: string, path: string) => invoke<void>("sftp_mkdir", { id, path }),
   sftpCreateFile: (id: string, path: string) => invoke<void>("sftp_create_file", { id, path }),
   sftpRename: (id: string, from: string, to: string) => invoke<void>("sftp_rename", { id, from, to }),
@@ -299,7 +306,7 @@ export const api = {
   transferEnqueue: (items: TransferReq[]) => invoke<number[]>("transfer_enqueue", { items }),
   transferCancel: (id: number) => invoke<void>("transfer_cancel", { id }),
   transferPause: (id: number) => invoke<void>("transfer_pause", { id }),
-  transferResume: (id: number) => invoke<void>("transfer_resume", { id }),
+  transferResume: (id: number, overwrite = false) => invoke<void>("transfer_resume", { id, overwrite }),
 
   historyAdd: (key: string, display: string, text: string, kind: string, label?: string) =>
     invoke<Version | null>("history_add", { key, display, text, kind, label }),
@@ -386,6 +393,8 @@ export const api = {
   windowDetach: (handoff: string, title: string) => invoke<string>("window_detach", { handoff, title }),
   windowHandoff: () => invoke<string | null>("window_handoff"),
   bwEntries: () => invoke<BwEntry[]>("bw_entries"),
+  /** 2.3.1: permiso para leer la bóveda entera si no hay colección CLIENTES (hasta cerrar Drakode). */
+  bwAllowWholeVault: () => invoke<void>("bw_allow_whole_vault"),
   bwCheck: (ids: string[]) => invoke<BwCheck[]>("bw_check", { ids }),
   /** Escribe la contraseña de la conexión en la terminal (no pasa por aquí). */
   termTypeSecret: (id: number, connId: string, enter: boolean) => invoke<void>("term_type_secret", { id, connId, enter }),

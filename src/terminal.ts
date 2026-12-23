@@ -13,6 +13,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { api, Conn, LogSpec, TunnelState } from "./api";
 import { app } from "./app";
+import { dropScene } from "./effects";
 import { I } from "./icons";
 import { isDark, onSettingsChange, settings, update } from "./settings";
 import { ask, confirm, contextMenu, iconButton, MenuItem, prompt, toast } from "./ui";
@@ -26,6 +27,8 @@ import { markFailed, markOk } from "./connstate";
 import { endTask, setTask } from "./tasks";
 import { displayName } from "./names";
 import { Blocks } from "./termblocks";
+import { findRegex, loosePattern } from "./termfind";
+import { bufferLines, LineFilter, openInEditor, Repeats } from "./termread";
 import { P } from "./presentstate";
 
 interface TermEvent { id: number; kind: "data" | "closed"; data: string; code: number | null; dropped: boolean }
@@ -116,8 +119,13 @@ export class TerminalTab extends CustomTab {
   private steps: import("./connsteps").ConnSteps | null = null;
   /** 1.7: grabación para reproducir (asciicast). */
   rec: import("./recorder").Recording | null = null;
-  /** 2.3: comandos por bloques. */
+  /** 2.3: destacar un comando con un clic. */
   readonly blocks: Blocks;
+  /** 2.3.1: palabras repetidas y ver solo las líneas con lo buscado. */
+  private repeats: Repeats;
+  private filter: LineFilter;
+  private setFilter: (on: boolean) => void = () => {};
+  private setCount: (text: string) => void = () => {};
   private gl: { dispose(): void } | null = null;
 
   constructor(public conn: Conn, public mode: TermMode = "ssh", public tailPath = "", private cwd = "") {
@@ -149,7 +157,16 @@ export class TerminalTab extends CustomTab {
     this.term.open(this.host);
     // 2.0: dibujar con la tarjeta gráfica si la hay (más fluido con mucha salida).
     this.useGpu();
-    this.blocks = new Blocks(this.term, this.host);
+    this.blocks = new Blocks(this.term, this.host, (text) => this.openText(text));
+    // Al buscar ya se marcan todas: lo repetido es solo para lo que selecciona el ratón.
+    this.repeats = new Repeats(this.term, this.host, () => document.activeElement === this.findInput);
+    this.filter = new LineFilter(this.term, this.host, {
+      cells: (l, into) => this.blocks.cells(l, into),
+      count: (t) => this.setCount(t),
+      close: () => this.closeFind(),
+      type: () => this.findInput.focus(),
+      open: (text) => this.openText(text),
+    });
     this.term.onData((d) => this.onInput(d));
     this.term.onBinary((d) => this.send(d));
     this.term.onResize(({ cols, rows }) => {
@@ -300,6 +317,10 @@ export class TerminalTab extends CustomTab {
   connecting() {
     return this.state === "connecting";
   }
+  private cut = false;
+  isCut() {
+    return this.cut;
+  }
   quick(): QuickAction[] {
     const out: QuickAction[] = [];
     if (this.mode === "ssh") out.push({ icon: I.bolt, label: "Comandos guardados", run: (b) => this.cmdsPopover(b) });
@@ -314,6 +335,7 @@ export class TerminalTab extends CustomTab {
       { label: app.ws.groups.length > 1 ? "Quitar la división" : "Dividir sesión", key: "Ctrl+\\", action: () => this.splitView() },
       { label: isFull() ? "Salir de pantalla completa" : "Pantalla completa", key: "F11", action: () => setFull(!isFull()) },
       { label: "Buscar en terminal", key: "Ctrl+F", action: () => this.openFind() },
+      { label: "Filtrar líneas…", action: () => this.openFind(true) },
       { label: "Destacar el último comando", action: () => { if (!this.blocks.openLast()) toast("Aún no hay ningún comando que destacar"); this.term.focus(); } },
     ];
     if (this.mode === "ssh") {
@@ -324,6 +346,7 @@ export class TerminalTab extends CustomTab {
       items.push({ label: "Túneles…", action: () => import("./tunnelspanel").then((m) => m.openTunnels(this.conn)) });
     }
     if (this.mode !== "tail") items.push({ label: "Duplicar la sesión", key: "Ctrl+Mayús+D", action: () => this.duplicate() });
+    items.push(this.editorItem());
     items.push({ label: "Guardar la salida en un archivo…", action: () => this.saveOutput() });
     items.push({ label: "Preguntar a la IA (selección o últimas líneas)…", action: () => this.askAI() });
     if (this.logFile) items.push({ label: "Abrir el registro de esta sesión", action: () => app.ws.openLocal(this.logFile, { asText: true }) });
@@ -482,19 +505,25 @@ export class TerminalTab extends CustomTab {
     const opts = { caseSensitive: false, regex: false };
     const count = h("span.find-count");
     const decorations = { matchBackground: "#ffd60a66", activeMatchBackground: "#ff9f0a", matchOverviewRuler: "#ffd60a", activeMatchColorOverviewRuler: "#ff9f0a" };
+    this.setCount = (t) => (count.textContent = t);
     const go = (back = false) => {
       const q = this.findInput.value;
-      if (!q) {
+      const re = findRegex(q, opts);
+      if (this.filter.on) this.filter.set(true, re);
+      if (!re) {
         this.search.clearDecorations();
-        count.textContent = "";
+        count.textContent = q ? "Expresión no válida" : "";
         return;
       }
-      const o = { ...opts, decorations, incremental: !back };
-      const found = back ? this.search.findPrevious(q, o) : this.search.findNext(q, o);
+      if (this.filter.on) return;
+      // Sin expresión regular, tampoco se miran las tildes (igual que al filtrar).
+      const o = { ...opts, regex: true, decorations, incremental: !back };
+      const term = opts.regex ? q : loosePattern(q);
+      const found = back ? this.search.findPrevious(term, o) : this.search.findNext(term, o);
       if (!found) count.textContent = "Sin resultados";
     };
     this.search.onDidChangeResults((r) => {
-      if (!this.findInput.value) return;
+      if (!this.findInput.value || this.filter.on) return;
       count.textContent = r.resultCount ? `${r.resultIndex + 1} de ${r.resultCount}` : "Sin resultados";
     });
     this.findInput.addEventListener("input", () => go());
@@ -506,17 +535,41 @@ export class TerminalTab extends CustomTab {
       const b = h("button.chip", { "aria-pressed": "false", "data-tip": tip, onclick: () => { opts[k] = !opts[k]; b.setAttribute("aria-pressed", String(opts[k])); go(); } }, label);
       return b;
     };
-    return h("div.term-find", { style: { display: "none" } },
-      svg(I.search), this.findInput, chip("Aa", "caseSensitive", "Distinguir mayúsculas"), chip(".*", "regex", "Expresión regular"), count, h("span.grow"),
+    const only = h("button.chip", { "aria-pressed": "false", "data-tip": "Ver solo las líneas con lo buscado", onclick: () => { this.setFilter(!this.filter.on); this.findInput.focus(); } }, "Filtrar");
+    const move = [
       iconButton(I.up(12), "Anterior", "Mayús+Intro", () => go(true), "icon-btn"),
       iconButton(I.down(12), "Siguiente", "Intro", () => go(), "icon-btn"),
+    ];
+    const take = [
+      h("button.chip", { "data-tip": "Copiar todas estas líneas", onclick: () => this.filter.copy() }, "Copiar"),
+      h("button.chip", { "data-tip": "Abrir estas líneas en una pestaña del editor", onclick: () => this.filter.toEditor() }, "Abrir en el editor"),
+    ];
+    this.setFilter = (on) => {
+      only.setAttribute("aria-pressed", String(on));
+      for (const b of move) b.style.display = on ? "none" : "";
+      for (const b of take) b.style.display = on ? "" : "none";
+      if (on) {
+        this.blocks.close();
+        this.search.clearDecorations();
+        this.term.clearSelection();
+      }
+      this.filter.set(on, null);
+      go();
+    };
+    for (const b of take) b.style.display = "none";
+    return h("div.term-find", { style: { display: "none" } },
+      svg(I.search), this.findInput, chip("Aa", "caseSensitive", "Distinguir mayúsculas"), chip(".*", "regex", "Expresión regular"), only, count, h("span.grow"),
+      ...take, ...move,
       iconButton(I.x, "Cerrar", "Esc", () => this.closeFind(), "icon-btn"));
   }
 
-  openFind() {
+  /** filter: directamente solo las líneas con lo buscado. */
+  openFind(filter = false) {
     this.findBar.style.display = "";
-    const sel = this.term.getSelection();
+    this.el.classList.add("finding");
+    const sel = this.term.getSelection().trim();
     if (sel && !sel.includes("\n")) this.findInput.value = sel;
+    if (filter) this.setFilter(true);
     this.findInput.focus();
     this.findInput.select();
     this.onResize();
@@ -524,6 +577,12 @@ export class TerminalTab extends CustomTab {
 
   closeFind() {
     this.findBar.style.display = "none";
+    this.el.classList.remove("finding");
+    // Sin texto, para que quitar el filtro no se ponga a buscar.
+    if (this.filter.on) {
+      this.findInput.value = "";
+      this.setFilter(false);
+    }
     this.search.clearDecorations();
     this.term.focus();
     this.onResize();
@@ -553,7 +612,7 @@ export class TerminalTab extends CustomTab {
       if (this.mode === "ssh" && !app.remote.connected.has(this.conn.id)) {
         const { ConnSteps } = await import("./connsteps");
         this.steps?.dispose();
-        this.steps = new ConnSteps(this.conn, { onRetry: () => this.start() });
+        this.steps = new ConnSteps(this.conn, { onRetry: () => this.start(), tab: this.id, again: this.cut });
         this.el.appendChild(this.steps.el);
         this.steps.start();
       } else this.setBanner(`Conectando con ${this.conn.host}:${this.conn.port}…`);
@@ -591,6 +650,7 @@ export class TerminalTab extends CustomTab {
       this.logFile = r.log;
       live.set(this.termId, this);
       this.state = "open";
+      this.cut = false;
       endTask(`reconnect-${this.n}`);
       if (this.mode === "ssh") markOk(this.conn.id);
       this.pollTunnels();
@@ -664,6 +724,10 @@ export class TerminalTab extends CustomTab {
       this.term.write(this.hl.flush());
       live.delete(ev.id);
       this.state = "closed";
+      if (ev.dropped && this.mode !== "local") {
+        this.cut = true;
+        if (this.group?.active === this) dropScene(this.el, settings.autoReconnect);
+      }
       if (ev.dropped && settings.autoReconnect && this.mode !== "local") {
         this.term.write("\r\n\x1b[33m[se cortó la conexión · reconectando…]\x1b[0m\r\n");
         this.autoReconnect(0);
@@ -855,6 +919,14 @@ export class TerminalTab extends CustomTab {
   /** Ctrl+C copia si hay selección; Ctrl+V o Ctrl+Mayús+V pegan; Ctrl+F busca. */
   private keys(e: KeyboardEvent): boolean {
     if (e.type !== "keydown") return true;
+    // Con el filtro delante no se ve la terminal: nada de lo que se teclee va al equipo.
+    if (this.filter.visible) {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        this.closeFind();
+      } else if (!["Control", "Shift", "Alt", "Meta", "AltGraph"].includes(e.key)) this.findInput.focus();
+      return false;
+    }
     // 2.3: con un comando destacado, Esc lo cierra y las flechas pasan a otro.
     if (this.blocks.key(e)) {
       e.preventDefault();
@@ -1054,6 +1126,7 @@ export class TerminalTab extends CustomTab {
     if (sel) items.push({ label: "Copiar", key: "Ctrl+C", action: () => writeClip(sel) });
     items.push({ label: "Pegar", key: settings.puttyMouse ? "Clic derecho" : "Ctrl+V", action: () => this.paste() });
     items.push({ label: "Buscar…", key: "Ctrl+F", action: () => this.openFind() });
+    items.push({ label: "Filtrar líneas…", action: () => this.openFind(true) });
     if (this.mode === "ssh") items.push({ label: "Historial de comandos del cliente…", key: "Ctrl+Mayús+H", action: () => this.openCmdHistory() });
     if (this.mode === "ssh" && sel && !sel.includes("\n") && sel.length < 400) {
       items.push({ separator: true, label: "" });
@@ -1092,6 +1165,7 @@ export class TerminalTab extends CustomTab {
     items.push({ separator: true, label: "" });
     if (this.mode === "local") items.push(...this.tabMenuExtra());
     if (this.mode !== "tail") items.push({ label: "Duplicar la sesión", key: "Ctrl+Mayús+D", action: () => this.duplicate() });
+    items.push(this.editorItem());
     items.push({ label: "Guardar la salida en un archivo…", action: () => this.saveOutput() });
     items.push({ label: "Preguntar a la IA (selección o últimas líneas)…", action: () => this.askAI() });
     if (this.logFile) items.push({ label: "Abrir el registro de esta sesión", action: () => app.ws.openLocal(this.logFile, { asText: true }) });
@@ -1151,12 +1225,22 @@ export class TerminalTab extends CustomTab {
     await m.saveRecording(r, this.mode === "local" ? null : this.conn, closing);
   }
 
+  /** 2.3.1: un texto de esta terminal en una pestaña del editor. */
+  private openText(text: string, atEnd = false) {
+    const now = new Date().toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" });
+    openInEditor(`Salida de ${this.mode === "local" ? "PowerShell" : displayName(this.conn.name)} ${now}`, text, atEnd);
+  }
+
+  /** 2.3.1: la salida (o las líneas seleccionadas) al editor. */
+  private editorItem(): MenuItem {
+    const sel = this.term.getSelection().trimEnd();
+    if (sel.includes("\n")) return { label: "Abrir la selección en el editor", action: () => this.openText(sel) };
+    return { label: "Abrir la salida en el editor", action: () => this.openText(bufferLines(this.term.buffer.active).map((l) => l.text).join("\n"), true) };
+  }
+
   /** Todo el texto de la terminal a un archivo con la fecha y el nombre del equipo. */
   async saveOutput() {
-    const buf = this.term.buffer.active;
-    const lines: string[] = [];
-    for (let i = 0; i < buf.length; i++) lines.push(buf.getLine(i)?.translateToString(true) || "");
-    while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+    const lines = bufferLines(this.term.buffer.active).map((l) => l.text);
     const safe = (this.mode === "local" ? "PowerShell" : this.conn.name).replace(/[\\/:*?"<>|]+/g, "_");
     const dir = joinLocal(await api.documentsDir(), "Drakode");
     await api.createDir(dir).catch(() => {});
@@ -1235,7 +1319,8 @@ export class TerminalTab extends CustomTab {
   onShow() {
     requestAnimationFrame(() => {
       this.onResize();
-      this.term.focus();
+      if (this.filter.visible) this.findInput.focus();
+      else this.term.focus();
     });
   }
 
@@ -1272,6 +1357,8 @@ export class TerminalTab extends CustomTab {
     clearTimeout(this.bannerTimer);
     clearTimeout(this.liveTimer);
     endTask(`reconnect-${this.n}`);
+    this.repeats.dispose();
+    this.filter.dispose();
     this.steps?.dispose();
     if (this.rec) this.stopRecording(true);
     this.ro.disconnect();
@@ -1345,7 +1432,7 @@ function onFullKey(e: KeyboardEvent) {
   if (e.key !== "Escape" || e.ctrlKey || e.altKey || e.shiftKey) return;
   const t = app.ws.active;
   if (t instanceof TerminalTab && t.term.buffer.active.type === "alternate" && !document.body.classList.contains("show-tabs")) return;
-  if (document.querySelector(".menu, .modal, .qo-scrim, .term-find[style=''] input:focus")) return;
+  if (document.querySelector(".menu, .modal, .qo-scrim, .tr-view:focus, .term-find[style=''] input:focus")) return;
   e.preventDefault();
   e.stopPropagation();
   setFull(false);

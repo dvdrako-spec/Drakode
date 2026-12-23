@@ -12,4 +12,9 @@ filesDone: number, filesTotal: number,
 /**
  * Bytes por segundo en esta tanda.
  */
-speed: number, message: string, };
+speed: number, message: string, 
+/**
+ * Falló porque el servidor no permite sustituirlo de forma segura: se
+ * puede reintentar escribiendo encima.
+ */
+canOverwrite: boolean, };

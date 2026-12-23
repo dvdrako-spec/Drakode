@@ -18,7 +18,7 @@
     C("c9", "Grabación de llamadas - servidor principal - Ayto Ejemplo", "172.30.101.40", "Ayto Ejemplo", "rdp"),
     ...Array.from({ length: 14 }, (_, i) => C(`x${i}`, `Servidor ${i + 1}`, `192.168.${i}.10`, ["Logística Sur", "Universidad Ejemplo", "Puerto Ejemplo", "Clínica Ejemplo"][i % 4])),
   ];
-  const store = { settings: { theme: "dark", welcomeDone: true, restoreTabs: "never", lastVersion: "9.9.9", autoUpdate: false, ...(window.__DRAKODE_SETTINGS__ || {}) } };
+  const store = { settings: { theme: "dark", welcomeDone: true, restoreTabs: "never", lastVersion: "9.9.9", autoUpdate: false, effects: "off", ...(window.__DRAKODE_SETTINGS__ || {}) } };
   // window.__DRAKODE_UNLOCKED__: bóveda abierta, para la ficha y la ventana de añadir.
   const unlocked = !!window.__DRAKODE_UNLOCKED__;
   const entries = [
@@ -41,6 +41,7 @@
   const handlers = {
     load_store: ({ name }) => store[name] ?? null,
     save_store: ({ name, value }) => { store[name] = value; return null; },
+    save_settings: ({ patch, base }) => ({ rev: 1, value: (store.settings = { ...(store.settings || base), ...patch }) }),
     conn_list: () => conns,
     test_probe: ({ host }) => (host.endsWith(".50") ? { ok: false, ms: 0, error: "Sin respuesta" } : { ok: true, ms: 12, error: "" }),
     file_peek: ({ path }) => (/\.(png|jpe?g)$/i.test(path) ? "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAKElEQVR42mNgGAWjYBSMglEwCkbBKBgFo2AUjIJRMApGwSgYBaNgFAAA6wABx1bHjQAAAABJRU5ErkJggg==" : btoa("texto de prueba")),
@@ -78,6 +79,7 @@
     "plugin:event|unlisten": () => null,
     "plugin:event|emit": () => null,
   };
+  window.__DRAKODE_MOCK__.handlers = handlers;
   window.__TAURI_INTERNALS__ = {
     metadata: { currentWindow: { label: "main" }, currentWebview: { windowLabel: "main", label: "main" } },
     transformCallback: (fn) => { const id = cb++; callbacks.set(id, fn); return id; },

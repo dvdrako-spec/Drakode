@@ -974,6 +974,16 @@ pub async fn log_open_merged(state: tauri::State<'_, Logs>, ids: Vec<u64>, label
 mod tests {
     use super::*;
 
+    /// El patrón que hace la interfaz (src/foldtext.ts) para «como» sin mirar tildes.
+    #[test]
+    fn filter_ignores_accents() {
+        let re = build_filter_regex(r"[cçćĉċč]\p{M}*[oòóôõöōŏő]\p{M}*m[oòóôõöōŏő]\p{M}*", true, false).unwrap();
+        for t in ["cómo", "COMO", "co\u{301}mo"] {
+            assert!(re.is_match(t.as_bytes()), "{t}");
+        }
+        assert!(!re.is_match("cama".as_bytes()));
+    }
+
     #[test]
     fn only_new_and_timeline() {
         let (_a, base) = session_for("Nov 24 10:00:01 mx sip: register ok ext 2001\nNov 24 10:05:00 mx board 3 ok\n");

@@ -20,6 +20,8 @@ import { CustomTab, SessionRef, StatusItem, Tab, TAB_COLORS, TabRef, TextTab } f
 import { baseExtensions, langC, langExt, roC, tabC, tabExt, wrapC, wsC } from "./editorext";
 import { whitespaceExt } from "./editmenu";
 import { nppC, nppExt } from "./npp";
+import { colorMenus, lineMarksExt, markedCount } from "./linemarks";
+import { foldPattern } from "./foldtext";
 import { formatForSave, hasLsp, ideC, ideClose, ideExt } from "./ide";
 import { renderBreadcrumbs, updateBreadcrumbs } from "./breadcrumbs";
 
@@ -385,6 +387,7 @@ export class Workspace {
     if (u.docChanged || u.selectionSet || u.transactions.some((tr) => tr.effects.length)) {
       this.renderStatus();
       updateBreadcrumbs(g.content, u.view);
+      g.find?.syncFilter();
       if (!u.docChanged && u.transactions.some((tr) => tr.effects.length)) g.updateStructure();
     }
   };
@@ -449,6 +452,7 @@ export class Workspace {
       doc,
       extensions: [
         baseExtensions(this.onUpdate),
+        lineMarksExt(),
         langC.of(langExt(t.lang)),
         wrapC.of(settings.wrap ? EditorView.lineWrapping : []),
         roC.of([EditorState.readOnly.of(t.readonly), EditorView.editable.of(!t.readonly)]),
@@ -526,6 +530,7 @@ export class Workspace {
     g.renderTabs();
     g.renderContent();
     if (t instanceof TextTab) {
+      g.find?.syncFilter();
       g.find?.apply();
       setTimeout(() => g.view?.focus(), 0);
     }
@@ -813,7 +818,9 @@ export class Workspace {
               { label: "Cancelar", value: "no" }, { label: "Sustituir", value: "yes", primary: true }], "no");
             if (ok !== "yes") return false;
           }
-          t.mtime = await api.sftpWriteText(s.connId, dest, text, t.encoding, t.eol);
+          const m = await this.putRemote(t, s, dest, text);
+          if (m === null) return false;
+          t.mtime = m;
         } catch (e) {
           toast(errMsg(e), "error");
           return false;
@@ -832,7 +839,7 @@ export class Workspace {
       }
     }
     if (t.source.kind === "untitled" || saveAs) {
-      const base = t.source.kind === "local" ? t.source.path : t.source.kind === "remote" ? basename(t.source.path) : "sin-titulo.txt";
+      const base = t.source.kind === "local" ? t.source.path : t.source.kind === "remote" ? basename(t.source.path) : t.source.name ? `${t.source.name.replace(/[\\/:*?"<>|]+/g, "_")}.txt` : "sin-titulo.txt";
       const path = await saveDialog({ defaultPath: base, title: "Guardar como" });
       if (!path) return false;
       // Windows PowerShell 5.1 lee como ANSI los .ps1 UTF-8 sin BOM (acentos rotos).
@@ -868,13 +875,20 @@ export class Workspace {
         this.afterSave(t);
         return true;
       } catch (e) {
-        toast(errMsg(e), "error");
-        return false;
+        const r = await ask("No se ha guardado", `${errMsg(e)}\n\nTus cambios siguen en la pestaña.`, [
+          { label: "Cerrar", value: false }, { label: "Guardar como…", value: true, primary: true }], false);
+        return r ? this.saveNow(t, true, false) : false;
       }
     }
     // remoto: comprobar si cambió en el servidor, guardar copia y subir
     const s = t.source;
     try {
+      // Un guardado anterior se quedó sin respuesta: si llegó, ese cambio es nuestro.
+      const u = t.unconfirmed;
+      if (u?.path === s.path) {
+        t.mtime = (await api.sftpCheckSaved(s.connId, u.path, u.text, u.encoding, u.eol)) ?? t.mtime;
+        t.unconfirmed = null;
+      }
       const st = await api.sftpStat(s.connId, s.path);
       if (st.exists && t.mtime && st.modified !== t.mtime) {
         const choice = await ask(
@@ -896,7 +910,9 @@ export class Workspace {
           return false;
         }
       }
-      t.mtime = await api.sftpWriteText(s.connId, s.path, text, t.encoding, t.eol);
+      const m = await this.putRemote(t, s, s.path, text);
+      if (m === null) return false;
+      t.mtime = m;
       t.saved = doc;
       await api.historyAdd(t.historyKey(), t.displayPath(), text, "subido").catch(() => null);
       toast(`Subido a ${s.connName}`);
@@ -912,6 +928,47 @@ export class Workspace {
         toast("La conexión se cerró. Vuelve a conectar desde Archivos remotos y guarda de nuevo.", "error");
       } else toast(errMsg(e), "error");
       return false;
+    }
+  }
+
+  /** 2.3.1: sube el texto sin arriesgar el archivo del servidor. Devuelve su
+   *  fecha, o null si no se ha guardado allí por decisión de la persona. */
+  private async putRemote(t: TextTab, s: { connId: string; connName: string }, path: string, text: string): Promise<number | null> {
+    const key = `${s.connId}:${path}`;
+    const overwrite = async () => {
+      const r = await api.sftpOverwriteText(s.connId, path, text, t.encoding, t.eol);
+      t.overwriteOk = key;
+      toast(`Escrito encima. La versión anterior está en ${r.backup}`, "info", 6000);
+      return r.modified;
+    };
+    if (t.overwriteOk === key) return overwrite();
+    try {
+      return await api.sftpWriteText(s.connId, path, text, t.encoding, t.eol);
+    } catch (e) {
+      if (errCode(e) === "unconfirmed") {
+        t.unconfirmed = { path, text, encoding: t.encoding, eol: t.eol };
+        toast(errMsg(e), "error", 6000);
+        const m = (await app.remote.ensureConnected(s.connId)) ? await api.sftpCheckSaved(s.connId, path, text, t.encoding, t.eol).catch(() => undefined) : undefined;
+        if (m === undefined) throw new Error("Resultado sin confirmar: no se ha podido volver a mirar en el servidor. Tus cambios siguen en la pestaña y se comprobará al guardar otra vez.");
+        t.unconfirmed = null;
+        if (m === null) throw new Error("Comprobado: el cambio no llegó a hacerse y el archivo del servidor no está a medias. Tus cambios siguen en la pestaña: guarda otra vez.");
+        return m;
+      }
+      if (errCode(e) !== "unsafe_replace") throw e;
+      const r = await ask("Este archivo no se puede cambiar de forma segura", `${errMsg(e)}\n\nSi escribes encima y se corta la conexión, puede quedar a medias. Antes se guarda en este equipo una copia de lo que hay ahora. En esta pestaña no se volverá a preguntar.`, [
+        { label: "Cancelar", value: "no" },
+        { label: "Escribir encima", value: "over", danger: true },
+        { label: "Guardar aquí…", value: "here", primary: true },
+      ], "no");
+      if (r === "over") return overwrite();
+      if (r === "here") {
+        const local = await saveDialog({ defaultPath: basename(path), title: "Guardar una copia en este equipo" });
+        if (local) {
+          await api.writeText(local, text, t.encoding, t.eol);
+          toast(`Copia guardada en ${local}. El archivo del servidor no ha cambiado.`, "info", 6000);
+        }
+      }
+      return null;
     }
   }
 
@@ -952,7 +1009,7 @@ export class Workspace {
     const sel = v ? v.state.sliceDoc(v.state.selection.main.from, v.state.selection.main.to) : "";
     const q = (await prompt("Buscar en las pestañas abiertas", "Texto a buscar", sel.includes("\n") ? "" : sel))?.trim();
     if (!q) return;
-    const ql = q.toLocaleLowerCase("es");
+    const re = new RegExp(foldPattern(q), "iu"); // sin mirar mayúsculas ni tildes
     const hits: MenuItem[] = [];
     let total = 0;
     for (const t of this.allTabs()) {
@@ -960,7 +1017,7 @@ export class Workspace {
       const st = t.group?.active === t && t.group.view ? t.group.view.state : t.state;
       for (let n = 1; n <= st.doc.lines; n++) {
         const line = st.doc.line(n).text;
-        if (!line.toLocaleLowerCase("es").includes(ql)) continue;
+        if (!re.test(line)) continue;
         total++;
         if (hits.length < 40) {
           hits.push({ label: `${t.title()} · ${n}: ${line.trim().slice(0, 70)}`, action: () => { this.activate(t); this.goToLine(n, 1); } });
@@ -1512,6 +1569,8 @@ export class Workspace {
       const line = st.doc.lineAt(sel.head);
       const selLen = Math.abs(sel.to - sel.from);
       items.push({ text: `Ln ${fmtNum(line.number)}, Col ${sel.head - line.from + 1}${selLen ? ` (${fmtNum(selLen)} sel.)` : ""}`, tip: "Ir a la línea (Ctrl+G)", onClick: () => this.askGoToLine() });
+      const marked = markedCount(st);
+      if (marked) items.push({ text: `${fmtNum(marked)} ${marked === 1 ? "marcada" : "marcadas"}`, tip: "Líneas marcadas con color: ver solo esas (Ctrl+9)", onClick: (e) => { if (this.view) contextMenu(e.clientX, e.clientY - 200, colorMenus(this.view)[2].items!); } });
       if (t.lang.id === "markdown") items.push({ text: `${fmtNum(wordCount(st.doc.toString()))} palabras` });
       else items.push({ text: settings.insertSpaces ? `Espacios: ${settings.tabSize}` : `Tabulación: ${settings.tabSize}`, tip: "Sangría", onClick: (e) => this.indentMenu(e) });
       items.push({ text: ENCODING_LABEL[t.encoding], tip: "Codificación al guardar", onClick: (e) => this.encodingMenu(t, e) });

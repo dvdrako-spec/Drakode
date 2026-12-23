@@ -11,6 +11,11 @@ import { h } from "./util";
 
 /** Tres líneas por versión: lo que más se nota. */
 const NOTES: Record<string, string[]> = {
+  "2.3.1": [
+    "Efectos nuevos con tu logo y el color del cliente al arrancar, conectar, cambiar de cliente, desbloquear Bitwarden y terminar una subida. Se quitan en Ajustes › General.",
+    "Terminal seguida, sin horas entre comandos: Ctrl+F filtra las líneas y ⋯ pasa la salida al editor. En el editor, buscar no distingue tildes y Ctrl+1 a Ctrl+8 marcan líneas con color.",
+    "Guardar, subir y sincronizar no dejan nunca un archivo a medias, y los ajustes avisan si no se pueden guardar. El icono nuevo destaca en la barra de tareas.",
+  ],
   "2.3.0": [
     "Bitwarden carga muchas más conexiones (también saca la IP de las notas) y «No se cargan» dice qué corregir. Las VPN y las claves de dentro de los servidores salen en la página del cliente.",
     "Ctrl K entiende «mxone de cliente ejemplo». Para añadir una conexión basta con pegar una IP o una web, y un clic en ella enseña su ficha con IP, usuario y contraseña.",

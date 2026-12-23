@@ -9,7 +9,7 @@ import { basename, isWin } from "./util";
 export type Source =
   | { kind: "local"; path: string }
   | { kind: "remote"; connId: string; connName: string; path: string }
-  | { kind: "untitled"; n: number };
+  | { kind: "untitled"; n: number; /** Nombre propio (la salida de una terminal). */ name?: string };
 
 /** 1.6: botón flotante discreto abajo a la derecha de la sesión. */
 export interface QuickAction {
@@ -108,6 +108,10 @@ export abstract class Tab {
   connecting(): boolean {
     return false;
   }
+  /** 2.3.1: se ha cortado y aún no ha vuelto (el marco y el icono pierden el color). */
+  isCut(): boolean {
+    return false;
+  }
   /** 2.1: marca actividad si la pestaña no se está viendo; repinta solo al cambiar. */
   noteActivity(error: boolean) {
     if (this.group?.active === this) return;
@@ -164,6 +168,10 @@ export class TextTab extends Tab {
   mdMode: "editor" | "split" | "preview" = "editor";
   readonly = false;
   mtime = 0;
+  /** 2.3.1: archivo del servidor en el que ya se ha elegido escribir encima (no admite reemplazo seguro). */
+  overwriteOk = "";
+  /** 2.3.1: guardado sin confirmar: lo que se envió, para comprobar si llegó. */
+  unconfirmed: { path: string; text: string; encoding: Encoding; eol: Eol } | null = null;
   externalChange = false;
   /** 1.5.3: el archivo local ya no existe en el disco (se borró o se movió fuera). */
   deletedOutside = false;
@@ -182,7 +190,7 @@ export class TextTab extends Tab {
     super();
   }
   title() {
-    if (this.source.kind === "untitled") return `Sin título ${this.source.n}`;
+    if (this.source.kind === "untitled") return this.source.name || `Sin título ${this.source.n}`;
     return basename(this.source.path);
   }
   subtitle() {

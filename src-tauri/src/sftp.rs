@@ -19,7 +19,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
@@ -1059,7 +1059,10 @@ pub async fn sftp_list(state: tauri::State<'_, Sftp>, id: String, path: String) 
 }
 
 pub async fn list(l: &Live, path: &str) -> CmdResult<Vec<crate::fsops::Entry>> {
-    let sftp = l.sftp()?;
+    list_in(l.sftp()?, path).await
+}
+
+pub async fn list_in(sftp: &SftpSession, path: &str) -> CmdResult<Vec<crate::fsops::Entry>> {
     let rd = sftp.read_dir(path).await.map_err(|e| sftp_err(path, e))?;
     let rd: Vec<_> = rd.collect();
     // Los enlaces se siguen a la vez (de 32 en 32) para saber si son carpetas:
@@ -1100,10 +1103,13 @@ pub async fn list(l: &Live, path: &str) -> CmdResult<Vec<crate::fsops::Entry>> {
 /// (un enlace a «..» no acababa nunca). `chain` son las carpetas reales desde
 /// las que se ha saltado por un enlace; devuelve la cadena para lo de dentro.
 pub async fn enter_dir(l: &Live, e: &crate::fsops::Entry, chain: &[String]) -> Option<Vec<String>> {
+    enter_in(l.sftp().ok()?, e, chain).await
+}
+
+pub async fn enter_in(s: &SftpSession, e: &crate::fsops::Entry, chain: &[String]) -> Option<Vec<String>> {
     if !e.link {
         return Some(chain.to_vec());
     }
-    let s = l.sftp().ok()?;
     let here: String = s.canonicalize(parent(&e.path)).await.ok()?;
     let target: String = s.canonicalize(e.path.clone()).await.ok()?;
     if chain.len() >= 16 || chain.iter().chain([&here]).any(|d| is_inside(d, &target)) {
@@ -1208,98 +1214,67 @@ pub async fn remote_size(l: &Live, path: &str) -> CmdResult<u64> {
     Ok(m.size.unwrap_or(0))
 }
 
+/// Tras leer `got` bytes de un archivo que decía tener `size`: si faltan y el
+/// servidor sigue diciendo que hay más, la lectura se cortó. (Un registro que
+/// ha rotado mientras se bajaba es más corto de verdad y vale.)
+pub async fn check_whole(s: &SftpSession, path: &str, got: u64, size: u64) -> CmdResult<()> {
+    if got >= size {
+        return Ok(());
+    }
+    let now = s.metadata(path).await.map_err(|e| sftp_err(path, e))?.size.unwrap_or(0);
+    if now > got {
+        return Err(E::msg(format!("«{path}» llegó incompleto: {got} bytes de {now}")));
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn sftp_write_text(state: tauri::State<'_, Sftp>, id: String, path: String, text: String, encoding: Encoding, eol: Eol) -> CmdResult<i64> {
     let l = state.get(&id).await?;
     let bytes = encoding::encode(&text, encoding, eol);
-    write_safe(&l, &path, &bytes).await?;
+    crate::safesave::save(l.sftp()?, &id, &path, &bytes).await?;
     let m = l.sftp()?.metadata(path.clone()).await.map_err(|e| sftp_err(&path, e))?;
     Ok(m.mtime.unwrap_or(0) as i64)
 }
 
-/// 1.5.3: guarda un archivo del servidor sin dejarlo vacío o a medias si se
-/// corta la conexión: escribe un temporal en la misma carpeta, comprueba su
-/// tamaño, le copia los permisos y lo cambia por el original de golpe.
-/// Si no se puede (enlace simbólico, otro propietario, carpeta sin permiso de
-/// escritura o servidor sin renombrado atómico), escribe encima como antes y
-/// comprueba el tamaño al terminar.
-pub async fn write_safe(l: &Live, path: &str, bytes: &[u8]) -> CmdResult<()> {
-    let sftp = l.sftp()?;
-    // None: archivo nuevo.
-    let orig = sftp.symlink_metadata(path).await.ok();
-    let is_link = orig.as_ref().map(|m| m.is_symlink()).unwrap_or(false);
-    if let (Some(m), false) = (&orig, is_link) {
-        // Un error aquí (disco lleno, corte) no toca el original: se avisa y ya.
-        if atomic_replace(l, path, bytes, m).await? {
-            return Ok(());
-        }
-    }
-    write_all(l, path, bytes).await?;
-    let got = sftp.metadata(path).await.map_err(|e| sftp_err(path, e))?.size.unwrap_or(0);
-    if got != bytes.len() as u64 {
-        return Err(E::msg(format!("«{path}» quedó con {got} bytes en vez de {}. Vuelve a guardar; tu versión está en el historial local.", bytes.len())));
-    }
-    Ok(())
+#[derive(Serialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct Overwritten {
+    #[ts(type = "number")]
+    pub modified: i64,
+    /// Dónde está la copia de la versión anterior, en este equipo.
+    pub backup: String,
 }
 
-/// Devuelve Ok(true) si se reemplazó, Ok(false) si hay que escribir encima y
-/// error si no se pudo escribir el temporal (el original sigue como estaba).
-async fn atomic_replace(l: &Live, path: &str, bytes: &[u8], orig: &russh_sftp::client::fs::Metadata) -> CmdResult<bool> {
-    use russh_sftp::protocol::OpenFlags;
-    let sftp = l.sftp()?;
-    let name = path.rsplit('/').next().unwrap_or(path);
-    let tmp = join(&parent(path), &format!(".{name}.{}.drakode-tmp", new_id()));
-    // Solo para el dueño hasta que se le ponen los permisos del original.
-    let mut private = russh_sftp::client::fs::Metadata::empty();
-    private.permissions = Some(0o600);
-    let flags = OpenFlags::CREATE | OpenFlags::EXCLUDE | OpenFlags::WRITE;
-    let Ok(mut f) = sftp.open_with_flags_and_attributes(tmp.clone(), flags, private).await else {
-        return Ok(false); // p. ej. la carpeta no deja crear archivos
-    };
-    let wrote = async {
-        f.write_all(bytes).await?;
-        f.flush().await?;
-        f.shutdown().await
-    };
-    if let Err(e) = wrote.await {
-        let _ = sftp.remove_file(tmp).await;
-        return Err(E::msg(format!("No se pudo guardar «{path}» ({e}). El archivo del servidor sigue como estaba.")));
-    }
-    let tm = match sftp.metadata(tmp.clone()).await {
-        Ok(m) => m,
-        Err(_) => return discard_tmp(sftp, tmp).await,
-    };
-    // Mismo dueño: si no, el archivo cambiaría de propietario.
-    if tm.size.unwrap_or(0) != bytes.len() as u64 || tm.uid != orig.uid || tm.gid != orig.gid {
-        return discard_tmp(sftp, tmp).await;
-    }
-    if let Some(p) = orig.permissions {
-        let mut attrs = russh_sftp::client::fs::Metadata::empty();
-        attrs.permissions = Some(p & 0o7777);
-        if sftp.set_metadata(tmp.clone(), attrs).await.is_err() {
-            return discard_tmp(sftp, tmp).await;
-        }
-    }
-    match sftp.posix_rename(tmp.clone(), path.to_string()).await {
-        Ok(true) => Ok(true),
-        _ => discard_tmp(sftp, tmp).await,
-    }
+/// 2.3.1: escribe encima del archivo cuando no hay reemplazo seguro y la
+/// persona lo ha elegido. Antes guarda aquí una copia de lo que había.
+#[tauri::command]
+pub async fn sftp_overwrite_text(
+    state: tauri::State<'_, Sftp>,
+    id: String,
+    path: String,
+    text: String,
+    encoding: Encoding,
+    eol: Eol,
+) -> CmdResult<Overwritten> {
+    let l = state.get(&id).await?;
+    let dir = store::backups_dir().join("servidor").join(crate::term::safe(&l.conn.name));
+    let backup = crate::safesave::overwrite(l.sftp()?, &path, &encoding::encode(&text, encoding, eol), &dir).await?;
+    let modified = l.sftp()?.metadata(path).await.ok().and_then(|m| m.mtime).unwrap_or(0) as i64;
+    Ok(Overwritten { modified, backup: backup.to_string_lossy().to_string() })
 }
 
-/// Borra el temporal y pide escribir encima del original.
-async fn discard_tmp(sftp: &SftpSession, tmp: String) -> CmdResult<bool> {
-    let _ = sftp.remove_file(tmp).await;
-    Ok(false)
-}
-
-/// Sobrescribe el archivo conservando sus permisos (no cambia el propietario).
-pub async fn write_all(l: &Live, path: &str, bytes: &[u8]) -> CmdResult<()> {
-    use russh_sftp::protocol::OpenFlags;
-    let mut f = l.sftp()?.open_with_flags(path, OpenFlags::CREATE | OpenFlags::TRUNCATE | OpenFlags::WRITE).await.map_err(|e| sftp_err(path, e))?;
-    f.write_all(bytes).await.map_err(|e| sftp_err(path, e))?;
-    f.flush().await.map_err(|e| sftp_err(path, e))?;
-    f.shutdown().await.map_err(|e| sftp_err(path, e))?;
-    Ok(())
+/// 2.3.1: tras un guardado sin confirmar, ¿lo que hay en el servidor es este
+/// texto? Devuelve su fecha, o None si es otra versión.
+#[tauri::command]
+pub async fn sftp_check_saved(state: tauri::State<'_, Sftp>, id: String, path: String, text: String, encoding: Encoding, eol: Eol) -> CmdResult<Option<i64>> {
+    let l = state.get(&id).await?;
+    if !crate::safesave::holds(l.sftp()?, &id, &path, &encoding::encode(&text, encoding, eol)).await? {
+        return Ok(None);
+    }
+    let m = l.sftp()?.metadata(path.clone()).await.map_err(|e| sftp_err(&path, e))?;
+    Ok(Some(m.mtime.unwrap_or(0) as i64))
 }
 
 #[tauri::command]
@@ -1311,10 +1286,7 @@ pub async fn sftp_mkdir(state: tauri::State<'_, Sftp>, id: String, path: String)
 #[tauri::command]
 pub async fn sftp_create_file(state: tauri::State<'_, Sftp>, id: String, path: String) -> CmdResult<()> {
     let l = state.get(&id).await?;
-    if l.sftp()?.try_exists(path.clone()).await.unwrap_or(false) {
-        return Err(E::msg(format!("Ya existe «{path}»")));
-    }
-    write_all(&l, &path, b"").await
+    crate::safesave::create_empty(l.sftp()?, &path).await
 }
 
 #[tauri::command]
@@ -1409,7 +1381,9 @@ pub struct RStat {
 #[tauri::command]
 pub async fn sftp_stat(state: tauri::State<'_, Sftp>, id: String, path: String) -> CmdResult<RStat> {
     let l = state.get(&id).await?;
-    Ok(match l.sftp()?.metadata(path).await {
+    Ok(match l.sftp()?.metadata(path.clone()).await {
+        // Un corte o la falta de permiso no son «no existe».
+        Err(e) if !crate::safesave::is_missing(&e) => return Err(sftp_err(&path, e)),
         Ok(m) => RStat { exists: true, dir: m.is_dir(), size: m.size.unwrap_or(0), modified: m.mtime.unwrap_or(0) as i64 },
         Err(_) => RStat { exists: false, dir: false, size: 0, modified: 0 },
     })
@@ -1516,6 +1490,7 @@ mod legacy_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::io::AsyncWriteExt;
 
     #[test]
     fn team_file_is_read_only_and_prefixed() {
@@ -1542,6 +1517,16 @@ mod tests {
         assert_eq!(parse_team(r#"[{"id":"x","name":"a","host":"h"}]"#).unwrap()[0].id, "equipo-x");
         assert!(parse_team("hola").is_err());
         assert!(parse_team("{}").is_err());
+    }
+
+    /// Escribe directamente, para preparar las pruebas.
+    async fn write_all(l: &Live, path: &str, bytes: &[u8]) -> CmdResult<()> {
+        use russh_sftp::protocol::OpenFlags;
+        let mut f = l.sftp()?.open_with_flags(path, OpenFlags::CREATE | OpenFlags::TRUNCATE | OpenFlags::WRITE).await.map_err(|e| sftp_err(path, e))?;
+        f.write_all(bytes).await.map_err(|e| sftp_err(path, e))?;
+        f.flush().await.map_err(|e| sftp_err(path, e))?;
+        f.shutdown().await.map_err(|e| sftp_err(path, e))?;
+        Ok(())
     }
 
     fn env(k: &str) -> String {
@@ -1621,11 +1606,30 @@ mod tests {
             assert_eq!(read_all(&l, &join(&root, "conf.txt")).await.unwrap(), b"version nueva!");
         }
 
-        // Carpeta sin permiso de escritura: se escribe encima, como antes.
+        // Carpeta sin permiso de escritura: no se toca hasta que se elige escribir encima, con copia.
         assert_eq!(exec(&l, &format!("chmod 555 '{root}'"), EXEC_TIMEOUT).await.unwrap().code, Some(0));
-        write_safe(&l, &join(&root, "conf.txt"), b"otra").await.unwrap();
+        let conf = join(&root, "conf.txt");
+        assert_eq!(crate::safesave::save(s, "prueba", &conf, b"otra").await.unwrap_err().code, "unsafe_replace");
+        assert_eq!(read_all(&l, &conf).await.unwrap(), b"version nueva!");
+        let copy = crate::safesave::overwrite(s, &conf, b"otra", src.path()).await.unwrap();
+        assert_eq!(std::fs::read(copy).unwrap(), b"version nueva!");
+        // Subir ahí tampoco lo toca; si se pide, escribe encima.
+        std::fs::write(&f, "subida").unwrap();
+        let mut up = JobReq { direction: "up".into(), local: f.to_string_lossy().to_string(), remote: root.clone(), ..Default::default() };
+        assert_eq!(run_transfer(&l, &up, &mut p, &hooks).await.unwrap_err().code, "unsafe_replace");
+        assert_eq!(read_all(&l, &conf).await.unwrap(), b"otra");
+        up.overwrite = true;
+        run_transfer(&l, &up, &mut p, &hooks).await.unwrap();
+        assert_eq!(read_all(&l, &conf).await.unwrap(), b"subida");
         exec(&l, &format!("chmod 755 '{root}'"), EXEC_TIMEOUT).await.unwrap();
-        assert_eq!(read_all(&l, &join(&root, "conf.txt")).await.unwrap(), b"otra");
+        // A través de un enlace: cambia el archivo y el enlace sigue ahí. Y uno nuevo.
+        exec(&l, &format!("ln -s conf.txt '{root}/enlace.txt'"), EXEC_TIMEOUT).await.unwrap();
+        crate::safesave::save(s, "prueba", &join(&root, "enlace.txt"), b"por el enlace").await.unwrap();
+        assert_eq!(read_all(&l, &conf).await.unwrap(), b"por el enlace");
+        assert!(s.symlink_metadata(join(&root, "enlace.txt")).await.unwrap().is_symlink());
+        crate::safesave::save(s, "prueba", &join(&root, "nuevo.txt"), b"n").await.unwrap();
+        assert!(crate::safesave::create_empty(s, &join(&root, "nuevo.txt")).await.is_err());
+        assert_eq!(read_all(&l, &join(&root, "nuevo.txt")).await.unwrap(), b"n");
         assert!(list(&l, &root).await.unwrap().iter().all(|e| !e.name.contains("drakode-tmp")));
         remove_tree(&l, &root).await.unwrap();
 
@@ -1674,9 +1678,14 @@ mod tests {
             files_total: 0,
             speed: 0,
             message: String::new(),
+            can_overwrite: false,
         };
         let e = run_transfer(&l, &req, &mut p, &Hooks { emit: &quiet, ctl: &pause_once }).await.unwrap_err();
         assert_eq!(e.code, "paused");
+        // A medias se llama de otra forma: con su nombre aún no hay nada.
+        let half = join(&rdir, "paquete/sub/big.bin");
+        assert!(!l.sftp().unwrap().try_exists(half.clone()).await.unwrap());
+        assert!(l.sftp().unwrap().try_exists(format!("{half}.drakode-part")).await.unwrap());
         req.resume = true;
         run_transfer(&l, &req, &mut p, &Hooks { emit: &quiet, ctl: &|| None }).await.unwrap();
         assert_eq!(p.files_done, 2);
@@ -1708,8 +1717,8 @@ mod tests {
         let rpack = join(&rdir, "paquete");
         std::fs::write(pack.join("nuevo.cfg"), "x=1").unwrap();
         std::fs::write(pack.join("a.txt"), "hola, otra vez").unwrap();
-        let (lt, _) = crate::sync::local_tree(&pack, &[]).unwrap();
-        let (rt, _) = crate::sync::remote_tree(&l, &rpack, &[]).await.unwrap();
+        let lt = crate::sync::local_tree(&pack, &[]).unwrap();
+        let rt = crate::sync::remote_tree(&l, &rpack, &[]).await.unwrap();
         let (acts, same) = crate::sync::plan(&lt, &rt, true, false);
         let mut rels: Vec<&str> = acts.iter().map(|a| a.rel.as_str()).collect();
         rels.sort();
@@ -1727,7 +1736,7 @@ mod tests {
             };
             run_transfer(&l, &r, &mut p, &Hooks { emit: &quiet, ctl: &|| None }).await.unwrap();
         }
-        let (rt, _) = crate::sync::remote_tree(&l, &rpack, &[]).await.unwrap();
+        let rt = crate::sync::remote_tree(&l, &rpack, &[]).await.unwrap();
         assert!(crate::sync::plan(&lt, &rt, true, false).0.is_empty());
         // Subida exacta a una carpeta que no existe: se crea.
         let deep = join(&rdir, "x/y/z.txt");
@@ -1755,15 +1764,88 @@ mod tests {
         };
         let rep = crate::backup::run(&l, &breq, out.path()).await.unwrap();
         assert_eq!(rep.files, 2, "{rep:?}");
+        assert!(rep.complete, "que falte una ruta de la lista no la deja a medias");
         assert_eq!(rep.missing, vec!["/no/existe"]);
         assert_eq!(rep.commands, 1);
         let copied = crate::backup::local_for(out.path(), &join(&rpack, "sub/big.bin"));
-        assert_eq!(std::fs::read(copied).unwrap(), big);
+        assert_eq!(std::fs::read(&copied).unwrap(), big);
+        // Lo copiado se puede devolver al servidor tal cual estaba.
+        l.sftp().unwrap().remove_file(join(&rpack, "sub/big.bin")).await.unwrap();
+        crate::safesave::save(l.sftp().unwrap(), "prueba", &join(&rpack, "sub/big.bin"), &std::fs::read(&copied).unwrap()).await.unwrap();
+        assert_eq!(read_all(&l, &rbig).await.unwrap(), big);
         let cmd = std::fs::read_to_string(out.path().join("comandos").join("01_echo_hola-copia.txt")).unwrap();
         assert!(cmd.contains("hola-copia"));
         assert!(std::fs::read_to_string(out.path().join("resumen.txt")).unwrap().contains("(no existe) /no/existe"));
 
         remove_tree(&l, &rdir).await.unwrap();
+    }
+
+    /// 2.3.1: al sincronizar solo se borra cuando todo ha llegado bien.
+    #[tokio::test]
+    #[ignore = "necesita un servidor SSH real (ver el comentario del módulo)"]
+    async fn sync_real() {
+        use crate::sync::{finish, review, SyncProgress};
+        use crate::transfers::{run_transfer, End, Hooks, JobReq, Progress};
+        let l = connect_with(&test_conn(), &env("DRAKODE_TEST_PASS")).await;
+        let s = l.sftp().unwrap();
+        let root = join(&s.canonicalize(".").await.unwrap().to_string(), "drakode-sync");
+        let _ = remove_tree(&l, &root).await;
+        let names = |v: Vec<crate::fsops::Entry>| v.into_iter().map(|e| e.name).collect::<Vec<_>>().join(" ");
+        let ends =
+            |n: usize, state: &str| (1..=n as u64).map(|id| End { id, state: state.into(), name: "x".into(), message: String::new() }).collect::<Vec<_>>();
+        for up in [true, false] {
+            let d = tempfile::tempdir().unwrap();
+            let here = d.path().to_string_lossy().to_string();
+            s.create_dir(root.clone()).await.unwrap();
+            // Origen: nuevo.txt. Destino: sobra.txt.
+            let (lf, rf) = if up { ("nuevo.txt", "sobra.txt") } else { ("sobra.txt", "nuevo.txt") };
+            std::fs::write(d.path().join(lf), lf).unwrap();
+            write_all(&l, &join(&root, rf), rf.as_bytes()).await.unwrap();
+            let (r, _) = review(&l, "prueba", &here, &root, up, true, &[]).await.unwrap();
+            let sel = r.actions.clone();
+            assert_eq!(sel.len(), 2);
+            // Copia fallida, cancelada, que falta o conexión caída: cero borrados.
+            for e in [ends(1, "error"), ends(1, "cancelled"), vec![], ends(1, "done")] {
+                let p = finish(Ok(&l), &r, &sel, &e, SyncProgress::default(), |_| {}).await;
+                assert_eq!((p.state.as_str(), p.deleted, p.kept), ("stopped", 0, 1), "{e:?}");
+            }
+            let p = finish(Err(E::msg("sin conexión")), &r, &sel, &ends(1, "done"), SyncProgress::default(), |_| {}).await;
+            assert_eq!((p.state.as_str(), p.deleted), ("stopped", 0));
+            // Con la copia hecha de verdad, se borra lo que sobra y nada más.
+            let req = JobReq {
+                direction: if up { "up" } else { "down" }.into(),
+                local: d.path().join("nuevo.txt").to_string_lossy().to_string(),
+                remote: join(&root, "nuevo.txt"),
+                exact: true,
+                ..Default::default()
+            };
+            run_transfer(&l, &req, &mut Progress::for_test(), &Hooks { emit: &|_| {}, ctl: &|| None }).await.unwrap();
+            let p = finish(Ok(&l), &r, &sel, &ends(1, "done"), SyncProgress::default(), |_| {}).await;
+            assert_eq!((p.state.as_str(), p.deleted, p.kept), ("done", 1, 0), "{p:?}");
+            assert_eq!(names(list(&l, &root).await.unwrap()), "nuevo.txt");
+            assert_eq!(names(crate::fsops::list_dir(here.clone()).await.unwrap()), "nuevo.txt");
+            // Un plan que solo borra también vale; si lo que sobra cambia, no.
+            let extra = if up { join(&root, "otro.txt") } else { String::new() };
+            let put = |t: &'static str| {
+                let (l, extra, f) = (&l, extra.clone(), d.path().join("otro.txt"));
+                async move {
+                    if extra.is_empty() {
+                        std::fs::write(f, t).unwrap();
+                    } else {
+                        write_all(l, &extra, t.as_bytes()).await.unwrap();
+                    }
+                }
+            };
+            put("uno").await;
+            let (r, _) = review(&l, "prueba", &here, &root, up, true, &[]).await.unwrap();
+            put("cambiado").await;
+            let p = finish(Ok(&l), &r, &r.actions, &[], SyncProgress::default(), |_| {}).await;
+            assert_eq!((r.actions.len(), p.state.as_str(), p.deleted), (1, "stopped", 0));
+            let (r, _) = review(&l, "prueba", &here, &root, up, true, &[]).await.unwrap();
+            let p = finish(Ok(&l), &r, &r.actions, &[], SyncProgress::default(), |_| {}).await;
+            assert_eq!((p.state.as_str(), p.deleted), ("done", 1), "{p:?}");
+            remove_tree(&l, &root).await.unwrap();
+        }
     }
 
     #[tokio::test]
@@ -1807,11 +1889,11 @@ mod tests {
         let mut attrs = russh_sftp::client::fs::Metadata::empty();
         attrs.permissions = Some(0o640);
         l.sftp().unwrap().set_metadata(p.clone(), attrs).await.unwrap();
-        write_safe(&l, &p, b"version segura").await.unwrap();
+        crate::safesave::save(l.sftp().unwrap(), "prueba", &p, b"version segura").await.unwrap();
         assert_eq!(read_all(&l, &p).await.unwrap(), b"version segura");
         let perms = l.sftp().unwrap().metadata(p.clone()).await.unwrap().permissions.unwrap_or(0) & 0o777;
         assert_eq!(perms, 0o640);
-        assert!(!l.sftp().unwrap().try_exists(join(&dir, ".script.ps1.drakode-tmp")).await.unwrap());
+        assert!(list(&l, &dir).await.unwrap().iter().all(|e| !e.name.contains("drakode-tmp")));
         write_all(&l, &p, b"corto").await.unwrap();
         // lectura desde un desplazamiento (seguir el final)
         let lp = join(&dir, "messages");

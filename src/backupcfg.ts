@@ -40,7 +40,7 @@ function describe(r: BackupReport): string {
   if (r.commands) parts.push(`${r.commands} ${r.commands === 1 ? "comando" : "comandos"}`);
   let t = parts.join(" y ");
   if (r.missing.length) t += `\nNo existen: ${r.missing.join(", ")}`;
-  if (r.errors.length) t += `\nAvisos: ${r.errors.slice(0, 4).join(" · ")}`;
+  if (r.errors.length) t += `\nFaltan cosas por copiar: ${r.errors.slice(0, 4).join(" · ")}${r.errors.length > 4 ? ` · y ${r.errors.length - 4} más (ver resumen.txt)` : ""}`;
   return t;
 }
 
@@ -55,7 +55,7 @@ export async function configBackup(c: Conn) {
   try {
     const r = await runOne(c);
     if (!r) return;
-    await offerOpen(`Copia de ${c.name} hecha`, `${describe(r)}\n\nEn ${r.dir}`, r.dir);
+    await offerOpen(r.complete ? `Copia de ${c.name} hecha` : `Copia de ${c.name} INCOMPLETA`, `${describe(r)}\n\nEn ${r.dir}`, r.dir);
   } catch (e) {
     toast(errMsg(e), "error", 8000);
   }
@@ -76,7 +76,7 @@ export async function configBackupAll(conns: Conn[]) {
         continue;
       }
       last = r.dir;
-      lines.push(`✓ ${c.name}: ${describe(r).split("\n")[0]}${r.missing.length || r.errors.length ? " (con avisos, ver resumen.txt)" : ""}`);
+      lines.push(`${r.complete ? "✓" : "⚠"} ${c.name}: ${r.complete ? "" : "INCOMPLETA, "}${describe(r).split("\n")[0]}${r.missing.length || r.errors.length ? " (con avisos, ver resumen.txt)" : ""}`);
     } catch (e) {
       lines.push(`✗ ${c.name}: ${errMsg(e)}`);
     }

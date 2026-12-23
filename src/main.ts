@@ -1,6 +1,7 @@
 // Arranque de Drakode: monta la ventana y conecta las piezas.
 import "./styles.css";
 import "./diseno.css";
+import "./effects.css";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { listen } from "@tauri-apps/api/event";
@@ -11,12 +12,13 @@ import { installShortcuts } from "./commands";
 import { installHistoryPanel } from "./historyview";
 import { renderClosed, renderHome, welcome } from "./inicio";
 import { RemoteView } from "./remote";
+import { bootScene, fxReady } from "./effects";
 import { FilesTab, filesActive, openFiles } from "./filestab";
 import { flushHistory } from "./cmdhistory";
-import { flushSettings, loadSettings, onSettingsChange, settings } from "./settings";
+import { flushSettings, loadSettings, onSettingsChange, onSettingsReset, retrySettings, settings, settingsError } from "./settings";
 import { Sidebar } from "./sidebar";
 import { titlebar, Toolbar } from "./toolbar";
-import { initTooltips, toast } from "./ui";
+import { ask, initTooltips, toast } from "./ui";
 import { errMsg, h } from "./util";
 import { TextTab, Workspace } from "./workspace";
 
@@ -54,6 +56,8 @@ async function main() {
   const statusSlot = h("div");
   const dropOverlay = h("div.drop-overlay", null, "Suelta para abrir");
   root.append(tb.el, bodySlot, statusSlot, dropOverlay);
+  // 2.3.1: el logo se dibuja y de él sale la ventana.
+  const boot = getCurrentWindow().label === "main" && (await fxReady()) ? bootScene(() => ws.isEmpty()) : null;
 
   const computeTitle = () => {
     const t = ws.active;
@@ -99,6 +103,13 @@ async function main() {
   onSettingsChange(() => {
     sidebar.setVisible(settings.sidebar);
     refreshChrome();
+  });
+  // 2.3.1: lo que cambia sin tocarlo aquí se tiene que ver también.
+  onSettingsReset((keys) => {
+    ws.applySettings();
+    sidebar.connsChanged();
+    if (keys.includes("idleMinutes")) import("./idle").then((m) => m.startIdle());
+    for (const t of ws.allTabs()) (t as { settingsReset?: (k: string[]) => void }).settingsReset?.(keys);
   });
   sidebar.setVisible(settings.sidebar);
   // 1.6: abre el último panel (por defecto, Conexiones) sin cambiar si estaba escondido.
@@ -212,9 +223,18 @@ async function main() {
       // 1.7: se guarda ANTES de preguntar (al cerrar, las pestañas aún están abiertas).
       await ws.saveSessionNow().catch(() => {});
       if (!((await remote.confirmQuit()) && (await ws.confirmQuit()))) return;
-      await ws.clearDrafts().catch(() => {});
       // Los ajustes se guardan con retardo: los últimos no se pierden al salir.
-      await flushSettings();
+      while (!(await flushSettings())) {
+        const r = await ask("Hay cambios en los ajustes sin guardar", `${settingsError()}\n\nSi cierras ahora, se pierden.`, [
+          { label: "Cerrar igual", value: "close", danger: true },
+          { label: "No cerrar", value: "" },
+          { label: "Reintentar", value: "retry", primary: true },
+        ], "");
+        if (!r) return;
+        if (r === "close") break;
+        retrySettings();
+      }
+      await ws.clearDrafts().catch(() => {});
       await flushHistory();
       await win.destroy();
     } catch (e) {
@@ -235,7 +255,7 @@ async function main() {
       e.preventDefault();
       // Clic derecho fuera de la selección: mueve el cursor allí (como el Bloc de notas).
       const pos = v.posAtCoords({ x: e.clientX, y: e.clientY });
-      if (pos !== null && !v.state.selection.ranges.some((r) => pos >= r.from && pos <= r.to)) v.dispatch({ selection: { anchor: pos } });
+      if (pos !== null && !v.state.selection.ranges.some((r) => pos >= r.from && pos <= r.to)) v.dispatch({ selection: { anchor: pos }, userEvent: "select.pointer" });
       import("./editmenu").then((m) => m.editorMenu(v, e.clientX, e.clientY));
       return;
     }
@@ -251,7 +271,7 @@ async function main() {
       // 1.7: donde estaba la última vez (con un límite: si tarda, se enseña igual).
       await Promise.race([import("./winstate").then((m) => m.restoreBounds()), new Promise((r) => setTimeout(r, 150))]).catch(() => {});
     }
-    win.show().catch(() => {});
+    win.show().catch(() => {}).then(() => boot?.play());
     const ui = Math.round(performance.now() - t0);
     Promise.all([api.startupMs(), api.startupMarks().catch(() => "")]).then(([total, marks]) => {
       setStartupTimes({ total, ui });

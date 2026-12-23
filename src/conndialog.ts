@@ -7,7 +7,7 @@ import { app } from "./app";
 import { I } from "./icons";
 import { settings } from "./settings";
 import { bwState, unlock } from "./bwkey";
-import { pickEntry, vaultEntries } from "./connedit";
+import { pickEntry, vaultEntries, vaultProblem } from "./connedit";
 import { isBwName, parsePasted } from "./connparse";
 import { norm } from "./connsearch";
 import { confirm, iconButton, modal, prompt, toast } from "./ui";
@@ -301,7 +301,15 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
         syncProto();
         const entry = async () => {
           const flat = (x: string) => norm(x).replace(/\s+/g, " ").trim();
-          const list = await vaultEntries().catch(() => [] as BwEntry[]);
+          let list: BwEntry[] = [];
+          try {
+            list = await vaultEntries();
+          } catch (err) {
+            if (seq !== smartSeq || done) return;
+            clear(smartMsg);
+            smartMsg.append(vaultProblem(err, entry));
+            return;
+          }
           if (seq !== smartSeq || done) return;
           const e = list.find((x) => flat(x.name) === flat(t));
           clear(smartMsg);

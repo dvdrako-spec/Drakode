@@ -9,6 +9,7 @@ import { settings, update } from "./settings";
 import { confirm, prompt, toast } from "./ui";
 import { I } from "./icons";
 import { clear, errCode, errMsg, h, svg } from "./util";
+import { vaultProblem } from "./connedit";
 
 type Row = (label: string, desc: string, control: HTMLElement) => void;
 
@@ -203,7 +204,7 @@ async function importPreview(out: HTMLElement) {
     plan = await api.bwImportPlan();
   } catch (e) {
     clear(out);
-    out.append(h("span.err", null, errMsg(e)));
+    out.append(vaultProblem(e, () => importPreview(out)));
     return;
   }
   clear(out);
@@ -211,8 +212,7 @@ async function importPreview(out: HTMLElement) {
   for (const c of plan.conns) groups.set(c.group, [...(groups.get(c.group) || []), c]);
   out.append(h("div", null, h("b", null, `${plan.conns.length} ${plan.conns.length === 1 ? "conexión" : "conexiones"} en ${groups.size} carpeta${groups.size === 1 ? "" : "s"}`),
     h("span.muted", null, ` · guías CONEXIONES: ${plan.guides.length ? plan.guides.join(", ") : "ninguna"}`)),
-    h("div.muted", null, plan.collection ? `Leída solo la colección ${plan.collection}.` : `Tu cuenta no tiene la colección CLIENTES: se ha leído la bóveda entera.${plan.ignored ? ` ${plan.ignored} ${plan.ignored === 1 ? "entrada que no parece una conexión se ha dejado" : "entradas que no parecen conexiones se han dejado"} fuera.` : ""}`));
-  if (plan.warning) out.append(h("div.err", null, plan.warning));
+    h("div.muted", null, plan.collection ? `Leída solo la colección ${plan.collection}.` : `Tu cuenta no tiene la colección CLIENTES: con tu permiso, se ha leído la bóveda entera.${plan.ignored ? ` ${plan.ignored} ${plan.ignored === 1 ? "entrada que no parece una conexión se ha dejado" : "entradas que no parecen conexiones se han dejado"} fuera.` : ""}`));
   if (plan.conns.length) {
     out.append(h("div", { style: { display: "flex", gap: "8px", flexWrap: "wrap" } },
       h("button.btn.small.danger", { onclick: () => apply(plan, true, out) }, "Sustituir todas mis conexiones"),
@@ -270,13 +270,20 @@ async function apply(plan: BwImportPlan, replace: boolean, out: HTMLElement) {
   try {
     const n = await api.bwImportApply(plan.conns, replace);
     // 2.0: 【ACCESO】 de cada cliente para la ficha y el menú «Acceso del cliente».
-    await import("./bwkey").then((m) => m.saveAccess(plan.access || []));
+    const saveAccess = () => import("./bwkey").then((m) => m.saveAccess(plan.access || []));
+    let accessError = "";
+    await saveAccess().catch((e) => (accessError = errMsg(e)));
     // 2.3: si la carpeta del cliente cambia de mayúsculas o espacios, conserva su color y su historial.
     await keepClientData(plan.conns.map((c) => c.group.split("/")[0]));
     await app.remote.reloadConns();
     app.sidebar.connsChanged();
     clear(out);
     out.append(h("span.ok", null, `Listo: ${n} conexiones cargadas desde Bitwarden. Las tienes en Conexiones (Ctrl+Mayús+K).`));
+    if (accessError) {
+      const row = h("div.err", null, `Los accesos de cada cliente (VPN y otros usuarios) no se han podido guardar y siguen los de antes: ${accessError} `,
+        h("button.btn.small", { onclick: () => saveAccess().then(() => row.replaceWith(h("div.ok", null, "Accesos guardados.")), (e) => toast(errMsg(e), "error")) }, "Reintentar"));
+      out.append(row);
+    }
   } catch (e) {
     toast(errMsg(e), "error");
   }

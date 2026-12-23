@@ -25,6 +25,8 @@ impl E {
     }
     pub fn io(path: &str, e: std::io::Error) -> Self {
         let m = match e.kind() {
+            // Ya trae su explicación (p. ej. por qué no se guardó).
+            _ if e.get_ref().is_some() => format!("«{path}»: {e}"),
             std::io::ErrorKind::NotFound => format!("No existe «{path}»"),
             std::io::ErrorKind::PermissionDenied => format!("Sin permiso para «{path}»"),
             _ => format!("«{path}»: {e}"),

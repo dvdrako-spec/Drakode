@@ -62,6 +62,12 @@ class SettingsTab extends CustomTab {
     this.render();
   }
 
+  /** 2.3.1: un ajuste ha cambiado sin tocarlo aquí: se vuelve a pintar lo que se ve. */
+  settingsReset(keys: string[]) {
+    if (!this.query && (["perfiles", "pruebas", "acerca"].includes(this.section) || (this.section === "bitwarden" && !keys.includes("bitwarden")))) return;
+    this.render();
+  }
+
   /** 2.0: buscador de Ajustes (filtra las opciones de todas las secciones). */
   private query = "";
   private searchInput: HTMLInputElement | null = null;
@@ -198,8 +204,9 @@ class SettingsTab extends CustomTab {
     this.body.append(h("h2", null, "General"), h("p.desc", null, "Aspecto de Drakode."));
     this.row("Tema", "Claro, oscuro o el de Windows.", this.select(settings.theme, [["system", "Automático (como Windows)"], ["light", "Claro"], ["dark", "Oscuro"]], (v) => update({ theme: v })));
     this.row("Efecto Mica", "Fondo translúcido de Windows 11 en el marco de la ventana. En Windows 10, en máquinas virtuales o sin tarjeta gráfica se queda el color sólido.", this.toggle(settings.mica, (v) => update({ mica: v })));
+    this.row("Efectos animados", "El logo al arrancar y al conectar, el color que recorre la ventana al cambiar de cliente, la llave de Bitwarden y el ✓ de las subidas. «Automático» los quita solo en máquinas virtuales, en PCs justos y si Windows tiene las animaciones desactivadas.", this.select(settings.effects || "auto", [["auto", "Automático"], ["on", "Siempre"], ["off", "Nunca"]], (v) => update({ effects: v })));
     this.row("Letra de la terminal", "También con Ctrl + y Ctrl − dentro de la terminal; Ctrl 0 vuelve a la normal.", this.select(settings.termFontSize, [...new Set([12, 13, 14, 15, 16, 17, 18, 20, 22, 24, settings.termFontSize])].sort((a, b) => a - b).map((n) => [n, n === 15 ? "15 px (normal)" : `${n} px`] as [number, string]), (v) => update({ termFontSize: v })));
-    this.row("Terminal por bloques", "Una línea fina separa cada comando. Un clic en el comando lo destaca con su salida y apaga el resto; Esc vuelve.", this.toggle(settings.termBlocks, (v) => update({ termBlocks: v })));
+    this.row("Destacar comandos con un clic", "Un clic en un comando de la terminal lo destaca con su salida y apaga el resto; Esc vuelve.", this.toggle(settings.termBlocks, (v) => update({ termBlocks: v })));
     this.row("Terminal acelerado por la tarjeta gráfica", "Dibuja la terminal con la GPU (más fluido con mucha salida). «Automático» lo quita solo en máquinas virtuales y PCs sin tarjeta. Se aplica a las terminales nuevas.", this.select(settings.termGpu || "auto", [["auto", "Automático"], ["on", "Siempre"], ["off", "Nunca"]], (v) => update({ termGpu: v })));
     this.row("Modo demo (para vídeos)", "Enseña clientes, IP, equipos y usuarios ficticios en el árbol, las fichas y la salida de la terminal. Las conexiones de verdad siguen funcionando, pero no se pueden editar mientras está activo. Abre las pestañas después de activarlo.", this.toggle(!!settings.demoMode, async (v) => {
       update({ demoMode: v });

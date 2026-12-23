@@ -1,7 +1,7 @@
-// 2.3 (prototipo v9): la terminal por bloques. Una línea fina separa cada
-// comando del anterior y, al hacer clic en él, el comando y su salida crecen
+// 2.3 (prototipo v9): al hacer clic en un comando, él y su salida crecen
 // mientras el resto se apaga: para explicar una salida sin que nadie se pierda.
-import type { IBufferCell, IBufferLine, IMarker, Terminal } from "@xterm/xterm";
+// La terminal se ve seguida: sin líneas ni horas entre comandos (2.3.1).
+import type { IBufferCell, IBufferLine, Terminal } from "@xterm/xterm";
 import { splitPrompt } from "./termcolor";
 import { settings } from "./settings";
 import { P } from "./presentstate";
@@ -12,7 +12,6 @@ import { writeClip } from "./clip";
 const MAX_ROWS = 600;
 
 export class Blocks {
-  private marks: IMarker[] = [];
   /** Lo que hay antes del comando en los que ya se han escrito («mxone@MX1:~$ »). */
   private prompts = new Set<string>();
   private view: HTMLElement | null = null;
@@ -22,7 +21,7 @@ export class Blocks {
   private refresh = 0;
   private down: { x: number; y: number } | null = null;
 
-  constructor(private term: Terminal, private host: HTMLElement) {
+  constructor(private term: Terminal, private host: HTMLElement, private toEditor: (text: string) => void) {
     this.hover = h("div.tb-hover");
     host.appendChild(this.hover);
     host.addEventListener("mousedown", (e) => {
@@ -57,27 +56,12 @@ export class Blocks {
     return settings.termBlocks && this.buf.type === "normal" && this.term.modes.mouseTrackingMode === "none";
   }
 
-  /** Se va a mandar un Intro: si la línea es un comando, empieza un bloque. */
+  /** Se va a mandar un Intro: si la línea es un comando, se aprende su prompt. */
   mark() {
     if (this.buf.type !== "normal") return;
-    const cur = this.buf.baseY + this.buf.cursorY;
-    const y = this.lineStart(cur);
-    const sp = splitPrompt(this.text(y));
+    const sp = splitPrompt(this.text(this.lineStart(this.buf.baseY + this.buf.cursorY)));
     if (!sp?.command.trim()) return;
     this.learn(sp.prompt);
-    if (!settings.termBlocks || this.marks.some((m) => m.line === y)) return;
-    const marker = this.term.registerMarker(y - cur);
-    if (!marker) return;
-    this.marks.push(marker);
-    marker.onDispose(() => (this.marks = this.marks.filter((m) => m !== marker)));
-    const time = new Date().toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" });
-    const roomy = this.text(y).length + 10 < this.term.cols;
-    const deco = this.term.registerDecoration({ marker, x: 0, width: this.term.cols, height: 1, layer: "top" });
-    deco?.onRender((el) => {
-      el.classList.add("tb-mark");
-      el.style.width = "100%";
-      if (roomy && el.textContent !== time) el.textContent = time;
-    });
   }
 
   private learn(prompt: string) {
@@ -232,17 +216,25 @@ export class Blocks {
       this.cells(l, pre);
     }
     if (full > end) pre.append(`\n… ${full - end} líneas más`);
-    const copy = h("button.tb-act", { onclick: () => {
+    const output = () => {
       const lines: string[] = [];
       for (let y = out; y <= full; y++) if (!b.getLine(y)?.isWrapped) lines.push(this.text(y));
-      writeClip(lines.join("\n")).then((ok) => { copy.lastChild!.textContent = ok ? "Copiada" : "No se pudo copiar"; }).catch(() => {});
+      return lines.join("\n");
+    };
+    const edit = h("button.tb-act", { onclick: () => {
+      const text = output();
+      this.close();
+      this.toEditor(text);
+    } }, svg(I.newFile), h("span", null, "Abrir en el editor"));
+    const copy = h("button.tb-act", { onclick: () => {
+      writeClip(output()).then((ok) => { copy.lastChild!.textContent = ok ? "Copiada" : "No se pudo copiar"; }).catch(() => {});
       this.term.focus();
     } }, svg(I.copy), h("span", null, "Copiar la salida"));
     const box = this.host.getBoundingClientRect();
     // Crece lo que quepa a lo ancho, sin partir las tablas.
     const grow = Math.max(1, Math.min(1.35, (box.width - 90) / (cols * size * 0.602)));
     const card = h("div.tb-card", { style: { fontSize: `${(size * grow).toFixed(1)}px` } },
-      h("div.tb-cmd", null, h("span.tb-prompt", null, head?.prompt || ""), h("b", null, head?.command || ""), h("span.grow"), copy),
+      h("div.tb-cmd", null, h("span.tb-prompt", null, head?.prompt || ""), h("b", null, head?.command || ""), h("span.grow"), edit, copy),
       pre);
     if (!this.view) {
       this.view = h("div.tb-view", { onmousedown: (e: MouseEvent) => {
@@ -268,7 +260,7 @@ export class Blocks {
   }
 
   /** Una fila con sus colores. */
-  private cells(line: IBufferLine, into: HTMLElement) {
+  cells(line: IBufferLine, into: HTMLElement) {
     const n = line.translateToString(true).length;
     let cell: IBufferCell | undefined;
     let run = "";

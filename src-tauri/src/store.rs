@@ -19,9 +19,10 @@
 
 use crate::error::{CmdResult, E};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::OnceLock;
 use std::time::{Duration, SystemTime};
+use tauri::Emitter;
 
 fn exe_dir() -> Option<PathBuf> {
     std::env::current_exe().ok()?.parent().map(|p| p.to_path_buf())
@@ -263,6 +264,8 @@ pub fn read_json_strict<T: serde::de::DeserializeOwned>(p: &Path) -> CmdResult<O
     match std::fs::read_to_string(p) {
         Ok(s) => serde_json::from_str(&s).map(Some).map_err(|e| E::code("json", format!("«{}» está dañado: {e}", p.to_string_lossy()))),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        // Ni siquiera es texto.
+        Err(e) if e.kind() == std::io::ErrorKind::InvalidData => Err(E::code("json", format!("«{}» está dañado: {e}", p.to_string_lossy()))),
         Err(e) => Err(E::io(&p.to_string_lossy(), e)),
     }
 }
@@ -300,21 +303,78 @@ pub fn write_json<T: serde::Serialize>(file: &str, v: &T) -> CmdResult<()> {
 #[tauri::command]
 pub async fn load_store(name: String) -> CmdResult<serde_json::Value> {
     let p = store_path(&name)?;
-    match std::fs::read_to_string(&p) {
-        Ok(s) => Ok(serde_json::from_str(&s).unwrap_or_else(|_| {
+    let _g = files_lock();
+    match read_json_strict(&p) {
+        Ok(v) => Ok(v.unwrap_or_default()),
+        Err(e) => {
             // Se empieza de nuevo, pero lo dañado queda apartado por si se puede salvar.
-            keep_damaged(&p);
-            serde_json::Value::Null
-        })),
-        Err(_) => Ok(serde_json::Value::Null),
+            if e.code == "json" {
+                keep_damaged(&p);
+            }
+            Err(e)
+        }
     }
 }
 
 #[tauri::command]
-pub async fn save_store(name: String, value: serde_json::Value) -> CmdResult<()> {
+pub async fn save_store(window: tauri::Window, name: String, value: serde_json::Value) -> CmdResult<()> {
     let p = store_path(&name)?;
     let s = serde_json::to_string_pretty(&value)?;
-    crate::fsops::write_atomic(&p, s.as_bytes()).map_err(|e| E::io(&p.to_string_lossy(), e))
+    let _g = files_lock();
+    crate::fsops::write_atomic(&p, s.as_bytes()).map_err(|e| E::io(&p.to_string_lossy(), e))?;
+    if name == "bw-access" {
+        let _ = window.emit("access-changed", window.label());
+    }
+    Ok(())
+}
+
+type Json = serde_json::Map<String, serde_json::Value>;
+
+/// Lo que se ha guardado en los ajustes, para las demás ventanas. `rev` crece
+/// con cada escritura: dice qué cambio es el último.
+#[derive(serde::Serialize, Clone)]
+struct SettingsChange<'a> {
+    from: &'a str,
+    rev: u64,
+    patch: &'a Json,
+}
+
+#[derive(serde::Serialize)]
+pub struct SettingsSaved {
+    rev: u64,
+    /// Los ajustes como han quedado en el disco.
+    value: Json,
+}
+
+/// Lee, mezcla y escribe. `base`: con qué empezar si el archivo no existe o
+/// está dañado (en ese caso se aparta una copia). Si no se puede leer, falla
+/// sin tocarlo. Quien llama tiene puesto `files_lock`.
+fn merge_json(p: &Path, patch: &Json, base: Json) -> CmdResult<Json> {
+    let mut v = match read_json_strict::<Json>(p) {
+        Ok(v) => v.unwrap_or(base),
+        Err(e) if e.code == "json" => {
+            keep_damaged(p);
+            base
+        }
+        Err(e) => return Err(e),
+    };
+    v.extend(patch.iter().map(|(k, x)| (k.clone(), x.clone())));
+    let s = serde_json::to_string_pretty(&v)?;
+    crate::fsops::write_atomic(p, s.as_bytes()).map_err(|e| E::io(&p.to_string_lossy(), e))?;
+    Ok(v)
+}
+
+/// 2.3.1: guarda solo los ajustes que han cambiado, encima de lo que haya en
+/// el disco y con el candado puesto: dos ventanas a la vez no se pisan.
+#[tauri::command]
+pub async fn save_settings(window: tauri::Window, patch: Json, base: Json) -> CmdResult<SettingsSaved> {
+    static REV: AtomicU64 = AtomicU64::new(0);
+    let p = store_path("settings")?;
+    let _g = files_lock();
+    let value = merge_json(&p, &patch, base)?;
+    let rev = REV.fetch_add(1, Ordering::Relaxed) + 1;
+    let _ = window.emit("settings-changed", SettingsChange { from: window.label(), rev, patch: &patch });
+    Ok(SettingsSaved { rev, value })
 }
 
 #[tauri::command]
@@ -434,6 +494,63 @@ mod tests {
         assert_eq!(read_json_strict::<Vec<u8>>(&p).unwrap_err().code, "json");
         std::fs::write(&p, "[1,2]").unwrap();
         assert_eq!(read_json_strict::<Vec<u8>>(&p).unwrap(), Some(vec![1, 2]));
+    }
+
+    fn obj(v: serde_json::Value) -> Json {
+        v.as_object().unwrap().clone()
+    }
+
+    /// Dos ventanas guardando a la vez claves distintas: sobreviven todas.
+    #[test]
+    fn two_windows_do_not_overwrite_each_other() {
+        let t = tempfile::tempdir().unwrap();
+        let p = t.path().join("settings.json");
+        std::thread::scope(|s| {
+            for w in ["a", "b"] {
+                let p = &p;
+                s.spawn(move || {
+                    for i in 0..40 {
+                        let _g = files_lock();
+                        merge_json(p, &obj(serde_json::json!({ format!("{w}{i}"): i })), Json::new()).unwrap();
+                    }
+                });
+            }
+        });
+        assert_eq!(read_json_strict::<Json>(&p).unwrap().unwrap().len(), 80);
+    }
+
+    #[test]
+    fn settings_that_cannot_be_read_are_not_replaced() {
+        let t = tempfile::tempdir().unwrap();
+        let patch = obj(serde_json::json!({"theme": "dark"}));
+        let base = obj(serde_json::json!({"theme": "light", "wrap": true}));
+        // Una carpeta en su sitio: existe, pero no se puede leer.
+        let dir = t.path().join("carpeta.json");
+        std::fs::create_dir(&dir).unwrap();
+        assert_ne!(merge_json(&dir, &patch, base.clone()).unwrap_err().code, "json");
+        assert!(dir.is_dir());
+        // Dañado (también si no es texto): se aparta y se sigue con lo que tenía la ventana.
+        for (i, bad) in [&b"{\"theme\": "[..], b"\xff\xfe\x00"].into_iter().enumerate() {
+            let p = t.path().join(format!("{i}.json"));
+            std::fs::write(&p, bad).unwrap();
+            let v = merge_json(&p, &patch, base.clone()).unwrap();
+            assert_eq!(serde_json::Value::Object(v), serde_json::json!({"theme": "dark", "wrap": true}));
+            assert_eq!(std::fs::read(t.path().join(format!("{i}.json.danado"))).unwrap(), bad);
+        }
+    }
+
+    #[test]
+    fn failed_settings_write_keeps_the_old_file() {
+        let t = tempfile::tempdir().unwrap();
+        let p = t.path().join("settings.json");
+        std::fs::write(&p, r#"{"theme":"dark"}"#).unwrap();
+        let mut ro = std::fs::metadata(&p).unwrap().permissions();
+        let rw = ro.clone();
+        ro.set_readonly(true);
+        std::fs::set_permissions(&p, ro).unwrap();
+        assert!(merge_json(&p, &obj(serde_json::json!({"theme": "light"})), Json::new()).is_err());
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), r#"{"theme":"dark"}"#);
+        std::fs::set_permissions(&p, rw).unwrap();
     }
 
     #[test]

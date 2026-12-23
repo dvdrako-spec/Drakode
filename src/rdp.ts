@@ -6,6 +6,7 @@ import { listen } from "@tauri-apps/api/event";
 import { availableMonitors, getCurrentWindow, PhysicalPosition, PhysicalSize } from "@tauri-apps/api/window";
 import { api, Conn, RdpInput } from "./api";
 import { app } from "./app";
+import { flyToTab, fxOn, logoMark } from "./effects";
 import { extra, settings } from "./settings";
 import { I } from "./icons";
 import { ask, MenuItem, modal, prompt, toast } from "./ui";
@@ -341,10 +342,12 @@ export class RdpTab extends CustomTab {
       return;
     }
     const s = waits[Math.min(this.attempt, waits.length - 1)];
+    const first = this.justCut;
+    this.justCut = false;
     this.attempt++;
     this.phase = "closed";
     this.paint();
-    this.showOverlay(`Se cortó la conexión (${why}). Reconectando en ${s} s…`, true);
+    this.showOverlay(`Se cortó la conexión (${why}). Reconectando en ${s} s…`, true, first);
     this.reconnectTimer = window.setTimeout(() => this.connect(), s * 1000);
   }
 
@@ -354,8 +357,11 @@ export class RdpTab extends CustomTab {
       case "size":
         this.phase = "open";
         this.setDesktop(e.width, e.height);
-        this.hideOverlay();
+        this.cut = false;
         this.paint();
+        // 2.3.1: el escritorio ya se ve; el logo vuela por encima a su pestaña.
+        if (e.kind === "connected" && this.group?.active === this) flyToTab(this.overlay.querySelector(".fx-mark svg"), this.id);
+        this.hideOverlay();
         if (e.kind === "connected") {
           markOk(this.conn.id);
           api.rdpClipboard(this.rdpId).catch(() => {});
@@ -368,6 +374,7 @@ export class RdpTab extends CustomTab {
         clearTimeout(this.stableTimer);
         this.rdpId = 0;
         this.phase = "closed";
+        this.cut = this.justCut = !!e.dropped && !this.userClosed;
         this.paint();
         if (this.userClosed) return;
         if (e.dropped) this.scheduleReconnect(e.text || "sin respuesta");
@@ -396,15 +403,22 @@ export class RdpTab extends CustomTab {
     this.paint();
   }
 
+  private cut = false;
+  /** Se acaba de cortar: el logo se deshace una vez, no en cada reintento. */
+  private justCut = false;
+  isCut() {
+    return this.cut;
+  }
+
   private paint() {
     this.group?.renderTabs();
     app.ws.renderStatus();
     app.ws.changed();
   }
 
-  private showOverlay(text: string, withCancel = false) {
+  private showOverlay(text: string, withCancel = false, cutNow = false) {
     clear(this.overlay);
-    this.overlay.append(h("div.rdp-msg", null, h("div.spinner"), h("div", null, text),
+    this.overlay.append(h("div.rdp-msg", null, fxOn() ? logoMark(cutNow ? "undo" : "draw") : h("div.spinner"), h("div", null, text),
       withCancel ? h("button.btn.small", { onclick: () => { clearTimeout(this.reconnectTimer); this.closedOverlay("Reconexión cancelada."); } }, "Cancelar") : null));
     this.overlay.hidden = false;
   }

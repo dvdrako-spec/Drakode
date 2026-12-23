@@ -5,12 +5,15 @@
 // - Clic: menú con desbloquear, sincronizar, bloquear y Ajustes.
 // - Sincroniza al desbloquear y cada 10 min SOLO mientras está desbloqueada.
 // - Explica por qué se pide una contraseña a mano, con un botón para arreglarlo.
+import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { endTask, setTask } from "./tasks";
 import { writeClip } from "./clip";
 import { api, BwMiss, BwSync, Conn } from "./api";
 import { app } from "./app";
 import { settings, update } from "./settings";
 import { ask, contextMenu, MenuItem, prompt, toast } from "./ui";
+import { keyUnlocked } from "./effects";
 import { errCode, errMsg, h } from "./util";
 
 let st: BwSync = { unlocked: false, minutesLeft: 0, lastOk: "", offline: false, error: "" };
@@ -190,6 +193,7 @@ async function doUnlock(): Promise<boolean> {
   }
   setBusy(null);
   await refresh();
+  keyUnlocked(keyEl);
   toast("Bitwarden desbloqueado durante 30 minutos");
   // Trae los cambios de la bóveda (sin bloquear: sin internet sigue con la copia local).
   sync(true).then((ok) => {
@@ -349,17 +353,24 @@ export async function copyFromVault(c: Conn, field: "username" | "password") {
 let accessCache: import("./api").BwAccess[] | null = null;
 /** Lo de 【ACCESO】 de cada cliente, guardado al cargar el árbol desde Bitwarden. */
 export async function clientAccess(client: string): Promise<import("./api").BwAccess | null> {
-  if (!accessCache) accessCache = (await api.loadStore<import("./api").BwAccess[]>("bw-access").catch(() => null)) || [];
-  const k = client.trim().toLowerCase();
-  return accessCache.find((a) => a.client.trim().toLowerCase() === k) || null;
+  // Si no se puede leer, no se da por vacío: se intenta otra vez la próxima.
+  if (!accessCache) accessCache = await api.loadStore<import("./api").BwAccess[]>("bw-access").then((l) => l || []).catch(() => null);
+  return accessCached(client);
 }
+// Otra ventana ha cargado el árbol: lo de aquí ya no vale.
+listen<string>("access-changed", (e) => {
+  if (e.payload === getCurrentWindow().label) return;
+  accessCache = null;
+  clientAccess("");
+}).catch(() => {});
 export function accessCached(client: string): import("./api").BwAccess | null {
   const k = client.trim().toLowerCase();
   return accessCache?.find((a) => a.client.trim().toLowerCase() === k) || null;
 }
+/** Falla si no se puede guardar, y entonces sigue valiendo lo que había. */
 export async function saveAccess(list: import("./api").BwAccess[]) {
+  await api.saveStore("bw-access", list);
   accessCache = list;
-  await api.saveStore("bw-access", list).catch(() => {});
 }
 
 /** Copia usuario o contraseña de una entrada que no es conexión (p. ej. la VPN del cliente). */

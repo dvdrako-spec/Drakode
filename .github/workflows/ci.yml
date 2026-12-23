@@ -100,8 +100,20 @@ jobs:
         run: |
           npm i --no-save playwright
           npx playwright install --with-deps chromium
+      - name: Terminal seguida (sin separadores) y destacar un comando
+        run: node tests/ui/terminal.mjs capturas
+      - name: Leer la terminal (filtrar, palabras repetidas, al editor)
+        run: node tests/ui/leer-terminal.mjs capturas
       - name: Capturas
         run: node tests/ui/capturas.mjs capturas
+      - name: Guardar y sincronizar cuando algo falla
+        run: node tests/ui/guardar.mjs capturas
+      - name: Editor y registros (buscar, marcar líneas, selección, barras)
+        run: node tests/ui/editor.mjs capturas
+      - name: Ajustes y Bitwarden (dos ventanas, fallo de disco, permiso)
+        run: node tests/ui/ajustes.mjs
+      - name: Efectos animados (salen, se limpian y se apagan en PCs flojos)
+        run: node tests/ui/efectos.mjs capturas
       - uses: actions/upload-artifact@v4
         if: always()
         with:

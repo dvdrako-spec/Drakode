@@ -10,6 +10,7 @@ use crate::secrets::Secret;
 use crate::sftp::Conn;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -421,6 +422,8 @@ async fn drive(p: &mut Pending) -> Step {
 /// Arranca `bw login` dejando que pregunte (sin --nointeraction).
 fn spawn_login(bw: &Path, email: &str, method: Option<&str>, password: &Secret) -> CmdResult<Pending> {
     use tokio::io::AsyncReadExt;
+    // Puede ser otra cuenta: el permiso de la anterior no vale.
+    WHOLE_VAULT.store(false, Ordering::Relaxed);
     let dir = data_dir();
     let _ = std::fs::create_dir_all(&dir);
     let mut cmd = tokio::process::Command::new(bw);
@@ -712,35 +715,67 @@ fn json_list(out: &str) -> CmdResult<serde_json::Value> {
 }
 
 /// Entradas leídas de la bóveda y de dónde salen.
+#[derive(Debug)]
 struct VaultRead {
     items: Vec<VaultItem>,
     /// Colección (o colecciones) de clientes; vacío: la bóveda entera.
     collection: String,
-    warning: String,
 }
 
-/// 2.3: lee las entradas, sin contraseñas: solo la colección CLIENTES o, si la
-/// cuenta no la tiene (p. ej. una personal), la bóveda entera. No sincroniza.
-async fn read_vault() -> CmdResult<VaultRead> {
-    let (key, bw) = session().ok_or_else(|| E::code("bw_locked", "Desbloquea Bitwarden primero"))?;
-    let env = [("BW_SESSION", key.as_str())];
-    let listed = run_bw_env(&bw, &["list", "collections"], &env).await.and_then(|o| json_list(&o));
-    let (cols, warning) = match listed {
-        Ok(v) => (client_collections(&v), String::new()),
-        Err(e) => (Vec::new(), format!("No se pudieron leer las colecciones ({}): se ha leído la bóveda entera.", e.message)),
-    };
-    // Con una sola colección, `bw` ya no saca nada más de la bóveda.
-    let mut args = vec!["list", "items"];
-    if let [(id, _)] = cols.as_slice() {
-        args.extend(["--collectionid", id.as_str()]);
+/// 2.3.1: la persona ha dado permiso para leer la bóveda entera porque su
+/// cuenta no tiene la colección CLIENTES. Vale hasta cerrar Drakode o iniciar
+/// sesión con otra cuenta; no se guarda.
+static WHOLE_VAULT: AtomicBool = AtomicBool::new(false);
+
+#[tauri::command]
+pub async fn bw_allow_whole_vault() -> CmdResult<()> {
+    if session().is_none() {
+        return Err(E::code("bw_locked", "Desbloquea Bitwarden primero"));
     }
-    let all = json_list(&run_bw_env(&bw, &args, &env).await?)?;
-    let items = items_from(&all, &cols);
-    if let serde_json::Value::Array(a) = all {
-        a.into_iter().for_each(wipe);
+    WHOLE_VAULT.store(true, Ordering::Relaxed);
+    Ok(())
+}
+
+/// Lee las entradas, sin contraseñas: solo las colecciones de clientes, y a
+/// `bw` se le piden una a una para que no saque nada más. Si no hay ninguna
+/// hace falta permiso (`whole`) para leer la bóveda entera, y si no se sabe
+/// cuáles hay no se lee nada. `run` ejecuta `bw` con esos argumentos.
+async fn read_items<F: std::future::Future<Output = CmdResult<Secret>>>(run: impl Fn(Vec<String>) -> F, whole: bool) -> CmdResult<VaultRead> {
+    let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let cols = run(args(&["list", "collections"])).await.and_then(|o| json_list(&o)).map_err(|e| {
+        E::code("bw_collections", format!("No se han podido ver las colecciones de Bitwarden ({}). No se ha leído ninguna entrada.", e.message))
+    })?;
+    let cols = client_collections(&cols);
+    let mut queries: Vec<Vec<String>> = cols.iter().map(|(id, _)| args(&["list", "items", "--collectionid", id])).collect();
+    if cols.is_empty() {
+        if !whole {
+            return Err(E::code("bw_no_collection", "Tu cuenta de Bitwarden no tiene la colección CLIENTES. No se ha leído ninguna entrada."));
+        }
+        queries.push(args(&["list", "items"]));
+    }
+    let mut items: Vec<VaultItem> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for q in queries {
+        let all = json_list(&run(q).await?)?;
+        // Una entrada puede estar en varias colecciones.
+        items.extend(items_from(&all, &cols).into_iter().filter(|i| seen.insert(i.id.clone())));
+        if let serde_json::Value::Array(a) = all {
+            a.into_iter().for_each(wipe);
+        }
     }
     let collection = cols.iter().map(|(_, n)| n.as_str()).collect::<Vec<_>>().join(", ");
-    Ok(VaultRead { items, collection, warning })
+    Ok(VaultRead { items, collection })
+}
+
+/// `read_items` con la sesión abierta. No sincroniza.
+async fn read_vault() -> CmdResult<VaultRead> {
+    let (key, bw) = session().ok_or_else(|| E::code("bw_locked", "Desbloquea Bitwarden primero"))?;
+    let (key, bw) = (&key, &bw);
+    let run = |args: Vec<String>| async move {
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        run_bw_env(bw, &args, &[("BW_SESSION", key.as_str())]).await
+    };
+    read_items(run, WHOLE_VAULT.load(Ordering::Relaxed)).await
 }
 
 /// Lee las entradas de la bóveda (sin contraseñas) y prepara el árbol.
@@ -749,7 +784,7 @@ pub async fn bw_import_plan() -> CmdResult<ImportPlan> {
     let (key, bw) = session().ok_or_else(|| E::code("bw_locked", "Desbloquea Bitwarden primero"))?;
     let _ = run_bw_env(&bw, &["sync"], &[("BW_SESSION", key.as_str())]).await;
     let v = read_vault().await?;
-    Ok(ImportPlan { warning: v.warning, ..bwparse::plan_import(&v.items, &v.collection) })
+    Ok(bwparse::plan_import(&v.items, &v.collection))
 }
 
 /// 2.3: las entradas de la bóveda para enlazar una conexión a mano o rellenarla
@@ -1267,10 +1302,63 @@ mod tests {
         ]);
         let ids = |c: &[(String, String)]| items_from(&all, c).into_iter().map(|i| i.id).collect::<Vec<_>>();
         assert_eq!(ids(&cols), ["1", "2"]);
-        // Sin esa colección (cuenta personal): toda la bóveda.
+        // Sin esa colección (cuenta personal) y con permiso: toda la bóveda.
         assert!(client_collections(&serde_json::json!([])).is_empty());
         assert_eq!(ids(&[]), ["1", "2", "3", "4"]);
         assert_eq!(json_list("aviso\n[]").unwrap(), serde_json::json!([]));
+    }
+
+    /// Qué se le pide a `bw` en cada caso: nunca la bóveda entera sin permiso.
+    #[tokio::test]
+    async fn sin_permiso_no_se_lee_la_boveda_entera() {
+        const A: &str = "0f8fad5b-d9cb-469f-a165-70867728950e";
+        const B: &str = "1f8fad5b-d9cb-469f-a165-70867728950e";
+        async fn read(cols: &str, whole: bool) -> (CmdResult<VaultRead>, Vec<String>) {
+            let calls = Mutex::new(Vec::new());
+            let r = read_items(
+                |args| {
+                    lock(&calls).push(args.join(" "));
+                    let out = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+                        ["list", "collections"] if cols.is_empty() => Err(E::msg("sin red")),
+                        ["list", "collections"] => Ok(cols.to_string()),
+                        ["list", "items", "--collectionid", A] => {
+                            Ok(format!(r#"[{{"id":"1","name":"uno","collectionIds":["{A}"]}},{{"id":"2","name":"dos","collectionIds":["{A}","{B}"]}}]"#))
+                        }
+                        ["list", "items", "--collectionid", B] => {
+                            Ok(format!(r#"[{{"id":"2","name":"dos","collectionIds":["{A}","{B}"]}},{{"id":"3","name":"tres","collectionIds":["{B}"]}}]"#))
+                        }
+                        ["list", "items"] => Ok(r#"[{"id":"9","name":"banco"}]"#.to_string()),
+                        _ => panic!("no se esperaba: {args:?}"),
+                    };
+                    async move { out.map(Secret::new) }
+                },
+                whole,
+            )
+            .await;
+            (r, calls.into_inner().unwrap())
+        }
+        let ids = |r: CmdResult<VaultRead>| r.unwrap().items.into_iter().map(|i| i.id).collect::<Vec<_>>();
+        let one = format!(r#"[{{"id":"{A}","name":"CLIENTES"}},{{"id":"2f8fad5b-d9cb-469f-a165-70867728950e","name":"RRHH"}}]"#);
+        let two = format!(r#"[{{"id":"{A}","name":"CLIENTES"}},{{"id":"{B}","name":"CLIENTES/NORTE"}}]"#);
+        let (only_a, only_b) = (format!("list items --collectionid {A}"), format!("list items --collectionid {B}"));
+        // El permiso no amplía nada si la colección existe, ni si no se sabe.
+        for whole in [false, true] {
+            let (r, calls) = read(&one, whole).await;
+            assert_eq!(ids(r), ["1", "2"]);
+            assert_eq!(calls, ["list collections", &only_a]);
+            let (r, calls) = read(&two, whole).await;
+            assert_eq!(ids(r), ["1", "2", "3"]);
+            assert_eq!(calls, ["list collections", &only_a, &only_b]);
+            let (r, calls) = read("", whole).await;
+            assert_eq!(r.unwrap_err().code, "bw_collections");
+            assert_eq!(calls, ["list collections"]);
+        }
+        let (r, calls) = read("[]", false).await;
+        assert_eq!(r.unwrap_err().code, "bw_no_collection");
+        assert_eq!(calls, ["list collections"]);
+        let (r, calls) = read("[]", true).await;
+        assert_eq!(ids(r), ["9"]);
+        assert_eq!(calls, ["list collections", "list items"]);
     }
 
     #[test]
