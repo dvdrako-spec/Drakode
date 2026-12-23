@@ -11,6 +11,11 @@ import { h } from "./util";
 
 /** Tres líneas por versión: lo que más se nota. */
 const NOTES: Record<string, string[]> = {
+  "2.4.0": [
+    "Tu máquina virtual como puente: conectas la VPN en ella y trabajas desde aquí. Prepárala con «Pasar por…» en la página del cliente.",
+    "Usuario y contraseña se piden en la propia pestaña, y se pueden guardar en tu Bitwarden personal. Si no llega directo, Drakode busca otro camino o espera a que el equipo responda.",
+    "Diseño más sobrio: el árbol se aparta al conectar y vuelve por el borde izquierdo. Los túneles tienen página propia (menú ⋯) y dicen si de verdad llegan.",
+  ],
   "2.3.1": [
     "Efectos nuevos con tu logo y el color del cliente al arrancar, conectar, cambiar de cliente, desbloquear Bitwarden y terminar una subida. Se quitan en Ajustes › General.",
     "Terminal seguida, sin horas entre comandos: Ctrl+F filtra las líneas y ⋯ pasa la salida al editor. En el editor, buscar no distingue tildes y Ctrl+1 a Ctrl+8 marcan líneas con color.",

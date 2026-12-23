@@ -186,6 +186,8 @@ pub struct Live {
     /// None si el equipo no ofrece SFTP (algunos switches): solo terminal.
     pub sftp_session: Option<SftpSession>,
     pub conn: Conn,
+    /// 2.4: servidor SSH de Windows: dice que ha llegado al destino antes de saberlo.
+    pub windows: bool,
 }
 
 impl Live {
@@ -250,6 +252,8 @@ fn remember_host(key: &str, fp: &str) {
 struct HostCheck {
     seen: Option<String>,
     known: Option<String>,
+    /// El servidor SSH es el de Windows (`OpenSSH_for_Windows`).
+    windows: bool,
 }
 
 pub struct Client {
@@ -263,6 +267,11 @@ pub struct Client {
 
 impl client::Handler for Client {
     type Error = russh::Error;
+
+    async fn kex_done(&mut self, _secret: Option<&[u8]>, _names: &russh::Names, session: &mut client::Session) -> Result<(), Self::Error> {
+        lock(&self.check).windows = String::from_utf8_lossy(session.remote_sshid()).contains("_for_Windows");
+        Ok(())
+    }
 
     async fn check_server_key(&mut self, key: &PublicKeyOrCertificate) -> Result<bool, Self::Error> {
         let pk = match key {
@@ -423,7 +432,7 @@ pub async fn open_with(conn: &Conn, secret: Option<Secret>, accept: Option<Strin
     step("host", "run", &format!("{}:{}", conn.host, conn.port));
     let res = if let Some(j) = &opts.jump {
         // Salto por bastión: un canal direct-tcpip del bastión hasta el equipo final.
-        let ch = match crate::tunnels::open_direct(j, &conn.host, conn.port, 0).await {
+        let ch = match crate::tunnels::open_jump(j, &conn.host, conn.port).await {
             Ok(ch) => ch,
             Err(m) => {
                 step("host", "fail", &m);
@@ -540,7 +549,8 @@ pub async fn open_with(conn: &Conn, secret: Option<Secret>, accept: Option<Strin
     if sftp.is_none() && need_sftp {
         return Err(E::msg("El servidor no ofrece SFTP"));
     }
-    Ok(Live { handle, forwards, sftp_session: sftp, conn: conn.clone() })
+    let windows = lock(&check).windows;
+    Ok(Live { handle, forwards, sftp_session: sftp, conn: conn.clone(), windows })
 }
 
 const AUTH_TIMEOUT: Duration = Duration::from_secs(60);
@@ -1761,26 +1771,9 @@ mod tests {
         let mut b = [0u8; 4];
         ch.read_exact(&mut b).await.unwrap();
         assert_eq!(&b, b"hola");
-        // Qué cuenta el servidor cuando el destino no está (Windows no lo hace como Linux).
-        let look = |host: &'static str, port: u16| {
-            let mv = &mv;
-            async move {
-                let t0 = std::time::Instant::now();
-                let r = tokio::time::timeout(Duration::from_secs(30), mv.handle.channel_open_direct_tcpip(host, port as u32, "127.0.0.1", 0)).await;
-                println!("{host}:{port} abrir: {:?} a los {} ms", r.as_ref().map(|x| x.as_ref().map(|_| ())), t0.elapsed().as_millis());
-                let Ok(Ok(mut ch)) = r else { return };
-                while let Ok(m) = tokio::time::timeout(Duration::from_secs(30), ch.wait()).await {
-                    println!("{host}:{port} {m:?} a los {} ms", t0.elapsed().as_millis());
-                    if m.is_none() {
-                        return;
-                    }
-                }
-                println!("{host}:{port} sigue abierto a los {} ms", t0.elapsed().as_millis());
-            }
-        };
-        tokio::join!(look("127.0.0.1", 1), look("10.255.255.1", 443), look("127.0.0.1", port), look("no-existe.invalid", 443));
         // Y si no llega, dice quién no llega y adónde.
-        let e = crate::tunnels::open_direct(&mv, "127.0.0.1", 1, 0).await.err().unwrap();
+        assert!(crate::tunnels::reaches(&mv, "127.0.0.1", port).await.is_ok());
+        let e = crate::tunnels::reaches(&mv, "127.0.0.1", 1).await.unwrap_err();
         assert!(e.contains("Mi MV no llega a 127.0.0.1:1"), "{e}");
         // Un equipo SSH al que se llega pasando por él.
         let sshd = env("DRAKODE_TEST_PORT");

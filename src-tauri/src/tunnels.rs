@@ -308,6 +308,8 @@ pub async fn stop_for(app: &AppHandle, conn_id: &str) {
 }
 
 const OPEN_WAIT: Duration = Duration::from_secs(20);
+/// Lo que se espera a que el servidor SSH de Windows cierre un canal sin destino.
+const WINDOWS_WAIT: Duration = Duration::from_millis(400);
 
 /// Destino de un túnel remoto (-R): equipo de aquí y dónde apuntar cómo va.
 #[derive(Clone)]
@@ -448,6 +450,32 @@ pub async fn open_direct(live: &Live, host: &str, port: u16, from: u16) -> Resul
     }
 }
 
+fn refused(live: &Live, host: &str, port: u16) -> String {
+    dest_why(&live.conn.name, host, port, Some(&russh::Error::ChannelOpenFailure(russh::ChannelOpenFailure::ConnectFailed)))
+}
+
+/// ¿Se llega de verdad? El servidor SSH de Windows acepta el canal y, si el
+/// destino no está, lo cierra después: se mira un momento si lo cierra.
+pub async fn reaches(live: &Live, host: &str, port: u16) -> Result<(), String> {
+    let mut ch = open_direct(live, host, port, 0).await?;
+    if live.windows {
+        let quick = tokio::time::timeout(WINDOWS_WAIT, ch.wait()).await;
+        if let Ok(None | Some(russh::ChannelMsg::Eof | russh::ChannelMsg::Close)) = quick {
+            return Err(refused(live, host, port));
+        }
+    }
+    let _ = ch.close().await;
+    Ok(())
+}
+
+/// Canal para otra sesión SSH que pasa por esta.
+pub async fn open_jump(live: &Live, host: &str, port: u16) -> Result<russh::Channel<russh::client::Msg>, String> {
+    if live.windows {
+        reaches(live, host, port).await?;
+    }
+    open_direct(live, host, port, 0).await
+}
+
 /// Lo que hace falta para llevar una conexión de aquí al destino.
 #[derive(Clone)]
 struct Path {
@@ -495,10 +523,26 @@ impl Path {
             }
         };
         let ms = t0.elapsed().as_millis() as u32;
-        self.tell("ok", "", ms);
+        if !live.windows {
+            self.tell("ok", "", ms);
+        }
         socks_reply(&mut sock, ver, true).await;
         let mut st = ch.into_stream();
-        let _ = tokio::io::copy_bidirectional(&mut sock, &mut st).await;
+        let mut copy = std::pin::pin!(tokio::io::copy_bidirectional(&mut sock, &mut st));
+        if live.windows {
+            // Cerrado enseguida y sin haber recibido nada: el destino no estaba (ver `reaches`).
+            let quick = tokio::time::timeout(WINDOWS_WAIT, &mut copy).await;
+            let lost = matches!(quick, Ok(Ok((_, 0)) | Err(_)));
+            match (lost, self.socks) {
+                (true, true) => self.stats.note(refused(&live, &host, port), true),
+                (true, false) => self.tell("dest", &refused(&live, &host, port), 0),
+                _ => self.tell("ok", "", ms),
+            }
+            if quick.is_ok() {
+                return;
+            }
+        }
+        let _ = copy.await;
     }
 
     fn tell(&self, health: &str, why: &str, ms: u32) {
@@ -533,13 +577,7 @@ async fn check(app: AppHandle, conn_id: String, t: Tunnel, stats: Arc<Stats>) {
             Ok(Err(e)) => Err(format!("Este equipo no llega a {}:{}: {}", t.host, t.port, io_why(&e))),
             Err(_) => Err(format!("Este equipo no llega a {}:{}: no contesta", t.host, t.port)),
         },
-        _ => match open_direct(&live, &t.host, t.port, 0).await {
-            Ok(ch) => {
-                let _ = ch.close().await;
-                Ok(())
-            }
-            Err(e) => Err(e),
-        },
+        _ => reaches(&live, &t.host, t.port).await,
     };
     let ms = t0.elapsed().as_millis() as u32;
     match r {
@@ -741,8 +779,7 @@ async fn adhoc(app: &AppHandle, conn_id: &str, key: String, t: Tunnel) -> CmdRes
 #[tauri::command]
 pub async fn tunnel_local(app: AppHandle, conn_id: String, host: String, port: u16) -> CmdResult<u16> {
     let live = app.state::<Sftp>().get(&conn_id).await?;
-    let ch = open_direct(&live, &host, port, 0).await.map_err(|m| E::code("via_dest", m))?;
-    let _ = ch.close().await;
+    reaches(&live, &host, port).await.map_err(|m| E::code("via_dest", m))?;
     let t = Tunnel { kind: "local".into(), bind_port: 0, host: host.clone(), port, label: String::new() };
     adhoc(&app, &conn_id, format!("adhoc|{host}|{port}"), t).await
 }

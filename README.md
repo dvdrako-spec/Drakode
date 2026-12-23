@@ -52,7 +52,8 @@ Drakode reúne en una sola ventana lo que normalmente piden tres programas: **un
 ### Terminal y conexiones
 - Terminal SSH y PowerShell local como pestañas, en panel dividido o a pantalla completa.
 - Conexiones en árbol por cliente y tipo de equipo, con iconos para SSH, RDP, web y credenciales.
-- Túneles local, remoto y SOCKS por conexión; salto por bastión.
+- Túneles local, remoto y SOCKS con puerto automático, estado real del destino y reconexión propia; salto por bastión.
+- Una máquina virtual con la VPN del cliente puede hacer de puente para SSH, escritorio remoto y web.
 - Abrir todas las conexiones de una carpeta de golpe, cada una en su panel.
 - Reconectar con <kbd>Enter</kbd>, keepalive y duplicar sesión.
 - Ratón estilo PuTTY: seleccionar copia, clic derecho pega.
@@ -65,7 +66,7 @@ Drakode reúne en una sola ventana lo que normalmente piden tres programas: **un
 - Equipos en producción: confirma antes de `reboot`, `rm`, `kill`… y la pestaña se ve en rojo.
 - Copia de configuración de un clic: archivos clave y salida de comandos, con fecha y por cliente.
 - Importa conexiones de Remote Desktop Manager con su árbol de carpetas (sin contraseñas).
-- Contraseñas desde **Bitwarden** (también Vaultwarden): nunca se guardan; funciona sin internet con la copia local y la llave de la barra dice el estado.
+- Contraseñas desde **Bitwarden** (también Vaultwarden): no se escriben en el disco; en la cuenta personal también guarda los cambios; funciona sin internet con la copia local y la llave de la barra dice el estado.
 - Escribe la contraseña en el terminal (<kbd>Ctrl</kbd>+<kbd>Mayús</kbd>+<kbd>P</kbd>) o la copia (se borra del portapapeles a los 30 s).
 - Restaura las sesiones al abrir, saca pestañas a otra ventana, color por cliente y papelera de conexiones.
 - Graba una sesión de terminal y la reproduce, con el nº de incidencia en el nombre.
@@ -192,6 +193,9 @@ flowchart LR
 | `src/sidebar.ts`, `src/foldersearch.ts`, `src/snippets.ts` | Panel lateral, búsqueda en carpeta, fragmentos |
 | `src-tauri/src/sftp.rs` | Conexiones SSH/SFTP, bastión, keepalive, algoritmos antiguos opcionales |
 | `src-tauri/src/tunnels.rs` | Túneles local, remoto y SOCKS |
+| `src/route.ts`, `src-tauri/src/routes.rs` | Por dónde se llega a cada equipo; el puente |
+| `src/access.ts` | Usuario y contraseña dentro de la pestaña |
+| `src-tauri/src/bwwrite.rs` | Guardar en la cuenta personal de Bitwarden |
 | `src-tauri/src/term.rs` | PTY remoto y local, registro de sesión |
 | `src-tauri/src/logs.rs` | Índice y filtrado de logs grandes y `.gz` |
 | `src-tauri/src/secrets.rs` | Secretos con `zeroize`; punto de enganche para un gestor de contraseñas |

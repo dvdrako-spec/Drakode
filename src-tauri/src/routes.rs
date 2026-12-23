@@ -121,11 +121,10 @@ pub async fn route_bridge(id: String, on: bool) -> CmdResult<()> {
 pub async fn route_check(state: tauri::State<'_, crate::sftp::Sftp>, hop: String, host: String, port: u16) -> CmdResult<u64> {
     let live = state.get(&hop).await?;
     let t0 = std::time::Instant::now();
-    let ch = tokio::time::timeout(std::time::Duration::from_secs(7), crate::tunnels::open_direct(&live, &host, port, 0))
+    tokio::time::timeout(std::time::Duration::from_secs(7), crate::tunnels::reaches(&live, &host, port))
         .await
         .map_err(|_| crate::error::E::code("via_dest", format!("{} no llega a {host}:{port}", live.conn.name)))?
         .map_err(|e| crate::error::E::code("via_dest", e))?;
-    let _ = ch.close().await;
     Ok(t0.elapsed().as_millis() as u64)
 }
 
