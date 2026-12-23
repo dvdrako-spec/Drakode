@@ -4,6 +4,7 @@ import { api, BwEntry, Conn } from "./api";
 import { app } from "./app";
 import { bwState, onBwChange, unlock } from "./bwkey";
 import { hostPort, parsePasted } from "./connparse";
+import { forgetAccess } from "./access";
 import { norm, words } from "./connsearch";
 import { settings } from "./settings";
 import { modal, toast } from "./ui";
@@ -22,11 +23,21 @@ async function store(c: Conn, change: Partial<Conn>): Promise<boolean> {
     await api.connSave({ ...now, ...change });
     await app.remote.reloadConns();
     app.sidebar.connsChanged();
+    forgetAccess(now.id);
+    if (("user" in change || "host" in change || "url" in change) && now.secretSource === "bitwarden" && now.secretRef) toVault(now.id);
     return true;
   } catch (e) {
     toast(errMsg(e), "error");
     return false;
   }
+}
+
+/** 2.4: el mismo cambio en la entrada de Bitwarden, si es de la cuenta personal. */
+async function toVault(id: string) {
+  const { account } = await import("./bwkey");
+  if (!(await account()).writable) return;
+  if (bwState().unlocked) return void (await import("./access")).saveToVault(id, false);
+  toast("Guardado en Drakode. En Bitwarden no, porque está bloqueado.", "info", 9000, ["Desbloquear y guardar", async () => (await import("./access")).saveToVault(id, false)]);
 }
 
 /** La dirección tal como se enseña y se corrige: URL en las web, IP[:puerto] en las demás. */

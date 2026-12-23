@@ -2,6 +2,7 @@
 // clic la deja fija: copiar la IP, el usuario y la contraseña, verla 15 s y
 // corregir los datos sin abrir el formulario. La contraseña se lee de
 // Bitwarden al pedirla y no se guarda.
+import { hopConn } from "./route";
 import { api, Conn } from "./api";
 import { app } from "./app";
 import { unlock, bwState, accessCached, copyFromVault, openItem } from "./bwkey";
@@ -51,8 +52,15 @@ export function leaveSoon() {
   }, 220);
 }
 
+/** Al abrir una conexión el ratón sigue en su fila: la ficha taparía la pestaña. */
+let opened = { id: "", at: 0 };
+export function justOpened(id: string) {
+  hideCard();
+  opened = { id, at: Date.now() };
+}
+
 export function scheduleCard(row: HTMLElement, c: Conn, menu: Menu) {
-  if (pinned) return;
+  if (pinned || (opened.id === c.id && Date.now() - opened.at < 6000)) return;
   hideCard();
   timer = window.setTimeout(() => {
     if (row.isConnected && row.matches(":hover")) show(row.getBoundingClientRect(), c, menu, false);
@@ -176,7 +184,7 @@ function body(c: Conn, menu: Menu, redraw: () => void): (HTMLElement | null)[] {
   if (p !== "cred") lines.push(field(p === "web" ? "Dirección" : "IP", p === "web" ? "la dirección" : "la IP", addressOf(c), "Falta", (v) => saveAddress(c, v)));
   if (p !== "web" || c.user) lines.push(field("Usuario", "el usuario", c.user, "Falta", (v) => saveUser(c, v)));
   lines.push(line("Contraseña", secretCell(c, redraw)));
-  const via = app.remote.conns.find((x) => x.id === (c.via || c.jump));
+  const via = hopConn(c);
   if (via) lines.push(line("Pasa por", h("span.cc-val", null, displayName(via.name))));
   if (c.tunnels?.length) lines.push(line("Túneles", h("span.cc-val", null, String(c.tunnels.length))));
 

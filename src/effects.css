@@ -1,5 +1,4 @@
 /* 2.3.1: efectos animados (effects.ts). */
-@property --fx-a { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
 
 /* Por debajo de las ventanas y los avisos (800 en adelante). */
 .fx-layer { position: fixed; inset: 0; z-index: 780; overflow: hidden; pointer-events: none; }
@@ -15,16 +14,8 @@
 .cs-wrap.finish .cs-draw path { transition-duration: 0.28s; }
 .cs-wrap.back { transition: opacity 0.35s ease; }
 .cs-wrap.back .cs-logo { transform: scale(1.25); transition: transform 0.35s ease; }
-.tab.fx-landing .ktile, .tab.fx-landing .ticon { opacity: 0; }
+.tab.fx-landing .ktile, .tab.fx-landing .ticon, .tab.fx-landing .tlive { opacity: 0; }
 
-/* 2. El color recorre el marco: mientras dura, el marco lo pinta .fx-frame. */
-.fx-frame { position: fixed; inset: 0; z-index: -1; pointer-events: none; background: var(--frame); }
-.fx-wave { position: absolute; inset: 0; background: conic-gradient(from var(--at),
-  var(--frame) 0 max(0deg, var(--fx-a) - 38deg), var(--glow) var(--fx-a),
-  var(--from) var(--fx-a) calc(360deg - var(--fx-a)),
-  var(--glow) calc(360deg - var(--fx-a)), var(--frame) min(360deg, 398deg - var(--fx-a)) 360deg); }
-:root.fx-sweep body, :root.fx-sweep .titlebar, :root.fx-sweep .body, :root.fx-sweep .statusbar { background: transparent !important; transition: none !important; }
-:root.fx-still body, :root.fx-still .titlebar, :root.fx-still .body, :root.fx-still .statusbar { transition: none !important; }
 
 /* 3. Arranque desde el logo. */
 .fx-boot { --c: #3d6bff; position: fixed; inset: 0; z-index: 770; display: grid; place-items: center; background: var(--bg); }
@@ -47,5 +38,3 @@
 .fx-mark { width: 190px; }
 .rdp-msg .fx-mark { width: 120px; }
 .tab.fx-cut .ktile { filter: grayscale(1); }
-:root.dark.has-client.fx-cut { --frame: #2b2c2f; }
-:root:not(.dark).has-client.fx-cut { --frame: #e3e4e7; }

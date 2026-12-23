@@ -1,8 +1,8 @@
 //! Bitwarden (1.5.4, preparación): encontrar la CLI `bw`, ver su estado y
 //! apuntarla al servidor elegido (bitwarden.com, .eu o uno propio como
 //! Vaultwarden). Drakode usa su propia carpeta de datos de `bw`, separada de
-//! la que uses tú en la consola, y solo lee: nunca escribe en la bóveda ni
-//! guarda contraseñas.
+//! la que uses tú en la consola, y aquí solo se lee. Lo único que escribe en
+//! la bóveda (y solo en la cuenta personal) está en bwwrite.rs.
 
 use crate::bwparse::{self, ImportPlan, NameInfo, NoteSection, PlannedConn, VaultItem};
 use crate::error::{lock, CmdResult, E};
@@ -30,7 +30,7 @@ pub fn set_resource_dir(dir: PathBuf) {
 /// existe; si no, el PATH (también el guardado en el registro, por si se
 /// instaló con Drakode abierto), npm, winget, scoop, Chocolatey y Program
 /// Files; y al final la `bw` que trae el instalador de Drakode.
-fn find_bw(custom: &str) -> Option<PathBuf> {
+pub(crate) fn find_bw(custom: &str) -> Option<PathBuf> {
     let custom = custom.trim().trim_matches('"');
     if !custom.is_empty() {
         let p = PathBuf::from(custom);
@@ -135,7 +135,7 @@ fn expand_env(s: &str) -> String {
 }
 
 /// Ejecuta `bw` con su carpeta propia y sin preguntar nada por consola.
-async fn run_bw(bw: &Path, args: &[&str]) -> CmdResult<String> {
+pub(crate) async fn run_bw(bw: &Path, args: &[&str]) -> CmdResult<String> {
     run_bw_env(bw, args, &[]).await.map(|s| s.to_string())
 }
 
@@ -190,7 +190,7 @@ struct Session {
 static SESSION: Mutex<Option<Session>> = Mutex::new(None);
 
 /// La sesión si sigue viva (si caducó, se olvida).
-fn session() -> Option<(Secret, PathBuf)> {
+pub(crate) fn session() -> Option<(Secret, PathBuf)> {
     let mut g = lock(&SESSION);
     if g.as_ref().is_some_and(|s| Instant::now() >= s.until) {
         *g = None;
@@ -204,12 +204,12 @@ fn minutes_left() -> u64 {
 
 /// La última línea con JSON de la salida (la CLI a veces escribe avisos antes,
 /// como «KeyIdBackfillError 404» contra Vaultwarden, que no impide nada).
-fn last_json(s: &str) -> Option<serde_json::Value> {
+pub(crate) fn last_json(s: &str) -> Option<serde_json::Value> {
     s.lines().rev().map(str::trim).filter(|l| l.starts_with('{')).find_map(|l| serde_json::from_str(l).ok())
 }
 
 /// Quita la barra final y pasa a minúsculas para comparar servidores.
-fn norm_url(u: &str) -> String {
+pub(crate) fn norm_url(u: &str) -> String {
     let u = u.trim().trim_end_matches('/').to_lowercase();
     // La CLI deja la dirección vacía cuando es la de bitwarden.com.
     if matches!(u.as_str(), "" | "bitwarden.com" | "https://bitwarden.com" | "vault.bitwarden.com") {
@@ -577,6 +577,7 @@ async fn unlock_with(bw: &Path, password: &Secret, server: String, cli: String) 
 /// esperando a `bw_login_code`.
 #[tauri::command]
 pub async fn bw_unlock(server: String, cli: String, email: String, password: Secret) -> CmdResult<BwStatus> {
+    // 2.4: si la cuenta abierta es otra, no se desbloquea esa sin decirlo.
     *PENDING.lock().await = None;
     // Sin `bw --version`: desbloquear es lo que más se espera (1.8).
     let st = status_inner(server.clone(), cli.clone(), false).await?;
@@ -586,6 +587,10 @@ pub async fn bw_unlock(server: String, cli: String, email: String, password: Sec
     let bw = PathBuf::from(&st.path);
     if st.status != "unauthenticated" && !st.status.is_empty() {
         // Ya hay sesión iniciada en este equipo: solo desbloquear, sin código.
+        let other = |want: &str, have: &str| !want.trim().is_empty() && !have.is_empty() && !want.trim().eq_ignore_ascii_case(have);
+        if other(&email, &st.user_email) || (!server.trim().is_empty() && norm_url(&server) != norm_url(&st.server_url)) {
+            return Err(E::code("other_account", format!("{}|{}", st.user_email, norm_url(&st.server_url))));
+        }
         return unlock_with(&bw, &password, server, cli).await;
     }
     if email.trim().is_empty() {
@@ -637,6 +642,14 @@ pub async fn bw_login_code(code: String) -> CmdResult<BwStatus> {
 pub async fn bw_login_cancel() -> CmdResult<()> {
     *PENDING.lock().await = None;
     Ok(())
+}
+
+/// Olvida la sesión, los permisos y el estado de la cuenta que se cierra.
+pub(crate) fn forget_session() {
+    *lock(&SESSION) = None;
+    *lock(&SYNC) = None;
+    *lock(&MISSES) = None;
+    WHOLE_VAULT.store(false, Ordering::Relaxed);
 }
 
 /// Bloquea ya (y olvida la sesión).
@@ -895,9 +908,17 @@ pub fn item_matches(item: &serde_json::Value, host: &str) -> bool {
 
 /// Ejecuta `bw` (bloqueante) con un límite de tiempo, para que una CLI colgada
 /// no deje la conexión esperando para siempre.
-fn output_with_timeout(mut cmd: std::process::Command, limit: Duration) -> Option<std::process::Output> {
-    use std::io::Read;
-    let mut child = cmd.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().ok()?;
+fn output_with_timeout(mut cmd: std::process::Command, input: Option<&[u8]>, limit: Duration) -> Option<std::process::Output> {
+    use std::io::{Read, Write};
+    let stdin = if input.is_some() { std::process::Stdio::piped() } else { std::process::Stdio::null() };
+    let mut child = cmd.stdin(stdin).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().ok()?;
+    if let (Some(data), Some(mut to)) = (input, child.stdin.take()) {
+        // Aparte: si `bw` se cuelga sin leer, no se queda esto esperando.
+        let data = zeroize::Zeroizing::new(data.to_vec());
+        std::thread::spawn(move || {
+            let _ = to.write_all(&data);
+        });
+    }
     let mut stdout = child.stdout.take()?;
     let reader = std::thread::spawn(move || {
         let mut buf = Vec::new();
@@ -962,24 +983,24 @@ fn note_miss(conn_id: &str, m: Option<Miss>) {
 
 /// Ejecuta `bw <args> --nointeraction` (bloqueante) con la sesión de Drakode.
 fn bw_blocking(key: &Secret, bw: &Path, args: &[&str], limit: Duration) -> Result<std::process::Output, Miss> {
+    bw_input(key, bw, args, None, limit)
+}
+
+/// Igual, pasándole `input` por la entrada estándar.
+pub(crate) fn bw_input(key: &Secret, bw: &Path, args: &[&str], input: Option<&[u8]>, limit: Duration) -> Result<std::process::Output, Miss> {
     let mut cmd = std::process::Command::new(bw);
-    cmd.args(args)
-        .arg("--nointeraction")
-        .env("BITWARDENCLI_APPDATA_DIR", data_dir())
-        .env("BW_NOINTERACTION", "true")
-        .env("BW_SESSION", key.as_str())
-        .stdin(std::process::Stdio::null());
+    cmd.args(args).arg("--nointeraction").env("BITWARDENCLI_APPDATA_DIR", data_dir()).env("BW_NOINTERACTION", "true").env("BW_SESSION", key.as_str());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
-    output_with_timeout(cmd, limit).ok_or_else(|| Miss::new("timeout", "Bitwarden no ha respondido a tiempo (30 s)"))
+    output_with_timeout(cmd, input, limit).ok_or_else(|| Miss::new("timeout", "Bitwarden no ha respondido a tiempo"))
 }
 
 /// Lo último que dijo `bw` al fallar (por la salida de errores o la normal).
-fn error_text(out: &std::process::Output) -> String {
+pub(crate) fn error_text(out: &std::process::Output) -> String {
     [&out.stderr, &out.stdout]
         .iter()
         .find_map(|b| String::from_utf8_lossy(b).lines().rev().map(|l| strip_ansi(l).trim().to_string()).find(|l| !l.is_empty()))
@@ -1030,7 +1051,7 @@ fn fetch_item(conn: &Conn) -> Result<zeroize::Zeroizing<String>, Miss> {
 }
 
 /// Borra de memoria la contraseña de una entrada ya leída.
-fn wipe(mut item: serde_json::Value) {
+pub(crate) fn wipe(mut item: serde_json::Value) {
     if let Some(l) = item.get_mut("login").and_then(|l| l.as_object_mut()) {
         if let Some(serde_json::Value::String(p)) = l.get_mut("password") {
             zeroize::Zeroize::zeroize(p);
@@ -1106,11 +1127,20 @@ pub struct BwSync {
     /// true: la última sincronización falló y se trabaja con la copia local.
     pub offline: bool,
     pub error: String,
+    /// 2.4: cambios que esperan a tener red para guardarse en la bóveda.
+    pub pending: usize,
 }
 
 fn sync_view() -> BwSync {
     let s = lock(&SYNC).clone().unwrap_or_default();
-    BwSync { unlocked: session().is_some(), minutes_left: minutes_left(), last_ok: s.last_ok, offline: s.failed, error: s.error }
+    BwSync {
+        unlocked: session().is_some(),
+        minutes_left: minutes_left(),
+        last_ok: s.last_ok,
+        offline: s.failed,
+        error: s.error,
+        pending: crate::bwwrite::pending(),
+    }
 }
 
 /// `bw sync`: trae los cambios de la bóveda. Sin internet no es un error: se
@@ -1135,6 +1165,10 @@ pub async fn bw_sync() -> CmdResult<BwSync> {
         if ok {
             s.last_ok = chrono::Local::now().format("%H:%M").to_string();
         }
+    }
+    // 2.4: con red otra vez, se guarda lo que esperaba.
+    if ok && crate::bwwrite::pending() > 0 {
+        let _ = tokio::task::spawn_blocking(crate::bwwrite::flush).await;
     }
     Ok(sync_view())
 }

@@ -1,5 +1,5 @@
 // 2.2: un icono por tipo de conexión (no por modelo de equipo): SSH·Linux,
-// RDP·Windows, Web, SFTP, Túnel y VPN. Baldosa de color con el símbolo oscuro,
+// RDP·Windows, Web, SFTP, Túnel y VPN. Trazo fino en gris (2.4),
 // igual en el árbol, las pestañas, Ctrl K, la ficha y la página del cliente.
 import type { Conn } from "./api";
 import { h } from "./util";
@@ -26,16 +26,16 @@ export function connKind(c: Conn): ConnKind {
 }
 
 const SVG: Record<ConnKind, string> = {
-  ssh: `<path d="m6 8 4 4-4 4M12.5 16.5H18"/>`,
-  rdp: `<path d="M5 5h6.2v6.2H5zM12.8 5H19v6.2h-6.2zM5 12.8h6.2V19H5zM12.8 12.8H19V19h-6.2z" fill="currentColor" stroke="none"/>`,
-  web: `<circle cx="12" cy="12" r="7.5"/><path d="M4.5 12h15M12 4.5c2.4 2.2 2.4 12.8 0 15M12 4.5c-2.4 2.2-2.4 12.8 0 15"/>`,
-  sftp: `<path d="M8.5 18V6M5.5 9l3-3 3 3M15.5 6v12M12.5 15l3 3 3-3"/>`,
-  tunnel: `<path d="M5 12h14M8.5 8.5 5 12l3.5 3.5M15.5 8.5 19 12l-3.5 3.5"/>`,
-  vpn: `<path d="M12 4.5 18.5 7v4.6c0 3.9-2.7 6.7-6.5 7.9-3.8-1.2-6.5-4-6.5-7.9V7z"/><path d="m9.3 12 2 2 3.6-3.8"/>`,
+  ssh: `<path d="M4 8V6.5A1.5 1.5 0 0 1 5.5 5h13A1.5 1.5 0 0 1 20 6.5v11a1.5 1.5 0 0 1-1.5 1.5H8M7.5 10l2.5 2.5L7.5 15M12.5 15.5H16"/>`,
+  rdp: `<path d="M4 9V6.5A1.5 1.5 0 0 1 5.5 5h13A1.5 1.5 0 0 1 20 6.5v8a1.5 1.5 0 0 1-1.5 1.5H8M9 19.5h6M12 8v5M8.5 10.5h7"/>`,
+  web: `<path d="M5.6 17A8 8 0 1 1 9 19.4M4.2 12h15.6M12 4c3 3.4 3 12.6 0 16M12 4c-2 2.3-2.7 7-2 11"/>`,
+  sftp: `<path d="M3.5 13V6.5A1.5 1.5 0 0 1 5 5h4l2 2h8a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 19 19H8M10 15.5v-5M8 12.5l2-2 2 2M15 10.5v5M13 13.5l2 2 2-2"/>`,
+  tunnel: `<path d="M3.5 17v-4a5 5 0 0 1 5-5h7a5 5 0 0 1 5 5v4M8 17v-3.5A1.5 1.5 0 0 1 9.500 12h5a1.500 1.500 0 0 1 1.500 1.500V17"/>`,
+  vpn: `<path d="M8 17.700A9 9 0 0 1 5.500 11.500V7L12 4.500 18.500 7v4.500c0 3.800-2.600 6.700-6.500 8M9.300 12l2 2 3.500-3.800"/>`,
 };
 
 export function kindSvg(k: ConnKind): string {
-  return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${SVG[k]}</svg>`;
+  return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${SVG[k]}</svg>`;
 }
 
 /** Baldosa del tipo (tamaño por CSS: .ktile, .ktile.lg, .ktile.xl). */

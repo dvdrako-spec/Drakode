@@ -1,119 +1,398 @@
-// 2.1: panel de túneles de una conexión (desde el clic derecho de la pestaña
-// SSH o Ctrl K). Los guardados en la conexión siguen abriéndose solos al
-// conectar; aquí se encienden y apagan con un clic y se añaden a mano, con la
-// opción de guardarlos en la conexión.
+// 2.4: los túneles, en una página. Cada uno enseña su camino entero (este PC,
+// el equipo por el que pasa y el destino) y solo dice «Funciona» si el destino
+// contesta. El puerto de este PC lo elige Drakode: uno libre que no use nadie,
+// siempre el mismo para cada túnel. Se guardan en la conexión por la que pasan.
 import { api, Conn, Tunnel, TunnelState } from "./api";
 import { app } from "./app";
-import { I } from "./icons";
+import { listen } from "@tauri-apps/api/event";
+import { writeClip } from "./clip";
+import { displayName } from "./names";
+import { clientName, isBridge, shortName } from "./route";
+import { contextMenu, modal, toast } from "./ui";
 import { clear, errMsg, h } from "./util";
-import { iconButton, modal, toast } from "./ui";
+import { CustomTab, StatusItem } from "./workspace";
+import { I } from "./icons";
 
+const LOCAL = "127.0.0.1";
 const keyOf = (t: Tunnel) => `${t.kind}|${t.bindPort}|${t.host}|${t.port}`;
+const isSsh = (c: Conn) => (c.protocol || "ssh") === "ssh" && !isBridge(c.id);
+const now = (id: string) => app.remote.conns.find((c) => c.id === id);
 
-function describe(t: Tunnel): string {
-  const name = t.label?.trim() ? `${t.label.trim()} · ` : "";
-  if (t.kind === "socks") return `${name}SOCKS en 127.0.0.1:${t.bindPort || "auto"}`;
-  if (t.kind === "remote") return `${name}Servidor:${t.bindPort} → ${t.host}:${t.port}`;
-  return `${name}127.0.0.1:${t.bindPort || "auto"} → ${t.host}:${t.port}`;
+/** Los de cada conexión, leídos la última vez (para el texto de arriba). */
+const states = new Map<string, TunnelState[]>();
+const watchers = new Set<() => void>();
+export function onTunnels(fn: () => void): () => void {
+  watchers.add(fn);
+  return () => watchers.delete(fn);
+}
+/** Túneles encendidos y cuántos no llegan. */
+export function tunnelCount(): { on: number; bad: number } {
+  let on = 0;
+  let bad = 0;
+  for (const l of states.values()) for (const s of l) {
+    if (s.ok) on++;
+    if (s.health === "dest" || s.health === "route" || s.health === "port") bad++;
+  }
+  return { on, bad };
+}
+/** ¿Hay alguien usando un túnel de esta conexión ahora? */
+export async function inUse(id: string): Promise<boolean> {
+  return (await read(id)).some((s) => s.active > 0);
 }
 
-export async function openTunnels(conn: Conn) {
-  let states: TunnelState[] = [];
-  const manual: Tunnel[] = [];
-  const list = h("div.tp-list");
-  const d = h("div.dialog.inspector.tunnels-panel");
+async function read(id: string): Promise<TunnelState[]> {
+  const l = (await api.tunnelStates(id).catch(() => null)) || [];
+  if (l.length) states.set(id, l);
+  else states.delete(id);
+  return l;
+}
+export async function readTunnels(ids = app.remote.conns.filter((c) => c.tunnels?.length || states.has(c.id)).map((c) => c.id)) {
+  await Promise.all(ids.map(read));
+  watchers.forEach((f) => f());
+}
+listen<string>("tunnel", (e) => readTunnels([e.payload])).catch(() => {});
 
-  const refresh = async () => {
-    states = await api.tunnelStates(conn.id).catch(() => []);
-    // Los abiertos a mano antes de volver a abrir este panel también se enseñan.
-    const known = new Set([...(conn.tunnels || []), ...manual].map(keyOf));
-    for (const s of states) {
+/** Destino con el nombre del equipo del árbol, si está. */
+function destName(t: Tunnel, via: Conn): string {
+  const same = app.remote.conns.filter((c) => c.host === t.host);
+  const c = same.find((x) => clientName(x) === clientName(via)) || same[0];
+  return c ? shortName(c) : t.host === "localhost" || t.host === LOCAL ? shortName(via) : t.host;
+}
+function titleOf(t: Tunnel, via: Conn): string {
+  if (t.label?.trim()) return t.label.trim();
+  if (t.kind === "socks") return `Navegar por la red de ${displayName(clientName(via)) || shortName(via)}`;
+  return `${destName(t, via)}, puerto ${t.port}`;
+}
+const webPort = (p: number) => [80, 443, 8080, 8443, 9443].includes(p);
+
+function since(s: number): string {
+  if (s < 60) return "hace un momento";
+  if (s < 3600) return `hace ${Math.floor(s / 60)} min`;
+  return `hace ${Math.floor(s / 3600)} h`;
+}
+
+const STATE: Record<string, string> = { ok: "Funciona", wait: "Comprobando", dest: "No llega", route: "Sin conexión", port: "No se ha abierto" };
+
+/** Enciende uno (y abre antes el equipo por el que pasa, sin encender los demás). */
+async function turnOn(id: string, t: Tunnel): Promise<TunnelState | null> {
+  const c = now(id);
+  if (!c) return null;
+  if (!app.remote.connected.has(id)) {
+    const rest = (c.tunnels || []).filter((x) => keyOf(x) !== keyOf(t));
+    for (const x of rest) if (!states.get(id)?.some((s) => s.key === keyOf(x) && s.ok)) await api.tunnelStop(id, keyOf(x)).catch(() => {});
+  }
+  if (!(await app.remote.ensureConnected(id))) {
+    const e = app.remote.lastError.get(id);
+    toast(e?.msg || `No se ha podido abrir ${displayName(c.name)}`, "error", 8000);
+    return null;
+  }
+  try {
+    const r = await api.tunnelStart(id, t);
+    if (r?.moved) toast(`El puerto ${t.bindPort} estaba ocupado: «${titleOf(t, c)}» usa ahora el ${r.port}.`, "info", 9000);
+    return r;
+  } catch (e) {
+    toast(errMsg(e), "error");
+    return null;
+  } finally {
+    await readTunnels([id]);
+  }
+}
+
+/** Enciende o apaga todos los de un cliente. */
+export async function clientTunnels(client: string, on: boolean) {
+  const list = app.remote.conns.filter((c) => clientName(c) === client && c.tunnels?.length);
+  let ok = 0;
+  let bad = 0;
+  for (const c of list) {
+    if (on && !(await app.remote.ensureConnected(c.id))) {
+      bad += c.tunnels.length;
+      continue;
+    }
+    for (const t of c.tunnels) {
+      if (!on) await api.tunnelStop(c.id, keyOf(t)).catch(() => {});
+      else await api.tunnelStart(c.id, t).then((r) => (r?.ok ? ok++ : bad++), () => bad++);
+    }
+  }
+  await readTunnels(list.map((c) => c.id));
+  if (!on) toast(`Túneles de ${displayName(client)} apagados`);
+  else toast(bad ? `Encendidos ${ok}; ${bad} no se ${bad === 1 ? "ha podido encender" : "han podido encender"}` : `Túneles de ${displayName(client)} encendidos (${ok})`, bad ? "error" : "info", 6000);
+}
+export function hasTunnels(client: string): boolean {
+  return app.remote.conns.some((c) => clientName(c) === client && !!c.tunnels?.length);
+}
+
+async function store(id: string, change: (l: Tunnel[]) => Tunnel[]): Promise<boolean> {
+  // Sobre la conexión como está ahora, no sobre la copia de cuando se abrió la página.
+  const c = now(id);
+  if (!c) return false;
+  try {
+    await api.connSave({ ...c, tunnels: change([...(c.tunnels || [])]) });
+    await app.remote.reloadConns();
+    return true;
+  } catch (e) {
+    toast(errMsg(e), "error");
+    return false;
+  }
+}
+
+class TunnelsTab extends CustomTab {
+  type = "panel" as const;
+  el = h("div.tvpage");
+  private off: () => void;
+  private timer = 0;
+  private logs = new Set<string>();
+  constructor() {
+    super();
+    this.off = onTunnels(() => this.render());
+  }
+  title() {
+    return "Túneles";
+  }
+  key() {
+    return "tunnels";
+  }
+  color() {
+    return "";
+  }
+  icon() {
+    return I.tunnel;
+  }
+  status(): StatusItem[] {
+    return [];
+  }
+  onShow() {
+    this.render();
+    readTunnels();
+    clearInterval(this.timer);
+    this.timer = window.setInterval(() => { if (!document.hidden) readTunnels(); }, 5000);
+  }
+  onHide() {
+    clearInterval(this.timer);
+  }
+  dispose() {
+    this.onHide();
+    this.off();
+  }
+
+  render() {
+    if (!this.el.isConnected) return;
+    const top = this.el.scrollTop;
+    // El foco no se pierde al repintar cada pocos segundos.
+    const f = (document.activeElement as HTMLElement | null)?.dataset?.k;
+    clear(this.el);
+    const conns = app.remote.conns.filter((c) => c.tunnels?.length || states.has(c.id));
+    const clients = [...new Set(conns.map(clientName))].sort((a, b) => a.localeCompare(b, "es"));
+    this.el.append(h("header", null, h("h1", null, "Túneles"), h("button.tv-go", { onclick: () => newTunnel() }, "Nuevo túnel")));
+    if (!conns.length) this.el.append(h("p.tv-empty", null, "Un túnel abre en este PC algo que solo se ve desde la red del cliente: una web, un escritorio o un programa. Crea el primero y Drakode elige el puerto."));
+    for (const cl of clients) {
+      const mine = conns.filter((c) => clientName(c) === cl);
+      const all = mine.flatMap((c) => c.tunnels || []);
+      const up = mine.flatMap((c) => states.get(c.id) || []).filter((s) => s.ok).length;
+      this.el.append(h("section", null,
+        h("div.tv-client", null, h("h2", null, displayName(cl) || "Sin cliente"), h("span.grow"),
+          up < all.length ? h("button", { "data-k": `on${cl}`, onclick: () => clientTunnels(cl, true) }, "Encender todos") : null,
+          up ? h("button", { "data-k": `off${cl}`, onclick: () => clientTunnels(cl, false) }, "Apagar todos") : null),
+        ...mine.flatMap((c) => this.rows(c))));
+    }
+    this.el.scrollTop = top;
+    if (f) [...this.el.querySelectorAll<HTMLElement>("[data-k]")].find((x) => x.dataset.k === f)?.focus({ preventScroll: true });
+  }
+
+  private rows(c: Conn): HTMLElement[] {
+    const st = states.get(c.id) || [];
+    const saved = c.tunnels || [];
+    const known = new Set(saved.map(keyOf));
+    // Los abiertos solo por esta vez también se ven.
+    const loose: Tunnel[] = [];
+    for (const s of st) {
       const m = /^(local|remote|socks)\|(\d+)\|(.*)\|(\d+)$/.exec(s.key);
-      if (m && s.ok && !known.has(s.key)) manual.push({ kind: m[1] as Tunnel["kind"], bindPort: Number(m[2]), host: m[3], port: Number(m[4]), label: "" });
+      if (m && !known.has(s.key)) loose.push({ kind: m[1] as Tunnel["kind"], bindPort: Number(m[2]), host: m[3], port: Number(m[4]), label: "" });
     }
-    render();
-  };
+    return [...saved.map((t) => this.row(c, t, st.find((s) => s.key === keyOf(t)), true)), ...loose.map((t) => this.row(c, t, st.find((s) => s.key === keyOf(t)), false))];
+  }
 
-  const row = (t: Tunnel, saved: boolean) => {
-    const st = states.find((s) => s.key === keyOf(t));
-    const on = !!st?.ok;
-    const sw = h("input", { type: "checkbox", checked: on, "aria-label": "Encender o apagar" }) as HTMLInputElement;
-    sw.onchange = async () => {
-      sw.disabled = true;
-      try {
-        if (sw.checked) {
-          const r = await api.tunnelStart(conn.id, t);
-          if (!r.ok) toast(r.error, "error");
-          else toast(`Túnel abierto en el puerto ${r.port}`, "info", 3000);
-        } else await api.tunnelStop(conn.id, keyOf(t));
-      } catch (e) {
-        toast(errMsg(e), "error");
-      }
-      await refresh();
+  private row(c: Conn, t: Tunnel, s: TunnelState | undefined, saved: boolean): HTMLElement {
+    const id = `${c.id}|${keyOf(t)}`;
+    const on = !!s && (s.ok || s.health !== "port");
+    const health = s ? s.health : "off";
+    const bad = health === "dest" || health === "route" || health === "port";
+    const port = s?.port || t.bindPort;
+    const here = `${LOCAL}:${port || "automático"}`;
+    const pt = (name: string, sub: string, cls = "") => h(`div.pt${cls}`, null, h("i"), h("b", null, name), h("span", null, sub));
+    const viaBad = health === "route";
+    const dest = t.kind === "socks" ? pt("Red del cliente", "lo que pida cada programa") : pt(destName(t, c), `${t.host}:${t.port}`, health === "dest" || viaBad ? ".x" : health === "wait" ? ".w" : "");
+    const ends = t.kind === "remote"
+      ? [pt(shortName(c), `puerto ${port}`, viaBad ? ".x" : ""), pt("Este PC", "por donde pasa", ""), pt(t.host, `puerto ${t.port}`, health === "dest" ? ".x" : "")]
+      : [pt("Este PC", here), pt(shortName(c), displayName(clientName(c)) || c.host, viaBad ? ".x" : ""), dest];
+    const path = h("div.ruta", { "data-l1": viaBad ? "ko" : "ok", "data-l2": health === "ok" ? "ok" : bad ? "ko" : "wait" }, ...ends);
+    const btn = (label: string, fn: () => void, cls = "") => h(`button${cls}`, { "data-k": id + label, onclick: fn }, label);
+    const off = async () => {
+      await api.tunnelStop(c.id, keyOf(t)).catch((e) => toast(errMsg(e), "error"));
+      await readTunnels([c.id]);
     };
-    const status = st ? (st.ok ? `Abierto · puerto ${st.port}` : `Caído · ${st.error}`) : "Apagado";
-    const actions: HTMLElement[] = [];
-    if (!saved) actions.push(h("button.btn.small.ghost", { type: "button", title: "Guardarlo en la conexión: se abrirá solo al conectar", onclick: () => saveTunnel(t) }, "Guardar"));
-    return h(`div.tp-row${on ? ".on" : st && !st.ok ? ".bad" : ""}`, null,
-      h("span.tp-dot"),
-      h("div.tp-text", null, h("div.tp-name", null, describe(t)), h("div.tp-meta", null, saved ? `${status} · guardado` : `${status} · a mano`)),
-      ...actions, sw);
-  };
+    const wait = async (b: HTMLElement, label: string, fn: () => Promise<unknown>) => {
+      b.setAttribute("disabled", "");
+      b.textContent = label;
+      await fn();
+      this.render();
+    };
+    const onBtn: HTMLElement = btn("Encender", () => wait(onBtn, "Encendiendo…", () => turnOn(c.id, t)));
+    const again: HTMLElement = btn("Probar otra vez", () => wait(again, "Probando…", async () => {
+      if (health === "port" || health === "route") await turnOn(c.id, t);
+      else await api.tunnelCheck(c.id, keyOf(t)).catch((e) => toast(errMsg(e), "error"));
+      await readTunnels([c.id]);
+    }));
+    const uses = s?.active ? `, ${s.active} ${s.active === 1 ? "conexión" : "conexiones"} en uso` : "";
+    const text = !s ? (t.kind === "socks" ? `SOCKS en ${here}, por ${shortName(c)}` : t.kind === "remote" ? `De ${shortName(c)} a ${t.host}:${t.port}` : `${here} a ${t.host}:${t.port}, por ${shortName(c)}`)
+      : bad ? s.error || "No se llega al destino." : `Abierto ${since(s.secs)}${uses}`;
+    const openIt = t.kind === "local" && health === "ok"
+      ? webPort(t.port) ? btn("Abrir web", () => openWeb(t, port)) : t.port === 3389 ? btn("Abrir escritorio", () => api.rdpOpen(LOCAL, port, "", titleOf(t, c), null, false).catch((e) => toast(errMsg(e), "error"))) : null : null;
+    const log = this.logs.has(id) && s?.log.length ? h("ol.tv-log", null, ...s.log.map((l) => h(`li${l.bad ? ".x" : ""}`, null, h("time", null, l.at), h("span", null, l.text)))) : null;
+    return h(`article.tv-row.${s ? (bad ? "bad" : health) : "off"}`, { "aria-label": titleOf(t, c) },
+      h("h3", null, titleOf(t, c)),
+      h("em", null, s ? STATE[health] || "" : "Apagado"),
+      s ? path : null,
+      h("p", null, text),
+      h("div.b", null,
+        !on ? onBtn : null, bad ? again : null, openIt,
+        on && t.kind !== "remote" ? btn("Copiar dirección", () => writeClip(here).then((ok) => toast(ok ? `${here} copiado` : "No se pudo copiar", ok ? "info" : "error"))) : null,
+        saved && !c.shared ? btn("Cambiar", () => newTunnel(c, t)) : null,
+        !saved && !c.shared ? btn("Guardar", async () => { if (await store(c.id, (l) => [...l, t])) toast("Guardado en la conexión"); this.render(); }) : null,
+        s?.log.length ? btn(this.logs.has(id) ? "Ocultar registro" : "Ver registro", () => { this.logs.has(id) ? this.logs.delete(id) : this.logs.add(id); this.render(); }) : null,
+        on ? btn("Apagar", off) : null,
+        saved && !c.shared ? btn("Borrar", () => this.remove(c, t, on), ".del") : null),
+      log);
+  }
 
-  const saveTunnel = async (t: Tunnel) => {
+  private async remove(c: Conn, t: Tunnel, was: boolean) {
+    const i = (c.tunnels || []).findIndex((x) => keyOf(x) === keyOf(t));
+    await api.tunnelStop(c.id, keyOf(t)).catch(() => {});
+    if (!(await store(c.id, (l) => l.filter((x) => keyOf(x) !== keyOf(t))))) return;
+    await readTunnels([c.id]);
+    this.render();
+    toast(`«${titleOf(t, c)}» borrado`, "info", 8000, ["Deshacer", async () => {
+      await store(c.id, (l) => (l.some((x) => keyOf(x) === keyOf(t)) ? l : [...l.slice(0, i), t, ...l.slice(i)]));
+      if (was) await turnOn(c.id, t);
+      this.render();
+    }]);
+  }
+}
+
+async function openWeb(t: Tunnel, port: number) {
+  const { openUrl } = await import("@tauri-apps/plugin-opener");
+  await openUrl(`${t.port === 80 || t.port === 8080 ? "http" : "https"}://${LOCAL}:${port}`).catch((e) => toast(errMsg(e), "error"));
+}
+
+/** Puerto de este PC libre y que no tenga otro túnel. */
+async function freePort(): Promise<number> {
+  const taken = new Set(app.remote.conns.flatMap((c) => (c.tunnels || []).map((t) => t.bindPort)));
+  for (let i = 0; i < 30; i++) {
+    const p = await api.tunnelFreePort();
+    if (!taken.has(p)) return p;
+  }
+  return api.tunnelFreePort();
+}
+
+/** Los que se guardan sin puerto (también en el formulario de la conexión) reciben uno libre. */
+export async function withPorts(list: Tunnel[]): Promise<Tunnel[]> {
+  const out: Tunnel[] = [];
+  for (const t of list) {
+    let p = t.bindPort;
+    if (!p && t.kind !== "remote") do p = await freePort(); while (out.some((x) => x.bindPort === p));
+    out.push({ ...t, bindPort: p });
+  }
+  return out;
+}
+
+/** Fallo en un túnel, o "". */
+export function badTunnel(t: Tunnel): string {
+  const okPort = (p: number) => p >= 1 && p <= 65535;
+  if (t.kind !== "socks" && !t.host) return "A un túnel le falta el equipo de destino";
+  if (t.kind !== "socks" && !okPort(t.port)) return "A un túnel le falta el puerto de destino (de 1 a 65535)";
+  if (t.kind === "remote" && !okPort(t.bindPort)) return "El túnel hacia este PC necesita el puerto que se abre en el servidor";
+  if (t.bindPort && !okPort(t.bindPort)) return "El puerto de un túnel va de 1 a 65535";
+  return "";
+}
+
+/** Crear uno (o cambiar `old`, de la conexión `c`). */
+function newTunnel(c?: Conn, old?: Tunnel) {
+  const ssh = app.remote.conns.filter((x) => isSsh(x) && !x.shared && !x.temporary).sort((a, b) => a.name.localeCompare(b.name, "es"));
+  if (!ssh.length) return toast("Hace falta una conexión SSH por la que pasar. Créala en el árbol.", "error");
+  let kind: Tunnel["kind"] = old?.kind || "local";
+  const via = h("select.input", { disabled: !!old, "aria-label": "Pasando por" }, ...ssh.map((x) => h("option", { value: x.id, selected: x.id === c?.id }, `${shortName(x)}${clientName(x) ? `, ${displayName(clientName(x))}` : ""}`))) as HTMLSelectElement;
+  const host = h("input.input", { value: old?.host || "", placeholder: "IP o equipo del cliente", spellcheck: false, "aria-label": "Equipo de destino" }) as HTMLInputElement;
+  const port = h("input.input", { value: old?.port ? String(old.port) : "", placeholder: "443", inputmode: "numeric", "aria-label": "Puerto de destino" }) as HTMLInputElement;
+  const name = h("input.input", { value: old?.label || "", placeholder: "Opcional, p. ej. Web de la centralita", "aria-label": "Nombre" }) as HTMLInputElement;
+  const bind = h("input.input", { value: old?.bindPort ? String(old.bindPort) : "", placeholder: "Automático", inputmode: "numeric", "aria-label": "Puerto que se abre" }) as HTMLInputElement;
+  const bindLabel = h("span");
+  const err = h("p.br-say.err", { role: "alert" });
+  const pickHost = h("button.btn", { type: "button", onclick: () => {
+    const client = clientName(now(via.value)!);
+    const list = app.remote.conns.filter((x) => clientName(x) === client && x.host && x.protocol !== "cred" && x.id !== via.value);
+    const r = pickHost.getBoundingClientRect();
+    contextMenu(r.left, r.bottom + 4, list.length ? list.slice(0, 30).map((x) => ({ label: `${shortName(x)}  ${x.host}`, action: () => {
+      host.value = x.host;
+      port.value = String(x.protocol === "rdp" ? x.port || 3389 : x.protocol === "web" ? 443 : x.port || 22);
+      if (!name.value) name.value = `${x.protocol === "rdp" ? "Escritorio" : x.protocol === "web" ? "Web" : "SSH"} de ${shortName(x)}`;
+    } })) : [{ label: "Este cliente no tiene más equipos", disabled: true, action: () => {} }]);
+  } }, "Elegir…");
+  const destRow = h("div.br-row", null, h("label", null, "Equipo de destino", host), h("label.short", null, "Puerto", port), pickHost);
+  const kinds: [Tunnel["kind"], string, string][] = [["local", "Un equipo del cliente", "Una web, un escritorio, una base de datos."], ["socks", "Toda su red", "Un proxy SOCKS para el navegador."], ["remote", "Traer algo a este PC", "El servidor llega a un puerto de aquí."]];
+  const radios = kinds.map(([k, label, sub]) => h("label.pick-one", null, h("input", { type: "radio", name: "tkind", checked: kind === k, onchange: () => { kind = k; sync(); } }), h("span", null, h("b", null, label), h("small", null, sub))));
+  const adv = h("details.tv-adv", { open: kind === "remote" }, h("summary", null, "Puerto"), h("label", null, bindLabel, bind)) as HTMLDetailsElement;
+  const sync = () => {
+    destRow.hidden = kind === "socks";
+    pickHost.hidden = kind !== "local";
+    host.placeholder = kind === "remote" ? "localhost" : "IP o equipo del cliente";
+    if (kind === "remote" && !host.value) host.value = "localhost";
+    bindLabel.textContent = kind === "remote" ? "Puerto que se abre en el servidor" : "Puerto en este PC (vacío: uno libre que no use nadie)";
+    bind.placeholder = kind === "remote" ? "8080" : "Automático";
+    if (kind === "remote") adv.open = true;
+  };
+  const go = h("button.btn.primary", { type: "submit" }, old ? "Guardar" : "Guardar y encender") as HTMLButtonElement;
+  const submit = async () => {
+    let t: Tunnel = { kind, bindPort: Number(bind.value) || 0, host: kind === "socks" ? "" : host.value.trim(), port: kind === "socks" ? 0 : Number(port.value) || 0, label: name.value.trim() };
+    const id = via.value;
+    const bad = badTunnel(t);
+    if (bad) {
+      err.textContent = `${bad}.`;
+      return;
+    }
+    go.disabled = true;
     try {
-      // Sobre la conexión como está ahora, no sobre la copia de cuando se abrió el panel.
-      const cur = app.remote.conns.find((c) => c.id === conn.id) || conn;
-      conn = await api.connSave({ ...cur, tunnels: [...(cur.tunnels || []), t] });
-      manual.splice(manual.indexOf(t), 1);
-      await app.remote.reloadConns();
-      toast("Guardado en la conexión", "info", 2500);
-      render();
+      [t] = await withPorts([t]);
+      const cur = now(id)?.tunnels || [];
+      if (cur.some((x) => x.kind === t.kind && x.bindPort === t.bindPort && (!old || keyOf(x) !== keyOf(old)))) {
+        err.textContent = `Ya hay un túnel en el puerto ${t.bindPort}. Déjalo vacío y Drakode elige otro.`;
+        return;
+      }
+      const was = !!old && !!states.get(id)?.some((s) => s.key === keyOf(old));
+      if (was) await api.tunnelStop(id, keyOf(old!)).catch(() => {});
+      if (!(await store(id, (l) => (old ? l.map((x) => (keyOf(x) === keyOf(old) ? t : x)) : [...l, t])))) return;
+      close();
+      openTunnels();
+      if (!old || was) await turnOn(id, t);
     } catch (e) {
-      toast(errMsg(e), "error");
+      err.textContent = errMsg(e);
+    } finally {
+      go.disabled = false;
     }
   };
+  const d = h("form.dialog.tv-new", { "aria-label": old ? "Cambiar túnel" : "Nuevo túnel", onsubmit: (e: Event) => { e.preventDefault(); submit(); } },
+    h("h2", null, old ? "Cambiar túnel" : "Nuevo túnel"),
+    h("div.tv-kinds", null, ...radios),
+    h("label", null, "Pasando por", via), destRow, h("label", null, "Nombre", name), adv, err,
+    h("div.buttons", null, h("span.grow"), h("button.btn", { type: "button", onclick: () => close() }, "Cancelar"), go));
+  sync();
+  const close = modal(d, () => close());
+  setTimeout(() => (kind === "local" ? host : name).focus(), 0);
+}
 
-  const render = () => {
-    clear(list);
-    const saved = conn.tunnels || [];
-    saved.forEach((t) => list.append(row(t, true)));
-    manual.forEach((t) => list.append(row(t, false)));
-    if (!saved.length && !manual.length) list.append(h("div.side-note", null, "Esta conexión no tiene túneles. Añade uno abajo."));
-  };
-
-  // ----- añadir a mano -----
-  const kind = h("select.input.small", null,
-    h("option", { value: "local" }, "Local (-L)"), h("option", { value: "remote" }, "Remoto (-R)"), h("option", { value: "socks" }, "SOCKS (-D)")) as HTMLSelectElement;
-  const bind = h("input.input.small", { type: "number", placeholder: "Puerto aquí (vacío: libre)", min: "0", max: "65535" }) as HTMLInputElement;
-  const host = h("input.input.small", { placeholder: "Destino (p. ej. 10.1.1.5)" }) as HTMLInputElement;
-  const port = h("input.input.small", { type: "number", placeholder: "Puerto destino", min: "1", max: "65535" }) as HTMLInputElement;
-  const label = h("input.input.small", { placeholder: "Nombre (opcional)" }) as HTMLInputElement;
-  const syncKind = () => { host.style.display = port.style.display = kind.value === "socks" ? "none" : ""; };
-  kind.onchange = syncKind;
-  const add = h("button.btn.primary.small", { type: "button", onclick: async () => {
-    const t: Tunnel = { kind: kind.value as Tunnel["kind"], bindPort: parseInt(bind.value, 10) || 0, host: host.value.trim(), port: parseInt(port.value, 10) || 0, label: label.value.trim() };
-    if (t.kind !== "socks" && (!t.host || !t.port)) return toast("Falta el destino y su puerto", "error");
-    if (t.kind === "remote" && !t.bindPort) return toast("Un túnel remoto necesita el puerto del servidor", "error");
-    manual.push(t);
-    try {
-      const r = await api.tunnelStart(conn.id, t);
-      if (!r.ok) toast(r.error, "error");
-    } catch (e) {
-      toast(errMsg(e), "error");
-    }
-    bind.value = host.value = port.value = label.value = "";
-    await refresh();
-  } }, "Abrir");
-
-  const close = modal(d, () => close(), { side: true });
-  d.append(
-    h("div.insp-head", null, h("span.insp-title", null, `Túneles · ${conn.name}`), iconButton(I.x, "Cerrar", "Esc", () => close(), "icon-btn")),
-    h("p.desc", null, "Los guardados se abren solos al conectar. Aquí puedes encenderlos y apagarlos, o abrir uno a mano."),
-    list,
-    h("div.tp-add", null, h("div.tp-add-title", null, "Abrir un túnel a mano"), h("div.tp-add-row", null, kind, bind), h("div.tp-add-row", null, host, port), label, h("div", null, add)),
-  );
-  syncKind();
-  render();
-  refresh();
+/** Abre la página de túneles; con una conexión que aún no tiene, además el formulario. */
+export function openTunnels(conn?: Conn) {
+  let t = app.ws.find("tunnels") as TunnelsTab | undefined;
+  if (t) app.ws.activate(t);
+  else app.ws.addTab((t = new TunnelsTab()));
+  t.render();
+  if (conn && !conn.shared && !(now(conn.id)?.tunnels || []).length && !states.has(conn.id)) newTunnel(conn);
 }

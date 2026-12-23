@@ -3,6 +3,7 @@
 mod backup;
 mod bitwarden;
 mod bwparse;
+mod bwwrite;
 mod clip;
 mod diag;
 mod dircmp;
@@ -17,6 +18,7 @@ mod profiles;
 mod pruebas;
 mod rdm;
 mod rdp;
+mod routes;
 mod run;
 mod safesave;
 mod search;
@@ -393,6 +395,18 @@ pub fn run() {
             tunnels::tunnel_states,
             tunnels::tunnel_start,
             tunnels::tunnel_stop,
+            routes::routes_get,
+            routes::route_client,
+            routes::route_learn,
+            routes::bridge_script,
+            routes::route_bridge,
+            routes::route_check,
+            sftp::conn_login,
+            bwwrite::bw_account,
+            bwwrite::bw_logout,
+            bwwrite::bw_save,
+            tunnels::tunnel_check,
+            tunnels::tunnel_free_port,
             tools::ssh_keygen,
             tools::ssh_pubkey,
             tools::rdp_open,

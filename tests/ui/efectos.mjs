@@ -70,8 +70,8 @@ async function open(cfg, extra = "", ctxOpts = {}) {
   return p;
 }
 const seen = (p, k) => p.evaluate((x) => window.__seen[x] || 0, k);
-const clean = (p) => p.waitForFunction(() => !document.querySelector(".fx-fly, .fx-ring, .fx-frame, .fx-boot, .fx-key, .fx-drop, .fx-check, .fx-landing, .cs-wrap") && !/fx-(sweep|still)/.test(document.documentElement.className));
-const connect = (p, name) => p.locator(".conn-tree .node", { hasText: name }).first().dblclick();
+const clean = (p) => p.waitForFunction(() => !document.querySelector(".fx-fly, .fx-ring, .fx-frame, .fx-boot, .fx-key, .fx-drop, .fx-check, .fx-landing, .cs-wrap"));
+const connect = (p, name) => p.locator(`.conn-tree .node[title="${name}"]`).dblclick();
 
 await Promise.all([
   ...["dark", "light"].map(async (theme) => {
@@ -107,24 +107,20 @@ await Promise.all([
     await shot("vuelo");
     await p.waitForSelector(".fx-fly", { state: "detached" });
     await clean(p);
-    assert.equal(await p.locator(".tab.active .ktile").evaluate((e) => getComputedStyle(e).opacity), "1");
+    assert.equal(await p.locator(".tab.active .tlive").evaluate((e) => getComputedStyle(e).opacity), "1");
 
-    // 2. Otro cliente: el color da la vuelta y el marco queda exactamente en el suyo.
+    // 2. Se quitó en la 2.4: al cambiar de cliente el marco no cambia ni se anima.
     const frame = () => p.evaluate(() => getComputedStyle(document.querySelector(".titlebar")).backgroundColor);
     const first = await frame();
     await connect(p, "MX-ONE - Ayto Ejemplo");
-    await p.waitForSelector(".fx-frame", { state: "attached" });
-    await clean(p);
-    const second = await frame();
-    assert.notEqual(second, first);
-    await p.locator(".tab", { hasText: "Cliente Ejemplo" }).first().click();
-    await p.waitForSelector(".fx-frame", { state: "attached" });
-    await p.waitForTimeout(280);
-    await shot("marco");
+    await p.waitForFunction(() => window.__terms.length === 2);
     await clean(p);
     assert.equal(await frame(), first);
+    await p.locator(".tab", { hasText: "Cliente Ejemplo" }).first().click();
+    await clean(p);
+    assert.equal(await seen(p, "fx-frame"), 0);
 
-    // 6. Se corta: el logo se deshace, se quita solo y el marco pierde el color.
+    // 6. Se corta: el logo se deshace, y se quita solo.
     await p.evaluate(() => {
       window.__down = true;
       window.__DRAKODE_MOCK__.emit("term", { id: window.__terms[0], kind: "closed", dropped: true });
@@ -133,7 +129,6 @@ await Promise.all([
     await p.waitForTimeout(650);
     await shot("corte");
     await p.waitForSelector(".fx-drop", { state: "detached" });
-    assert.notEqual(await frame(), first);
     // El aviso se repinta cada segundo con la cuenta atrás: se mira y se pulsa de una vez.
     const free = await p.waitForFunction(() => {
       const b = [...document.querySelectorAll(".term-banner button")].find((x) => /Reconectar/.test(x.textContent));
@@ -147,11 +142,10 @@ await Promise.all([
     assert.ok((await free.jsonValue()).ok, "nada tapa el botón de reconectar");
     await p.waitForFunction(() => window.__terms.length === 3);
     await clean(p);
-    await p.waitForFunction((c) => getComputedStyle(document.querySelector(".titlebar")).backgroundColor === c, first);
     assert.equal(await p.locator(".tab.fx-cut").count(), 0);
 
     // 5. Subida: línea de progreso y ✓ solo si ha llegado todo.
-    await p.locator(".conn-tree .node", { hasText: "MX-ONE - Cliente Ejemplo" }).first().click({ button: "right" });
+    await p.locator('.conn-tree .node[title="MX-ONE - Cliente Ejemplo"]').click({ button: "right" });
     await p.locator(".menu button", { hasText: "Archivos" }).first().click();
     await p.waitForSelector(".tab .tprog", { state: "attached" });
     await clean(p);
@@ -170,7 +164,7 @@ await Promise.all([
     await p.waitForTimeout(700);
     await shot("subida-lista");
     await clean(p);
-    assert.equal(await p.locator(".tab.active .ktile, .tab.active .ticon").first().evaluate((e) => getComputedStyle(e).opacity), "1");
+    assert.ok(await p.evaluate(() => [...document.querySelectorAll(".tab .tlive, .tab .ktile")].every((e) => !e.style.opacity)), "lo que tapó el ✓ vuelve");
     await shot("final");
     await p.context().close();
   }),

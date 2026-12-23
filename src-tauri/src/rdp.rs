@@ -627,6 +627,15 @@ pub async fn rdp_check(app: AppHandle, rdps: tauri::State<'_, Rdps>, conn_id: St
     Ok(format!("{} × {}", size.width, size.height))
 }
 
+/// La contraseña con la que se entró (en memoria).
+pub fn remembered(app: &AppHandle, conn_id: &str) -> Option<Secret> {
+    lock(&app.state::<Rdps>().secrets).get(conn_id).cloned()
+}
+
+pub fn forget(app: &AppHandle, conn_id: &str) {
+    lock(&app.state::<Rdps>().secrets).remove(conn_id);
+}
+
 fn connector_err(e: &ironrdp_connector::ConnectorError) -> E {
     let m = format!("{e}");
     let low = m.to_lowercase();

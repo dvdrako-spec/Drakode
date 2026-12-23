@@ -9,13 +9,15 @@ import { app } from "./app";
 import { flyToTab, fxOn, logoMark } from "./effects";
 import { extra, settings } from "./settings";
 import { I } from "./icons";
-import { ask, MenuItem, modal, prompt, toast } from "./ui";
+import { ask, MenuItem, modal, toast } from "./ui";
 import { clear, errCode, errMsg, h } from "./util";
 import { CustomTab, QuickAction, StatusItem } from "./workspace";
 import type { SessionRef } from "./tabs";
 let bwMod: typeof import("./bwkey") | null = null;
 import("./bwkey").then((m) => (bwMod = m));
 import { markFailed, markOk } from "./connstate";
+import { accessHost, askAccess, offerSave, syncOnce } from "./access";
+import { findRoute, hopConn, hopOf, openHop } from "./route";
 
 interface RdpEvent {
   id: number;
@@ -83,8 +85,9 @@ export class RdpTab extends CustomTab {
   private resizeTimer = 0;
   private reconnectTimer = 0;
   private attempt = 0;
-  /** 1.7: arreglos de Bitwarden ya intentados en esta conexión (para no dar vueltas). */
-  private bwTries = 0;
+  /** 2.4: ya se ha buscado otro camino en este intento. */
+  private rerouted = false;
+  private unhost: () => void;
   private pending: RdpInput[] = [];
   private flushQueued = false;
   private lastSize = "";
@@ -105,6 +108,7 @@ export class RdpTab extends CustomTab {
     // 1.6: sin barra de arriba: el escritorio ocupa todo. Los botones van flotando
     // abajo a la derecha (se ven al acercar el ratón) y en el menú ⋯.
     this.el = h("div.rdp-tab", null, this.host);
+    this.unhost = accessHost(conn.id, { el: this.host, toggle: (on) => { if (on) this.overlay.hidden = true; } });
     this.bindInput();
     this.ro = new ResizeObserver(() => this.onResize());
     this.ro.observe(this.host);
@@ -137,9 +141,9 @@ export class RdpTab extends CustomTab {
     return this.conn;
   }
   tunnelInfo() {
-    if (!this.conn.via) return null;
-    const v = app.remote.conns.find((c) => c.id === this.conn.via);
-    const ok = this.phase === "open" && app.remote.connected.has(this.conn.via);
+    const v = hopConn(this.conn);
+    if (!v) return null;
+    const ok = this.phase === "open" && app.remote.connected.has(v.id);
     return { ok, tip: `Por ${v?.name || "el SSH del cliente"} · ${ok ? "conectado" : "sin conexión"}` };
   }
   reconnect() {
@@ -152,7 +156,7 @@ export class RdpTab extends CustomTab {
     return this.phase === "connecting";
   }
   where() {
-    return `${this.conn.user ? this.conn.user + "@" : ""}${this.conn.host}${this.conn.port && this.conn.port !== 3389 ? ":" + this.conn.port : ""}${this.conn.via ? " · túnel SSH" : ""}`;
+    return `${this.conn.user ? this.conn.user + "@" : ""}${this.conn.host}${this.conn.port && this.conn.port !== 3389 ? ":" + this.conn.port : ""}${hopOf(this.conn) ? " · túnel SSH" : ""}`;
   }
   quick(): QuickAction[] {
     return [
@@ -226,6 +230,7 @@ export class RdpTab extends CustomTab {
     if (fullTab === this) exitFull();
     clearInterval(this.clipTimer);
     this.userClosed = true;
+    this.unhost();
     clearTimeout(this.stableTimer);
     clearTimeout(this.resizeTimer);
     clearTimeout(this.reconnectTimer);
@@ -261,12 +266,14 @@ export class RdpTab extends CustomTab {
     this.phase = "connecting";
     this.paint();
     this.showOverlay(this.attempt ? `Reconectando con ${this.conn.name}… (intento ${this.attempt})` : `Conectando con ${this.conn.name}…`);
-    if (this.conn.via && !(await app.remote.ensureConnected(this.conn.via))) {
-      if (stale()) return;
+    // 2.4: por dónde se llega (directo, por el SSH del cliente o por la máquina virtual).
+    const way = await openHop(this.conn);
+    if (stale()) return;
+    if (way.why) {
       // Reconectando solo: el SSH del cliente también puede tardar en volver.
-      const why = app.remote.lastError.get(this.conn.via)?.code || "";
-      if (this.attempt && !/secret|auth|hostkey|locked/.test(why)) return this.scheduleReconnect("el SSH del cliente no responde");
-      this.closedOverlay("No se pudo abrir la conexión SSH por la que va el escritorio remoto.");
+      if (this.attempt && !/secret|auth|hostkey|locked/.test(way.code)) return this.scheduleReconnect(way.why);
+      markFailed(this.conn.id, way.why);
+      this.closedOverlay(way.why, this.waitBtn());
       return;
     }
     // La pestaña recién creada aún no tiene tamaño: se espera a que se pinte.
@@ -295,19 +302,13 @@ export class RdpTab extends CustomTab {
       if (stale()) return;
       const code = errCode(e);
       if (code !== "need_secret" && code !== "cert_unknown") markFailed(this.conn.id, errMsg(e));
-      if ((code === "need_secret" || code === "auth_failed") && this.conn.secretSource === "bitwarden" && !password && this.bwTries++ < 3) {
-        const bw = await import("./bwkey");
-        const r = code === "auth_failed" ? await bw.onAuthFailed(this.conn) : await bw.explainAndFix(this.conn);
-        if (stale()) return;
-        if (r === "retry") return this.connect(undefined, accept);
-        if (r === "cancel") return this.closedOverlay("Sin contraseña no se puede abrir el escritorio remoto.");
-      }
       if (code === "need_secret" || code === "auth_failed") {
-        const p = await prompt(`Escritorio remoto · ${this.conn.name}`,
-          code === "auth_failed" ? "El equipo no aceptó el usuario o la contraseña. Vuelve a escribirla:" : `Contraseña de ${this.conn.user || "Windows"}`, "",
-          { password: true, okLabel: "Conectar" });
+        const again = code === "auth_failed" && !password && (await syncOnce(this.conn));
         if (stale()) return;
-        if (p) return this.connect(p, accept);
+        if (again) return this.connect(undefined, accept);
+        const a = await askAccess(this.conn, code === "auth_failed");
+        if (stale()) return;
+        if (a) return this.connect(a === "retry" ? undefined : a.password, accept);
         return this.closedOverlay("Sin contraseña no se puede abrir el escritorio remoto.");
       }
       if (code === "cert_unknown" || code === "cert_changed") {
@@ -319,13 +320,35 @@ export class RdpTab extends CustomTab {
       }
       if (this.attempt) return this.scheduleReconnect(errMsg(e));
       const { unreachable } = await import("./remote");
-      if (unreachable(code, errMsg(e))) return this.closedOverlay(`No llega al equipo ${this.conn.host}:${this.conn.port || 3389}. ¿Está conectada la VPN del cliente? ¿Es correcta la IP? (${errMsg(e)})`);
+      if (unreachable(code, errMsg(e))) {
+        if (!this.rerouted) {
+          this.rerouted = true;
+          const other = await findRoute(this.conn, true);
+          if (stale()) return;
+          if (other) return this.connect(password, accept);
+        }
+        return this.closedOverlay(`No llega al equipo ${this.conn.host}:${this.conn.port || 3389}. ¿Está conectada la VPN del cliente? ¿Es correcta la IP? (${errMsg(e)})`, this.waitBtn());
+      }
       this.fallbackMstsc(errMsg(e));
     }
   }
 
+  /** 2.4: esperar a que el equipo responda y entonces entrar. */
+  private waitBtn(): HTMLElement {
+    return h("button.btn.small", { onclick: async () => {
+      const w = await import("./waitfor");
+      w.waitFor(this.conn, () => {
+        if (this.userClosed) return w.openAgain(this.conn);
+        app.ws.activate(this);
+        this.reconnectNow();
+      });
+      this.closedOverlay("Esperando a que responda. Se conectará en cuanto lo haga.");
+    } }, "Conectar cuando responda");
+  }
+
   reconnectNow() {
     this.attempt = 0;
+    this.rerouted = false;
     if (this.rdpId) {
       live.delete(this.rdpId);
       api.rdpClose(this.rdpId, this.conn.id, false).catch(() => {});
@@ -364,6 +387,7 @@ export class RdpTab extends CustomTab {
         this.hideOverlay();
         if (e.kind === "connected") {
           markOk(this.conn.id);
+          offerSave(this.conn);
           api.rdpClipboard(this.rdpId).catch(() => {});
           // Si el hueco cambió mientras se conectaba.
           setTimeout(() => this.onResize(), 300);

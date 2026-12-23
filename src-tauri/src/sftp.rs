@@ -125,6 +125,11 @@ pub struct Conn {
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     #[ts(optional, as = "Option<std::collections::HashMap<String, String>>")]
     pub edited: std::collections::BTreeMap<String, String>,
+    /// 2.4: por dónde pasa de verdad (la suya, la aprendida o la del cliente).
+    /// Solo la rellena `conn_list` para la interfaz: no se guarda.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[ts(optional, as = "Option<String>")]
+    pub route: String,
 }
 
 impl Conn {
@@ -181,6 +186,8 @@ pub struct Live {
     /// None si el equipo no ofrece SFTP (algunos switches): solo terminal.
     pub sftp_session: Option<SftpSession>,
     pub conn: Conn,
+    /// 2.4: servidor SSH de Windows: dice que ha llegado al destino antes de saberlo.
+    pub windows: bool,
 }
 
 impl Live {
@@ -201,11 +208,23 @@ pub struct Sftp {
     connecting: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// Conexiones rápidas sin guardar (se pierden al cerrar Drakode).
     temp: Mutex<HashMap<String, Conn>>,
+    /// Keepalive de Ajustes más uno (0 = aún no se sabe).
+    keepalive: std::sync::atomic::AtomicU64,
     /// 1.6: árbol común del equipo, leído del archivo compartido (solo lectura).
     team: Mutex<Vec<Conn>>,
+    /// 2.4: con qué usuario o entrada de Bitwarden se entra ahora, si no es lo
+    /// guardado en la conexión (se eligió en la pestaña). Solo en memoria.
+    logins: Mutex<HashMap<String, Login>>,
 }
 
-pub type Forwards = Arc<Mutex<HashMap<u32, (String, u16)>>>;
+#[derive(Clone, Default)]
+struct Login {
+    user: String,
+    /// Otra entrada de la bóveda ("" = la de siempre).
+    item: String,
+}
+
+pub type Forwards = Arc<Mutex<HashMap<u32, crate::tunnels::Target>>>;
 
 impl Sftp {
     pub async fn get(&self, id: &str) -> CmdResult<Arc<Live>> {
@@ -233,6 +252,8 @@ fn remember_host(key: &str, fp: &str) {
 struct HostCheck {
     seen: Option<String>,
     known: Option<String>,
+    /// El servidor SSH es el de Windows (`OpenSSH_for_Windows`).
+    windows: bool,
 }
 
 pub struct Client {
@@ -246,6 +267,11 @@ pub struct Client {
 
 impl client::Handler for Client {
     type Error = russh::Error;
+
+    async fn kex_done(&mut self, _secret: Option<&[u8]>, _names: &russh::Names, session: &mut client::Session) -> Result<(), Self::Error> {
+        lock(&self.check).windows = String::from_utf8_lossy(session.remote_sshid()).contains("_for_Windows");
+        Ok(())
+    }
 
     async fn check_server_key(&mut self, key: &PublicKeyOrCertificate) -> Result<bool, Self::Error> {
         let pk = match key {
@@ -299,18 +325,13 @@ impl client::Handler for Client {
         _session: &mut client::Session,
     ) -> Result<(), Self::Error> {
         let target = lock(&self.forwards).get(&connected_port).cloned();
-        let Some((host, port)) = target else {
+        let Some(target) = target else {
             let _ = connected_address;
             reply.reject(russh::ChannelOpenFailure::ConnectFailed).await;
             return Ok(());
         };
         reply.accept().await;
-        tokio::spawn(async move {
-            if let Ok(mut sock) = tokio::net::TcpStream::connect((host.as_str(), port)).await {
-                let mut st = channel.into_stream();
-                let _ = tokio::io::copy_bidirectional(&mut sock, &mut st).await;
-            }
-        });
+        tokio::spawn(crate::tunnels::serve_remote(target, channel));
         Ok(())
     }
 }
@@ -406,22 +427,16 @@ pub async fn open_with(conn: &Conn, secret: Option<Secret>, accept: Option<Strin
         }
     };
     if let Some(j) = &opts.jump {
-        step("route", "ok", &format!("Por el bastión {}", j.conn.name));
+        step("route", "ok", &format!("Por {}", j.conn.name));
     }
     step("host", "run", &format!("{}:{}", conn.host, conn.port));
     let res = if let Some(j) = &opts.jump {
         // Salto por bastión: un canal direct-tcpip del bastión hasta el equipo final.
-        let open = j.handle.channel_open_direct_tcpip(conn.host.clone(), conn.port as u32, "127.0.0.1", 0);
-        let ch = match tokio::time::timeout(Duration::from_secs(20), open).await {
-            Ok(Ok(ch)) => ch,
-            r => {
-                let why = match r {
-                    Ok(Err(e)) => e.to_string(),
-                    _ => "sin respuesta en 20 s".into(),
-                };
-                let m = format!("El bastión {} no pudo llegar a {}:{}: {why}", j.conn.name, conn.host, conn.port);
+        let ch = match crate::tunnels::open_jump(j, &conn.host, conn.port).await {
+            Ok(ch) => ch,
+            Err(m) => {
                 step("host", "fail", &m);
-                return Err(E::code("connect", m));
+                return Err(E::code("via_dest", m));
             }
         };
         tokio::time::timeout(Duration::from_secs(20), client::connect_stream(config, ch.into_stream(), handler)).await
@@ -534,7 +549,8 @@ pub async fn open_with(conn: &Conn, secret: Option<Secret>, accept: Option<Strin
     if sftp.is_none() && need_sftp {
         return Err(E::msg("El servidor no ofrece SFTP"));
     }
-    Ok(Live { handle, forwards, sftp_session: sftp, conn: conn.clone() })
+    let windows = lock(&check).windows;
+    Ok(Live { handle, forwards, sftp_session: sftp, conn: conn.clone(), windows })
 }
 
 const AUTH_TIMEOUT: Duration = Duration::from_secs(60);
@@ -647,11 +663,50 @@ pub fn find_conn_pub(state: &Sftp, id: &str) -> Option<Conn> {
 }
 
 fn find_conn(state: &Sftp, id: &str) -> Option<Conn> {
-    load_conns()
-        .into_iter()
-        .find(|c| c.id == id)
-        .or_else(|| lock(&state.temp).get(id).cloned())
-        .or_else(|| lock(&state.team).iter().find(|c| c.id == id).cloned())
+    let saved = load_conns();
+    let get = |id: &str| {
+        saved
+            .iter()
+            .find(|c| c.id == id)
+            .cloned()
+            .or_else(|| lock(&state.temp).get(id).cloned())
+            .or_else(|| lock(&state.team).iter().find(|c| c.id == id).cloned())
+    };
+    let mut c = get(id)?;
+    crate::routes::load().apply(&mut c, &|x| get(x).is_some());
+    if let Some(l) = lock(&state.logins).get(id) {
+        c.user = l.user.clone();
+        if !l.item.is_empty() {
+            c.secret_source = "bitwarden".into();
+            c.secret_ref = l.item.clone();
+        }
+    }
+    Some(c)
+}
+
+/// 2.4: entrar en esta conexión con otro usuario u otra entrada de Bitwarden sin
+/// cambiar lo guardado. `user` None: como está guardada. Con `keep` no se olvida
+/// la contraseña con la que ya se entró (se acaba de guardar en la conexión).
+#[tauri::command]
+pub async fn conn_login(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, Sftp>,
+    conn_id: String,
+    user: Option<String>,
+    item: Option<String>,
+    keep: Option<bool>,
+) -> CmdResult<()> {
+    if !keep.unwrap_or(false) {
+        lock(&state.secrets).remove(&conn_id);
+        crate::rdp::forget(&app, &conn_id);
+        crate::web::forget_login(&app, &conn_id);
+    }
+    let mut g = lock(&state.logins);
+    match user {
+        Some(user) => g.insert(conn_id, Login { user: user.trim().to_string(), item: item.unwrap_or_default() }),
+        None => g.remove(&conn_id),
+    };
+    Ok(())
 }
 
 #[tauri::command]
@@ -661,6 +716,11 @@ pub async fn conn_list(state: tauri::State<'_, Sftp>) -> CmdResult<Vec<Conn>> {
     temp.sort_by(|a, b| a.name.cmp(&b.name));
     all.extend(temp);
     all.extend(lock(&state.team).iter().cloned());
+    let routes = crate::routes::load();
+    let ids: std::collections::HashSet<String> = all.iter().map(|c| c.id.clone()).collect();
+    for c in &mut all {
+        c.route = routes.of(c, &|id| ids.contains(id));
+    }
     Ok(all)
 }
 
@@ -862,6 +922,7 @@ pub async fn conn_save(state: tauri::State<'_, Sftp>, mut conn: Conn) -> CmdResu
     if conn.shared || is_team_id(&conn.id) {
         return Err(E::code("team_readonly", "El árbol común del equipo es de solo lectura. Usa «Copiar a mi árbol» para tener tu propia versión."));
     }
+    conn.route.clear();
     // Un espacio pegado al copiar la IP hacía fallar la conexión.
     conn.host = conn.host.trim().to_string();
     if conn.host.is_empty() {
@@ -907,6 +968,8 @@ pub async fn sftp_test(state: tauri::State<'_, Sftp>, conn: Conn, secret: Option
     if secret.is_none() {
         secret = secrets::lookup_async(&conn).await;
     }
+    let mut conn = conn;
+    crate::routes::load().apply(&mut conn, &|id| find_conn(&state, id).is_some());
     let jump = jump_for(&state, &conn).await?;
     let live = open_with(&conn, secret, accept, false, OpenOpts { keepalive: 30, jump, ..Default::default() }).await?;
     let home = match live.sftp() {
@@ -947,20 +1010,29 @@ async fn jump_for(state: &Sftp, conn: &Conn) -> CmdResult<Option<Arc<Live>>> {
 }
 
 #[tauri::command]
-pub async fn sftp_connect(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, Sftp>,
-    id: String,
-    secret: Option<Secret>,
-    accept: Option<String>,
-    keepalive: Option<u64>,
-) -> CmdResult<Connected> {
+pub async fn sftp_connect(app: tauri::AppHandle, id: String, secret: Option<Secret>, accept: Option<String>, keepalive: Option<u64>) -> CmdResult<Connected> {
+    connect_id(&app, &id, secret, accept, keepalive).await
+}
+
+/// Abre la sesión de una conexión y sus túneles (o devuelve la que ya había).
+pub async fn connect_id(app: &tauri::AppHandle, id: &str, secret: Option<Secret>, accept: Option<String>, keepalive: Option<u64>) -> CmdResult<Connected> {
+    use tauri::Manager;
+    let state = app.state::<Sftp>();
+    let id = id.to_string();
+    // Sin decirlo (la reabre un túnel), el último que se pidió.
+    if let Some(k) = keepalive {
+        state.keepalive.store(k + 1, std::sync::atomic::Ordering::Relaxed);
+    }
+    let keepalive = keepalive.unwrap_or_else(|| match state.keepalive.load(std::sync::atomic::Ordering::Relaxed) {
+        0 => 30,
+        k => k - 1,
+    });
     // Dos paneles que piden la misma conexión a la vez: el segundo espera y usa la del primero.
     let gate = lock(&state.connecting).entry(id.clone()).or_default().clone();
     let _turn = gate.lock().await;
     if let Ok(l) = state.get(&id).await {
         let home = start_dir(&l).await;
-        let tunnels = crate::tunnels::states(&app, &id);
+        let tunnels = crate::tunnels::states(app, &id);
         return Ok(Connected { id, home, tunnels });
     }
     let conn = find_conn(&state, &id).ok_or_else(|| E::msg("Conexión no encontrada"))?;
@@ -971,8 +1043,8 @@ pub async fn sftp_connect(
         secret = secrets::lookup_async(&conn).await;
     }
     let jump = jump_for(&state, &conn).await?;
-    let step = step_emitter(&app, &id);
-    let live = match open_with(&conn, secret, accept, false, OpenOpts { keepalive: keepalive.unwrap_or(30), jump, step: Some(step.clone()) }).await {
+    let step = step_emitter(app, &id);
+    let live = match open_with(&conn, secret, accept, false, OpenOpts { keepalive, jump, step: Some(step.clone()) }).await {
         Ok(l) => l,
         Err(e) => {
             if e.code == "need_secret" {
@@ -990,7 +1062,7 @@ pub async fn sftp_connect(
     let live = Arc::new(live);
     let home = start_dir(&live).await;
     state.live.lock().await.insert(id.clone(), live.clone());
-    let tunnels = crate::tunnels::start_for(&app, &live).await;
+    let tunnels = crate::tunnels::start_for(app, &live).await;
     step("ready", "ok", "");
     Ok(Connected { id, home, tunnels })
 }
@@ -1639,6 +1711,173 @@ mod tests {
         assert!(l.sftp().is_ok());
         let bad = open(&ki, Some(Secret::new("mala".into())), None, false).await;
         assert_eq!(bad.err().map(|e| e.code), Some("auth_failed".to_string()));
+    }
+
+    /// Un equipo que devuelve lo que recibe. Devuelve su puerto.
+    async fn echo() -> u16 {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = l.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            while let Ok((mut s, _)) = l.accept().await {
+                tokio::spawn(async move {
+                    let (mut r, mut w) = s.split();
+                    let _ = tokio::io::copy(&mut r, &mut w).await;
+                });
+            }
+        });
+        port
+    }
+
+    #[cfg(target_os = "linux")]
+    async fn says_back(addr: &str) -> std::io::Result<()> {
+        let mut s = tokio::net::TcpStream::connect(addr).await?;
+        s.write_all(b"hola").await?;
+        let mut b = [0u8; 4];
+        tokio::time::timeout(Duration::from_secs(25), s.read_exact(&mut b)).await.map_err(|_| std::io::ErrorKind::TimedOut)??;
+        assert_eq!(&b, b"hola");
+        Ok(())
+    }
+
+    /// 2.4: el puente (la máquina virtual con la VPN): deja pasar conexiones y
+    /// nada más. En la CI se ejecuta también contra un Windows preparado con
+    /// recursos/puente-windows.ps1.
+    #[tokio::test]
+    #[ignore = "necesita un puente SSH (DRAKODE_TEST_BRIDGE_*)"]
+    async fn bridge_real() {
+        let conn = Conn {
+            id: "mv".into(),
+            name: "Mi MV".into(),
+            host: "127.0.0.1".into(),
+            port: env("DRAKODE_TEST_BRIDGE_PORT").parse().unwrap(),
+            user: "drakode".into(),
+            auth: "password".into(),
+            ..Default::default()
+        };
+        let pw = || Some(Secret::new(env("DRAKODE_TEST_BRIDGE_PASS")));
+        let fp = match open(&conn, pw(), None, false).await {
+            Err(e) if e.code == "hostkey_unknown" => Some(e.message),
+            Err(e) => panic!("{e}"),
+            Ok(_) => None,
+        };
+        let mv = open(&conn, pw(), fp.clone(), false).await.unwrap();
+        // Solo hace de puente: ni archivos ni órdenes.
+        assert!(mv.sftp().is_err());
+        let out = exec(&mv, "whoami", Duration::from_secs(10)).await.map(|o| o.output).unwrap_or_default();
+        assert!(out.trim().is_empty(), "el puente ha ejecutado una orden: {out}");
+        // Llega a otro equipo.
+        let port = echo().await;
+        let mut ch = crate::tunnels::open_direct(&mv, "127.0.0.1", port, 0).await.unwrap().into_stream();
+        ch.write_all(b"hola").await.unwrap();
+        let mut b = [0u8; 4];
+        ch.read_exact(&mut b).await.unwrap();
+        assert_eq!(&b, b"hola");
+        // Y si no llega, dice quién no llega y adónde.
+        assert!(crate::tunnels::reaches(&mv, "127.0.0.1", port).await.is_ok());
+        let e = crate::tunnels::reaches(&mv, "127.0.0.1", 1).await.unwrap_err();
+        assert!(e.contains("Mi MV no llega a 127.0.0.1:1"), "{e}");
+        // Un equipo SSH al que se llega pasando por él.
+        let sshd = env("DRAKODE_TEST_PORT");
+        if !sshd.is_empty() {
+            let inner = test_conn();
+            connect_with(&inner, &env("DRAKODE_TEST_PASS")).await;
+            let opts = OpenOpts { keepalive: 30, jump: Some(Arc::new(mv)), step: None };
+            let l = open_with(&inner, Some(Secret::new(env("DRAKODE_TEST_PASS"))), None, true, opts).await.unwrap();
+            assert!(!list(&l, "/").await.unwrap().is_empty());
+        }
+        let bad = open(&conn, Some(Secret::new("mala".into())), fp, false).await;
+        assert_eq!(bad.err().map(|e| e.code), Some("auth_failed".to_string()));
+    }
+
+    /// 2.4: los túneles de punta a punta, con la sesión cayéndose por el camino.
+    #[cfg(target_os = "linux")]
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "necesita un servidor SSH real y una pantalla (xvfb-run)"]
+    async fn tunnels_real() {
+        use crate::tunnels::{self, Tunnel};
+        use tauri::Manager;
+        let ctx: tauri::Context<tauri::Wry> = tauri::generate_context!();
+        let app = tauri::Builder::default().any_thread().manage(Sftp::default()).manage(tunnels::Tunnels::default()).build(ctx).unwrap();
+        let h = app.handle().clone();
+        let state = h.state::<Sftp>();
+        connect_with(&test_conn(), &env("DRAKODE_TEST_PASS")).await;
+
+        let good = echo().await;
+        let busy = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let busy_port = busy.local_addr().unwrap().port();
+        let tun = |kind: &str, bind_port: u16, port: u16| Tunnel { kind: kind.into(), bind_port, host: "127.0.0.1".into(), port, label: String::new() };
+        let mine = tunnels::tunnel_free_port(h.clone()).await.unwrap();
+        let mut c = test_conn();
+        c.tunnels = vec![tun("local", mine, good), tun("local", 0, 1), tun("local", busy_port, good)];
+        lock(&state.temp).insert(c.id.clone(), c.clone());
+        let pw = || Some(Secret::new(env("DRAKODE_TEST_PASS")));
+        connect_id(&h, &c.id, pw(), None, Some(30)).await.unwrap();
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let st = tunnels::states(&h, &c.id);
+        assert_eq!((st[0].health.as_str(), st[0].port), ("ok", mine), "{:?}", st[0].error);
+        assert_eq!(st[1].health, "dest", "un destino que no contesta no puede salir como abierto");
+        assert!(st[1].error.contains("no llega a 127.0.0.1:1"), "{}", st[1].error);
+        assert!(st[2].moved && st[2].port != busy_port && st[2].health == "ok");
+        let here = format!("127.0.0.1:{mine}");
+        says_back(&here).await.unwrap();
+        says_back(&format!("127.0.0.1:{}", st[2].port)).await.unwrap();
+        if tokio::net::TcpListener::bind("[::1]:0").await.is_ok() {
+            says_back(&format!("[::1]:{mine}")).await.unwrap();
+        }
+
+        // Uno remoto: el servidor escucha y llega aquí.
+        let back = tunnels::tunnel_free_port(h.clone()).await.unwrap();
+        let r = tunnels::tunnel_start(h.clone(), c.id.clone(), tun("remote", back, good)).await.unwrap();
+        assert!(r.ok && r.health == "ok", "{}", r.error);
+        says_back(&format!("127.0.0.1:{back}")).await.unwrap();
+
+        // Se corta la sesión: la siguiente conexión la reabre sola.
+        let cut = || async { state.get(&c.id).await.unwrap().handle.disconnect(russh::Disconnect::ByApplication, "", "es").await.unwrap() };
+        let gone = || async {
+            for _ in 0..50 {
+                if state.get(&c.id).await.is_err() {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            panic!("la sesión no se ha cortado");
+        };
+        cut().await;
+        gone().await;
+        says_back(&here).await.unwrap();
+
+        // Uno apagado a mano no vuelve al reconectar.
+        tunnels::tunnel_stop(h.clone(), c.id.clone(), st[2].key.clone()).await.unwrap();
+        cut().await;
+        gone().await;
+        // Sin que nadie lo use, el vigilante también la recupera (y el remoto con ella).
+        let t0 = std::time::Instant::now();
+        while state.get(&c.id).await.is_err() {
+            assert!(t0.elapsed() < Duration::from_secs(20), "no ha reconectado");
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        says_back(&here).await.unwrap();
+        says_back(&format!("127.0.0.1:{back}")).await.unwrap();
+        assert!(tunnels::states(&h, &c.id).iter().all(|s| s.key != st[2].key));
+
+        // Pasando por otro equipo: si se caen los dos, se reabren en orden.
+        let mut far = test_conn();
+        far.id = "lejos".into();
+        far.jump = c.id.clone();
+        far.tunnels = vec![tun("local", 0, good)];
+        lock(&state.temp).insert(far.id.clone(), far.clone());
+        connect_id(&h, &far.id, pw(), None, None).await.unwrap();
+        let p = tunnels::states(&h, &far.id)[0].port;
+        says_back(&format!("127.0.0.1:{p}")).await.unwrap();
+        cut().await;
+        gone().await;
+        says_back(&format!("127.0.0.1:{p}")).await.unwrap();
+
+        // Al desconectar a mano, todo cerrado.
+        for id in [&far.id, &c.id] {
+            sftp_disconnect(h.clone(), h.state::<Sftp>(), id.clone()).await.unwrap();
+        }
+        assert!(says_back(&here).await.is_err() && tunnels::states(&h, &c.id).is_empty());
     }
 
     #[tokio::test]

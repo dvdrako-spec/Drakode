@@ -5,6 +5,31 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ## [Sin publicar]
 
+## [2.4.0] - 2026-12-24
+
+### Añadido
+- Máquina virtual como puente: un cliente entero (SSH, escritorio remoto y web) puede pasar por el equipo donde está puesta su VPN. Drakode da el texto que activa el servidor SSH de Windows con un usuario que solo puede pasar conexiones, limitado a la red local, y prueba que funciona. Los errores dicen si no responde la máquina o si desde ella no se llega al equipo.
+- Ruta automática: si no se llega directo, prueba por los SSH del mismo cliente y recuerda el que funciona. «Pasar por» en el clic derecho de cada conexión y de cada cliente. Se quita en Ajustes › General.
+- Usuario y contraseña dentro de la pestaña en SSH, escritorio remoto y web, con las otras entradas de Bitwarden de ese equipo. Si se entra con algo distinto de lo guardado, se ofrece guardarlo.
+- «Conectar cuando responda»: espera hasta 2 horas a que un equipo vuelva y lo abre.
+- Botón para escribir la contraseña cuando la piden `sudo` o `su`, y vuelta a la misma carpeta tras un corte.
+- Página «Túneles»: camino con estado real, puerto automático, borrar con «Deshacer» y encender o apagar todos los de un cliente.
+- Bitwarden: guardar en la cuenta personal lo que se guarda en Drakode (sin red queda en memoria hasta que vuelve), ver qué cuenta está abierta, cambiarla y cerrar sesión. En servidores propios Drakode solo lee.
+- El árbol se aparta al conectar y vuelve por el borde izquierdo; filas cómodas o compactas; ficha del equipo en Ctrl+K.
+
+### Cambiado
+- Diseño más sobrio: un solo tono de fondo, sin marcos ni tarjetas de color, iconos de trazo fino y el nombre corto de cada equipo en el árbol. Subidas, túneles y avisos van en un solo texto en la barra.
+- Un túnel tiene su propia vigilancia: comprueba el destino, dice por qué no llega y recupera la conexión si se corta.
+
+### Corregido
+- Un túnel ya no dice «Abierto» si el destino no contesta.
+- Al guardar una conexión no se pierden los túneles SOCKS o remotos sin puerto.
+- El cierre por inactividad no corta una conexión con un túnel en uso.
+- Al desbloquear Bitwarden con otra cuenta puesta en Ajustes, ya no se abre la anterior sin avisar.
+
+### Quitado
+- El color del cliente que recorría el marco al cambiar de pestaña.
+
 ## [2.3.1] - 2026-12-23
 
 ### Añadido

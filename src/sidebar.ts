@@ -25,6 +25,7 @@ export interface SidePanel {
   onShow(): void;
 }
 
+type Node_ = globalThis.Node;
 interface Node {
   entry: Entry;
   children: Node[] | null;
@@ -72,8 +73,69 @@ export class Sidebar {
     this.switcher = h("nav.activity", { role: "tablist", "aria-label": "Paneles", "aria-orientation": "vertical" });
     this.paneHost = h("div.side-host", null, this.explorerEl);
     this.el = h("aside.sidebar", null, this.switcher, h("div.side-main", null, this.paneHost));
+    this.bindPeek();
     this.renderSwitcher();
     this.render();
+  }
+
+  // ----- 2.4: con una sesión delante el árbol se aparta y vuelve por el borde -----
+
+  /** Con una sesión delante y sin fijar: el árbol no ocupa sitio. */
+  private away = false;
+  private peekTimer = 0;
+  private bindPeek() {
+    const main = this.el.querySelector(".side-main") as HTMLElement;
+    const later = (fn: () => void, ms: number) => {
+      clearTimeout(this.peekTimer);
+      this.peekTimer = window.setTimeout(fn, ms);
+    };
+    this.switcher.addEventListener("pointermove", (e) => {
+      if (!this.hiddenNow() || this.el.classList.contains("peek")) return;
+      const onView = !!(e.target as HTMLElement).closest(".act[role=tab]");
+      if (e.clientX < 6 || onView) later(() => this.peek(true), e.clientX < 6 ? 80 : 280);
+      else clearTimeout(this.peekTimer);
+    });
+    this.el.addEventListener("pointerleave", () => later(() => this.peekEnd(), 380));
+    main.addEventListener("pointerenter", () => clearTimeout(this.peekTimer));
+    this.switcher.addEventListener("pointerenter", () => { if (this.el.classList.contains("peek")) clearTimeout(this.peekTimer); });
+    document.addEventListener("pointerdown", (e) => {
+      if (this.el.classList.contains("peek") && !this.el.contains(e.target as Node_) && !(e.target as HTMLElement).closest(".ctx,.scrim,.conn-card,.toast-host")) this.peek(false);
+    }, true);
+  }
+  private peekEnd() {
+    // Con un menú, un diálogo o un campo suyo en uso no se va.
+    if (document.querySelector(".ctx") || this.el.querySelector(".side-main input:focus") || this.el.matches(":hover")) return;
+    this.peek(false);
+  }
+  hiddenNow(): boolean {
+    return !settings.sidebar || this.away;
+  }
+  peek(on: boolean) {
+    clearTimeout(this.peekTimer);
+    on = on && this.hiddenNow();
+    if (this.el.classList.contains("peek") === on) return;
+    this.el.classList.toggle("peek", on);
+    // Una web se dibuja encima de todo: con ella delante el árbol empuja en vez de tapar.
+    this.el.classList.toggle("dock", on && app.ws.active?.connKindOf?.() === "web");
+    this.renderSwitcher();
+    if (on && this.view === "conns") this.connsChanged();
+  }
+  /** Lo llama la barra de arriba con cada cambio de pestaña. */
+  sync() {
+    const k = app.ws?.active?.connKindOf?.();
+    const away = settings.treeAuto !== false && (k === "ssh" || k === "rdp" || k === "web") && app.ws.active!.live() !== null;
+    if (away !== this.away) {
+      this.away = away;
+      this.el.classList.remove("peek", "dock");
+      this.setVisible(settings.sidebar);
+    }
+  }
+  /** Fija el árbol o deja que se esconda al conectar. */
+  pin(on: boolean) {
+    update({ treeAuto: !on, ...(on ? { sidebar: true } : {}) });
+    this.sync();
+    this.setVisible(settings.sidebar);
+    this.connsChanged();
   }
 
   private renderSwitcher() {
@@ -86,7 +148,7 @@ export class Sidebar {
       ["snippets", I.snippet, "Fragmentos y plantillas", "Ctrl+Mayús+I"],
     ];
     for (const [v, icon, label, key] of views) {
-      const on = this.view === v && settings.sidebar;
+      const on = this.view === v && (!this.hiddenNow() || this.el.classList.contains("peek"));
       const b = iconButton(icon, label, key, () => this.activityClick(v), "act");
       b.setAttribute("role", "tab");
       b.setAttribute("aria-selected", String(on));
@@ -100,12 +162,19 @@ export class Sidebar {
 
   /** Clic en un icono de la barra de actividad: abre esa sección, o pliega si ya estaba abierta. */
   private activityClick(v: SideView) {
-    if (settings.sidebar && this.view === v) this.toggle();
+    const peeking = this.el.classList.contains("peek");
+    if (this.hiddenNow() && settings.sidebar) {
+      if (peeking && this.view === v) return this.peek(false);
+      this.setView(v);
+      this.peek(true);
+    } else if (settings.sidebar && this.view === v) this.toggle();
     else this.setView(v);
   }
 
   /** Pliega o despliega el panel (la barra de iconos se queda). */
   toggle() {
+    // Escondido por la sesión: Ctrl+B lo deja fijo.
+    if (settings.sidebar && this.away) return this.pin(true);
     update({ sidebar: !settings.sidebar });
     this.setVisible(settings.sidebar);
   }
@@ -116,6 +185,7 @@ export class Sidebar {
       update({ sidebar: true });
       this.setVisible(true);
     }
+    if (show && this.away) this.peek(true);
     this.view = v;
     if (settings.sideView !== v) update({ sideView: v });
     if (v === "files") {
@@ -142,12 +212,13 @@ export class Sidebar {
   connsChanged() {
     const p = this.panels.get("conns");
     if (p && this.view === "conns") p.onShow();
+    document.dispatchEvent(new Event("drakode-conns"));
   }
 
   /** Soltar archivos del Explorador encima del árbol de una carpeta del servidor: súbelos ahí. */
   dropTarget(el: Element | null): { connId: string; dir: string } | null {
     const r = this.root;
-    if (!el || r.kind !== "remote" || this.el.classList.contains("collapsed") || this.view !== "files") return null;
+    if (!el || r.kind !== "remote" || (this.el.classList.contains("collapsed") && !this.el.classList.contains("peek")) || this.view !== "files") return null;
     if (!this.tree.contains(el) && !this.head.contains(el) && !this.sub.contains(el)) return null;
     const row = el.closest("[data-path]") as HTMLElement | null;
     let dir = r.path;
@@ -168,7 +239,9 @@ export class Sidebar {
   }
 
   setVisible(v: boolean) {
-    this.el.classList.toggle("collapsed", !v);
+    this.el.classList.toggle("collapsed", !v || this.away);
+    if (!this.hiddenNow()) this.el.classList.remove("peek", "dock");
+    document.documentElement.classList.toggle("rows-compact", settings.rowHeight === "compact");
     this.renderSwitcher();
   }
 

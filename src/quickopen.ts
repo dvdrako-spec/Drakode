@@ -11,6 +11,8 @@ import { app } from "./app";
 import { recents } from "./settings";
 import { TextTab } from "./tabs";
 import { toast } from "./ui";
+import { failReason, lastUsed, whenText } from "./connstate";
+import { hopConn, shortName } from "./route";
 import { basename, clear, dirname, fmtAgo, fuzzy, h, marked, remoteParent, svg } from "./util";
 
 interface Item {
@@ -41,10 +43,11 @@ export async function quickOpen(global = false) {
   const ph = global ? "Buscar equipo y cliente: mxone de…  (o usuario@ip)" : "Buscar archivo, carpeta o conexión";
   const input = h("input", { placeholder: ph, "aria-label": ph, spellcheck: false }) as HTMLInputElement;
   const list = h("div.ql", { role: "listbox" });
-  const box = h("div.qo", { role: "dialog", "aria-label": global ? "Búsqueda global" : "Abrir rápido" },
+  const side = h("aside.ficha", { "aria-live": "polite", hidden: !global });
+  const box = h(`div.qo${global ? ".wide" : ""}`, { role: "dialog", "aria-label": global ? "Búsqueda global" : "Abrir rápido" },
     h("div.qi", null, input, h("span.k", null, global ? "Ctrl K" : "Ctrl P")),
-    list,
-    h("div.qf", null, h("span", null, h("b", null, "↑ ↓"), " moverse"), h("span", null, h("b", null, "Intro"), " abrir"), h("span", null, h("b", null, global ? "Ctrl C" : "Ctrl Intro"), global ? " copiar IP" : " abrir al lado"), global ? h("span", null, h("b", null, "→"), " ver ficha") : null, h("span", null, h("b", null, "Esc"), " cerrar")),
+    list, side,
+    h("div.qf", null, h("span", null, h("b", null, "↑ ↓"), " moverse"), h("span", null, h("b", null, "Intro"), " abrir"), h("span", null, h("b", null, global ? "Ctrl C" : "Ctrl Intro"), global ? " copiar IP" : " abrir al lado"), global ? h("span", null, h("b", null, "Ctrl E"), " archivos") : null, h("span", null, h("b", null, "Esc"), " cerrar")),
   );
   const scrim = h("div.qo-scrim", null, box);
   const close = () => {
@@ -267,9 +270,32 @@ export async function quickOpen(global = false) {
     highlightActive();
   };
 
+  /** 2.4: lo que se sabe del equipo antes de abrirlo. */
+  const ficha = (it?: Item) => {
+    clear(side);
+    const c = it?.conn;
+    if (!c) return void side.append(h("p", null, it ? it.name : ""));
+    const via = hopConn(c);
+    const fail = failReason(c.id);
+    const on = app.remote.connected.has(c.id) || app.ws.allTabs().some((t) => t.tabConn()?.id === c.id && t.live());
+    const row = (k: string, ...v: (string | HTMLElement | null)[]) => [h("dt", null, k), h("dd", null, ...v)];
+    side.append(h("h2", null, shortName(c)), h("p", null, (c.group || "").split("/").map((x) => displayName(x.trim())).filter(Boolean).join(", ")),
+      h("dl", null,
+        ...row("Dirección", c.protocol === "web" ? (c.url || c.host).replace(/^https?:\/\//, "") : `${c.host}${c.port ? `:${c.port}` : ""}`),
+        ...row("Usuario", c.user || "Sin usuario"),
+        ...(c.protocol === "cred" ? [] : row("Contraseña", c.protocol !== "web" && c.auth === "key" ? "Clave SSH" : c.auth === "agent" && (c.protocol || "ssh") === "ssh" ? "Agente SSH" : c.secretSource === "bitwarden" ? "En Bitwarden" : "Se pide al entrar")),
+        ...(via ? row("Pasa por", shortName(via)) : []),
+        ...row("Estado", h(`i.${on ? "on" : fail !== null ? "bad" : "off"}`), on ? "Conectado" : fail !== null ? "Falló la última vez" : "Sin conectar"),
+        ...row("Última vez", lastUsed(c.id) ? whenText(lastUsed(c.id)) : "Nunca")),
+      h("div", null, h("b", null, "Intro"), " abrir"),
+      (c.protocol || "ssh") === "ssh" ? h("div", null, h("b", null, "Ctrl E"), " sus archivos") : "",
+      h("div", null, h("b", null, "→"), " ficha completa"));
+  };
+
   const highlightActive = () => {
     list.querySelectorAll(".qrow").forEach((el, i) => el.classList.toggle("active", i === active));
     list.querySelectorAll(".qrow")[active]?.scrollIntoView({ block: "nearest" });
+    if (global) ficha(items[active]);
   };
 
   const onKey = (e: KeyboardEvent) => {
@@ -283,6 +309,10 @@ export async function quickOpen(global = false) {
       highlightActive();
     } else if (e.key === "Enter") {
       items[active]?.run(e.ctrlKey);
+    } else if (global && e.ctrlKey && e.key.toLowerCase() === "e" && items[active]?.conn && (items[active].conn!.protocol || "ssh") === "ssh") {
+      const id = items[active].conn!.id;
+      close();
+      import("./filestab").then((m) => m.openFiles(id));
     } else if (global && e.key === "ArrowRight" && input.selectionStart === input.value.length && items[active]?.conn) {
       const c = items[active].conn!;
       close();

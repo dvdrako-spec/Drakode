@@ -1410,7 +1410,7 @@ export function informeHtml(inf: Informe): string {
   }).join("");
   const cuenta = (e: Estado) => inf.resultados.filter((r) => r.estado === e).length;
   return `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>Auditoría de Drakode ${esc(inf.version)}</title><style>
-body{font:14px/1.5 "Segoe UI",system-ui,sans-serif;background:#191a1c;color:#dfe1e5;margin:0;padding:32px 40px;max-width:1200px}
+body{font:14px/1.5 "Segoe UI",system-ui,sans-serif;background:#202124;color:#dfe1e5;margin:0;padding:32px 40px;max-width:1200px}
 h1{font-size:24px;margin:0 0 4px}h2{font-size:18px;margin:32px 0 10px;display:flex;align-items:baseline;gap:10px}
 .sub{color:#8b949e;margin-bottom:24px}.nota{font-size:22px;font-weight:700}.de{color:#8b949e;font-size:13px}.nd{color:#8b949e;font-size:13px;font-weight:400}
 .cards{display:flex;gap:12px;flex-wrap:wrap}.card{background:#26282c;border-radius:10px;padding:14px 18px;min-width:150px}.card .t{color:#8b949e;font-size:12px}

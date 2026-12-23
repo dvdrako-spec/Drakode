@@ -8,7 +8,7 @@ const FIXED: Record<string, string> = {
   "MX-ONE": "MX-ONE", MXONE: "MX-ONE", MICC: "MiCC", MICAM: "MiCAM", MICOLLAB: "MiCollab", MIVOICE: "MiVoice", MIVB: "MiVB",
   INATTEND: "InAttend", "GL.INET": "GL.iNet", GLINET: "GL.iNet", AASTRA: "Aastra", MITEL: "Mitel", INNOVAPHONE: "Innovaphone",
   IPBX: "IPBX", PBX: "PBX", SBC: "SBC", SIP: "SIP", MGU: "MGU", LIM: "LIM", OAS: "OAS", CMG: "CMG", DECT: "DECT", IVR: "IVR", ACD: "ACD",
-  SSH: "SSH", RDP: "RDP", HTTP: "HTTP", HTTPS: "HTTPS", URL: "URL", VPN: "VPN", SQL: "SQL", FTP: "FTP", SFTP: "SFTP", DNS: "DNS", DHCP: "DHCP",
+  SSH: "SSH", MV: "MV", VM: "VM", RDP: "RDP", HTTP: "HTTP", HTTPS: "HTTPS", URL: "URL", VPN: "VPN", SQL: "SQL", FTP: "FTP", SFTP: "SFTP", DNS: "DNS", DHCP: "DHCP",
   NTP: "NTP", LDAP: "LDAP", AD: "AD", DC: "DC", NAS: "NAS", SAN: "SAN", UPS: "UPS", SAI: "SAI", CPD: "CPD", CCTV: "CCTV", IP: "IP", PC: "PC",
   TI: "TI", IT: "IT", API: "API", ESXI: "ESXi", VMWARE: "VMware", IDRAC: "iDRAC", ILO: "iLO", FORTIGATE: "FortiGate", FORTICLIENT: "FortiClient",
   BCN: "BCN", EKT: "EKT", DFB: "DFB", DFG: "DFG", HSJDD: "HSJDD", WAN: "WAN", LAN: "LAN", WIFI: "WiFi", "WI-FI": "Wi-Fi", PDF: "PDF",

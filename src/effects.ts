@@ -116,7 +116,14 @@ function ring(b: Box, color: string) {
 }
 
 const tabOf = (id: number) => document.querySelector<HTMLElement>(`.tab[data-tab="${id}"]`);
-const tileOf = (id: number) => tabOf(id)?.querySelector<HTMLElement>(".ktile, .ticon") || null;
+/** El icono de la pestaña o, sin él (2.4), su punto de conectada. */
+const tileOf = (id: number) => [...(tabOf(id)?.querySelectorAll<HTMLElement>(".ktile, .ticon, .tlive, .close") || [])].find((e) => e.offsetWidth) || null;
+/** Su sitio, con un tamaño que se vea aunque sea un punto. */
+function spot(el: Element | null): Box | null {
+  const b = box(el);
+  if (!b || b.w >= 14) return b;
+  return { x: b.x + b.w / 2 - 8, y: b.y + b.h / 2 - 8, w: 16, h: 16 };
+}
 const cssVar = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 
 /** El logo entero, ya dibujado, con los colores de ahora. */
@@ -136,7 +143,7 @@ export const landing = new Set<number>();
 /** `from`: el logo que hay en la pantalla. Devuelve false si no se puede (y no hace nada). */
 export function flyToTab(from: Element | null, tab: number): boolean {
   const a = box(from);
-  const b = box(tileOf(tab));
+  const b = spot(tileOf(tab));
   if (!fxOn() || !a || !b) return false;
   const color = cssVar("--c");
   landing.add(tab);
@@ -146,46 +153,12 @@ export function flyToTab(from: Element | null, tab: number): boolean {
     landing.delete(tab);
     tabOf(tab)?.classList.remove("fx-landing");
     const tile = tileOf(tab);
-    const at = box(tile);
+    const at = spot(tile);
     if (!tile || !at) return;
     ring(at, color);
     tile.animate([{ transform: "scale(1.5)" }, { transform: "none" }], { duration: 350, easing: POP });
   });
   return true;
-}
-
-// ---------- 2. el color recorre el marco ----------
-
-let sweepEl: HTMLElement | null = null;
-
-/** `from`: el color que tenía el marco. El nuevo ya está puesto en --frame. */
-export function sweepFrame(from: string, color: string) {
-  const root = document.documentElement;
-  sweepEl?.remove();
-  sweepEl = null;
-  if (!fxOn() || document.body.classList.contains("term-full") || document.querySelector("body > .fx-boot")) {
-    root.classList.remove("fx-sweep");
-    return;
-  }
-  const b = box(document.querySelector(".group.focused .tab.active") || document.querySelector(".tab.active")) || { x: innerWidth / 2, y: 0, w: 0, h: 0 };
-  const angle = Math.atan2(b.x + b.w / 2 - innerWidth / 2, innerHeight / 2 - b.y - b.h / 2) * 180 / Math.PI;
-  const wave = h("div.fx-wave", { style: { "--from": from, "--at": `${angle}deg`, "--glow": color || "var(--border-strong)" } });
-  const el = h("div.fx-frame", { "aria-hidden": "true" }, wave);
-  sweepEl = el;
-  root.classList.add("fx-sweep");
-  document.body.prepend(el);
-  watchFrames(600);
-  (async () => {
-    await run(wave, [{ "--fx-a": "0deg" }, { "--fx-a": "180deg" }] as Keyframe[], 600, "cubic-bezier(.65,0,.35,1)");
-    await run(wave, [{ opacity: 1 }, { opacity: 0 }], 220);
-    if (sweepEl !== el) return;
-    // El marco vuelve a pintarse él solo, sin la transición de siempre.
-    root.classList.add("fx-still");
-    root.classList.remove("fx-sweep");
-    el.remove();
-    sweepEl = null;
-    setTimeout(() => root.classList.remove("fx-still"), 80);
-  })();
 }
 
 // ---------- 3. arranque desde el logo ----------
@@ -280,7 +253,7 @@ export async function transferDone(tab: number) {
   const el = tabOf(tab);
   const tile = tileOf(tab);
   const T = box(el);
-  const I0 = box(tile);
+  const I0 = spot(tile);
   if (!fxOn() || !el || !tile || !T || !I0) return;
   const color = cssVar("--c");
   const mark = svg('<svg class="fx-check" aria-hidden="true"><circle r="0"/><path fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5"/></svg>') as SVGSVGElement;

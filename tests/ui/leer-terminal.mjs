@@ -53,7 +53,7 @@ await Promise.all(["dark", "light"].map(async (theme) => {
   const shot = (n) => out && p.screenshot({ path: join(out, `leer-${n}-${theme}.png`) });
   await p.goto(`http://127.0.0.1:${server.address().port}/`);
   await p.waitForSelector(".titlebar");
-  await p.getByText("MX-ONE - Cliente Ejemplo", { exact: true }).first().dblclick();
+  await p.getByTitle("MX-ONE - Cliente Ejemplo", { exact: true }).first().dblclick();
   const rows = p.locator(".term-host .xterm-rows > div");
   await rows.filter({ hasText: "larga" }).first().waitFor();
   await p.mouse.move(900, 600);
@@ -158,7 +158,7 @@ await Promise.all(["dark", "light"].map(async (theme) => {
   const p = await ctx.newPage();
   p.on("pageerror", (e) => errors.push(e.message));
   await p.goto(`http://127.0.0.1:${server.address().port}/`);
-  await p.getByText("MX-ONE - Cliente Ejemplo", { exact: true }).first().dblclick();
+  await p.getByTitle("MX-ONE - Cliente Ejemplo", { exact: true }).first().dblclick();
   await p.locator(".xterm-rows > div", { hasText: "larga" }).first().waitFor();
   await p.evaluate(() => { for (let k = 0; k < 25; k++) window.__say(Array.from({ length: 1000 }, (_, i) => `linea ${k * 1000 + i} ERROR algo\r\n`).join("")); });
   await p.locator(".xterm-rows > div", { hasText: "linea 24999" }).first().waitFor({ timeout: 60000 });

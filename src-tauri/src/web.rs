@@ -435,6 +435,15 @@ pub async fn web_login(app: AppHandle, webs: tauri::State<'_, Webs>, label: Stri
     Ok(())
 }
 
+/// La contraseña con la que se entró (en memoria).
+pub fn remembered(app: &AppHandle, conn_id: &str) -> Option<Secret> {
+    lock(&app.state::<Webs>().logins).get(conn_id).map(|l| l.pass.clone())
+}
+
+pub fn forget_login(app: &AppHandle, conn_id: &str) {
+    lock(&app.state::<Webs>().logins).remove(conn_id);
+}
+
 /// ¿Hay contraseña recordada para la conexión de esta pestaña?
 #[tauri::command]
 pub async fn web_has_login(webs: tauri::State<'_, Webs>, label: String) -> CmdResult<bool> {

@@ -9,14 +9,14 @@ import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { endTask, setTask } from "./tasks";
 import { writeClip } from "./clip";
-import { api, BwMiss, BwSync, Conn } from "./api";
+import { api, BwAccount, BwMiss, BwSync, Conn } from "./api";
 import { app } from "./app";
 import { settings, update } from "./settings";
-import { ask, contextMenu, MenuItem, prompt, toast } from "./ui";
+import { ask, confirm, contextMenu, MenuItem, prompt, toast } from "./ui";
 import { keyUnlocked } from "./effects";
 import { errCode, errMsg, h } from "./util";
 
-let st: BwSync = { unlocked: false, minutesLeft: 0, lastOk: "", offline: false, error: "" };
+let st: BwSync = { unlocked: false, minutesLeft: 0, lastOk: "", offline: false, error: "", pending: 0 };
 let keyEl: HTMLElement | null = null;
 let syncTimer = 0;
 let lastAutoSync = 0;
@@ -51,6 +51,46 @@ export function onBwChange(fn: () => void) {
   listeners.push(fn);
 }
 
+/** 2.4: la cuenta abierta en la CLI de Drakode. */
+let acc: BwAccount | null = null;
+const NOBODY: BwAccount = { email: "", server: "", writable: false };
+export async function account(fresh = false): Promise<BwAccount> {
+  if (!acc || fresh) acc = await api.bwAccount(settings.bitwarden?.cli || "").then((a) => a || NOBODY).catch(() => null);
+  return acc || NOBODY;
+}
+/** «correo · servidor» de la cuenta abierta, o "". */
+export function accountText(a: { email: string; server: string } = acc || NOBODY): string {
+  if (!a.email) return "";
+  return `${a.email} · ${a.server.replace(/^https?:\/\//, "").replace(/^vault\./, "") || "bitwarden.com"}`;
+}
+
+/** Cierra la sesión de Bitwarden de Drakode (para entrar con otra cuenta). */
+export async function logout(): Promise<boolean> {
+  if (st.pending && !(await confirm("Hay cambios sin guardar en Bitwarden", `${st.pending === 1 ? "Un cambio espera" : `${st.pending} cambios esperan`} a que vuelva la red. Si cierras la sesión se pierden.`, "Cerrar igualmente", true))) return false;
+  try {
+    await api.bwLogout(settings.bitwarden?.cli || "");
+  } catch (e) {
+    toast(errMsg(e), "error");
+    return false;
+  }
+  acc = null;
+  stopAutoSync();
+  await refresh();
+  return true;
+}
+
+/** Cambiar de cuenta: se elige servidor y correo, se cierra la de ahora y se entra en la otra. */
+export async function changeAccount(): Promise<boolean> {
+  const { chooseAccount } = await import("./bwaccount");
+  const now = await account(true);
+  const next = await chooseAccount(now);
+  if (!next) return false;
+  if (now.email && !(await logout())) return false;
+  update({ bitwarden: { ...(settings.bitwarden || { cli: "" }), server: next.server, email: next.email } });
+  acc = null;
+  return unlock();
+}
+
 /** ¿Alguna conexión usa Bitwarden? (si no, la llave se queda gris). */
 function inUse(): boolean {
   return !!app.remote?.conns.some((c) => c.secretSource === "bitwarden");
@@ -82,6 +122,7 @@ export function attachKey(el: HTMLElement) {
   keyEl = el;
   paint();
   refresh();
+  setTimeout(() => account().then(paint), 4000);
   // Minutos que quedan y caducidad: se mira cada minuto (sin llamar a bw).
   window.setInterval(refresh, 60 * 1000);
 }
@@ -160,7 +201,7 @@ async function doUnlock(): Promise<boolean> {
       update({ bitwarden: { ...cfg, email } });
     }
   }
-  const pw = await prompt("Desbloquear Bitwarden", `Contraseña maestra de ${email || "tu cuenta"} (no se guarda)`, "", { password: true, okLabel: "Desbloquear" });
+  const pw = await prompt("Desbloquear Bitwarden", `Contraseña maestra de ${accountText({ email, server: cfg.server }) || "tu cuenta"} (no se guarda)`, "", { password: true, okLabel: "Desbloquear" });
   if (!pw) return false;
   setBusy("Desbloqueando Bitwarden");
   toast("Desbloqueando Bitwarden en segundo plano: puedes seguir trabajando (la llave gira)", "info", 3500);
@@ -187,11 +228,25 @@ async function doUnlock(): Promise<boolean> {
       }
     }
   } catch (e) {
+    if (errCode(e) === "other_account") {
+      // La sesión de Drakode es de otra cuenta: se dice cuál y se elige.
+      setBusy(null);
+      const [have, server] = errMsg(e).split("|");
+      const r = await ask("Está abierta otra cuenta de Bitwarden", `Ahora: ${accountText({ email: have, server })}\nLa que has puesto: ${accountText({ email, server: cfg.server })}`, [
+        { label: "Cancelar", value: "" },
+        { label: "Seguir con la de ahora", value: "keep" },
+        { label: "Entrar en la otra", value: "change", primary: true },
+      ], "");
+      if (r === "keep") update({ bitwarden: { ...cfg, email: have, server } });
+      else if (r !== "change" || !(await logout())) return false;
+      return doUnlock();
+    }
     toast(errMsg(e), "error", 8000);
     await refresh();
     return false;
   }
   setBusy(null);
+  account(true).then(paint);
   await refresh();
   keyUnlocked(keyEl);
   toast("Bitwarden desbloqueado durante 30 minutos");
@@ -212,6 +267,10 @@ export async function lockNow() {
 /** Menú de la llave. */
 export function keyMenu(x: number, y: number) {
   const items: MenuItem[] = [{ title: true, label: keyTip() }];
+  const who = accountText();
+  if (who) items.push({ label: `Cuenta: ${who}`, disabled: true, action: () => {} });
+  else account(true);
+  if (st.pending) items.push({ label: `${st.pending === 1 ? "1 cambio" : `${st.pending} cambios`} por guardar al volver la red`, disabled: true, action: () => {} });
   if (busy) {
     // Mientras gira, solo se informa (se puede seguir trabajando).
   } else if (st.unlocked) {
@@ -226,6 +285,7 @@ export function keyMenu(x: number, y: number) {
     items.push({ label: "Desbloquear…", action: () => unlock() });
   }
   items.push({ separator: true, label: "" });
+  if (!busy) items.push({ label: "Cambiar de cuenta…", action: () => changeAccount() });
   items.push({ label: "Ajustes de Bitwarden…", action: () => import("./settingsview").then((m) => m.openSettings("bitwarden")) });
   contextMenu(x, y, items);
 }
@@ -259,74 +319,6 @@ export async function whyManual(c: Conn): Promise<{ text: string; miss: BwMiss |
     return { text: "", miss: null };
   }
   return { text: `${miss.message}.`.replace(/\.\.$/, "."), miss };
-}
-
-/**
- * Antes de pedir la contraseña a mano de una conexión enlazada a Bitwarden:
- * dice por qué y ofrece arreglarlo. Devuelve "retry" si se arregló (hay que
- * volver a conectar sin contraseña), "manual" para escribirla a mano o
- * "cancel".
- */
-export async function explainAndFix(c: Conn): Promise<"retry" | "manual" | "cancel"> {
-  const { text, miss } = await whyManual(c);
-  if (!miss) return "manual";
-  const fix: Record<string, string> = {
-    locked: "Desbloquear Bitwarden",
-    not_found: "Sincronizar y reintentar",
-    bw_error: "Sincronizar y reintentar",
-    timeout: "Reintentar",
-    mismatch: "Abrir la entrada",
-    not_linked: "Ajustes de Bitwarden",
-  };
-  const label = fix[miss.code] || "Reintentar";
-  const r = await ask(`Contraseña de ${c.name}`, `Bitwarden no ha dado la contraseña: ${text}`, [
-    { label: "Cancelar", value: "cancel" },
-    { label: "Escribirla a mano", value: "manual" },
-    { label, value: "fix", primary: true },
-  ], "cancel");
-  if (r !== "fix") return r as "manual" | "cancel";
-  if (miss.code === "locked") return (await unlock()) ? "retry" : "cancel";
-  if (miss.code === "not_found" || miss.code === "bw_error") {
-    await sync(false);
-    return "retry";
-  }
-  if (miss.code === "mismatch") {
-    await openItem(c);
-    return "cancel";
-  }
-  if (miss.code === "not_linked") {
-    import("./settingsview").then((m) => m.openSettings("bitwarden"));
-    return "cancel";
-  }
-  return "retry";
-}
-
-/**
- * El servidor dijo «contraseña incorrecta» con la de Bitwarden: primero se
- * sincroniza (puede que la cambiaran en la bóveda) y se reintenta una vez; si
- * sigue fallando, se ofrece abrir la entrada para corregirla.
- */
-const retried = new Set<string>();
-export async function onAuthFailed(c: Conn): Promise<"retry" | "manual" | "cancel"> {
-  if (c.secretSource !== "bitwarden" || !st.unlocked) return "manual";
-  if (!retried.has(c.id)) {
-    retried.add(c.id);
-    setTimeout(() => retried.delete(c.id), 60 * 1000);
-    toast("El equipo no aceptó la contraseña de Bitwarden: sincronizo y lo intento otra vez…", "info", 5000);
-    await sync(true);
-    return "retry";
-  }
-  retried.delete(c.id);
-  const r = await ask(`Autenticación fallida en ${c.name}`, `El equipo no acepta el usuario o la contraseña de la entrada de Bitwarden (ya sincronizada). Puede que haya cambiado: ábrela para comprobarla.`, [
-    { label: "Cancelar", value: "cancel" },
-    { label: "Escribirla a mano", value: "manual" },
-    { label: "Abrir la entrada de Bitwarden", value: "open", primary: true },
-  ], "cancel");
-  if (r === "open") {
-    await openItem(c);
-    return "cancel";
-  }
-  return r as "manual" | "cancel";
 }
 
 /** Clic derecho › Copiar usuario / contraseña desde Bitwarden. */

@@ -1,6 +1,7 @@
 // 2.1: «Preguntar a la IA»: Drakode no lleva IA. Prepara un texto con el
 // problema y su contexto, con IP, clientes, equipos, usuarios y correos
 // cambiados por otros ficticios, para pegarlo en ChatGPT, Claude u otra.
+import { hopConn } from "./route";
 import type { Conn } from "./api";
 import { app } from "./app";
 import { anonymize } from "./anon";
@@ -29,7 +30,7 @@ export function buildPrompt(a: AskAI): string {
     `Qué estaba haciendo: ${a.what}`,
   ];
   if (equipo) parts.push(`Equipo: ${equipo}`);
-  if (c?.jump || c?.via) parts.push("Se llega al equipo pasando por otro SSH (bastión o el SSH del cliente).");
+  if (c && hopConn(c)) parts.push("Se llega al equipo pasando por otro SSH (bastión o el SSH del cliente).");
   if (a.error) parts.push(`Error: ${a.error.trim()}`);
   if (a.context?.trim()) parts.push("", "Salida o texto relacionado:", "```", a.context.trim().slice(-6000), "```");
   parts.push("", "Nota: las IP, nombres de cliente y de equipo, usuarios y correos están cambiados por privacidad.");
