@@ -42,6 +42,8 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 - Ajustes: si el archivo no se puede leer al arrancar o está dañado, se avisa, y no se sustituye por los de fábrica mientras no se pueda leer.
 - Bitwarden: si las colecciones no se pueden consultar no se lee ninguna entrada, y se explica por qué en vez de decir que la entrada no existe.
 - Bitwarden: si los accesos VPN de los clientes no se pueden guardar al cargar el árbol, se avisa y siguen los de antes.
+### Cambiado
+- Logo reforzado: el mismo dibujo con el trazo más grueso y el animal relleno. El icono de Windows pasa a fondo marino y en pequeño lleva solo la D del animal, para que no se pierda en la barra de tareas.
 
 ## [2.3.0] - 2026-12-22
 
