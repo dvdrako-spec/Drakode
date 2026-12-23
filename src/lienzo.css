@@ -180,3 +180,5 @@ body.pres .now{display:none!important}
 .cp-title{margin-bottom:8px}
 .hm-clients,.hm-cards{grid-template-columns:repeat(auto-fill,minmax(210px,1fr))}
 .queue-list .qrow.live{--ci:var(--text);background:var(--fill)!important;color:var(--text)!important;border-radius:6px;min-height:40px}.queue-list .qrow.live .bar{height:4px}
+/* Con Mica, el marco deja ver un poco el fondo de Windows. */
+:root.mica,:root.mica.has-client{--frame:color-mix(in srgb,var(--panel) 90%,transparent)!important}
