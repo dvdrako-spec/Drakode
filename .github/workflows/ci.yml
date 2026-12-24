@@ -43,6 +43,9 @@ jobs:
 
       - name: Pruebas
         working-directory: src-tauri
+        # Ver build.rs: sin esto el programa de pruebas no arranca en Windows.
+        env:
+          DRAKODE_TEST_MANIFEST: "1"
         run: cargo test
 
   # Prueba SFTP de verdad (antes solo a mano con #[ignore]): se levanta un
