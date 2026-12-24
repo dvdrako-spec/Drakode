@@ -404,19 +404,19 @@ const tests = {
 
   // 2.5: la ruta en el título, Ctrl+Tab con miniaturas y la franja del corte.
   async ruta() {
-    const p = await open("ruta", `if (c === "rdp_connect") return 7; if (c === "sftp_connect" && window.__slow) await new Promise((r) => setTimeout(r, window.__slow));
+    const p = await open("ruta", `if (c === "rdp_connect") return 7; if (c === "sftp_connect" && window.__hold) await window.__hold;
       if (c === "sftp_connect" && window.__off) throw { code: "timeout", message: "sin respuesta" }`);
     assert.equal(await p.locator(".tb-crumbs button").count(), 0, "sin nada abierto no hay ruta");
     // Los pasos, sobre una línea.
-    await p.evaluate(() => { window.__slow = 900; });
+    await p.evaluate(() => { window.__hold = new Promise((r) => { window.__go = r; }); });
     await p.conn("10.40.0.10").dblclick();
     await has(p, ".cs-step.run b", "MX-ONE");
     await p.waitForTimeout(250);
     await p.shot("pasos");
     const tops = await p.locator(".cs-step").evaluateAll((l) => l.map((e) => e.getBoundingClientRect().top));
     assert.equal(new Set(tops).size, 1, "todos en la misma línea");
+    await p.evaluate(() => { window.__hold = null; window.__go(); });
     await p.waitForSelector(".cs-wrap", { state: "detached" });
-    await p.evaluate(() => { window.__slow = 0; });
     const here = p.locator(".tb-crumbs .here");
     assert.match(await p.locator(".tb-crumbs").textContent(), /Hospital Norte.*MX-ONE/);
     assert.equal(await p.locator(".tb-tabs").isVisible(), false);
@@ -466,7 +466,7 @@ const tests = {
     await p.shot("corte");
     assert.equal(await p.locator(".toast").count(), 0);
     await strip.getByRole("button", { name: "Probar ahora" }).click();
-    await has(p, ".cut-strip", "en 5 s");
+    await strip.getByText(/Se vuelve a probar en ([5-9]|\d\d) s/).waitFor();
     assert.equal(await p.locator(".cs-wrap").count(), 0, "al reintentar no se tapa la sesión");
     await p.keyboard.press("Control+Shift+A");
     await p.locator(".ov-card.cut", { hasText: "Cortada a las" }).waitFor();
