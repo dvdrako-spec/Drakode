@@ -53,8 +53,6 @@ Drakode reúne en una sola ventana lo que normalmente piden tres programas: **un
 - Terminal SSH y PowerShell local como pestañas, en panel dividido o a pantalla completa.
 - Conexiones en árbol por cliente y tipo de equipo, con iconos para SSH, RDP, web y credenciales.
 - Túneles local, remoto y SOCKS con puerto automático, estado real del destino y reconexión propia; salto por bastión.
-- Una máquina virtual con la VPN del cliente puede hacer de puente para SSH, escritorio remoto y web.
-- Con una VPN que corta la red, «Abrir en mi MV» abre la conexión en el Drakode de la máquina virtual por la carpeta compartida.
 - La bóveda de Bitwarden de la empresa llena el árbol «Equipo», aparte de tus conexiones y en solo lectura.
 - Abrir todas las conexiones de una carpeta de golpe, cada una en su panel.
 - Reconectar con <kbd>Enter</kbd>, keepalive y duplicar sesión.
@@ -195,7 +193,7 @@ flowchart LR
 | `src/sidebar.ts`, `src/foldersearch.ts`, `src/snippets.ts` | Panel lateral, búsqueda en carpeta, fragmentos |
 | `src-tauri/src/sftp.rs` | Conexiones SSH/SFTP, bastión, keepalive, algoritmos antiguos opcionales |
 | `src-tauri/src/tunnels.rs` | Túneles local, remoto y SOCKS |
-| `src/route.ts`, `src-tauri/src/routes.rs` | Por dónde se llega a cada equipo; el puente |
+| `src/route.ts`, `src-tauri/src/routes.rs` | Por dónde se llega a cada equipo |
 | `src/access.ts` | Usuario y contraseña dentro de la pestaña |
 | `src-tauri/src/bwwrite.rs` | Guardar en la cuenta personal de Bitwarden |
 | `src-tauri/src/term.rs` | PTY remoto y local, registro de sesión |

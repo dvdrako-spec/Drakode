@@ -45,51 +45,6 @@ jobs:
         working-directory: src-tauri
         run: cargo test
 
-  # 2.4: la máquina virtual como puente. Prepara un Windows con el mismo texto
-  # que Drakode da a copiar, pasa conexiones por él y lo deja como estaba.
-  puente-windows:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
-      - name: Preparar el puente (Windows PowerShell 5.1)
-        shell: powershell
-        run: |
-          $pw = 'Pu3nte-' + [guid]::NewGuid().ToString('N')
-          Write-Host "::add-mask::$pw"
-          $DrakodeOnlyLoad = $true
-          . ./src-tauri/recursos/puente-windows.ps1
-          Get-Content "$env:ProgramData\ssh\sshd_config" -ErrorAction SilentlyContinue | Where-Object { $_ -match '^\s*[A-Za-z]' }
-          $sec = ConvertTo-SecureString $pw -AsPlainText -Force
-          Prepare-Bridge -Password $sec
-          Prepare-Bridge -Password $sec
-          if ((Get-Service sshd).Status -ne 'Running') { throw 'sshd no arranca' }
-          if ((Get-Service sshd).StartType -ne 'Automatic') { throw 'sshd no arranca solo' }
-          $admins = Get-LocalGroupMember -SID 'S-1-5-32-544' -ErrorAction SilentlyContinue | Where-Object { $_.Name -like '*\drakode' }
-          if ($admins) { throw 'el usuario es administrador' }
-          $r = Get-NetFirewallRule -DisplayName 'Drakode puente SSH' | Get-NetFirewallAddressFilter
-          if ($r.RemoteAddress -ne 'LocalSubnet') { throw "cortafuegos: $($r.RemoteAddress)" }
-          # La del instalador de OpenSSH abre el puerto a cualquier red: no puede quedar.
-          $otras = Get-NetFirewallRule -DisplayName 'OpenSSH*' -ErrorAction SilentlyContinue | Where-Object { $_.Enabled -eq 'True' -and $_.Direction -eq 'Inbound' }
-          if ($otras) { throw "sigue abierta: $($otras.DisplayName -join ', ')" }
-          "DRAKODE_TEST_BRIDGE_PORT=22" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
-          "DRAKODE_TEST_BRIDGE_PASS=$pw" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
-      - name: Interfaz (la app la necesita para compilar)
-        run: npm ci && npm run build
-      - name: Pasar conexiones por el puente
-        working-directory: src-tauri
-        run: cargo test --lib -- --ignored --nocapture bridge_real
-      - name: Quitar el puente
-        shell: powershell
-        run: |
-          $DrakodeOnlyLoad = $true
-          . ./src-tauri/recursos/puente-windows.ps1
-          Prepare-Bridge -Remove
-          if (Get-LocalUser drakode -ErrorAction SilentlyContinue) { throw 'sigue el usuario' }
-
   # Prueba SFTP de verdad (antes solo a mano con #[ignore]): se levanta un
   # servidor OpenSSH en Linux con contraseña y con clave ed25519 protegida.
   sftp-real:
@@ -159,7 +114,7 @@ jobs:
         run: node tests/ui/ajustes.mjs
       - name: Efectos animados (salen, se limpian y se apagan en PCs flojos)
         run: node tests/ui/efectos.mjs capturas
-      - name: Conexiones (rutas, puente, acceso, túneles y Bitwarden)
+      - name: Conexiones (rutas, acceso, túneles y Bitwarden)
         run: node tests/ui/conexiones.mjs capturas
       - uses: actions/upload-artifact@v4
         if: always()

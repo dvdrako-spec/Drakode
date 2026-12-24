@@ -10,7 +10,6 @@ import { listen } from "@tauri-apps/api/event";
 import { api, Conn } from "./api";
 import { I } from "./icons";
 import { flyToTab, fxOn } from "./effects";
-import { wayOut } from "./mv";
 import { hopConn } from "./route";
 import { clear, errMsg, h, svg } from "./util";
 
@@ -206,7 +205,6 @@ export class ConnSteps {
     if (failed) {
       this.actions.append(...[
         h("button.btn.primary.small", { onclick: () => this.opts.onRetry() }, svg(I.retry), "Reintentar"),
-        ...(this.steps.get("host")?.state === "fail" || this.steps.get("route")?.state === "fail" ? wayOut(this.conn, this.opts.onRetry) : []),
         // 2.4: apagado o reiniciando: esperar y entrar en cuanto conteste.
         this.steps.get("host")?.state === "fail" || this.steps.get("route")?.state === "fail"
           ? h("button.btn.small", { onclick: () => this.wait() }, "Conectar cuando responda") : null,

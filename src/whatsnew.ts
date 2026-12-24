@@ -12,13 +12,11 @@ import { h } from "./util";
 /** Tres líneas por versión: lo que más se nota. */
 const NOTES: Record<string, string[]> = {
   "2.5.0": [
-    "Si la VPN corta la red con tu máquina virtual, «Abrir en mi MV» abre allí la conexión por la carpeta compartida. Drakode lo recuerda para cada cliente.",
     "La bóveda de la empresa sale en «Equipo», aparte de tus conexiones y a la vez que tu cuenta personal. Se conecta en Ajustes › Bitwarden.",
-    "Arriba ves dónde estás (cliente, sede y equipo): pulsa cada parte para cambiar. Ctrl+Tab enseña miniaturas y Ctrl+Mayús+A, todas las sesiones. Las pestañas siguen en Ajustes › General.",
+    "Ctrl+Tab enseña las pestañas en miniatura y Ctrl+Mayús+A, todas las sesiones por cliente. Si una se corta, el aviso va encima de ella, con la cuenta atrás.",
     "La página del cliente tiene los datos de su VPN para copiar y sus capturas, grabaciones e informes en miniatura. Las líneas de color siguen ahí al volver a abrir el archivo.",
   ],
   "2.4.0": [
-    "Tu máquina virtual como puente: conectas la VPN en ella y trabajas desde aquí. Prepárala con «Pasar por…» en la página del cliente.",
     "Usuario y contraseña se piden en la propia pestaña, y se pueden guardar en tu Bitwarden personal. Si no llega directo, Drakode busca otro camino o espera a que el equipo responda.",
     "Diseño más sobrio: el árbol se aparta al conectar y vuelve por el borde izquierdo. Los túneles tienen página propia (menú ⋯) y dicen si de verdad llegan.",
   ],
@@ -75,7 +73,7 @@ export async function afterStart() {
     update({ lastVersion: version });
     if (notes) showNews(version, notes);
   }
-  import("./foldersync").then((m) => m.startFolderSync()).then(() => import("./mv")).then((m) => m.startMv()).catch(() => {});
+  import("./foldersync").then((m) => m.startFolderSync()).catch(() => {});
 }
 
 function showNews(version: string, notes: string[]) {

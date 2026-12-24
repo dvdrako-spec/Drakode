@@ -61,7 +61,7 @@ const browser = await chromium.launch();
 const errors = [];
 async function open(cfg, extra = "", ctxOpts = {}) {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 760 }, deviceScaleFactor: out ? 2 : 1, ...ctxOpts });
-  await ctx.addInitScript(`${extra};window.__DRAKODE_SETTINGS__ = ${JSON.stringify({ theme: "dark", tabsBar: "tabs", termGpu: "off", bitwarden: { server: "https://vault.bitwarden.com", cli: "", email: "a@b.c" }, ...cfg })};\n${mock}`);
+  await ctx.addInitScript(`${extra};window.__DRAKODE_SETTINGS__ = ${JSON.stringify({ theme: "dark", termGpu: "off", bitwarden: { server: "https://vault.bitwarden.com", cli: "", email: "a@b.c" }, ...cfg })};\n${mock}`);
   const p = await ctx.newPage();
   p.setDefaultTimeout(15000);
   p.on("pageerror", (e) => errors.push(e.message));

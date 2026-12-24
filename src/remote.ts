@@ -14,7 +14,7 @@ import { displayName } from "./names";
 import { endTask, setTask } from "./tasks";
 import { markFailed, markOk } from "./connstate";
 import { askAccess, offerSave, syncOnce } from "./access";
-import { direct, findRoute, hopOf, isBridge, loadRoutes, whyNot } from "./route";
+import { findRoute, hopOf, loadRoutes, retireMachine, whyNot } from "./route";
 import { basename, clear, dirname, errCode, errMsg, fmtDate, fmtSize, h, joinLocal, joinRemote, remoteParent, svg } from "./util";
 
 interface PaneState {
@@ -152,6 +152,7 @@ export class RemoteView {
   }
 
   async init() {
+    await retireMachine().catch(() => {});
     await loadRoutes();
     if (settings.teamFile) await this.loadTeam();
     else await this.reloadConns();
@@ -267,11 +268,7 @@ export class RemoteView {
       await findRoute(c);
     }
     try {
-      // 2.5: por la red local contesta al momento; si no, no se esperan los 20 s del SSH.
-      if (isBridge(id) && !this.connected.has(id) && !(await direct(c, 5000))) throw { code: "timeout", message: `Sin respuesta de ${c.host}` };
       const r = await api.sftpConnect(id, secret, accept, settings.keepAlive ?? 30);
-      const hop = hopOf(c);
-      if (hop && isBridge(hop)) import("./mv").then((m) => m.bridgeWorked(c));
       this.connected.add(id);
       markOk(id);
       this.onConnChange();
@@ -279,12 +276,6 @@ export class RemoteView {
       const bad = r.tunnels.filter((t) => !t.ok);
       if (bad.length) toast(bad.map((t) => `${t.label}: ${t.error}`).join("\n"), "error", 9000);
       offerSave(c);
-      // El puente no tiene archivos: solo sirve para pasar.
-      if (isBridge(id)) {
-        this.setStatus("");
-        app.toolbar.render();
-        return true;
-      }
       this.homes.set(id, r.home);
       if (!this.current || this.current.id === id || !this.connected.has(this.current.id)) {
         this.current = c;
@@ -322,10 +313,6 @@ export class RemoteView {
         if (!ok) {
           if (await this.reroute(c)) return this.connectNow(id, secret, accept, depth + 1);
           const why = this.lastError.get(j.id);
-          if (isBridge(j.id) && why?.code === "timeout" && !this.quiet.has(id)) {
-            this.lastError.set(id, { code: "hop_down", msg: await (await import("./mv")).bridgeDown(c, j) });
-            return false;
-          }
           this.lastError.set(id, { code: "need_jump", msg: why ? whyNot(j, why.code, why.msg) : `No se ha podido abrir ${j.name}` });
           return false;
         }

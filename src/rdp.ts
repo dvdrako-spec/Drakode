@@ -20,7 +20,6 @@ let bwMod: typeof import("./bwkey") | null = null;
 import("./bwkey").then((m) => (bwMod = m));
 import { markFailed, markOk } from "./connstate";
 import { accessHost, askAccess, offerSave, syncOnce } from "./access";
-import { wayOut } from "./mv";
 import { findRoute, hopConn, hopOf, openHop } from "./route";
 
 interface RdpEvent {
@@ -271,7 +270,7 @@ export class RdpTab extends CustomTab {
     this.paint();
     if (this.strip) this.strip.say("Volviendo a conectar…", -1);
     else this.showOverlay(this.attempt ? `Reconectando con ${this.conn.name}… (intento ${this.attempt})` : `Conectando con ${this.conn.name}…`);
-    // 2.4: por dónde se llega (directo, por el SSH del cliente o por la máquina virtual).
+    // 2.4: por dónde se llega (directo o por el SSH del cliente).
     const way = await openHop(this.conn);
     if (stale()) return;
     if (way.why) {
@@ -338,7 +337,7 @@ export class RdpTab extends CustomTab {
     }
   }
 
-  private waysOut = () => [this.waitBtn(), ...wayOut(this.conn, () => this.reconnectNow())];
+  private waysOut = () => [this.waitBtn()];
   /** 2.4: esperar a que el equipo responda y entonces entrar. */
   private waitBtn(): HTMLElement {
     return h("button.btn.small", { onclick: async () => {

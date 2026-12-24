@@ -221,8 +221,6 @@ pub struct Sftp {
     /// 2.4: con qué usuario o entrada de Bitwarden se entra ahora, si no es lo
     /// guardado en la conexión (se eligió en la pestaña). Solo en memoria.
     logins: Mutex<HashMap<String, Login>>,
-    /// 2.5: conexiones que esta vez van por otra SSH («Esta vez por Mi MV»). Solo en memoria.
-    once: Mutex<HashMap<String, String>>,
 }
 
 #[derive(Clone, Default)]
@@ -240,15 +238,6 @@ impl Sftp {
         match map.get(id) {
             Some(l) if !l.handle.is_closed() => Ok(l.clone()),
             _ => Err(E::code("not_connected", "La conexión no está abierta")),
-        }
-    }
-
-    pub fn set_once(&self, id: &str, via: &str) {
-        let mut g = lock(&self.once);
-        if via.is_empty() || via == id {
-            g.remove(id);
-        } else {
-            g.insert(id.to_string(), via.to_string());
         }
     }
 
@@ -707,11 +696,7 @@ fn find_conn(state: &Sftp, id: &str) -> Option<Conn> {
     };
     let mut c = get(id)?;
     let routes = crate::routes::load();
-    routes.apply(&mut c, &|x| get(x).is_some_and(|h| routes.usable(&h)));
-    if let Some(via) = lock(&state.once).get(id).filter(|v| get(v).is_some()) {
-        let ssh = c.protocol == "ssh" || c.protocol.is_empty();
-        *(if ssh { &mut c.jump } else { &mut c.via }) = via.clone();
-    }
+    routes.apply(&mut c, &|x| get(x).is_some());
     if let Some(l) = lock(&state.logins).get(id) {
         c.user = l.user.clone();
         if !l.item.is_empty() {
@@ -756,13 +741,9 @@ pub async fn conn_list(state: tauri::State<'_, Sftp>) -> CmdResult<Vec<Conn>> {
     all.extend(lock(&state.team).iter().cloned());
     all.extend(with_vault_tree(&state, <[Conn]>::to_vec));
     let routes = crate::routes::load();
-    let ids: std::collections::HashSet<String> = all.iter().filter(|c| routes.usable(c)).map(|c| c.id.clone()).collect();
-    let once = lock(&state.once).clone();
+    let ids: std::collections::HashSet<String> = all.iter().map(|c| c.id.clone()).collect();
     for c in &mut all {
-        c.route = match once.get(&c.id) {
-            Some(via) if ids.contains(via) => via.clone(),
-            _ => routes.of(c, &|id| ids.contains(id)),
-        };
+        c.route = routes.of(c, &|id| ids.contains(id));
     }
     Ok(all)
 }
@@ -1044,7 +1025,7 @@ pub async fn sftp_test(state: tauri::State<'_, Sftp>, conn: Conn, secret: Option
     }
     let mut conn = conn;
     let routes = crate::routes::load();
-    routes.apply(&mut conn, &|id| find_conn(&state, id).is_some_and(|h| routes.usable(&h)));
+    routes.apply(&mut conn, &|id| find_conn(&state, id).is_some());
     let jump = jump_for(&state, &conn).await?;
     let live = open_with(&conn, secret, accept, false, OpenOpts { keepalive: 30, jump, ..Default::default() }).await?;
     let home = match live.sftp() {
@@ -1821,32 +1802,30 @@ mod tests {
         Ok(())
     }
 
-    /// 2.4: el puente (la máquina virtual con la VPN): deja pasar conexiones y
-    /// nada más. En la CI se ejecuta también contra un Windows preparado con
-    /// recursos/puente-windows.ps1.
+    /// 2.4: un salto que deja pasar conexiones y nada más.
     #[tokio::test]
-    #[ignore = "necesita un puente SSH (DRAKODE_TEST_BRIDGE_*)"]
-    async fn bridge_real() {
+    #[ignore = "necesita un salto SSH (DRAKODE_TEST_HOP_*)"]
+    async fn hop_real() {
         let conn = Conn {
             id: "mv".into(),
-            name: "Mi MV".into(),
+            name: "Salto".into(),
             host: "127.0.0.1".into(),
-            port: env("DRAKODE_TEST_BRIDGE_PORT").parse().unwrap(),
+            port: env("DRAKODE_TEST_HOP_PORT").parse().unwrap(),
             user: "drakode".into(),
             auth: "password".into(),
             ..Default::default()
         };
-        let pw = || Some(Secret::new(env("DRAKODE_TEST_BRIDGE_PASS")));
+        let pw = || Some(Secret::new(env("DRAKODE_TEST_HOP_PASS")));
         let fp = match open(&conn, pw(), None, false).await {
             Err(e) if e.code == "hostkey_unknown" => Some(e.message),
             Err(e) => panic!("{e}"),
             Ok(_) => None,
         };
         let mv = open(&conn, pw(), fp.clone(), false).await.unwrap();
-        // Solo hace de puente: ni archivos ni órdenes.
+        // Solo deja pasar: ni archivos ni órdenes.
         assert!(mv.sftp().is_err());
         let out = exec(&mv, "whoami", Duration::from_secs(10)).await.map(|o| o.output).unwrap_or_default();
-        assert!(out.trim().is_empty(), "el puente ha ejecutado una orden: {out}");
+        assert!(out.trim().is_empty(), "el salto ha ejecutado una orden: {out}");
         // Llega a otro equipo.
         let port = echo().await;
         let mut ch = crate::tunnels::open_direct(&mv, "127.0.0.1", port, 0).await.unwrap().into_stream();
@@ -1857,7 +1836,7 @@ mod tests {
         // Y si no llega, dice quién no llega y adónde.
         assert!(crate::tunnels::reaches(&mv, "127.0.0.1", port).await.is_ok());
         let e = crate::tunnels::reaches(&mv, "127.0.0.1", 1).await.unwrap_err();
-        assert!(e.contains("Mi MV no llega a 127.0.0.1:1"), "{e}");
+        assert!(e.contains("Salto no llega a 127.0.0.1:1"), "{e}");
         // Un equipo SSH al que se llega pasando por él.
         let sshd = env("DRAKODE_TEST_PORT");
         if !sshd.is_empty() {

@@ -41,13 +41,13 @@ sed -e "s/^Port .*/Port $KIPORT/" -e "s/^PasswordAuthentication .*/PasswordAuthe
   -e "s/^KbdInteractiveAuthentication .*/KbdInteractiveAuthentication yes/" -e "s/sshd.pid/sshd-ki.pid/" "$DIR/sshd_config" > "$DIR/sshd_config_ki"
 sudo /usr/sbin/sshd -f "$DIR/sshd_config_ki"
 
-# Un puente como el que deja src-tauri/recursos/puente-windows.ps1: solo pasa conexiones.
+# Un salto que solo deja pasar conexiones, sin terminal ni órdenes.
 BPORT=$((PORT + 2))
-cat > "$DIR/sshd_config_puente" <<CFG
+cat > "$DIR/sshd_config_salto" <<CFG
 Port $BPORT
 ListenAddress 127.0.0.1
 HostKey $DIR/host_ed25519
-PidFile $DIR/sshd-puente.pid
+PidFile $DIR/sshd-salto.pid
 AllowUsers drakode
 PasswordAuthentication yes
 PermitEmptyPasswords no
@@ -59,7 +59,7 @@ GatewayPorts no
 PermitTTY no
 ForceCommand /bin/true
 CFG
-sudo /usr/sbin/sshd -f "$DIR/sshd_config_puente"
+sudo /usr/sbin/sshd -f "$DIR/sshd_config_salto"
 
 for i in $(seq 1 20); do
   (exec 3<>/dev/tcp/127.0.0.1/"$PORT") 2>/dev/null && break
@@ -70,8 +70,8 @@ VARS="DRAKODE_TEST_HOST=127.0.0.1
 DRAKODE_TEST_PORT=$PORT
 DRAKODE_TEST_PORT_KI=$KIPORT
 DRAKODE_TEST_USER=drakode
-DRAKODE_TEST_BRIDGE_PORT=$BPORT
-DRAKODE_TEST_BRIDGE_PASS=$PASS
+DRAKODE_TEST_HOP_PORT=$BPORT
+DRAKODE_TEST_HOP_PASS=$PASS
 DRAKODE_TEST_PASS=$PASS
 DRAKODE_TEST_KEY=$DIR/id_ed25519
 DRAKODE_TEST_KEYPASS=$KEYPASS"

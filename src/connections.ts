@@ -16,8 +16,7 @@ import { folderIcon } from "./fileicon";
 import { failReason, lastUsed, markUsed, onConnState } from "./connstate";
 import { writeClip } from "./clip";
 import { connTile } from "./conntype";
-import { openItems } from "./mv";
-import { bridges, clientHopMenu, clientName, connHopMenu, hopConn, hopOf, isBridge, isOnce, vpnOf, openHop, shortName } from "./route";
+import { clientHopMenu, connHopMenu, hopConn, hopOf, openHop, shortName } from "./route";
 import { clientTunnels, hasTunnels, openTunnels } from "./tunnelspanel";
 import { hideCard, justOpened, leaveSoon, pinSoon, scheduleCard } from "./conncard";
 
@@ -90,16 +89,9 @@ export async function openMstsc(c: Conn): Promise<void> {
 }
 
 /** Doble clic: SSH → terminal; RDP y web → pestaña (o mstsc / navegador, `external`); web → navegador; credencial → copia el usuario. */
-export async function openConn(c: Conn, external = false, thisPc = false) {
+export async function openConn(c: Conn, external = false) {
   const p = proto(c);
-  // El puente no tiene terminal: se abre su ventana.
-  if (isBridge(c.id)) return (await import("./bridge")).openBridge();
   markUsed(c.id);
-  // 2.5: la VPN de este cliente corta la red: la abre el Drakode de la máquina.
-  if (!external && !thisPc && !c.temporary && p !== "cred" && vpnOf(clientName(c)) === "mv" && !isOnce(c.id)) {
-    const mv = await import("./mv");
-    if (mv.canAsk()) return void (await mv.openInMv(c));
-  }
   try {
     if (p === "ssh") {
       (await import("./terminal")).openTerminal(c.id);
@@ -600,13 +592,6 @@ export class ConnPanel implements SidePanel {
     const items: MenuItem[] = [{ title: true, label: `${typeLabel(c)} · ${c.user ? c.user + "@" : ""}${p === "web" ? c.url : c.host}` }];
     const openMore: MenuItem[] = [];
     const more: MenuItem[] = [];
-    if (isBridge(c.id)) {
-      items.push({ label: "Clientes que pasan por ella…", key: "Intro", action: () => openConn(c) },
-        on ? { label: "Desconectar", action: () => app.remote.disconnect(c.id) } : { label: "Conectar", action: () => app.remote.connect(c.id).then((ok) => { if (ok) toast(`${displayName(c.name)} responde`); }) },
-        { label: "Editar…", key: "F4", action: () => app.remote.editConnection(c) });
-      contextMenu(x, y, items);
-      return;
-    }
     if (p === "ssh") {
       items.push(
         { label: "Abrir terminal", key: "Intro", action: () => import("./terminal").then((m) => m.openTerminal(c.id)) },
@@ -636,7 +621,6 @@ export class ConnPanel implements SidePanel {
     }
     // 2.4: apagado o reiniciando: esperar y entrar en cuanto conteste.
     if (p !== "cred" && !on) openMore.push({ label: "Cuando responda", action: () => import("./waitfor").then((m) => m.waitFor(c)) });
-    openMore.push(...openItems(c));
     if (openMore.length) items.push({ label: "Abrir", items: openMore });
     const hopMenu = connHopMenu(c);
     if (hopMenu) more.unshift(hopMenu);
@@ -895,7 +879,6 @@ export class ConnPanel implements SidePanel {
       { separator: true, label: "" },
       { label: "Túneles…", action: () => openTunnels() },
       { label: "Filas del árbol", items: ([["comfy", "Cómoda"], ["compact", "Compacta"]] as const).map(([k, l]) => ({ label: `${(settings.rowHeight || "comfy") === k ? "✓ " : ""}${l}`, action: () => { update({ rowHeight: k }); app.sidebar.setVisible(settings.sidebar); } })) },
-      { label: bridges().length ? "Mi máquina virtual…" : "Preparar mi máquina virtual…", action: () => import("./bridge").then((m) => m.openBridge()) },
       { label: "Árbol común del equipo…", action: () => import("./settingsview").then((m) => m.openSettings("conexiones")) },
       { label: "Generar una clave SSH…", action: () => import("./conndialog").then((m) => m.generateKey("drakode")) },
       { label: "Usuario por tipo de equipo…", action: () => import("./settingsview").then((m) => m.openSettings("conexiones")) },

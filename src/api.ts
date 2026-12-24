@@ -220,6 +220,8 @@ export const api = {
   tunnelCheck: (connId: string, key: string) => invoke<TunnelState>("tunnel_check", { connId, key }),
   tunnelFreePort: () => invoke<number>("tunnel_free_port"),
   // Por dónde se llega a cada equipo (2.4).
+  routesOld: () => invoke<string[] | null>("routes_old"),
+  routesRetire: (ids: string[]) => invoke<void>("routes_retire", { ids }),
   routesGet: () => invoke<Routes>("routes_get"),
   routeClient: (client: string, via: string, conns: string[]) => invoke<void>("route_client", { client, via, conns }),
   /** "" = directo; null = olvidarlo. */
@@ -229,13 +231,8 @@ export const api = {
   /** 2.5: lo que se ve de uno en su miniatura. */
   materialPeek: (path: string) => invoke<MaterialPeek>("material_peek", { path }),
   /** 2.5: cómo es la VPN de un cliente: «ok», «corta», «mv» o "" (olvidarlo). */
-  routeVpn: (client: string, how: string) => invoke<void>("route_vpn", { client, how }),
-  routeHere: (on: boolean) => invoke<void>("route_here", { on }),
   /** 2.5: esta vez por otra SSH, sin guardar nada ("" = como siempre). */
-  routeOnce: (id: string, via: string) => invoke<void>("route_once", { id, via }),
-  routeBridge: (id: string, on: boolean) => invoke<void>("route_bridge", { id, on }),
   routeCheck: (hop: string, host: string, port: number) => invoke<number>("route_check", { hop, host, port }),
-  bridgeScript: () => invoke<string>("bridge_script"),
   /** 2.4: entrar ahora con otro usuario o entrada de Bitwarden (null: como está guardada). */
   connLogin: (connId: string, user: string | null, item = "", keep = false) => invoke<void>("conn_login", { connId, user, item, keep }),
   tunnelStop: (connId: string, key: string) => invoke<void>("tunnel_stop", { connId, key }),

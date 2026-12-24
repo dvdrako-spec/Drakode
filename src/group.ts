@@ -53,7 +53,6 @@ export class Group {
   }
 
   renderTabs() {
-    document.dispatchEvent(new Event("drakode-tabs"));
     clear(this.tabbar);
     // Las fijadas van siempre primero.
     this.tabs.sort((a, b) => Number(b.pinned) - Number(a.pinned));

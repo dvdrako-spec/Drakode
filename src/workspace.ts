@@ -1150,7 +1150,6 @@ export class Workspace {
     const conn = t.tabConn();
     // Con «force» (sacar a otra ventana, pruebas, sustituir) no hay avisos.
     const quiet = force;
-    if (conn && !this.allTabs().some((x) => x.tabConn()?.id === conn.id)) import("./route").then((m) => m.dropOnce(conn.id));
     const ended = conn ? noteClose(conn, this.allTabs().map((x) => x.tabConn()).filter((c): c is NonNullable<typeof c> => !!c)) : null;
     const visit = quiet ? null : ended;
     const report: [string, () => void] | null = visit ? ["Informe", () => openReport(visit)] : null;

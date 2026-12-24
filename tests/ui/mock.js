@@ -20,9 +20,8 @@
   ];
   const store = { settings: { theme: "dark", welcomeDone: true, restoreTabs: "never", lastVersion: "9.9.9", autoUpdate: false, effects: "off", treeAuto: false, ...(window.__DRAKODE_SETTINGS__ || {}) } };
   // window.__DRAKODE_UNLOCKED__: bóveda abierta, para la ficha y la ventana de añadir.
-  const routes = { clients: {}, learned: {}, bridges: [], vpn: {}, ...(window.__DRAKODE_ROUTES__ || {}) };
-  const once = {};
-  // Archivos escritos por la interfaz (la carpeta que comparten el PC y la máquina).
+  const routes = { clients: {}, learned: {}, retired: true, ...(window.__DRAKODE_ROUTES__ || {}) };
+  // Archivos escritos por la interfaz (p. ej. la carpeta compartida).
   const files = {};
   // 2.5: la bóveda de la empresa: otra sesión, y sus conexiones en «Equipo».
   let teamOpen = false;
@@ -54,8 +53,8 @@
     save_settings: ({ patch, base }) => ({ rev: 1, value: (store.settings = { ...(store.settings || base), ...patch }) }),
     conn_list: () => conns.map((c) => {
       const own = c.protocol === "ssh" ? c.jump : c.via;
-      const route = own || routes.bridges.includes(c.id) ? "" : routes.learned[c.id] ?? routes.clients[c.group.split("/")[0].trim().toLowerCase()] ?? "";
-      return { ...c, route: once[c.id] || (route === c.id ? "" : route) };
+      const route = own ? "" : routes.learned[c.id] ?? routes.clients[c.group.split("/")[0].trim().toLowerCase()] ?? "";
+      return { ...c, route: route === c.id ? "" : route };
     }).concat(team),
     test_probe: ({ host }) => (host.endsWith(".50") ? { ok: false, ms: 0, error: "Sin respuesta" } : { ok: true, ms: 12, error: "" }),
     file_peek: ({ path }) => (/\.(png|jpe?g)$/i.test(path) ? "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAKElEQVR42mNgGAWjYBSMglEwCkbBKBgFo2AUjIJRMApGwSgYBaNgFAAA6wABx1bHjQAAAABJRU5ErkJggg==" : btoa("texto de prueba")),
@@ -77,15 +76,13 @@
     conn_save: ({ conn: given }) => { const conn = { ...given, id: given.id || `n${conns.length}` }; const i = conns.findIndex((c) => c.id === conn.id); i < 0 ? conns.push(conn) : (conns[i] = conn); return conn; },
     sftp_list: () => [],
     sftp_connected: () => [],
-    // 2.4: rutas, puente, túneles y cuenta de Bitwarden.
+    // 2.4: rutas, túneles y cuenta de Bitwarden.
     routes_get: () => structuredClone(routes),
+    routes_old: () => (routes.retired ? null : routes.bridges || []),
+    routes_retire: ({ ids }) => { for (const id of ids) { conns.splice(conns.findIndex((c) => c.id === id), 1); for (const k in routes.clients) if (routes.clients[k] === id) delete routes.clients[k]; } conns.forEach((c) => { if (ids.includes(c.jump)) c.jump = ""; if (ids.includes(c.via)) c.via = ""; }); routes.retired = true; return null; },
     route_client: ({ client, via, conns: ids }) => { const k = client.toLowerCase(); via ? (routes.clients[k] = via) : delete routes.clients[k]; ids.forEach((i) => delete routes.learned[i]); return null; },
     route_learn: ({ id, via }) => { via === null ? delete routes.learned[id] : (routes.learned[id] = via); return null; },
-    route_bridge: ({ id, on }) => { routes.bridges = routes.bridges.filter((x) => x !== id); if (on) routes.bridges.push(id); return null; },
     route_check: () => 12,
-    route_vpn: ({ client, how }) => { const k = client.toLowerCase(); how ? (routes.vpn[k] = how) : delete routes.vpn[k]; return null; },
-    route_here: ({ on }) => { routes.here = on; return null; },
-    route_once: ({ id, via }) => { via ? (once[id] = via) : delete once[id]; return null; },
     stat_path: ({ path }) => ({ exists: path in files, dir: false, size: (files[path] || "").length, modified: 1 }),
     read_text_file: ({ path }) => { if (!(path in files)) throw { code: "io", message: "no existe" }; return { path, text: files[path], encoding: "utf-8", eol: "LF", binary: false, size: files[path].length }; },
     write_text_file: ({ path, text }) => { files[path] = text; return 1; },
@@ -111,7 +108,6 @@
       }
       return { image: "", text: "admin@mxone:~$ systemctl --failed\n  UNIT           LOAD   ACTIVE SUB\n  snmpd.service  loaded failed failed\nadmin@mxone:~$ sudo systemctl restart snmpd", secs: /\.cast$/.test(path) ? 245 : 0 };
     },
-    bridge_script: () => "# Texto de prueba\nWrite-Host 'Listo'",
     conn_login: () => null,
     bw_account: () => account,
     bw_logout: () => { account = { email: "", server: "", writable: false }; return null; },

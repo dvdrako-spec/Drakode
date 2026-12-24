@@ -214,8 +214,7 @@ class SettingsTab extends CustomTab {
       await app.remote.reloadConns();
     }));
     this.row("Esconder el árbol al conectar", "La sesión ocupa todo el ancho. El árbol vuelve al acercar el ratón al borde izquierdo, y se deja fijo con su chincheta o con Ctrl+B.", this.toggle(settings.treeAuto !== false, (v) => { update({ treeAuto: v }); app.sidebar.sync(); }));
-    this.row("Ruta automática", "Si no se llega directo a un equipo, prueba por los SSH del mismo cliente y por tu máquina virtual, y recuerda la que funciona.", this.toggle(settings.autoRoute !== false, (v) => update({ autoRoute: v })));
-    this.row("En la barra de título", "La ruta enseña dónde estás (cliente, sede y equipo) y cada parte abre lo que tiene al lado. Las pestañas enseñan todo lo abierto.", this.select(settings.tabsBar || "ruta", [["ruta", "La ruta"], ["tabs", "Las pestañas"]], (v) => { update({ tabsBar: v }); app.ws.changed(); }));
+    this.row("Ruta automática", "Si no se llega directo a un equipo, prueba por los SSH del mismo cliente y recuerda la que funciona.", this.toggle(settings.autoRoute !== false, (v) => update({ autoRoute: v })));
     this.row("Filas del árbol", "Compacta enseña más equipos a la vez.", this.select(settings.rowHeight || "comfy", [["comfy", "Cómoda"], ["compact", "Compacta"]], (v) => update({ rowHeight: v })));
     this.row("Barra lateral", "También con Ctrl+B.", this.toggle(settings.sidebar, (v) => { update({ sidebar: v }); app.sidebar.setVisible(v); }));
     this.row("Mostrar archivos ocultos", "Archivos ocultos y de sistema en el explorador.", this.toggle(settings.showHidden, (v) => { update({ showHidden: v }); app.sidebar.refresh(); }));
@@ -349,13 +348,6 @@ class SettingsTab extends CustomTab {
           } }, "Elegir…"),
           settings.syncDir ? h("button.btn.small", { onclick: () => import("./foldersync").then((m) => m.check("manual")) }, "Sincronizar ahora") : null,
           settings.syncDir ? h("button.btn.small", { onclick: () => set("") }, "Quitar") : null));
-    }
-    // 2.5: «Abrir en mi MV» desde el otro Drakode.
-    if (settings.syncDir) {
-      const mv = this.toggle(false, (v) => import("./mv").then((m) => m.setHere(v)));
-      mv.setAttribute("aria-label", "Este equipo es mi máquina virtual");
-      import("./route").then((r) => (mv.checked = r.here() === true));
-      this.row("Este equipo es mi máquina virtual", "Márcalo solo en la máquina: abrirá las conexiones que le pidas desde el PC con «Abrir en mi MV». La petición va por esa carpeta, así que funciona aunque la VPN corte la red. Solo puede pedir conexiones ya guardadas.", mv);
     }
     this.body.append(h("h3.sh3", null, "Informe de errores"));
     this.row("Informe de errores", "Junta versión, Windows, el registro de diagnóstico y los últimos errores, sin contraseñas ni datos de Bitwarden. Se guarda en un .txt y se copia al portapapeles para mandarlo.", h("button.btn.small", { onclick: () => import("./report").then((m) => m.bugReport()) }, "Crear informe"));
@@ -495,8 +487,7 @@ class SettingsTab extends CustomTab {
       h("button.btn", { onclick: async () => { await app.remote.editConnection(); this.render(); } }, "Nueva conexión"),
       h("button.btn", { onclick: async () => { const m = await import("./connections"); await m.importConns(); this.render(); } }, "Importar…"),
       h("button.btn", { onclick: async () => { const m = await import("./connections"); await m.exportConns(); } }, "Exportar…"),
-      h("button.btn", { onclick: () => import("./tunnelspanel").then((m) => m.openTunnels()) }, "Túneles…"),
-      h("button.btn", { onclick: () => import("./bridge").then((m) => m.openBridge()) }, "Mi máquina virtual…")));
+      h("button.btn", { onclick: () => import("./tunnelspanel").then((m) => m.openTunnels()) }, "Túneles…")));
     const box = h("div.box");
     if (!app.remote.conns.length) box.appendChild(h("div.side-note", null, "Aún no hay conexiones."));
     for (const c of app.remote.conns) {

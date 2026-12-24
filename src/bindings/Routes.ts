@@ -10,17 +10,6 @@ clients: { [key in string]: string },
  */
 learned: { [key in string]: string }, 
 /**
- * Conexiones que son un puente (la máquina virtual con la VPN): van siempre directas.
+ * 2.5: ya se ha quitado lo de la máquina virtual de la 2.4.
  */
-bridges: Array<string>, 
-/**
- * 2.5: cómo es la VPN de cada cliente (primera carpeta, en minúsculas):
- * «ok» (el puente funciona con ella), «corta» (deja al PC sin llegar a la
- * máquina) o «mv» (sus equipos se abren siempre en el Drakode de la máquina).
- */
-vpn: { [key in string]: string }, 
-/**
- * 2.5: este equipo es la máquina virtual: abre lo que le pide el otro
- * Drakode y no pasa por sí mismo. None: aún no se ha dicho.
- */
-here?: boolean, };
+retired: boolean, };

@@ -19,7 +19,6 @@ import { CustomTab, StatusItem } from "./workspace";
 import type { SessionRef } from "./tabs";
 import { keepWindowMode } from "./winrescue";
 import { accessHost, askAccess, offerSave } from "./access";
-import { wayOut } from "./mv";
 import { destOf, direct, findRoute, hopOf, openHop } from "./route";
 
 interface WebEvent {
@@ -256,12 +255,12 @@ export class WebTab extends CustomTab {
           this.open();
         });
         this.slot.replaceChildren(h("div.side-note", null, "Esperando a que responda. Se abrirá en cuanto lo haga."));
-      } }, "Abrir cuando responda"), ...(this.via ? [] : wayOut(this.conn, () => this.open()))));
+      } }, "Abrir cuando responda")));
   }
 
   private async openNow() {
     this.slot.replaceChildren(h("div.side-note", null, "Abriendo…"));
-    // 2.4: por dónde se llega (directo, por el SSH del cliente o por la máquina virtual).
+    // 2.4: por dónde se llega (directo o por el SSH del cliente).
     const dest = destUrl(this.url);
     let way = await openHop(this.conn, this.via || "", dest || undefined);
     if (this.closed) return;

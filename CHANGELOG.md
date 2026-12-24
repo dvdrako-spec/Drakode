@@ -5,16 +5,12 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ## [Sin publicar]
 
-## [2.5.0]
+## [2.5.0] - 2026-12-24
 
 ### Añadido
-- «Abrir en mi MV»: para las VPN que cortan la red entre el PC y la máquina virtual. Este Drakode deja en la carpeta compartida qué conexión abrir (solo el id de una ya guardada) y el Drakode de la máquina la abre.
-- «Esta vez por Mi MV» en el menú «Abrir» y en los errores de conexión: pasa por la máquina sin cambiar lo guardado.
-- Drakode recuerda cómo es la VPN de cada cliente (deja pasar por la máquina, corta la red o se abre siempre en ella) y propone el camino que funciona.
 - Bóveda de la empresa en el árbol «Equipo», con su propia sesión de Bitwarden y a la vez que la personal. Solo lectura. Se pone al día al desbloquearla y permite quitar del árbol personal las conexiones repetidas.
 - Material del cliente: capturas, grabaciones, salidas, informes y registros, en miniaturas y por días.
 - Vista general de las sesiones abiertas, en columnas por cliente (Ctrl+Mayús+A). Las cortadas dicen a qué hora.
-- La ruta en la barra de título: cliente, sede y equipo, y cada parte abre lo que tiene al lado. En Ajustes › General se puede volver a las pestañas.
 - Ctrl+Tab enseña las pestañas en miniatura mientras se mantiene Ctrl, y con las flechas se cambia de cliente.
 - Pase de acceso en la página del cliente: puerta de enlace, puerto, usuario y contraseña de su VPN, cada uno con su botón de copiar, y los pasos para entrar.
 - Las líneas y los textos marcados con color en el editor y en los registros se conservan al volver a abrir el archivo.
@@ -23,11 +19,9 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 - Al conectar, los pasos van sobre una línea con lo que tarda cada uno. Si uno falla, la línea se para ahí.
 - Si se corta una sesión, el aviso es una franja encima de ella con la cuenta atrás. Lo que había en pantalla se sigue viendo mientras se reintenta.
 - Las salidas de la terminal y los informes se proponen guardar en una carpeta por cliente.
-- Preparar la máquina virtual instala el servidor SSH con winget y solo usa Windows Update si winget no puede, con un límite de 10 minutos.
 
-### Corregido
-- Si el PC no llega a la máquina virtual, se dice eso, y no que la máquina responde pero no llega al equipo.
-- Preparar la máquina virtual también desactiva la regla de cortafuegos que crea el instalador de OpenSSH, que dejaba el puerto 22 abierto a cualquier red.
+### Quitado
+- Pasar por la máquina virtual («Mi MV») y el texto para prepararla: con las VPN que cortan la red no servía. Los clientes y equipos que pasaban por ella vuelven a «Automático» y su conexión queda 30 días en la papelera. Pasar por un SSH del propio cliente sigue igual.
 
 ## [2.4.0] - 2026-12-24
 
