@@ -4,7 +4,7 @@ import { invoke as rawInvoke } from "@tauri-apps/api/core";
 /** Llamadas que tardan más de esto se anotan en el registro de diagnóstico. */
 const SLOW_MS = 1500;
 const SLOW_SKIP = new Set(["log_open_local", "log_open_remote", "log_filter", "log_find_faults", "log_refresh", "log_timeline", "log_only_new",
-  "log_open_merged", "log_search", "sftp_connect", "test_probe", "test_web_check", "rdp_check", "test_sha256", "test_write_csv", "test_drop", "sftp_test", "folder_search", "folder_replace", "walk_files", "term_open", "transfer_enqueue", "diag_log", "sync_plan", "sync_apply", "config_backup", "import_rdm"]);
+  "log_open_merged", "log_search", "sftp_connect", "test_probe", "test_web_check", "rdp_check", "test_sha256", "test_write_csv", "test_drop", "sftp_test", "folder_search", "folder_replace", "walk_files", "term_open", "transfer_enqueue", "diag_log", "sync_plan", "sync_apply", "config_backup", "import_rdm", "rdp_connect", "sql_open", "sql_query", "disk_usage", "disk_biggest", "ssh_who"]);
 export const slowCalls: string[] = [];
 
 async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
@@ -49,6 +49,14 @@ import type { Side } from "./bindings/Side";
 import type { CmpItem } from "./bindings/CmpItem";
 import type { CmpResult } from "./bindings/CmpResult";
 import type { HexChunk } from "./bindings/HexChunk";
+import type { SqlOpened } from "./bindings/SqlOpened";
+import type { SqlRows } from "./bindings/SqlRows";
+import type { SqlTable } from "./bindings/SqlTable";
+import type { Inside } from "./bindings/Inside";
+import type { Volume } from "./bindings/Volume";
+import type { DiskUse } from "./bindings/DiskUse";
+import type { Heavy } from "./bindings/Heavy";
+export type { SqlOpened, SqlRows, SqlTable, Inside, Volume, DiskUse, Heavy };
 import type { Perms } from "./bindings/Perms";
 import type { KnownHost } from "./bindings/KnownHost";
 export type { Perms, KnownHost };
@@ -246,11 +254,29 @@ export const api = {
   startupMarks: () => invoke<string>("startup_marks"),
   rdpOpen: (host: string, port: number, user: string, name: string, monitor: { x: number; y: number; width: number; height: number } | null = null, full = true) =>
     invoke<void>("rdp_open", { host, port, user, name, monitor, full }),
-  rdpConnect: (connId: string, password: string | null, accept: string | null, opts: { width: number; height: number; scale: number; lowBandwidth?: boolean }, frames: import("@tauri-apps/api/core").Channel<ArrayBuffer>) =>
-    invoke<number>("rdp_connect", { connId, password, accept, opts, frames }),
+  rdpConnect: (connId: string, password: string | null, accept: string | null, opts: { width: number; height: number; scale: number; lowBandwidth?: boolean; sound?: boolean }, frames: import("@tauri-apps/api/core").Channel<ArrayBuffer>, sound: import("@tauri-apps/api/core").Channel<ArrayBuffer>) =>
+    invoke<number>("rdp_connect", { connId, password, accept, opts, frames, sound }),
   rdpInput: (id: number, events: RdpInput[]) => rawInvoke<void>("rdp_input", { id, events }),
   rdpResize: (id: number, width: number, height: number, scale: number) => invoke<void>("rdp_resize", { id, width, height, scale }),
   rdpClipboard: (id: number, force = false) => invoke<void>("rdp_clipboard", { id, force }),
+  /** 2.5: traer los archivos copiados en el servidor (o parar). */
+  rdpFetch: (id: number, connId: string, downloads: string, stop = false) => invoke<void>("rdp_fetch", { id, connId, downloads, stop }),
+  /** 2.5: el texto de una imagen (lo lee Windows en este equipo). */
+  ocrRead: (img: ImageData) => rawInvoke<string>("ocr_read", new Uint8Array(img.data.buffer), { headers: { w: String(img.width), h: String(img.height) } }),
+  /** 2.5: consultas de solo lectura a SQL Server. */
+  sqlOpen: (connId: string, password: string | null) => invoke<SqlOpened>("sql_open", { connId, password }),
+  sqlQuery: (id: number, db: string, sql: string) => invoke<SqlRows>("sql_query", { id, db, sql }),
+  sqlTables: (id: number, db: string) => invoke<SqlTable[]>("sql_tables", { id, db }),
+  sqlClose: (id: number) => invoke<void>("sql_close", { id }),
+  /** 2.5: la misma conexión, con sudo (id «admin-…»). */
+  connAdmin: (id: string) => invoke<Conn>("conn_admin", { id }).then(normConn),
+  sudoSecret: (id: string, secret: string | null) => invoke<void>("sudo_secret", { id, secret }),
+  sshReboot: (id: string) => invoke<void>("ssh_reboot", { id }),
+  sshDrop: (id: string) => invoke<void>("ssh_drop", { id }),
+  sshWho: (id: string) => invoke<Inside[]>("ssh_who", { id }),
+  diskVolumes: (id: string) => invoke<Volume[]>("disk_volumes", { id }),
+  diskUsage: (id: string, path: string) => invoke<DiskUse>("disk_usage", { id, path }),
+  diskBiggest: (id: string, path: string) => invoke<Heavy[]>("disk_biggest", { id, path }),
   clipSeq: () => invoke<number>("clip_seq"),
   rdpRedraw: (id: number) => invoke<void>("rdp_redraw", { id }),
   rdpClose: (id: number, connId: string, forget: boolean) => invoke<void>("rdp_close", { id, connId, forget }),

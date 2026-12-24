@@ -144,10 +144,63 @@ fn words(sql: &str) -> CmdResult<Vec<String>> {
 }
 
 const WRITES: &[&str] = &[
-    "INSERT", "UPDATE", "DELETE", "MERGE", "TRUNCATE", "DROP", "ALTER", "CREATE", "EXEC", "EXECUTE", "INTO", "GRANT", "REVOKE", "DENY", "BACKUP", "RESTORE",
-    "OPENROWSET", "OPENQUERY", "OPENDATASOURCE", "SHUTDOWN", "KILL", "DBCC", "WAITFOR", "RECONFIGURE", "BULK", "WRITETEXT", "UPDATETEXT", "USE", "SET",
-    "DECLARE", "BEGIN", "COMMIT", "ROLLBACK", "SAVE", "GOTO", "WHILE", "IF", "PRINT", "RAISERROR", "THROW", "CHECKPOINT", "REVERT", "SETUSER", "DISABLE",
-    "ENABLE", "SEND", "RECEIVE", "OPEN", "FETCH", "UPDLOCK", "XLOCK", "TABLOCK", "TABLOCKX", "HOLDLOCK", "PAGLOCK", "SERIALIZABLE", "REPEATABLEREAD",
+    "INSERT",
+    "UPDATE",
+    "DELETE",
+    "MERGE",
+    "TRUNCATE",
+    "DROP",
+    "ALTER",
+    "CREATE",
+    "EXEC",
+    "EXECUTE",
+    "INTO",
+    "GRANT",
+    "REVOKE",
+    "DENY",
+    "BACKUP",
+    "RESTORE",
+    "OPENROWSET",
+    "OPENQUERY",
+    "OPENDATASOURCE",
+    "SHUTDOWN",
+    "KILL",
+    "DBCC",
+    "WAITFOR",
+    "RECONFIGURE",
+    "BULK",
+    "WRITETEXT",
+    "UPDATETEXT",
+    "USE",
+    "SET",
+    "DECLARE",
+    "BEGIN",
+    "COMMIT",
+    "ROLLBACK",
+    "SAVE",
+    "GOTO",
+    "WHILE",
+    "IF",
+    "PRINT",
+    "RAISERROR",
+    "THROW",
+    "CHECKPOINT",
+    "REVERT",
+    "SETUSER",
+    "DISABLE",
+    "ENABLE",
+    "SEND",
+    "RECEIVE",
+    "OPEN",
+    "FETCH",
+    "UPDLOCK",
+    "XLOCK",
+    "TABLOCK",
+    "TABLOCKX",
+    "HOLDLOCK",
+    "PAGLOCK",
+    "SERIALIZABLE",
+    "REPEATABLEREAD",
 ];
 
 /// ¿Es una consulta y nada más? Devuelve el texto sin el `;` del final.
@@ -326,7 +379,10 @@ fn short_version(v: &str) -> String {
 async fn welcome(c: &mut Client) -> tiberius::Result<(String, String, Vec<String>)> {
     let v = first_col(fetch(c, "SELECT @@VERSION").await?).pop().unwrap_or_default();
     let db = first_col(fetch(c, "SELECT DB_NAME()").await?).pop().unwrap_or_default();
-    let all = first_col(fetch(c, "SELECT name FROM sys.databases WHERE HAS_DBACCESS(name) = 1 AND state = 0 ORDER BY CASE WHEN database_id <= 4 THEN 1 ELSE 0 END, name").await?);
+    let all = first_col(
+        fetch(c, "SELECT name FROM sys.databases WHERE HAS_DBACCESS(name) = 1 AND state = 0 ORDER BY CASE WHEN database_id <= 4 THEN 1 ELSE 0 END, name")
+            .await?,
+    );
     Ok((short_version(&v), db, all))
 }
 

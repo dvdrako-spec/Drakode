@@ -17,6 +17,7 @@ mod known;
 mod localfiles;
 mod logs;
 mod material;
+mod ocr;
 mod profiles;
 mod pruebas;
 mod rdm;
@@ -513,6 +514,7 @@ pub fn run() {
             rdp::rdp_resize,
             rdp::rdp_clipboard,
             rdp::rdp_fetch,
+            ocr::ocr_read,
             clip::clip_write,
             clip::clip_read,
             rdp::rdp_redraw,

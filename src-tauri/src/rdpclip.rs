@@ -7,6 +7,7 @@
 //!   se pide, a la carpeta de descargas del cliente; al terminar queda además
 //!   en el portapapeles, listo para Ctrl+V en el Explorador.
 
+#[cfg(not(windows))]
 use crate::error::lock;
 use ironrdp_cliprdr::backend::CliprdrBackend;
 use ironrdp_cliprdr::pdu::{
@@ -20,7 +21,9 @@ use std::collections::{HashMap, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+#[cfg(not(windows))]
+use std::sync::Mutex;
 use std::time::Instant;
 
 /// Trozos que se piden al servidor y tope de lo que se le da de una vez.
@@ -172,7 +175,11 @@ fn expand(paths: &[PathBuf]) -> Vec<LocalFile> {
         if let Some(t) = filetime(&m) {
             d = d.with_last_write_time(t);
         }
-        d = if m.is_dir() { d.with_attributes(ClipboardFileAttributes::DIRECTORY) } else { d.with_attributes(ClipboardFileAttributes::ARCHIVE).with_file_size(m.len()) };
+        d = if m.is_dir() {
+            d.with_attributes(ClipboardFileAttributes::DIRECTORY)
+        } else {
+            d.with_attributes(ClipboardFileAttributes::ARCHIVE).with_file_size(m.len())
+        };
         out.push(LocalFile { path: p.to_path_buf(), size: m.len(), desc: d });
         if m.is_dir() {
             let rel = if rel.is_empty() { name } else { format!("{rel}\\{name}") };
@@ -418,7 +425,14 @@ impl Fetch {
             }
             let size = f.file_size;
             self.stream += 1;
-            let ask = |flags, position, n| FileContentsRequest { stream_id: self.stream, index: self.i as i32, flags, position, requested_size: n, data_id: self.lock };
+            let ask = |flags, position, n| FileContentsRequest {
+                stream_id: self.stream,
+                index: self.i as i32,
+                flags,
+                position,
+                requested_size: n,
+                data_id: self.lock,
+            };
             let Some(size) = size else {
                 self.asked = 0;
                 return Ok(Some(ask(FileContentsFlags::SIZE, 0, 8)));
@@ -568,7 +582,11 @@ impl Clips {
                 let total = real.iter().filter_map(|f| f.file_size).fold(0u64, u64::saturating_add);
                 let top: Vec<&str> = files.iter().filter(|f| f.relative_path.is_none()).take(3).map(|f| f.name.as_str()).collect();
                 if !files.is_empty() {
-                    say("files", json!({ "count": files.iter().filter(|f| f.relative_path.is_none()).count(), "files": real.len(), "total": total, "names": top }).to_string());
+                    say(
+                        "files",
+                        json!({ "count": files.iter().filter(|f| f.relative_path.is_none()).count(), "files": real.len(), "total": total, "names": top })
+                            .to_string(),
+                    );
                     self.remote = Some((files, lock));
                 }
                 vec![]

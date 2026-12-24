@@ -35,8 +35,8 @@ function missing(c: Conn): ("host" | "user" | "secret")[] {
   const k = c.protocol || "ssh";
   const out: ("host" | "user" | "secret")[] = [];
   if (k !== "cred" && !(k === "web" ? c.url || c.host : c.host)) out.push("host");
-  if ((k === "ssh" || k === "rdp") && !c.user) out.push("user");
-  const byPassword = k === "rdp" || k === "cred" || (k === "ssh" && (c.auth || "password") === "password");
+  if ((k === "ssh" || k === "rdp" || k === "sql") && !c.user) out.push("user");
+  const byPassword = k === "rdp" || k === "sql" || k === "cred" || (k === "ssh" && (c.auth || "password") === "password");
   if (byPassword && (c.secretSource !== "bitwarden" || !c.secretRef)) out.push("secret");
   return out;
 }
@@ -218,7 +218,7 @@ async function checkOne(c: Conn): Promise<Check> {
   const k = connKind(c);
   if (k === "vpn") return { state: "warn", text: "Credencial" };
   let host = c.host;
-  let port = Number(c.port) || (k === "rdp" ? 3389 : k === "web" ? 443 : 22);
+  let port = Number(c.port) || (k === "rdp" ? 3389 : k === "sql" ? 1433 : k === "web" ? 443 : 22);
   if (k === "web") {
     try {
       const u = new URL(/^https?:/i.test(c.url) ? c.url : `https://${c.url || c.host}`);

@@ -14,8 +14,8 @@
 //! - Sonido del equipo remoto (rdpsound.rs).
 
 use crate::error::{lock, CmdResult, E};
-use crate::secrets::Secret;
 use crate::rdpclip::{ClipBackend, ClipEvent, Clips, Copied};
+use crate::secrets::Secret;
 use ironrdp_cliprdr::CliprdrClient;
 use ironrdp_connector::connection_activation::ConnectionActivationState;
 use ironrdp_connector::{ClientConnector, Credentials, DesktopSize};
@@ -552,15 +552,12 @@ pub async fn rdp_connect(
     let clips = Clips::new(wires.clips());
     // Con poco ancho de banda el sonido se comería la conexión.
     let look = Look { scale: opts.scale, low: opts.low_bandwidth, sound: opts.sound && !opts.low_bandwidth };
-    let (framed, result) =
-        establish(Some(&app), &conn, &secret, accept, DesktopSize { width: w, height: h }, look, Some(wires))
-            .await
-            .inspect_err(|e| {
-                // La recordada ya no vale: que la próxima vez se vuelva a pedir.
-                if e.code == "auth_failed" {
-                    lock(&rdps.secrets).remove(&conn_id);
-                }
-            })?;
+    let (framed, result) = establish(Some(&app), &conn, &secret, accept, DesktopSize { width: w, height: h }, look, Some(wires)).await.inspect_err(|e| {
+        // La recordada ya no vale: que la próxima vez se vuelva a pedir.
+        if e.code == "auth_failed" {
+            lock(&rdps.secrets).remove(&conn_id);
+        }
+    })?;
 
     // Conectado: la contraseña queda en memoria para reconectar.
     lock(&rdps.secrets).insert(conn_id.clone(), secret);
@@ -597,7 +594,8 @@ pub async fn rdp_check(app: AppHandle, rdps: tauri::State<'_, Rdps>, conn_id: St
             None => return Err(E::code("need_secret", "Escribe la contraseña")),
         },
     };
-    let (framed, result) = establish(Some(&app), &conn, &secret, accept, DesktopSize { width: 1024, height: 768 }, Look { scale: 100, low: false, sound: false }, None).await?;
+    let (framed, result) =
+        establish(Some(&app), &conn, &secret, accept, DesktopSize { width: 1024, height: 768 }, Look { scale: 100, low: false, sound: false }, None).await?;
     let size = result.desktop_size;
     // Se suelta la conexión: el servidor ve un cierre normal.
     let mut stream = framed.into_inner_no_leftover();
@@ -851,9 +849,7 @@ async fn session(
                                 pointer_software_rendering,
                                 static_channel_chunk_size,
                             );
-                            tell(
-                                RdpEvent { id, kind: "size", width: desktop_size.width, height: desktop_size.height, text: String::new(), dropped: false },
-                            );
+                            tell(RdpEvent { id, kind: "size", width: desktop_size.width, height: desktop_size.height, text: String::new(), dropped: false });
                             break;
                         }
                     }
@@ -984,16 +980,21 @@ mod tests {
     async fn rdp_real() {
         let v = std::env::var("DRAKODE_TEST_RDP").unwrap();
         let [user, pass, display] = v.split(':').collect::<Vec<_>>()[..] else { panic!("usuario:contraseña:pantalla") };
-        let conn: crate::sftp::Conn = serde_json::from_value(serde_json::json!({ "id": "r", "name": "Prueba", "host": "127.0.0.1", "port": 3389, "user": user, "protocol": "rdp" })).unwrap();
+        let conn: crate::sftp::Conn =
+            serde_json::from_value(serde_json::json!({ "id": "r", "name": "Prueba", "host": "127.0.0.1", "port": 3389, "user": user, "protocol": "rdp" }))
+                .unwrap();
         let secret = Secret::new(pass.to_string());
         let size = DesktopSize { width: 1024, height: 768 };
         let look = Look { scale: 100, low: false, sound: true };
         let (tx, rx) = unbounded_channel::<Cmd>();
         let heard = Arc::new(AtomicU32::new(0));
         let h2 = heard.clone();
-        let wires = Wires { tx: tx.clone(), sound: Arc::new(move |d| {
+        let wires = Wires {
+            tx: tx.clone(),
+            sound: Arc::new(move |d| {
                 h2.fetch_add(d.len() as u32, Ordering::Relaxed);
-            }) };
+            }),
+        };
         let clips = Clips::new(wires.clips());
         let mut r = establish(None, &conn, &secret, None, size, look, Some(wires.clone())).await;
         if let Err(e) = &r {

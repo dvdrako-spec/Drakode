@@ -59,7 +59,12 @@ mod tests {
             data: None,
         };
         let s = Sound { play: Arc::new(|_| {}) };
-        let got = s.choose_formats(&[f(WaveFormat::PCM, 2, 22050, 16), f(WaveFormat::ADPCM, 2, 44100, 4), f(WaveFormat::PCM, 2, 44100, 16), f(WaveFormat::PCM, 2, 44100, 8)]);
+        let got = s.choose_formats(&[
+            f(WaveFormat::PCM, 2, 22050, 16),
+            f(WaveFormat::ADPCM, 2, 44100, 4),
+            f(WaveFormat::PCM, 2, 44100, 16),
+            f(WaveFormat::PCM, 2, 44100, 8),
+        ]);
         assert_eq!(got.iter().map(|f| f.n_samples_per_sec).collect::<Vec<_>>(), [44100, 22050]);
     }
 }

@@ -66,7 +66,7 @@ export function destOf(c0: Conn): { host: string; port: number } {
       return { host: u.hostname.replace(/^\[|\]$/g, ""), port: Number(u.port) || (u.protocol === "http:" ? 80 : 443) };
     } catch {}
   }
-  return { host: c.host, port: c.port || (c.protocol === "rdp" ? 3389 : 22) };
+  return { host: c.host, port: c.port || (c.protocol === "rdp" ? 3389 : c.protocol === "sql" ? 1433 : 22) };
 }
 
 /** Equipos a los que se les está buscando el camino (no se usan unos a otros). */

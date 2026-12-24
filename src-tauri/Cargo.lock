@@ -1552,6 +1552,7 @@ dependencies = [
  "trash",
  "ts-rs",
  "webview2-com",
+ "windows",
  "windows-core",
  "winreg 0.55.0",
  "x509-cert",

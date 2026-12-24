@@ -15,7 +15,7 @@ import { displayName } from "./names";
 import { folderIcon } from "./fileicon";
 import { failReason, lastUsed, markUsed, onConnState } from "./connstate";
 import { writeClip } from "./clip";
-import { connTile } from "./conntype";
+import { connTile, kindSvg } from "./conntype";
 import { clientHopMenu, connHopMenu, hopConn, hopOf, openHop, shortName } from "./route";
 import { clientTunnels, hasTunnels, openTunnels } from "./tunnelspanel";
 import { hideCard, justOpened, leaveSoon, pinSoon, scheduleCard } from "./conncard";
@@ -40,6 +40,7 @@ export function connIconFor(c: Conn): string {
   if (p === "rdp") return I.rdp;
   if (p === "web") return I.web;
   if (p === "cred") return I.cred;
+  if (p === "sql") return kindSvg("sql");
   return c.tunnels?.length ? I.tunnel : I.ssh;
 }
 
@@ -48,6 +49,7 @@ function typeLabel(c: Conn): string {
   if (p === "rdp") return hopOf(c) ? "Escritorio remoto por túnel SSH" : "Escritorio remoto";
   if (p === "web") return hopOf(c) ? "Web por túnel SSH" : "Web";
   if (p === "cred") return "Credencial";
+  if (p === "sql") return "Consultas SQL (solo lectura)";
   return c.tunnels?.length ? `SSH con ${c.tunnels.length} ${c.tunnels.length === 1 ? "túnel" : "túneles"}` : "SSH";
 }
 
@@ -99,6 +101,8 @@ export async function openConn(c: Conn, external = false) {
       (await import("./rdp")).openRdp(c);
     } else if (p === "rdp") {
       await openMstsc(c);
+    } else if (p === "sql") {
+      (await import("./sqltab")).openSql(c);
     } else if (p === "web" && settings.webMode !== "browser" && !external) {
       (await import("./webtab")).openWebTab(c);
     } else if (p === "web") {
@@ -615,8 +619,9 @@ export class ConnPanel implements SidePanel {
       more.push({ label: "Túneles…", action: () => openTunnels(c) });
       more.push({ label: "Instalar mi clave pública en el servidor…", action: () => import("./conndialog").then((m) => m.installPublicKey(c)) });
     } else {
-      items.push({ label: p === "rdp" ? "Abrir Escritorio remoto" : p === "web" ? "Abrir la web" : "Copiar usuario", key: "Intro", action: () => openConn(c) });
+      items.push({ label: p === "rdp" ? "Abrir Escritorio remoto" : p === "web" ? "Abrir la web" : p === "sql" ? "Consultar" : "Copiar usuario", key: "Intro", action: () => openConn(c) });
       if (p === "web") openMore.push({ label: settings.webMode === "browser" ? "En una pestaña de Drakode" : "En el navegador de Windows", action: () => (settings.webMode === "browser" ? import("./webtab").then((m) => m.openWebTab(c)) : openConn(c, true)) });
+      if (p === "rdp") openMore.push({ label: "Consultas SQL de este servidor (solo lectura)", action: () => import("./sqltab").then((m) => m.openSqlOf(c)).catch((e) => toast(errMsg(e), "error")) });
       if (p === "rdp") openMore.push({ label: settings.rdpMode === "mstsc" ? "En una pestaña de Drakode" : "Con mstsc (Windows)", action: () => (settings.rdpMode === "mstsc" ? import("./rdp").then((m) => m.openRdp(c)) : openConn(c, true)) });
     }
     // 2.4: apagado o reiniciando: esperar y entrar en cuanto conteste.

@@ -88,6 +88,12 @@ export interface Settings {
   rdpFallback?: boolean;
   /** 2.0: escritorio remoto con poco ancho de banda (sin fondo, temas ni animaciones). */
   rdpLowBandwidth?: boolean;
+  /** 2.5: el sonido del equipo remoto se oye aquí (por defecto, sí). */
+  rdpSound?: boolean;
+  /** 2.5: atajo de Windows que trae Drakode y abre el buscador ("" = ninguno). */
+  globalKey?: string;
+  /** 2.5: al entrar por SSH, decir quién más está dentro (por defecto, sí). */
+  whoInside?: boolean;
   /** 2.0: minutos sin tocar Drakode tras los que se bloquea Bitwarden y se cierran las sesiones (0 = nunca). */
   idleMinutes?: number;
   /** 2.1: modo demo: clientes, IP, equipos y usuarios ficticios (para vídeos). */
