@@ -21,12 +21,15 @@ mod profiles;
 mod pruebas;
 mod rdm;
 mod rdp;
+mod rdpclip;
+mod rdpsound;
 mod routes;
 mod run;
 mod safesave;
 mod search;
 mod secrets;
 mod sftp;
+mod sql;
 mod sshconfig;
 mod sshx;
 mod store;
@@ -330,6 +333,7 @@ pub fn run() {
         .manage(tunnels::Tunnels::default())
         .manage(ide::Lsp::default())
         .manage(rdp::Rdps::default())
+        .manage(sql::Sqls::default())
         .manage(web::Webs::default())
         .setup(|app| {
             mark("rust");
@@ -419,6 +423,10 @@ pub fn run() {
             web::session_capture,
             web::capture_save,
             sftp::ssh_exec,
+            sql::sql_open,
+            sql::sql_query,
+            sql::sql_tables,
+            sql::sql_close,
             admin::conn_admin,
             admin::sudo_secret,
             admin::ssh_reboot,
@@ -504,6 +512,7 @@ pub fn run() {
             rdp::rdp_input,
             rdp::rdp_resize,
             rdp::rdp_clipboard,
+            rdp::rdp_fetch,
             clip::clip_write,
             clip::clip_read,
             rdp::rdp_redraw,

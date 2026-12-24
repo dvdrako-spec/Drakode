@@ -66,6 +66,16 @@ pub fn safe_name(s: &str) -> String {
     }
 }
 
+/// Carpeta de descargas del cliente (la de Ajustes, o Descargas\\Drakode).
+pub fn downloads_for(app: &AppHandle, downloads: &str, conn: &crate::sftp::Conn) -> CmdResult<PathBuf> {
+    let base = if downloads.trim().is_empty() {
+        app.path().download_dir().map_err(|e| E::msg(e.to_string()))?.join("Drakode")
+    } else {
+        PathBuf::from(downloads.trim())
+    };
+    Ok(base.join(safe_name(&client_of(&conn.group, &conn.name))))
+}
+
 /// Cliente de la conexión: la primera carpeta de su grupo, o su nombre.
 pub fn client_of(group: &str, name: &str) -> String {
     let g = group.split('/').map(str::trim).find(|x| !x.is_empty()).unwrap_or("");
@@ -171,12 +181,7 @@ pub async fn web_open(
     };
     let data_dir = base.join("web").join(format!("{}{}", safe_name(&client), if via.is_empty() { String::new() } else { format!("-{}", safe_name(&via)) }));
     let _ = std::fs::create_dir_all(&data_dir);
-    let dl_base = if downloads.trim().is_empty() {
-        app.path().download_dir().map_err(|e| E::msg(e.to_string()))?.join("Drakode")
-    } else {
-        PathBuf::from(downloads.trim())
-    };
-    let dl_dir = dl_base.join(safe_name(&client));
+    let dl_dir = downloads_for(&app, &downloads, &conn)?;
     lock(&webs.dirs).insert(label.clone(), dl_dir.clone());
     lock(&webs.conns).insert(label.clone(), conn_id.clone());
 

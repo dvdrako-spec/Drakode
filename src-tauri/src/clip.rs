@@ -11,7 +11,7 @@ use std::time::Duration;
 
 const TRIES: u32 = 12;
 
-fn retry<T>(mut f: impl FnMut() -> Result<T, arboard::Error>) -> Result<T, arboard::Error> {
+pub fn retry<T>(mut f: impl FnMut() -> Result<T, arboard::Error>) -> Result<T, arboard::Error> {
     let mut last = None;
     for i in 0..TRIES {
         match f() {

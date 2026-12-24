@@ -58,9 +58,9 @@ pub struct Conn {
     /// Comandos guardados para la terminal.
     #[serde(default)]
     pub commands: Vec<String>,
-    /// "ssh" | "rdp" | "web" | "cred" (credenciales: solo usuario y nota).
+    /// "ssh" | "rdp" | "web" | "sql" (2.5) | "cred" (credenciales: solo usuario y nota).
     #[serde(default = "default_protocol")]
-    #[ts(type = "\"ssh\" | \"rdp\" | \"web\" | \"cred\"")]
+    #[ts(type = "\"ssh\" | \"rdp\" | \"web\" | \"sql\" | \"cred\"")]
     pub protocol: String,
     /// Túneles que se abren al conectar y se cierran al desconectar.
     #[serde(default)]
@@ -758,6 +758,7 @@ pub async fn conn_login(
         lock(&state.secrets).remove(&conn_id);
         crate::rdp::forget(&app, &conn_id);
         crate::web::forget_login(&app, &conn_id);
+        crate::sql::forget(&app, &conn_id);
     }
     let mut g = lock(&state.logins);
     match user {

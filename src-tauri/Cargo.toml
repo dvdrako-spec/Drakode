@@ -55,11 +55,23 @@ ironrdp-svc = "0.10"
 ironrdp-dvc = "0.10"
 ironrdp-displaycontrol = "0.10"
 ironrdp-cliprdr = "0.9"
+# Sonido del equipo remoto (2.5). Windows solo lo manda si también existe rdpdr.
+ironrdp-rdpsnd = "0.11"
+ironrdp-rdpdr = "0.9"
 ironrdp-tokio = "0.12"
 ironrdp-tls = { version = "0.3", features = ["rustls-ring"] }
-arboard = { version = "3", default-features = false }
+arboard = { version = "3", default-features = false, features = ["image-data"] }
+# Consultas SQL de solo lectura (2.5): SQL Server, el de MiCC y compañía.
+tokio-util = { version = "0.7", features = ["compat"] }
+
+[target.'cfg(not(windows))'.dependencies]
+tiberius = { version = "0.13", default-features = false, features = ["tds73", "rustls", "chrono"] }
+# tiberius trae un segundo motor de cifrado (aws-lc): se elige ring para todo.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 
 [target.'cfg(windows)'.dependencies]
+# Con el TLS de Windows: los SQL Server antiguos no pasan de TLS 1.0.
+tiberius = { version = "0.13", default-features = false, features = ["tds73", "native-tls", "winauth", "chrono"] }
 winreg = "0.55"
 # Reenvío del agente SSH a Pageant (el mismo que usa russh).
 pageant = "0.2"

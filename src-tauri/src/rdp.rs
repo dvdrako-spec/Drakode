@@ -10,15 +10,12 @@
 //!   cambian, como mucho ~30 veces por segundo); ratón y teclado vuelven como
 //!   eventos y se mandan por Fast-Path.
 //! - Redimensionar: canal Display Control (resolución dinámica y escala HiDPI).
-//! - Portapapeles de texto en los dos sentidos (canal CLIPRDR).
+//! - Portapapeles en los dos sentidos: texto, imágenes y archivos (rdpclip.rs).
+//! - Sonido del equipo remoto (rdpsound.rs).
 
 use crate::error::{lock, CmdResult, E};
 use crate::secrets::Secret;
-use ironrdp_cliprdr::backend::CliprdrBackend;
-use ironrdp_cliprdr::pdu::{
-    ClipboardFormat, ClipboardFormatId, ClipboardGeneralCapabilityFlags, FileContentsRequest, FileContentsResponse, FormatDataRequest, FormatDataResponse,
-    LockDataId, OwnedFormatDataResponse,
-};
+use crate::rdpclip::{ClipBackend, ClipEvent, Clips, Copied};
 use ironrdp_cliprdr::CliprdrClient;
 use ironrdp_connector::connection_activation::ConnectionActivationState;
 use ironrdp_connector::{ClientConnector, Credentials, DesktopSize};
@@ -74,9 +71,11 @@ enum Cmd {
         h: u32,
         scale: u32,
     },
-    /// Texto copiado en este equipo: se ofrece al servidor.
-    LocalClipboard(String, bool),
+    /// Lo copiado en este equipo: se ofrece al servidor.
+    LocalClipboard(Copied, bool),
     ClipEv(ClipEvent),
+    /// Traer los archivos copiados en el servidor a esta carpeta (None: parar).
+    Fetch(Option<std::path::PathBuf>),
     /// Vuelve a mandar la imagen entera (al volver a la pestaña).
     Redraw,
     Close,
@@ -88,13 +87,15 @@ pub struct Rdps {
     /// Contraseñas en memoria para reconectar (se olvidan al cerrar la pestaña).
     secrets: Mutex<HashMap<String, Secret>>,
     next: AtomicU32,
+    /// Por cuál cambio del portapapeles va cada sesión (no se lee dos veces).
+    seen: Mutex<HashMap<u32, u32>>,
 }
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 struct RdpEvent {
     id: u32,
-    /// "connected" | "size" | "closed" | "clipboard" | "cursor"
+    /// "connected" | "size" | "closed" | "clipboard" | "cursor" | "files" | "fetch"
     kind: &'static str,
     width: u16,
     height: u16,
@@ -107,66 +108,17 @@ fn emit(app: &AppHandle, ev: RdpEvent) {
     let _ = app.emit("rdp", ev);
 }
 
+type Tell<'a> = &'a (dyn Fn(RdpEvent) + Send + Sync);
+
+fn note(id: u32, kind: &'static str, text: String) -> RdpEvent {
+    RdpEvent { id, kind, width: 0, height: 0, text, dropped: false }
+}
+
 // ---------- certificados ----------
 
 pub fn cert_fingerprint(der: &[u8]) -> String {
     let h = Sha256::digest(der);
     h.iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(":")
-}
-
-// ---------- portapapeles ----------
-
-#[derive(Debug)]
-enum ClipEvent {
-    RemoteFormats(Vec<ClipboardFormat>),
-    DataRequest(ClipboardFormatId),
-    RemoteText(String),
-    Ready,
-}
-
-#[derive(Debug)]
-struct ClipBackend {
-    tx: UnboundedSender<Cmd>,
-}
-
-impl ironrdp_core::AsAny for ClipBackend {
-    fn as_any(&self) -> &dyn core::any::Any {
-        self
-    }
-    fn as_any_mut(&mut self) -> &mut dyn core::any::Any {
-        self
-    }
-}
-
-impl CliprdrBackend for ClipBackend {
-    fn temporary_directory(&self) -> &str {
-        ".cliprdr"
-    }
-    fn client_capabilities(&self) -> ClipboardGeneralCapabilityFlags {
-        ClipboardGeneralCapabilityFlags::empty()
-    }
-    fn on_ready(&mut self) {
-        let _ = self.tx.send(Cmd::ClipEv(ClipEvent::Ready));
-    }
-    fn on_request_format_list(&mut self) {
-        let _ = self.tx.send(Cmd::ClipEv(ClipEvent::Ready));
-    }
-    fn on_process_negotiated_capabilities(&mut self, _c: ClipboardGeneralCapabilityFlags) {}
-    fn on_remote_copy(&mut self, available_formats: &[ClipboardFormat]) {
-        let _ = self.tx.send(Cmd::ClipEv(ClipEvent::RemoteFormats(available_formats.to_vec())));
-    }
-    fn on_format_data_request(&mut self, request: FormatDataRequest) {
-        let _ = self.tx.send(Cmd::ClipEv(ClipEvent::DataRequest(request.format)));
-    }
-    fn on_format_data_response(&mut self, response: FormatDataResponse<'_>) {
-        if let Ok(s) = response.to_unicode_string() {
-            let _ = self.tx.send(Cmd::ClipEv(ClipEvent::RemoteText(s.trim_end_matches('\0').to_string())));
-        }
-    }
-    fn on_file_contents_request(&mut self, _r: FileContentsRequest) {}
-    fn on_file_contents_response(&mut self, _r: FileContentsResponse<'_>) {}
-    fn on_lock(&mut self, _id: LockDataId) {}
-    fn on_unlock(&mut self, _id: LockDataId) {}
 }
 
 // ---------- red para Kerberos (no se usa: NTLM) ----------
@@ -192,6 +144,9 @@ pub struct RdpOpts {
     /// animaciones ni suavizado de letras; el servidor manda mucho menos.
     #[serde(default)]
     pub low_bandwidth: bool,
+    /// 2.5: oír el equipo remoto aquí.
+    #[serde(default)]
+    pub sound: bool,
 }
 
 fn split_user(user: &str) -> (String, Option<String>) {
@@ -201,11 +156,12 @@ fn split_user(user: &str) -> (String, Option<String>) {
     (user.to_string(), None)
 }
 
-fn config(user: &str, password: &str, size: DesktopSize, scale: u32, low: bool) -> ironrdp_connector::Config {
+fn config(user: &str, password: &str, size: DesktopSize, look: Look) -> ironrdp_connector::Config {
     use ironrdp_pdu::gcc::KeyboardType;
     use ironrdp_pdu::rdp::capability_sets::MajorPlatformType;
     use ironrdp_pdu::rdp::client_info::{PerformanceFlags, TimezoneInfo};
     let (username, domain) = split_user(user);
+    let Look { scale, low, sound } = look;
     ironrdp_connector::Config {
         credentials: Credentials::UsernamePassword { username, password: password.to_string() },
         domain,
@@ -229,8 +185,9 @@ fn config(user: &str, password: &str, size: DesktopSize, scale: u32, low: bool) 
         platform: if cfg!(windows) { MajorPlatformType::WINDOWS } else { MajorPlatformType::UNIX },
         enable_server_pointer: true,
         request_data: None,
-        autologon: false,
-        enable_audio_playback: false,
+        // Solo en la prueba con xrdp: sin esto se queda en su pantalla de entrada.
+        autologon: cfg!(test),
+        enable_audio_playback: sound,
         enable_audio_capture: false,
         compression_type: None,
         pointer_software_rendering: false,
@@ -340,22 +297,38 @@ fn mark_legacy(key: &str) {
 struct Look {
     scale: u32,
     low: bool,
+    sound: bool,
+}
+
+/// Por dónde salen las cosas de una sesión: órdenes y sonido.
+#[derive(Clone)]
+struct Wires {
+    tx: UnboundedSender<Cmd>,
+    sound: Arc<dyn Fn(Vec<u8>) + Send + Sync>,
+}
+
+impl Wires {
+    fn clips(&self) -> crate::rdpclip::Tell {
+        let tx = self.tx.clone();
+        Arc::new(move |e| drop(tx.send(Cmd::ClipEv(e))))
+    }
 }
 
 /// TCP (directo o por el túnel SSH del cliente) y negociación X.224. Devuelve
 /// el conector listo para el TLS.
 async fn begin(
-    app: &AppHandle,
+    app: Option<&AppHandle>,
     conn: &crate::sftp::Conn,
     secret: &Secret,
     size: DesktopSize,
     look: Look,
-    tx: Option<UnboundedSender<Cmd>>,
+    wires: Option<Wires>,
 ) -> CmdResult<(tokio::net::TcpStream, ClientConnector, ironrdp_tokio::ShouldUpgrade)> {
     let port = rdp_port(conn);
     let (addr_host, addr_port) = if conn.via.trim().is_empty() {
         (conn.host.clone(), port)
     } else {
+        let app = app.ok_or_else(|| E::msg("Sin la aplicación no hay túnel"))?;
         let p = crate::tunnels::tunnel_local(app.clone(), conn.via.clone(), conn.host.clone(), port).await?;
         ("127.0.0.1".to_string(), p)
     };
@@ -367,11 +340,17 @@ async fn begin(
     let _ = tcp.set_nodelay(true);
     let client_addr = tcp.local_addr().map_err(|e| E::msg(e.to_string()))?;
 
-    let mut connector = ClientConnector::new(config(&conn.user, secret.as_str(), size, look.scale, look.low), client_addr);
-    if let Some(tx) = tx {
+    let mut connector = ClientConnector::new(config(&conn.user, secret.as_str(), size, look), client_addr);
+    if let Some(w) = wires {
         let drdynvc = ironrdp_dvc::DrdynvcClient::new().with_dynamic_channel(ironrdp_displaycontrol::client::DisplayControlClient::new(|_| Ok(Vec::new())));
-        let cliprdr = CliprdrClient::new(Box::new(ClipBackend { tx }));
+        let cliprdr = CliprdrClient::new(Box::new(ClipBackend(w.clips())));
         connector = connector.with_static_channel(drdynvc).with_static_channel(cliprdr);
+        if look.sound {
+            // Windows no abre el canal de sonido si no está también el de dispositivos.
+            let rdpdr = ironrdp_rdpdr::Rdpdr::new(Box::new(ironrdp_rdpdr::NoopRdpdrBackend), "Drakode".into());
+            let sound = ironrdp_rdpsnd::client::Rdpsnd::new(Box::new(crate::rdpsound::Sound { play: w.sound }));
+            connector = connector.with_static_channel(rdpdr).with_static_channel(sound);
+        }
     }
 
     let mut framed = ironrdp_tokio::TokioFramed::new(tcp);
@@ -414,14 +393,16 @@ async fn native_tls(tcp: tokio::net::TcpStream, host: &str) -> Result<(Tls, Vec<
 /// comprobado, NLA). `tx`: canales de portapapeles y resolución dinámica (la
 /// prueba de conexión no los necesita).
 async fn establish_inner(
-    app: &AppHandle,
+    app: Option<&AppHandle>,
     conn: &crate::sftp::Conn,
     secret: &Secret,
     accept: Option<String>,
     size: DesktopSize,
     look: Look,
-    tx: Option<UnboundedSender<Cmd>>,
+    wires: Option<Wires>,
 ) -> CmdResult<(ironrdp_tokio::TokioFramed<Tls>, ironrdp_connector::ConnectionResult)> {
+    #[cfg(not(windows))]
+    let _ = rustls::crypto::ring::default_provider().install_default();
     let port = rdp_port(conn);
     let host_key = format!("{}:{port}", conn.host);
     // 2.5: la huella se recuerda por cliente (known.rs).
@@ -436,7 +417,7 @@ async fn establish_inner(
     let mut first_err: Option<String> = None;
     let mut done: Option<(Tls, Vec<u8>, ClientConnector, ironrdp_tokio::ShouldUpgrade)> = None;
     if !is_legacy(&host_key) {
-        let (tcp, connector, should_upgrade) = begin(app, conn, secret, size, look, tx.clone()).await?;
+        let (tcp, connector, should_upgrade) = begin(app, conn, secret, size, look, wires.clone()).await?;
         // Certificado: se acepta si es válido o si su huella es la recordada.
         let seen: Arc<Mutex<Option<String>>> = Arc::default();
         let cb_seen = seen.clone();
@@ -474,7 +455,7 @@ async fn establish_inner(
         None => {
             #[cfg(windows)]
             {
-                let (tcp, connector, should_upgrade) = begin(app, conn, secret, size, look, tx.clone()).await?;
+                let (tcp, connector, should_upgrade) = begin(app, conn, secret, size, look, wires.clone()).await?;
                 match native_tls(tcp, &conn.host).await {
                     Ok((tls, der)) => {
                         let fp = cert_fingerprint(&der);
@@ -493,7 +474,7 @@ async fn establish_inner(
             }
             #[cfg(not(windows))]
             {
-                let _ = &tx;
+                let _ = &wires;
                 return Err(E::code("connect", format!("TLS con {}: {}", conn.host, first_err.unwrap_or_default())));
             }
         }
@@ -518,15 +499,15 @@ async fn establish_inner(
 /// `establish_inner` con un límite: un equipo que acepta la conexión y luego
 /// no contesta dejaba la pestaña en «Conectando…» para siempre.
 async fn establish(
-    app: &AppHandle,
+    app: Option<&AppHandle>,
     conn: &crate::sftp::Conn,
     secret: &Secret,
     accept: Option<String>,
     size: DesktopSize,
     look: Look,
-    tx: Option<UnboundedSender<Cmd>>,
+    wires: Option<Wires>,
 ) -> CmdResult<(ironrdp_tokio::TokioFramed<Tls>, ironrdp_connector::ConnectionResult)> {
-    tokio::time::timeout(std::time::Duration::from_secs(60), establish_inner(app, conn, secret, accept, size, look, tx))
+    tokio::time::timeout(std::time::Duration::from_secs(60), establish_inner(app, conn, secret, accept, size, look, wires))
         .await
         .map_err(|_| E::code("timeout", format!("{} acepta la conexión pero no contesta (60 s)", conn.host)))?
 }
@@ -550,6 +531,7 @@ pub async fn rdp_connect(
     accept: Option<String>,
     opts: RdpOpts,
     frames: Channel<InvokeResponseBody>,
+    sound: Channel<InvokeResponseBody>,
 ) -> CmdResult<u32> {
     let conn = crate::sftp::conn_by_id(&app, &conn_id).ok_or_else(|| E::msg("La conexión ya no existe"))?;
     let secret: Secret = match password {
@@ -566,8 +548,12 @@ pub async fn rdp_connect(
     };
     let (w, h) = fit(opts.width, opts.height);
     let (tx, rx) = unbounded_channel::<Cmd>();
+    let wires = Wires { tx: tx.clone(), sound: Arc::new(move |d| drop(sound.send(InvokeResponseBody::Raw(d)))) };
+    let clips = Clips::new(wires.clips());
+    // Con poco ancho de banda el sonido se comería la conexión.
+    let look = Look { scale: opts.scale, low: opts.low_bandwidth, sound: opts.sound && !opts.low_bandwidth };
     let (framed, result) =
-        establish(&app, &conn, &secret, accept, DesktopSize { width: w, height: h }, Look { scale: opts.scale, low: opts.low_bandwidth }, Some(tx.clone()))
+        establish(Some(&app), &conn, &secret, accept, DesktopSize { width: w, height: h }, look, Some(wires))
             .await
             .inspect_err(|e| {
                 // La recordada ya no vale: que la próxima vez se vuelva a pedir.
@@ -584,7 +570,7 @@ pub async fn rdp_connect(
     emit(&app, RdpEvent { id, kind: "connected", width: size.width, height: size.height, text: String::new(), dropped: false });
     let app2 = app.clone();
     tauri::async_runtime::spawn(async move {
-        let res = session(&app2, id, framed, result, rx, &frames).await;
+        let res = session(&|e| emit(&app2, e), id, framed, result, rx, clips, &frames).await;
         let dropped = res.is_err();
         if let Err(e) = &res {
             emit(&app2, RdpEvent { id, kind: "closed", width: 0, height: 0, text: e.clone(), dropped });
@@ -592,6 +578,7 @@ pub async fn rdp_connect(
             emit(&app2, RdpEvent { id, kind: "closed", width: 0, height: 0, text: String::new(), dropped });
         }
         lock(&app2.state::<Rdps>().map).remove(&id);
+        lock(&app2.state::<Rdps>().seen).remove(&id);
     });
     Ok(id)
 }
@@ -610,7 +597,7 @@ pub async fn rdp_check(app: AppHandle, rdps: tauri::State<'_, Rdps>, conn_id: St
             None => return Err(E::code("need_secret", "Escribe la contraseña")),
         },
     };
-    let (framed, result) = establish(&app, &conn, &secret, accept, DesktopSize { width: 1024, height: 768 }, Look { scale: 100, low: false }, None).await?;
+    let (framed, result) = establish(Some(&app), &conn, &secret, accept, DesktopSize { width: 1024, height: 768 }, Look { scale: 100, low: false, sound: false }, None).await?;
     let size = result.desktop_size;
     // Se suelta la conexión: el servidor ve un cierre normal.
     let mut stream = framed.into_inner_no_leftover();
@@ -718,11 +705,12 @@ fn ops(ev: &InputEv) -> Vec<Operation> {
 }
 
 async fn session(
-    app: &AppHandle,
+    tell: Tell<'_>,
     id: u32,
     framed: ironrdp_tokio::TokioFramed<Tls>,
     result: ironrdp_connector::ConnectionResult,
     mut rx: UnboundedReceiver<Cmd>,
+    mut clips: Clips,
     frames: &Channel<InvokeResponseBody>,
 ) -> Result<(), String> {
     let (mut reader, mut writer) = ironrdp_tokio::split_tokio_framed(framed);
@@ -745,7 +733,9 @@ async fn session(
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     // Al cerrar se espera un poco a que el equipo se despida, no para siempre.
     let mut give_up = tokio::time::Instant::now();
-    let mut local_text = String::new();
+    let say = |kind: &'static str, text: String| tell(note(id, kind, text));
+    let mut tidy = tokio::time::interval(std::time::Duration::from_secs(10));
+    tidy.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut user_closed = false;
 
     macro_rules! write {
@@ -801,46 +791,13 @@ async fn session(
                         }
                         vec![]
                     }
-                    Cmd::LocalClipboard(text, force) => {
-                        // 2.0: «force» vuelve a ofrecerlo aunque sea el mismo texto
-                        // (Reiniciar portapapeles, si se quedó pillado).
-                        if text.is_empty() || (text == local_text && !force) {
-                            continue;
-                        }
-                        local_text = text;
-                        clip_out(&mut stage, |c| c.initiate_copy(&[ClipboardFormat::new(ClipboardFormatId::CF_UNICODETEXT)]))
-                    }
-                    Cmd::ClipEv(ev) => match ev {
-                        ClipEvent::Ready => {
-                            if local_text.is_empty() { vec![] } else {
-                                clip_out(&mut stage, |c| c.initiate_copy(&[ClipboardFormat::new(ClipboardFormatId::CF_UNICODETEXT)]))
-                            }
-                        }
-                        ClipEvent::RemoteFormats(f) => {
-                            if f.iter().any(|x| x.id == ClipboardFormatId::CF_UNICODETEXT) {
-                                clip_out(&mut stage, |c| c.initiate_paste(ClipboardFormatId::CF_UNICODETEXT))
-                            } else { vec![] }
-                        }
-                        ClipEvent::DataRequest(fmt) => {
-                            let resp = if fmt == ClipboardFormatId::CF_UNICODETEXT {
-                                OwnedFormatDataResponse::new_unicode_string(&crlf(&local_text))
-                            } else {
-                                OwnedFormatDataResponse::new_error()
-                            };
-                            clip_out(&mut stage, |c| c.submit_format_data(resp))
-                        }
-                        ClipEvent::RemoteText(t) => {
-                            // Lo copiado en el servidor pasa al portapapeles de este equipo.
-                            if !t.is_empty() && t != local_text {
-                                local_text = t.clone();
-                                set_local_clipboard(&t);
-                                emit(app, RdpEvent { id, kind: "clipboard", width: 0, height: 0, text: String::new(), dropped: false });
-                            }
-                            vec![]
-                        }
-                    },
+                    Cmd::LocalClipboard(what, force) => clips.local(&mut stage, what, force),
+                    Cmd::ClipEv(ev) => clips.event(&mut stage, ev, &say),
+                    Cmd::Fetch(Some(dir)) => clips.fetch(&mut stage, dir, &say),
+                    Cmd::Fetch(None) => clips.stop(&say, None),
                 }
             }
+            _ = tidy.tick() => clips.tidy(&mut stage),
             _ = tokio::time::sleep_until(give_up), if user_closed => return Ok(()),
             // Sin cambios no hay reloj: una sesión quieta no gasta procesador.
             _ = tick.tick(), if !dirty.0.is_empty() => {
@@ -858,12 +815,12 @@ async fn session(
             match out {
                 ActiveStageOutput::ResponseFrame(f) => write!(f),
                 ActiveStageOutput::GraphicsUpdate(r) => dirty.add(&r),
-                ActiveStageOutput::PointerDefault => emit(app, RdpEvent { id, kind: "cursor", width: 0, height: 0, text: "default".into(), dropped: false }),
-                ActiveStageOutput::PointerHidden => emit(app, RdpEvent { id, kind: "cursor", width: 0, height: 0, text: "none".into(), dropped: false }),
+                ActiveStageOutput::PointerDefault => tell(RdpEvent { id, kind: "cursor", width: 0, height: 0, text: "default".into(), dropped: false }),
+                ActiveStageOutput::PointerHidden => tell(RdpEvent { id, kind: "cursor", width: 0, height: 0, text: "none".into(), dropped: false }),
                 ActiveStageOutput::PointerBitmap(p) => {
                     // Cursor del servidor (lo pinta la interfaz con CSS).
                     if let Some(url) = cursor_url(&p) {
-                        emit(app, RdpEvent { id, kind: "cursor", width: p.hotspot_x, height: p.hotspot_y, text: url, dropped: false });
+                        tell(RdpEvent { id, kind: "cursor", width: p.hotspot_x, height: p.hotspot_y, text: url, dropped: false });
                     }
                 }
                 ActiveStageOutput::Terminate(_) => return if user_closed { Ok(()) } else { Err("El equipo cerró la sesión".into()) },
@@ -894,8 +851,7 @@ async fn session(
                                 pointer_software_rendering,
                                 static_channel_chunk_size,
                             );
-                            emit(
-                                app,
+                            tell(
                                 RdpEvent { id, kind: "size", width: desktop_size.width, height: desktop_size.height, text: String::new(), dropped: false },
                             );
                             break;
@@ -905,23 +861,6 @@ async fn session(
                 _ => {}
             }
         }
-    }
-}
-
-/// Windows espera CRLF: con saltos sueltos, el Bloc de notas pegaba todo en una línea.
-fn crlf(s: &str) -> String {
-    s.replace("\r\n", "\n").replace('\n', "\r\n")
-}
-
-fn clip_out<F>(stage: &mut ActiveStage, f: F) -> Vec<ActiveStageOutput>
-where
-    F: FnOnce(&mut CliprdrClient) -> ironrdp_pdu::PduResult<ironrdp_cliprdr::CliprdrSvcMessages<ironrdp_cliprdr::Client>>,
-{
-    let Some(c) = stage.get_svc_processor_mut::<CliprdrClient>() else { return vec![] };
-    let Ok(msgs) = f(c) else { return vec![] };
-    match stage.process_svc_processor_messages(msgs) {
-        Ok(frame) if !frame.is_empty() => vec![ActiveStageOutput::ResponseFrame(frame)],
-        _ => vec![],
     }
 }
 
@@ -950,61 +889,30 @@ pub async fn rdp_resize(rdps: tauri::State<'_, Rdps>, id: u32, width: u32, heigh
     send(&rdps, id, Cmd::Resize { w: width, h: height, scale })
 }
 
-/// Portapapeles de este equipo. En Linux se guarda el objeto para que lo
-/// copiado siga disponible; en Windows (1.9) se abre y se suelta en cada uso,
-/// con reintentos, para no dejar el portapapeles ocupado (copiar y pegar en
-/// Drakode fallaba a ratos con un escritorio remoto abierto).
-#[cfg(not(windows))]
-static CLIP: Mutex<Option<arboard::Clipboard>> = Mutex::new(None);
-
-#[cfg(not(windows))]
-fn get_local_clipboard() -> Option<String> {
-    let mut g = lock(&CLIP);
-    if g.is_none() {
-        *g = arboard::Clipboard::new().ok();
-    }
-    g.as_mut()?.get_text().ok()
-}
-
-#[cfg(windows)]
-fn get_local_clipboard() -> Option<String> {
-    for i in 0..8u64 {
-        match arboard::Clipboard::new().and_then(|mut c| c.get_text()) {
-            Ok(t) => return Some(t),
-            Err(arboard::Error::ContentNotAvailable) => return None,
-            Err(_) => std::thread::sleep(std::time::Duration::from_millis(25 + 25 * i)),
-        }
-    }
-    None
-}
-
-fn set_local_clipboard(text: &str) {
-    #[cfg(not(windows))]
-    {
-        let mut g = lock(&CLIP);
-        if g.is_none() {
-            *g = arboard::Clipboard::new().ok();
-        }
-        if let Some(c) = g.as_mut() {
-            let _ = c.set_text(text.to_string());
-        }
-    }
-    #[cfg(windows)]
-    {
-        // Con reintentos y fuera del bucle de la sesión (no debe pararla).
-        let text = text.to_string();
-        std::thread::spawn(move || {
-            let _ = crate::clip::write_text(&text);
-        });
-    }
-}
-
-/// Al entrar en la pestaña: si en este equipo se copió texto nuevo, se ofrece
+/// Al entrar en la pestaña: si en este equipo se copió algo nuevo, se ofrece
 /// al servidor (para pegarlo allí con Ctrl+V).
 #[tauri::command]
 pub async fn rdp_clipboard(rdps: tauri::State<'_, Rdps>, id: u32, force: Option<bool>) -> CmdResult<()> {
-    let text = tauri::async_runtime::spawn_blocking(|| get_local_clipboard().unwrap_or_default()).await.unwrap_or_default();
-    send(&rdps, id, Cmd::LocalClipboard(text, force.unwrap_or(false)))
+    let force = force.unwrap_or(false);
+    let n = crate::clip::clip_seq();
+    if !force && n != 0 && lock(&rdps.seen).get(&id) == Some(&n) {
+        return Ok(());
+    }
+    let what = tauri::async_runtime::spawn_blocking(crate::rdpclip::read_local).await.unwrap_or_default();
+    lock(&rdps.seen).insert(id, n);
+    send(&rdps, id, Cmd::LocalClipboard(what, force))
+}
+
+/// 2.5: trae los archivos copiados en el servidor (o para de traerlos).
+#[tauri::command]
+pub async fn rdp_fetch(app: AppHandle, rdps: tauri::State<'_, Rdps>, id: u32, conn_id: String, downloads: String, stop: bool) -> CmdResult<()> {
+    if stop {
+        return send(&rdps, id, Cmd::Fetch(None));
+    }
+    let conn = crate::sftp::conn_by_id(&app, &conn_id).ok_or_else(|| E::msg("La conexión ya no existe"))?;
+    let dir = crate::web::downloads_for(&app, &downloads, &conn)?;
+    std::fs::create_dir_all(&dir).map_err(|e| E::msg(format!("No se pudo crear {}: {e}", dir.display())))?;
+    send(&rdps, id, Cmd::Fetch(Some(dir)))
 }
 
 #[tauri::command]
@@ -1061,15 +969,101 @@ mod tests {
     }
 
     #[test]
-    fn clipboard_line_ends() {
-        assert_eq!(crlf("a\nb\r\nc"), "a\r\nb\r\nc");
-    }
-
-    #[test]
     fn frame_header() {
         let img = DecodedImage::new(PixelFormat::RgbA32, 4, 2);
         let f = frame(&img, 1, 0, 2, 1);
         assert_eq!(&f[..12], &[1, 0, 0, 0, 2, 0, 2, 0, 4, 0, 2, 0]);
         assert_eq!(f.len(), 12 + 2 * 2 * 4);
+    }
+
+    /// Con un xrdp de verdad (y xclip en su sesión): entra y copia y pega texto,
+    /// una imagen y archivos en los dos sentidos.
+    /// DRAKODE_TEST_RDP=usuario:contraseña:pantalla (p. ej. drakode:prueba:10).
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore]
+    async fn rdp_real() {
+        let v = std::env::var("DRAKODE_TEST_RDP").unwrap();
+        let [user, pass, display] = v.split(':').collect::<Vec<_>>()[..] else { panic!("usuario:contraseña:pantalla") };
+        let conn: crate::sftp::Conn = serde_json::from_value(serde_json::json!({ "id": "r", "name": "Prueba", "host": "127.0.0.1", "port": 3389, "user": user, "protocol": "rdp" })).unwrap();
+        let secret = Secret::new(pass.to_string());
+        let size = DesktopSize { width: 1024, height: 768 };
+        let look = Look { scale: 100, low: false, sound: true };
+        let (tx, rx) = unbounded_channel::<Cmd>();
+        let heard = Arc::new(AtomicU32::new(0));
+        let h2 = heard.clone();
+        let wires = Wires { tx: tx.clone(), sound: Arc::new(move |d| {
+                h2.fetch_add(d.len() as u32, Ordering::Relaxed);
+            }) };
+        let clips = Clips::new(wires.clips());
+        let mut r = establish(None, &conn, &secret, None, size, look, Some(wires.clone())).await;
+        if let Err(e) = &r {
+            assert_eq!(e.code, "cert_unknown", "{}", e.message);
+            let fp = e.message.split('|').next().unwrap().to_string();
+            r = establish(None, &conn, &secret, Some(fp), size, look, Some(wires)).await;
+        }
+        let Ok((framed, result)) = r else { panic!("no entra") };
+        let (etx, mut events) = unbounded_channel::<RdpEvent>();
+        let frames: Channel<InvokeResponseBody> = Channel::new(|_| Ok(()));
+        let run = tokio::spawn(async move { session(&move |e| drop(etx.send(e)), 1, framed, result, rx, clips, &frames).await });
+        // Lo de dentro de la sesión se mira y se copia con xclip.
+        let inside = |script: String| {
+            let r = std::process::Command::new("su").args(["-", user, "-c", &format!("export DISPLAY=:{display}; {script}")]).output().unwrap();
+            String::from_utf8_lossy(&r.stdout).to_string()
+        };
+        let inside = &inside;
+        let until = |script: &str, want: &str| {
+            for _ in 0..40 {
+                if inside(script.to_string()).contains(want) {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(500));
+            }
+            panic!("«{script}» no da «{want}»: {}", inside(format!("{script} 2>&1")));
+        };
+        let offer = |c: Copied| tx.send(Cmd::LocalClipboard(c, false)).unwrap();
+        let text = "timeout 3 xclip -selection clipboard -o";
+        std::thread::sleep(std::time::Duration::from_secs(6));
+
+        offer(Copied::text("de aquí a allí".into()));
+        until(text, "de aquí a allí");
+        let px = vec![200u8; 8 * 4 * 4];
+        offer(Copied::image(8, 4, &px));
+        until("timeout 3 xclip -selection clipboard -t image/bmp -o | head -c 2", "BM");
+        let t = tempfile::tempdir().unwrap();
+        let big: Vec<u8> = (0..3_000_000u32).map(|i| (i % 251) as u8).collect();
+        std::fs::create_dir(t.path().join("copia")).unwrap();
+        std::fs::write(t.path().join("copia/grande.bin"), &big).unwrap();
+        offer(Copied::files(&[t.path().join("copia/grande.bin")]));
+        until(&format!("{text} -t text/uri-list"), "grande.bin");
+        let sum = sha2_hex(&big);
+        until(&format!("f=$({text} -t text/uri-list | tr -d '\\r' | sed 's,^file://,,' | head -1); sha256sum \"$f\""), &sum);
+
+        let mut wait = |kind: &str, has: &str| {
+            for _ in 0..200 {
+                while let Ok(e) = events.try_recv() {
+                    if e.kind == kind && e.text.contains(has) {
+                        return e.text;
+                    }
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            panic!("no llega «{kind}» con «{has}»");
+        };
+        inside("printf 'de allí a aquí' | xclip -selection clipboard -i >/dev/null 2>&1".into());
+        wait("clipboard", "text");
+        inside("rm -rf /tmp/deallí; mkdir /tmp/deallí; head -c 2500000 /dev/urandom > /tmp/deallí/registro.log; printf 'copy\\nfile:///tmp/deall%%C3%%AD/registro.log' | xclip -selection clipboard -t x-special/gnome-copied-files -i >/dev/null 2>&1".into());
+        let e = wait("files", "registro.log");
+        assert!(e.contains("2500000"), "{e}");
+        let out = tempfile::tempdir().unwrap();
+        tx.send(Cmd::Fetch(Some(out.path().into()))).unwrap();
+        wait("fetch", "\"end\":true");
+        assert_eq!(std::fs::read(out.path().join("registro.log")).unwrap(), std::fs::read("/tmp/deallí/registro.log").unwrap());
+        eprintln!("sonido recibido: {} bytes", heard.load(Ordering::Relaxed));
+        tx.send(Cmd::Close).unwrap();
+        run.await.unwrap().unwrap();
+    }
+
+    fn sha2_hex(d: &[u8]) -> String {
+        hex::encode(Sha256::digest(d))
     }
 }
