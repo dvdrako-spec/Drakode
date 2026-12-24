@@ -72,6 +72,9 @@ jobs:
           if ($admins) { throw 'el usuario es administrador' }
           $r = Get-NetFirewallRule -DisplayName 'Drakode puente SSH' | Get-NetFirewallAddressFilter
           if ($r.RemoteAddress -ne 'LocalSubnet') { throw "cortafuegos: $($r.RemoteAddress)" }
+          # La del instalador de OpenSSH abre el puerto a cualquier red: no puede quedar.
+          $otras = Get-NetFirewallRule -DisplayName 'OpenSSH*' -ErrorAction SilentlyContinue | Where-Object { $_.Enabled -eq 'True' -and $_.Direction -eq 'Inbound' }
+          if ($otras) { throw "sigue abierta: $($otras.DisplayName -join ', ')" }
           "DRAKODE_TEST_BRIDGE_PORT=22" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
           "DRAKODE_TEST_BRIDGE_PASS=$pw" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
       - name: Interfaz (la app la necesita para compilar)

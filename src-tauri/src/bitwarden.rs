@@ -14,9 +14,38 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+/// 2.5: Drakode puede tener dos bóvedas abiertas a la vez, cada una con su
+/// sesión de `bw`: la tuya y la de la empresa, que llena el árbol «Equipo» y es
+/// siempre de solo lectura. Las conexiones de la segunda llevan `vault: "team"`.
+pub const TEAM_VAULT: &str = "team";
+
+struct Slot {
+    dir: &'static str,
+    session: Mutex<Option<Session>>,
+    sync: Mutex<Option<SyncState>>,
+    pending: tokio::sync::Mutex<Option<Pending>>,
+}
+
+impl Slot {
+    const fn new(dir: &'static str) -> Self {
+        Slot { dir, session: Mutex::new(None), sync: Mutex::new(None), pending: tokio::sync::Mutex::const_new(None) }
+    }
+}
+
+static MINE: Slot = Slot::new("bitwarden-cli");
+static TEAM: Slot = Slot::new("bitwarden-equipo");
+
+fn slot(team: bool) -> &'static Slot {
+    if team {
+        &TEAM
+    } else {
+        &MINE
+    }
+}
+
 /// Carpeta de datos de `bw` propia de Drakode (BITWARDENCLI_APPDATA_DIR).
-fn data_dir() -> PathBuf {
-    crate::store::app_dir().join("bitwarden-cli")
+fn data_dir(team: bool) -> PathBuf {
+    crate::store::app_dir().join(slot(team).dir)
 }
 
 /// Carpeta de recursos de la instalación (ahí va la `bw` incluida, 1.8).
@@ -135,15 +164,15 @@ fn expand_env(s: &str) -> String {
 }
 
 /// Ejecuta `bw` con su carpeta propia y sin preguntar nada por consola.
-pub(crate) async fn run_bw(bw: &Path, args: &[&str]) -> CmdResult<String> {
-    run_bw_env(bw, args, &[]).await.map(|s| s.to_string())
+pub(crate) async fn run_bw(team: bool, bw: &Path, args: &[&str]) -> CmdResult<String> {
+    run_bw_env(team, bw, args, &[]).await.map(|s| s.to_string())
 }
 
 /// Igual, con variables de entorno extra (contraseña maestra o sesión: así no
 /// aparecen en la línea de comandos). La salida se borra de la memoria al
 /// soltarla, porque `bw list items` trae las contraseñas.
-async fn run_bw_env(bw: &Path, args: &[&str], envs: &[(&str, &str)]) -> CmdResult<Secret> {
-    let dir = data_dir();
+async fn run_bw_env(team: bool, bw: &Path, args: &[&str], envs: &[(&str, &str)]) -> CmdResult<Secret> {
+    let dir = data_dir(team);
     let _ = std::fs::create_dir_all(&dir);
     let mut cmd = tokio::process::Command::new(bw);
     cmd.args(args)
@@ -187,19 +216,17 @@ struct Session {
     bw: PathBuf,
 }
 
-static SESSION: Mutex<Option<Session>> = Mutex::new(None);
-
 /// La sesión si sigue viva (si caducó, se olvida).
-pub(crate) fn session() -> Option<(Secret, PathBuf)> {
-    let mut g = lock(&SESSION);
+pub(crate) fn session(team: bool) -> Option<(Secret, PathBuf)> {
+    let mut g = lock(&slot(team).session);
     if g.as_ref().is_some_and(|s| Instant::now() >= s.until) {
         *g = None;
     }
     g.as_ref().map(|s| (s.key.clone(), s.bw.clone()))
 }
 
-fn minutes_left() -> u64 {
-    lock(&SESSION).as_ref().map(|s| s.until.saturating_duration_since(Instant::now()).as_secs().div_ceil(60)).unwrap_or(0)
+fn minutes_left(team: bool) -> u64 {
+    lock(&slot(team).session).as_ref().map(|s| s.until.saturating_duration_since(Instant::now()).as_secs().div_ceil(60)).unwrap_or(0)
 }
 
 /// La última línea con JSON de la salida (la CLI a veces escribe avisos antes,
@@ -241,14 +268,14 @@ pub struct BwStatus {
 /// Ajustes, lo cambia (`bw config server`), cosa que la CLI solo deja hacer
 /// sin sesión. Nunca pide ni lee contraseñas.
 #[tauri::command]
-pub async fn bw_status(server: String, cli: String) -> CmdResult<BwStatus> {
-    status_inner(server, cli, true).await
+pub async fn bw_status(server: String, cli: String, team: Option<bool>) -> CmdResult<BwStatus> {
+    status_inner(team.unwrap_or(false), server, cli, true).await
 }
 
 /// Versión de cada `bw` (se pregunta una vez: cada llamada a bw tarda segundos).
 static VERSIONS: Mutex<Vec<(PathBuf, String)>> = Mutex::new(Vec::new());
 
-async fn status_inner(server: String, cli: String, with_version: bool) -> CmdResult<BwStatus> {
+async fn status_inner(team: bool, server: String, cli: String, with_version: bool) -> CmdResult<BwStatus> {
     let mut st = BwStatus::default();
     let Some(bw) = find_bw(&cli) else {
         return Ok(st);
@@ -259,7 +286,7 @@ async fn status_inner(server: String, cli: String, with_version: bool) -> CmdRes
     st.version = match known {
         Some(v) => v,
         None if with_version => {
-            let v = run_bw(&bw, &["--version"]).await.map(|v| v.trim().to_string()).unwrap_or_default();
+            let v = run_bw(team, &bw, &["--version"]).await.map(|v| v.trim().to_string()).unwrap_or_default();
             lock(&VERSIONS).push((bw.clone(), v.clone()));
             v
         }
@@ -270,14 +297,14 @@ async fn status_inner(server: String, cli: String, with_version: bool) -> CmdRes
         let g = |k: &str| j.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_string();
         (g("status"), g("serverUrl"), g("userEmail"))
     };
-    let out = run_bw(&bw, &["status"]).await?;
+    let out = run_bw(team, &bw, &["status"]).await?;
     (st.status, st.server_url, st.user_email) = read(&out);
     let want = server.trim();
     if !want.is_empty() && norm_url(want) != norm_url(&st.server_url) {
         if st.status == "unauthenticated" || st.status.is_empty() {
-            run_bw(&bw, &["config", "server", want]).await?;
+            run_bw(team, &bw, &["config", "server", want]).await?;
             st.server_changed = true;
-            let out = run_bw(&bw, &["status"]).await?;
+            let out = run_bw(team, &bw, &["status"]).await?;
             (st.status, st.server_url, st.user_email) = read(&out);
         } else {
             st.warning = format!("La sesión abierta es de {}; para cambiar de servidor hay que cerrarla antes.", norm_url(&st.server_url));
@@ -287,8 +314,8 @@ async fn status_inner(server: String, cli: String, with_version: bool) -> CmdRes
         // La CLI deja serverUrl vacío cuando es el de bitwarden.com.
         st.server_url = want.to_string();
     }
-    st.unlocked = session().is_some();
-    st.minutes_left = minutes_left();
+    st.unlocked = session(team).is_some();
+    st.minutes_left = minutes_left(team);
     Ok(st)
 }
 
@@ -350,6 +377,7 @@ fn bw_error(stderr: &str, stdout: &str) -> String {
 }
 
 struct Pending {
+    team: bool,
     child: tokio::process::Child,
     stdin: tokio::process::ChildStdin,
     out: std::sync::Arc<Mutex<Vec<u8>>>,
@@ -372,8 +400,6 @@ impl Drop for Pending {
         zeroize::Zeroize::zeroize(&mut *o);
     }
 }
-
-static PENDING: tokio::sync::Mutex<Option<Pending>> = tokio::sync::Mutex::const_new(None);
 
 /// Cuánto espera un `bw login` abierto a que se escriba el código.
 const CODE_WAIT: Duration = Duration::from_secs(10 * 60);
@@ -420,11 +446,13 @@ async fn drive(p: &mut Pending) -> Step {
 }
 
 /// Arranca `bw login` dejando que pregunte (sin --nointeraction).
-fn spawn_login(bw: &Path, email: &str, method: Option<&str>, password: &Secret) -> CmdResult<Pending> {
+fn spawn_login(team: bool, bw: &Path, email: &str, method: Option<&str>, password: &Secret) -> CmdResult<Pending> {
     use tokio::io::AsyncReadExt;
     // Puede ser otra cuenta: el permiso de la anterior no vale.
-    WHOLE_VAULT.store(false, Ordering::Relaxed);
-    let dir = data_dir();
+    if !team {
+        WHOLE_VAULT.store(false, Ordering::Relaxed);
+    }
+    let dir = data_dir(team);
     let _ = std::fs::create_dir_all(&dir);
     let mut cmd = tokio::process::Command::new(bw);
     cmd.args(["login", email, "--passwordenv", "DRAKODE_BW_PASSWORD", "--raw"]);
@@ -476,6 +504,7 @@ fn spawn_login(bw: &Path, email: &str, method: Option<&str>, password: &Secret) 
         }));
     }
     Ok(Pending {
+        team,
         child,
         stdin,
         out,
@@ -504,6 +533,7 @@ fn ask_error(a: Ask) -> E {
 /// Mira el resultado de un paso del login: o pide código (y deja el login
 /// abierto), o termina y desbloquea.
 async fn after_step(mut p: Pending, step: Step) -> CmdResult<BwStatus> {
+    let team = p.team;
     match step {
         Step::Asks(Ask::Method) => {
             // Varios métodos: se usa el correo (Bitwarden lo manda solo).
@@ -512,14 +542,14 @@ async fn after_step(mut p: Pending, step: Step) -> CmdResult<BwStatus> {
         }
         Step::Asks(a) => {
             p.last = Some(a);
-            *PENDING.lock().await = Some(p);
+            *slot(team).pending.lock().await = Some(p);
             Err(ask_error(a))
         }
         Step::Done(Ok(key)) => {
-            *lock(&SESSION) = Some(Session { key, until: Instant::now() + UNLOCK_FOR, bw: p.bw.clone() });
+            *lock(&slot(team).session) = Some(Session { key, until: Instant::now() + UNLOCK_FOR, bw: p.bw.clone() });
             let (server, cli) = (p.server.clone(), p.cli.clone());
             drop(p);
-            bw_status(server, cli).await
+            status_inner(team, server, cli, true).await
         }
         Step::Done(Err(e)) => {
             let (server, cli, bw, password, last) = (p.server.clone(), p.cli.clone(), p.bw.clone(), p.password.clone(), p.last);
@@ -530,9 +560,9 @@ async fn after_step(mut p: Pending, step: Step) -> CmdResult<BwStatus> {
             }
             // Vaultwarden y la CLI nueva: «KeyIdBackfillError 404» aunque el
             // login haya ido bien. Se mira el estado antes de dar error.
-            let after = bw_status(server.clone(), cli.clone()).await?;
+            let after = status_inner(team, server.clone(), cli.clone(), true).await?;
             if after.status == "locked" {
-                return unlock_with(&bw, &password, server, cli).await;
+                return unlock_with(team, &bw, &password, server, cli).await;
             }
             if m.contains("password") || m.contains("credentials") || m.contains("incorrect") {
                 return Err(E::code("auth_failed", "Correo o contraseña maestra incorrectos"));
@@ -543,9 +573,9 @@ async fn after_step(mut p: Pending, step: Step) -> CmdResult<BwStatus> {
 }
 
 /// `bw unlock` con la sesión ya iniciada.
-async fn unlock_with(bw: &Path, password: &Secret, server: String, cli: String) -> CmdResult<BwStatus> {
+async fn unlock_with(team: bool, bw: &Path, password: &Secret, server: String, cli: String) -> CmdResult<BwStatus> {
     let env = [("DRAKODE_BW_PASSWORD", password.as_str())];
-    let out = run_bw_env(bw, &["unlock", "--passwordenv", "DRAKODE_BW_PASSWORD", "--raw"], &env).await.map_err(|e| {
+    let out = run_bw_env(team, bw, &["unlock", "--passwordenv", "DRAKODE_BW_PASSWORD", "--raw"], &env).await.map_err(|e| {
         if e.message.to_lowercase().contains("invalid") {
             E::code("auth_failed", "Contraseña maestra incorrecta")
         } else {
@@ -556,7 +586,7 @@ async fn unlock_with(bw: &Path, password: &Secret, server: String, cli: String) 
     if k.is_empty() || k.contains(' ') {
         return Err(E::code("auth_failed", "Bitwarden no se ha desbloqueado (¿contraseña maestra incorrecta?)"));
     }
-    *lock(&SESSION) = Some(Session { key: Secret::new(k.to_string()), until: Instant::now() + UNLOCK_FOR, bw: bw.to_path_buf() });
+    *lock(&slot(team).session) = Some(Session { key: Secret::new(k.to_string()), until: Instant::now() + UNLOCK_FOR, bw: bw.to_path_buf() });
     // 1.8: sin volver a preguntar a bw (cada llamada son segundos): ya se sabe.
     let _ = cli;
     Ok(BwStatus {
@@ -566,7 +596,7 @@ async fn unlock_with(bw: &Path, password: &Secret, server: String, cli: String) 
         status: "unlocked".into(),
         server_url: server,
         unlocked: true,
-        minutes_left: minutes_left(),
+        minutes_left: minutes_left(team),
         ..Default::default()
     })
 }
@@ -576,11 +606,12 @@ async fn unlock_with(bw: &Path, password: &Secret, server: String, cli: String) 
 /// Si Bitwarden pide un código, devuelve `need_code` y el login se queda
 /// esperando a `bw_login_code`.
 #[tauri::command]
-pub async fn bw_unlock(server: String, cli: String, email: String, password: Secret) -> CmdResult<BwStatus> {
+pub async fn bw_unlock(server: String, cli: String, email: String, password: Secret, team: Option<bool>) -> CmdResult<BwStatus> {
+    let team = team.unwrap_or(false);
     // 2.4: si la cuenta abierta es otra, no se desbloquea esa sin decirlo.
-    *PENDING.lock().await = None;
+    *slot(team).pending.lock().await = None;
     // Sin `bw --version`: desbloquear es lo que más se espera (1.8).
-    let st = status_inner(server.clone(), cli.clone(), false).await?;
+    let st = status_inner(team, server.clone(), cli.clone(), false).await?;
     if !st.installed {
         return Err(E::msg("No encuentro la CLI de Bitwarden (bw). Instálala con «winget install Bitwarden.CLI»."));
     }
@@ -591,14 +622,14 @@ pub async fn bw_unlock(server: String, cli: String, email: String, password: Sec
         if other(&email, &st.user_email) || (!server.trim().is_empty() && norm_url(&server) != norm_url(&st.server_url)) {
             return Err(E::code("other_account", format!("{}|{}", st.user_email, norm_url(&st.server_url))));
         }
-        return unlock_with(&bw, &password, server, cli).await;
+        return unlock_with(team, &bw, &password, server, cli).await;
     }
     if email.trim().is_empty() {
         return Err(E::msg("Escribe el correo de la cuenta de Bitwarden"));
     }
     let mut method = None;
     loop {
-        let mut p = spawn_login(&bw, email.trim(), method, &password)?;
+        let mut p = spawn_login(team, &bw, email.trim(), method, &password)?;
         p.server = server.clone();
         p.cli = cli.clone();
         let step = drive(&mut p).await;
@@ -614,9 +645,11 @@ pub async fn bw_unlock(server: String, cli: String, email: String, password: Sec
 
 /// El código del correo (o de dos pasos) para el login que está esperando.
 #[tauri::command]
-pub async fn bw_login_code(code: String) -> CmdResult<BwStatus> {
+pub async fn bw_login_code(code: String, team: Option<bool>) -> CmdResult<BwStatus> {
     use tokio::io::AsyncWriteExt;
-    let mut p = PENDING
+    let team = team.unwrap_or(false);
+    let mut p = slot(team)
+        .pending
         .lock()
         .await
         .take()
@@ -627,7 +660,7 @@ pub async fn bw_login_code(code: String) -> CmdResult<BwStatus> {
     let code: String = code.chars().filter(|c| !c.is_whitespace()).collect();
     if code.is_empty() {
         let a = p.last.unwrap_or(Ask::NewDevice);
-        *PENDING.lock().await = Some(p);
+        *slot(team).pending.lock().await = Some(p);
         return Err(ask_error(a));
     }
     p.stdin.write_all(format!("{code}\n").as_bytes()).await.map_err(|e| E::msg(format!("No se pudo pasar el código a bw: {e}")))?;
@@ -639,25 +672,30 @@ pub async fn bw_login_code(code: String) -> CmdResult<BwStatus> {
 
 /// Cancela un login que esperaba código.
 #[tauri::command]
-pub async fn bw_login_cancel() -> CmdResult<()> {
-    *PENDING.lock().await = None;
+pub async fn bw_login_cancel(team: Option<bool>) -> CmdResult<()> {
+    let team = team.unwrap_or(false);
+    *slot(team).pending.lock().await = None;
     Ok(())
 }
 
 /// Olvida la sesión, los permisos y el estado de la cuenta que se cierra.
-pub(crate) fn forget_session() {
-    *lock(&SESSION) = None;
-    *lock(&SYNC) = None;
+pub(crate) fn forget_session(team: bool) {
+    *lock(&slot(team).session) = None;
+    *lock(&slot(team).sync) = None;
     *lock(&MISSES) = None;
-    WHOLE_VAULT.store(false, Ordering::Relaxed);
+    if !team {
+        WHOLE_VAULT.store(false, Ordering::Relaxed);
+    }
 }
 
-/// Bloquea ya (y olvida la sesión).
+/// Bloquea ya (y olvida la sesión). Sin decir cuál, las dos bóvedas.
 #[tauri::command]
-pub async fn bw_lock() -> CmdResult<()> {
-    let s = lock(&SESSION).take();
-    if let Some(s) = s {
-        let _ = run_bw(&s.bw, &["lock"]).await;
+pub async fn bw_lock(team: Option<bool>) -> CmdResult<()> {
+    let which: Vec<bool> = team.map_or_else(|| vec![false, true], |t| vec![t]);
+    // Primero se olvidan las dos: `bw lock` tarda.
+    let open: Vec<(bool, Session)> = which.into_iter().filter_map(|t| lock(&slot(t).session).take().map(|s| (t, s))).collect();
+    for (t, s) in open {
+        let _ = run_bw(t, &s.bw, &["lock"]).await;
     }
     Ok(())
 }
@@ -742,7 +780,7 @@ static WHOLE_VAULT: AtomicBool = AtomicBool::new(false);
 
 #[tauri::command]
 pub async fn bw_allow_whole_vault() -> CmdResult<()> {
-    if session().is_none() {
+    if session(false).is_none() {
         return Err(E::code("bw_locked", "Desbloquea Bitwarden primero"));
     }
     WHOLE_VAULT.store(true, Ordering::Relaxed);
@@ -781,30 +819,79 @@ async fn read_items<F: std::future::Future<Output = CmdResult<Secret>>>(run: imp
 }
 
 /// `read_items` con la sesión abierta. No sincroniza.
-async fn read_vault() -> CmdResult<VaultRead> {
-    let (key, bw) = session().ok_or_else(|| E::code("bw_locked", "Desbloquea Bitwarden primero"))?;
+async fn read_vault(team: bool) -> CmdResult<VaultRead> {
+    let (key, bw) = session(team).ok_or_else(|| E::code("bw_locked", "Desbloquea Bitwarden primero"))?;
     let (key, bw) = (&key, &bw);
     let run = |args: Vec<String>| async move {
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        run_bw_env(bw, &args, &[("BW_SESSION", key.as_str())]).await
+        run_bw_env(team, bw, &args, &[("BW_SESSION", key.as_str())]).await
     };
-    read_items(run, WHOLE_VAULT.load(Ordering::Relaxed)).await
+    read_items(run, !team && WHOLE_VAULT.load(Ordering::Relaxed)).await
+}
+
+async fn plan_from(team: bool) -> CmdResult<ImportPlan> {
+    let (key, bw) = session(team).ok_or_else(|| E::code("bw_locked", "Desbloquea Bitwarden primero"))?;
+    // La de la empresa la acaba de sincronizar la interfaz (`bw_sync`).
+    if !team {
+        let _ = run_bw_env(team, &bw, &["sync"], &[("BW_SESSION", key.as_str())]).await;
+    }
+    let v = read_vault(team).await?;
+    Ok(bwparse::plan_import(&v.items, &v.collection))
 }
 
 /// Lee las entradas de la bóveda (sin contraseñas) y prepara el árbol.
 #[tauri::command]
 pub async fn bw_import_plan() -> CmdResult<ImportPlan> {
-    let (key, bw) = session().ok_or_else(|| E::code("bw_locked", "Desbloquea Bitwarden primero"))?;
-    let _ = run_bw_env(&bw, &["sync"], &[("BW_SESSION", key.as_str())]).await;
-    let v = read_vault().await?;
-    Ok(bwparse::plan_import(&v.items, &v.collection))
+    plan_from(false).await
+}
+
+/// 2.5: las conexiones de la bóveda de la empresa para el árbol «Equipo».
+/// El id sale de la entrada: es el mismo en el PC y en la máquina virtual.
+fn team_conns(plan: &ImportPlan) -> Vec<Conn> {
+    let mut seen: std::collections::HashMap<&str, usize> = Default::default();
+    plan.conns
+        .iter()
+        .map(|p| {
+            let n = seen.entry(&p.item_id).and_modify(|n| *n += 1).or_insert(1);
+            let again = if *n > 1 { format!("-{n}") } else { String::new() };
+            let mut c = to_conn(p, None);
+            c.id = format!("{}bw-{}{again}", crate::sftp::TEAM_PREFIX, p.item_id);
+            c.vault = TEAM_VAULT.into();
+            c.shared = true;
+            c
+        })
+        .collect()
+}
+
+/// 2.5: carga la bóveda de la empresa en «Equipo». Solo lee. Devuelve lo mismo
+/// que `bw_import_plan`, para decir qué ha entrado y qué no.
+#[tauri::command]
+pub async fn bw_team_load(state: tauri::State<'_, crate::sftp::Sftp>) -> CmdResult<ImportPlan> {
+    let mut plan = plan_from(true).await?;
+    let mark = |l: &mut Vec<bwparse::AccessEntry>| l.iter_mut().for_each(|e| e.vault = TEAM_VAULT.into());
+    plan.conns.iter_mut().for_each(|c| mark(&mut c.inner));
+    for a in &mut plan.access {
+        mark(&mut a.entries);
+        mark(&mut a.creds);
+    }
+    if plan.conns.is_empty() {
+        return Err(E::code("bw_empty", "La colección CLIENTES no tiene ninguna conexión que Drakode entienda. El árbol «Equipo» sigue como estaba."));
+    }
+    crate::sftp::set_vault_tree(&state, team_conns(&plan))?;
+    Ok(plan)
+}
+
+/// 2.5: quita de «Equipo» las conexiones de la bóveda de la empresa.
+#[tauri::command]
+pub async fn bw_team_clear(state: tauri::State<'_, crate::sftp::Sftp>) -> CmdResult<()> {
+    crate::sftp::set_vault_tree(&state, Vec::new())
 }
 
 /// 2.3: las entradas de la bóveda para enlazar una conexión a mano o rellenarla
 /// al pegar el nombre de una entrada. Sin contraseñas.
 #[tauri::command]
-pub async fn bw_entries() -> CmdResult<Vec<bwparse::VaultEntry>> {
-    Ok(bwparse::entries(&read_vault().await?.items))
+pub async fn bw_entries(team: Option<bool>) -> CmdResult<Vec<bwparse::VaultEntry>> {
+    Ok(bwparse::entries(&read_vault(team.unwrap_or(false)).await?.items))
 }
 
 fn to_conn(p: &PlannedConn, keep: Option<&Conn>) -> Conn {
@@ -982,14 +1069,14 @@ fn note_miss(conn_id: &str, m: Option<Miss>) {
 }
 
 /// Ejecuta `bw <args> --nointeraction` (bloqueante) con la sesión de Drakode.
-fn bw_blocking(key: &Secret, bw: &Path, args: &[&str], limit: Duration) -> Result<std::process::Output, Miss> {
-    bw_input(key, bw, args, None, limit)
+fn bw_blocking(team: bool, key: &Secret, bw: &Path, args: &[&str], limit: Duration) -> Result<std::process::Output, Miss> {
+    bw_input(team, key, bw, args, None, limit)
 }
 
 /// Igual, pasándole `input` por la entrada estándar.
-pub(crate) fn bw_input(key: &Secret, bw: &Path, args: &[&str], input: Option<&[u8]>, limit: Duration) -> Result<std::process::Output, Miss> {
+pub(crate) fn bw_input(team: bool, key: &Secret, bw: &Path, args: &[&str], input: Option<&[u8]>, limit: Duration) -> Result<std::process::Output, Miss> {
     let mut cmd = std::process::Command::new(bw);
-    cmd.args(args).arg("--nointeraction").env("BITWARDENCLI_APPDATA_DIR", data_dir()).env("BW_NOINTERACTION", "true").env("BW_SESSION", key.as_str());
+    cmd.args(args).arg("--nointeraction").env("BITWARDENCLI_APPDATA_DIR", data_dir(team)).env("BW_NOINTERACTION", "true").env("BW_SESSION", key.as_str());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -1018,10 +1105,18 @@ fn fetch_item(conn: &Conn) -> Result<zeroize::Zeroizing<String>, Miss> {
     if !valid_item_id(item_id) {
         return Err(Miss::new("not_linked", "La conexión no tiene bien guardada su entrada de Bitwarden: vuelve a enlazarla"));
     }
-    let Some((key, bw)) = session() else {
-        return Err(Miss::new("locked", "Bitwarden está bloqueado (o caducó el desbloqueo de 30 min)"));
+    let team = conn.vault == TEAM_VAULT;
+    let Some((key, bw)) = session(team) else {
+        return Err(Miss::new(
+            "locked",
+            if team {
+                "La bóveda de la empresa está bloqueada (o caducó el desbloqueo de 30 min)"
+            } else {
+                "Bitwarden está bloqueado (o caducó el desbloqueo de 30 min)"
+            },
+        ));
     };
-    let out = bw_blocking(&key, &bw, &["get", "item", item_id], Duration::from_secs(30))?;
+    let out = bw_blocking(team, &key, &bw, &["get", "item", item_id], Duration::from_secs(30))?;
     let raw = zeroize::Zeroizing::new(String::from_utf8_lossy(&out.stdout).into_owned());
     if !out.status.success() {
         let why = error_text(&out);
@@ -1030,14 +1125,16 @@ fn fetch_item(conn: &Conn) -> Result<zeroize::Zeroizing<String>, Miss> {
             return Err(Miss::new("not_found", "La entrada enlazada ya no está en la bóveda (¿borrada o movida?). Sincroniza o vuelve a enlazarla"));
         }
         if low.contains("session") || low.contains("locked") {
-            *lock(&SESSION) = None;
+            *lock(&slot(team).session) = None;
             return Err(Miss::new("locked", "La sesión de Bitwarden ha caducado: desbloquea otra vez"));
         }
         return Err(Miss::new("bw_error", format!("Error de bw: {}", if why.is_empty() { "terminó sin decir por qué" } else { &why })));
     }
     let start = raw.find('{').ok_or_else(|| Miss::new("bw_error", "bw no devolvió la entrada"))?;
     let json = zeroize::Zeroizing::new(raw[start..].to_string());
-    if conn.shared {
+    // Las de la bóveda de la empresa las ha puesto Drakode desde esa misma
+    // entrada: solo hay que comprobar las del archivo compartido.
+    if conn.shared && !team {
         let item: serde_json::Value = serde_json::from_str(&json).map_err(|_| Miss::new("bw_error", "bw devolvió algo que no se entiende"))?;
         let ok = item_matches(&item, &conn.host)
             || (!conn.url.is_empty() && url_host(&conn.url).is_some_and(|h| item_matches(&item, &h)))
@@ -1116,8 +1213,6 @@ struct SyncState {
     error: String,
 }
 
-static SYNC: Mutex<Option<SyncState>> = Mutex::new(None);
-
 #[derive(Serialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct BwSync {
@@ -1131,26 +1226,27 @@ pub struct BwSync {
     pub pending: usize,
 }
 
-fn sync_view() -> BwSync {
-    let s = lock(&SYNC).clone().unwrap_or_default();
+fn sync_view(team: bool) -> BwSync {
+    let s = lock(&slot(team).sync).clone().unwrap_or_default();
     BwSync {
-        unlocked: session().is_some(),
-        minutes_left: minutes_left(),
+        unlocked: session(team).is_some(),
+        minutes_left: minutes_left(team),
         last_ok: s.last_ok,
         offline: s.failed,
         error: s.error,
-        pending: crate::bwwrite::pending(),
+        pending: if team { 0 } else { crate::bwwrite::pending() },
     }
 }
 
 /// `bw sync`: trae los cambios de la bóveda. Sin internet no es un error: se
 /// sigue con la copia local cifrada de bw (unlock y get funcionan sin red).
 #[tauri::command]
-pub async fn bw_sync() -> CmdResult<BwSync> {
-    let Some((key, bw)) = session() else {
-        return Ok(sync_view());
+pub async fn bw_sync(team: Option<bool>) -> CmdResult<BwSync> {
+    let team = team.unwrap_or(false);
+    let Some((key, bw)) = session(team) else {
+        return Ok(sync_view(team));
     };
-    let r = tokio::task::spawn_blocking(move || bw_blocking(&key, &bw, &["sync"], Duration::from_secs(25))).await;
+    let r = tokio::task::spawn_blocking(move || bw_blocking(team, &key, &bw, &["sync"], Duration::from_secs(25))).await;
     let (ok, err) = match r {
         Ok(Ok(out)) if out.status.success() => (true, String::new()),
         Ok(Ok(out)) => (false, Some(error_text(&out)).filter(|t| !t.is_empty()).unwrap_or_else(|| "sin respuesta del servidor".into())),
@@ -1158,7 +1254,7 @@ pub async fn bw_sync() -> CmdResult<BwSync> {
         Err(e) => (false, e.to_string()),
     };
     {
-        let mut g = lock(&SYNC);
+        let mut g = lock(&slot(team).sync);
         let s = g.get_or_insert_with(Default::default);
         s.failed = !ok;
         s.error = err;
@@ -1167,16 +1263,17 @@ pub async fn bw_sync() -> CmdResult<BwSync> {
         }
     }
     // 2.4: con red otra vez, se guarda lo que esperaba.
-    if ok && crate::bwwrite::pending() > 0 {
+    if ok && !team && crate::bwwrite::pending() > 0 {
         let _ = tokio::task::spawn_blocking(crate::bwwrite::flush).await;
     }
-    Ok(sync_view())
+    Ok(sync_view(team))
 }
 
 /// Estado rápido para la llave de la barra de título (sin llamar a bw).
 #[tauri::command]
-pub async fn bw_state() -> CmdResult<BwSync> {
-    Ok(sync_view())
+pub async fn bw_state(team: Option<bool>) -> CmdResult<BwSync> {
+    let team = team.unwrap_or(false);
+    Ok(sync_view(team))
 }
 
 // ---------- Copiar al portapapeles (1.7) ----------
@@ -1193,16 +1290,18 @@ pub async fn bw_copy(state: tauri::State<'_, crate::sftp::Sftp>, conn_id: String
 /// 2.0: copiar (o ver) el usuario o la contraseña de una entrada que no es una
 /// conexión, p. ej. la VPN de 【ACCESO】 de un cliente.
 #[tauri::command]
-pub async fn bw_copy_item(item_id: String, field: String, reveal: Option<bool>) -> CmdResult<String> {
-    let conn = Conn { id: format!("item:{item_id}"), secret_source: "bitwarden".into(), secret_ref: item_id, ..Default::default() };
+pub async fn bw_copy_item(item_id: String, field: String, reveal: Option<bool>, vault: Option<String>) -> CmdResult<String> {
+    let conn =
+        Conn { id: format!("item:{item_id}"), secret_source: "bitwarden".into(), secret_ref: item_id, vault: vault.unwrap_or_default(), ..Default::default() };
     copy_or_reveal(conn, field, reveal.unwrap_or(false)).await
 }
 
 /// 2.3: la nota de una entrada, en texto normal. Se lee de la bóveda al pedirla
 /// con un clic y no se guarda (puede llevar datos delicados).
 #[tauri::command]
-pub async fn bw_note(item_id: String) -> CmdResult<String> {
-    let conn = Conn { id: format!("item:{item_id}"), secret_source: "bitwarden".into(), secret_ref: item_id, ..Default::default() };
+pub async fn bw_note(item_id: String, vault: Option<String>) -> CmdResult<String> {
+    let conn =
+        Conn { id: format!("item:{item_id}"), secret_source: "bitwarden".into(), secret_ref: item_id, vault: vault.unwrap_or_default(), ..Default::default() };
     let json = tokio::task::spawn_blocking(move || fetch_item(&conn)).await.map_err(|e| E::msg(e.to_string()))?.map_err(|m| E::code(&m.code, m.message))?;
     let item: serde_json::Value = serde_json::from_str(&json)?;
     let note = bwparse::plain_note(item.get("notes").and_then(|n| n.as_str()).unwrap_or_default());
@@ -1264,7 +1363,7 @@ pub struct BwCheck {
 /// es de ese equipo y tiene contraseña. No devuelve ninguna contraseña.
 #[tauri::command]
 pub async fn bw_check(state: tauri::State<'_, crate::sftp::Sftp>, ids: Vec<String>) -> CmdResult<Vec<BwCheck>> {
-    if session().is_none() {
+    if session(false).is_none() && session(true).is_none() {
         return Err(E::code("bw_locked", "Desbloquea Bitwarden primero"));
     }
     let conns: Vec<Conn> = ids.iter().filter_map(|id| crate::sftp::find_conn_pub(&state, id)).collect();
@@ -1448,6 +1547,36 @@ mod tests {
         let _ = find_bw(r"C:\no\existe\bw.exe");
         std::env::set_var("DRAKODE_PRUEBA_X", "C:\\X");
         assert_eq!(expand_env(r"%DRAKODE_PRUEBA_X%\npm;%NO_EXISTE_Y%"), r"C:\X\npm;%NO_EXISTE_Y%");
+    }
+
+    /// 2.5: ids fijos (iguales en el PC y en la máquina) y siempre de solo lectura.
+    #[test]
+    fn arbol_de_la_empresa() {
+        let p = |id: &str| -> PlannedConn {
+            serde_json::from_value(
+                serde_json::json!({"itemId": id, "itemName": "", "name": "MX-ONE", "group": "HOSPITAL NORTE", "host": "10.0.0.1", "port": 22,
+                "user": "admin", "protocol": "ssh", "kind": "mxone", "url": "", "notes": ""}),
+            )
+            .unwrap()
+        };
+        let plan = ImportPlan { conns: vec![p("a"), p("b"), p("a")], ..Default::default() };
+        let l = team_conns(&plan);
+        assert_eq!(l.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["equipo-bw-a", "equipo-bw-b", "equipo-bw-a-2"]);
+        assert_eq!(serde_json::to_value(&l).unwrap(), serde_json::to_value(team_conns(&plan)).unwrap());
+        assert!(l.iter().all(|c| c.shared && c.vault == TEAM_VAULT && c.secret_source == "bitwarden"));
+        // Un archivo común no puede hacerse pasar por la bóveda.
+        let doc = serde_json::to_string(&l).unwrap();
+        assert!(crate::sftp::parse_team(&doc).unwrap().iter().all(|c| c.vault.is_empty()));
+    }
+
+    /// Cada bóveda pide la suya: con las dos cerradas, el motivo dice cuál.
+    #[test]
+    fn motivo_de_cada_boveda() {
+        let id = "0f8fad5b-d9cb-469f-a165-70867728950e";
+        let c = |vault: &str| Conn { secret_source: "bitwarden".into(), secret_ref: id.into(), vault: vault.into(), ..Default::default() };
+        assert!(fetch_item(&c(TEAM_VAULT)).unwrap_err().message.contains("empresa"));
+        assert!(!fetch_item(&c("")).unwrap_err().message.contains("empresa"));
+        assert_ne!(data_dir(true), data_dir(false));
     }
 
     /// 2.3: lo corregido a mano se respeta al volver a cargar el árbol, hasta

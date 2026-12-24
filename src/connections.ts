@@ -490,8 +490,9 @@ export class ConnPanel implements SidePanel {
   /** Menú del árbol común (clic derecho en «Equipo»). */
   private teamMenu(x: number, y: number) {
     contextMenu(x, y, [
-      { title: true, label: settings.teamFile || "Árbol común" },
-      { label: "Volver a leer el árbol común", action: () => app.remote.loadTeam(false).then(() => this.render()) },
+      { title: true, label: settings.teamFile || (settings.bitwardenTeam ? "Bóveda de la empresa" : "Árbol común") },
+      ...(settings.bitwardenTeam ? [{ label: "Actualizar desde la bóveda de la empresa", action: () => updateTeam() }] : []),
+      ...(settings.teamFile || !settings.bitwardenTeam ? [{ label: "Volver a leer el árbol común", action: () => app.remote.loadTeam(false).then(() => this.render()) }] : []),
       { label: "Cambiar el archivo del árbol común…", action: () => import("./settingsview").then((m) => m.openSettings("conexiones")) },
     ]);
   }
@@ -664,8 +665,8 @@ export class ConnPanel implements SidePanel {
       for (const e of acc.entries) {
         const short = e.name.split(">").pop()?.trim() || e.name;
         accItems.push({ title: true, label: short });
-        accItems.push({ label: "Copiar usuario", action: () => import("./bwkey").then((m) => m.copyItem(e.id, "username", short)) });
-        accItems.push({ label: "Copiar contraseña (se borra a los 30 s)", action: () => import("./bwkey").then((m) => m.copyItem(e.id, "password", short)) });
+        accItems.push({ label: "Copiar usuario", action: () => import("./bwkey").then((m) => m.copyItem(e.id, "username", short, e.vault)) });
+        accItems.push({ label: "Copiar contraseña (se borra a los 30 s)", action: () => import("./bwkey").then((m) => m.copyItem(e.id, "password", short, e.vault)) });
       }
       if (accItems.length) items.push({ label: `Acceso de ${displayName(client)}`, items: accItems });
     }
@@ -741,7 +742,8 @@ export class ConnPanel implements SidePanel {
       items.push({ separator: true, label: "" });
       if (shared) {
         items.push({ label: `Copiar la carpeta a mi árbol personal (${all.length})`, action: async () => { for (const c of all) await this.copyToMine(c, true); toast(`Copiadas ${all.length} conexiones a tu árbol`); } });
-        items.push({ label: "Volver a leer el árbol común", action: () => app.remote.loadTeam(false).then(() => this.render()) });
+        if (all.some((c) => c.vault === "team")) items.push({ label: "Actualizar desde la bóveda de la empresa", action: () => updateTeam() });
+        if (settings.teamFile) items.push({ label: "Volver a leer el árbol común", action: () => app.remote.loadTeam(false).then(() => this.render()) });
         contextMenu(x, y, items);
         return;
       }
@@ -1043,7 +1045,7 @@ export async function proposeToTeam(list: Conn[]) {
   const data = {
     app: "Drakode", tipo: "conexiones", version: 2, propuesta: true,
     de: settings.userName || machine, nota: note.trim(), exportado: new Date().toISOString(),
-    conexiones: conns.map((c) => ({ ...c, id: "", shared: undefined, secretRef: c.secretSource === "bitwarden" ? c.secretRef : "", commands: c.commands || [] })),
+    conexiones: conns.map((c) => ({ ...c, id: "", shared: undefined, secretRef: c.secretSource === "bitwarden" && !c.vault ? c.secretRef : "", vault: undefined, commands: c.commands || [] })),
   };
   const sep = settings.teamFile.includes("\\") ? "\\" : "/";
   const dir = settings.teamFile.split(/[\\/]/).slice(0, -1).join(sep);
@@ -1121,6 +1123,13 @@ export function connState(c: Conn): ConnStateKind {
   if (failReason(c.id) !== null) return "fail";
   if (!lastUsed(c.id)) return "never";
   return "idle";
+}
+
+/** Pone al día «Equipo» con la bóveda de la empresa (al desbloquearla ya se hace solo). */
+async function updateTeam() {
+  const bw = await import("./bwkey");
+  if (!bw.bwState(true).unlocked) return void bw.unlock(true);
+  bw.loadTeamVault().then((p) => toast(`Árbol «Equipo» al día: ${p.conns.length} conexiones`)).catch((e) => toast(errMsg(e), "error", 9000));
 }
 
 let accessMod: typeof import("./bwkey") | null = null;

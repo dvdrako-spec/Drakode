@@ -506,7 +506,7 @@ export class TerminalTab extends CustomTab {
       const { errCode } = await import("./util");
       if (errCode(e) === "locked") {
         const bw = await import("./bwkey");
-        if (await bw.unlock()) return this.typeSecret();
+        if (await bw.unlock(bw.ofTeam(this.conn))) return this.typeSecret();
       } else toast(errMsg(e), "error", 7000);
     }
     this.term.focus();

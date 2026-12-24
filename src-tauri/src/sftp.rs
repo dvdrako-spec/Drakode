@@ -125,6 +125,10 @@ pub struct Conn {
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     #[ts(optional, as = "Option<std::collections::HashMap<String, String>>")]
     pub edited: std::collections::BTreeMap<String, String>,
+    /// 2.5: de qué bóveda es `secret_ref`: "" la tuya, `team` la de la empresa.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[ts(optional, as = "Option<String>")]
+    pub vault: String,
     /// 2.4: por dónde pasa de verdad (la suya, la aprendida o la del cliente).
     /// Solo la rellena `conn_list` para la interfaz: no se guarda.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -212,6 +216,8 @@ pub struct Sftp {
     keepalive: std::sync::atomic::AtomicU64,
     /// 1.6: árbol común del equipo, leído del archivo compartido (solo lectura).
     team: Mutex<Vec<Conn>>,
+    /// 2.5: lo que la bóveda de la empresa pone en ese mismo árbol. None: sin leer del disco.
+    vault: Mutex<Option<Vec<Conn>>>,
     /// 2.4: con qué usuario o entrada de Bitwarden se entra ahora, si no es lo
     /// guardado en la conexión (se eligió en la pestaña). Solo en memoria.
     logins: Mutex<HashMap<String, Login>>,
@@ -697,6 +703,7 @@ fn find_conn(state: &Sftp, id: &str) -> Option<Conn> {
             .cloned()
             .or_else(|| lock(&state.temp).get(id).cloned())
             .or_else(|| lock(&state.team).iter().find(|c| c.id == id).cloned())
+            .or_else(|| with_vault_tree(state, |l| l.iter().find(|c| c.id == id).cloned()))
     };
     let mut c = get(id)?;
     let routes = crate::routes::load();
@@ -747,6 +754,7 @@ pub async fn conn_list(state: tauri::State<'_, Sftp>) -> CmdResult<Vec<Conn>> {
     temp.sort_by(|a, b| a.name.cmp(&b.name));
     all.extend(temp);
     all.extend(lock(&state.team).iter().cloned());
+    all.extend(with_vault_tree(&state, <[Conn]>::to_vec));
     let routes = crate::routes::load();
     let ids: std::collections::HashSet<String> = all.iter().filter(|c| routes.usable(c)).map(|c| c.id.clone()).collect();
     let once = lock(&state.once).clone();
@@ -760,7 +768,7 @@ pub async fn conn_list(state: tauri::State<'_, Sftp>) -> CmdResult<Vec<Conn>> {
 }
 
 /// Prefijo de los ids del árbol común: nunca chocan con los personales.
-const TEAM_PREFIX: &str = "equipo-";
+pub(crate) const TEAM_PREFIX: &str = "equipo-";
 
 fn is_team_id(id: &str) -> bool {
     id.starts_with(TEAM_PREFIX)
@@ -810,6 +818,8 @@ pub fn parse_team(text: &str) -> CmdResult<Vec<Conn>> {
             c.name = c.host.clone();
         }
         c.shared = true;
+        // Un archivo no puede decir que es de la bóveda de la empresa.
+        c.vault.clear();
         // Seguridad: un archivo común no puede abrir puertos de tu PC al servidor
         // (túneles remotos) ni prestar tus claves SSH (reenvío del agente).
         c.tunnels.retain(|t| t.kind != "remote");
@@ -820,6 +830,35 @@ pub fn parse_team(text: &str) -> CmdResult<Vec<Conn>> {
         out.push(c);
     }
     Ok(out)
+}
+
+/// Las conexiones de la bóveda de la empresa, tal como se cargaron la última
+/// vez (sin contraseñas): el árbol sale aunque la bóveda esté bloqueada.
+const VAULT_TREE: &str = "equipo-bitwarden.json";
+
+fn with_vault_tree<T>(state: &Sftp, f: impl FnOnce(&[Conn]) -> T) -> T {
+    let mut g = lock(&state.vault);
+    f(g.get_or_insert_with(|| {
+        let l = store::read_json_strict::<Vec<Conn>>(&store::app_dir().join(VAULT_TREE)).ok().flatten().unwrap_or_default();
+        l.into_iter().filter(|c| c.vault == crate::bitwarden::TEAM_VAULT && is_team_id(&c.id)).map(|c| Conn { shared: true, ..c }).collect()
+    }))
+}
+
+pub(crate) fn set_vault_tree(state: &Sftp, list: Vec<Conn>) -> CmdResult<()> {
+    let mut g = lock(&state.vault);
+    store::write_json(VAULT_TREE, &list)?;
+    *g = Some(list);
+    Ok(())
+}
+
+/// 2.5: borra de golpe varias conexiones personales (las que ya salen en «Equipo»).
+#[tauri::command]
+pub async fn conn_delete_many(ids: Vec<String>) -> CmdResult<usize> {
+    let (_files, mut all) = conns_for_write()?;
+    let before = all.len();
+    all.retain(|c| !ids.contains(&c.id));
+    save_conns(&all)?;
+    Ok(before - all.len())
 }
 
 /// 1.6: carga (o quita, con ruta vacía) el árbol común del equipo.

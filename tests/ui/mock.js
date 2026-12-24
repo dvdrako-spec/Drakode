@@ -20,7 +20,13 @@
   ];
   const store = { settings: { theme: "dark", welcomeDone: true, restoreTabs: "never", lastVersion: "9.9.9", autoUpdate: false, effects: "off", treeAuto: false, ...(window.__DRAKODE_SETTINGS__ || {}) } };
   // window.__DRAKODE_UNLOCKED__: bóveda abierta, para la ficha y la ventana de añadir.
-  const routes = { clients: {}, learned: {}, bridges: [] };
+  const routes = { clients: {}, learned: {}, bridges: [], vpn: {}, ...(window.__DRAKODE_ROUTES__ || {}) };
+  const once = {};
+  // Archivos escritos por la interfaz (la carpeta que comparten el PC y la máquina).
+  const files = {};
+  // 2.5: la bóveda de la empresa: otra sesión, y sus conexiones en «Equipo».
+  let teamOpen = false;
+  let team = [];
   const tunnels = {};
   let freePort = 27431;
   let account = window.__DRAKODE_ACCOUNT__ || { email: "prueba@example.com", server: "https://vault.bitwarden.com", writable: true };
@@ -41,7 +47,7 @@
   const listeners = {};
   window.__DRAKODE_MOCK_TERM__ = true;
   window.__DRAKODE_DND__ = true;
-  window.__DRAKODE_MOCK__ = { conns, emit: (event, payload) => (listeners[event] || []).forEach((id) => callbacks.get(id)?.({ event, payload, id: 0 })) };
+  window.__DRAKODE_MOCK__ = { conns, files, routes, emit: (event, payload) => (listeners[event] || []).forEach((id) => callbacks.get(id)?.({ event, payload, id: 0 })) };
   const handlers = {
     load_store: ({ name }) => store[name] ?? null,
     save_store: ({ name, value }) => { store[name] = value; return null; },
@@ -49,8 +55,8 @@
     conn_list: () => conns.map((c) => {
       const own = c.protocol === "ssh" ? c.jump : c.via;
       const route = own || routes.bridges.includes(c.id) ? "" : routes.learned[c.id] ?? routes.clients[c.group.split("/")[0].trim().toLowerCase()] ?? "";
-      return { ...c, route: route === c.id ? "" : route };
-    }),
+      return { ...c, route: once[c.id] || (route === c.id ? "" : route) };
+    }).concat(team),
     test_probe: ({ host }) => (host.endsWith(".50") ? { ok: false, ms: 0, error: "Sin respuesta" } : { ok: true, ms: 12, error: "" }),
     file_peek: ({ path }) => (/\.(png|jpe?g)$/i.test(path) ? "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAKElEQVR42mNgGAWjYBSMglEwCkbBKBgFo2AUjIJRMApGwSgYBaNgFAAA6wABx1bHjQAAAABJRU5ErkJggg==" : btoa("texto de prueba")),
     team_load: () => [],
@@ -64,8 +70,8 @@
     set_mica: () => false,
     gpu_info: () => ({ basic: false, name: "Simulada" }),
     bw_status: () => ({ installed: true, path: "bw.exe", version: "2026.1", status: "locked", serverUrl: "", userEmail: "", serverChanged: false, warning: "", unlocked, minutesLeft: unlocked ? 30 : 0 }),
-    bw_state: () => ({ unlocked, minutesLeft: unlocked ? 30 : 0, lastOk: "10:00", offline: false, error: "", pending: 0 }),
-    bw_sync: () => ({ unlocked, minutesLeft: unlocked ? 30 : 0, lastOk: "10:00", offline: false, error: "", pending: 0 }),
+    bw_state: ({ team: t }) => t ? { unlocked: teamOpen, minutesLeft: teamOpen ? 30 : 0, lastOk: "10:00", offline: false, error: "", pending: 0 } : ({ unlocked, minutesLeft: unlocked ? 30 : 0, lastOk: "10:00", offline: false, error: "", pending: 0 }),
+    bw_sync: ({ team: t }) => t ? handlers.bw_state({ team: t }) : ({ unlocked, minutesLeft: unlocked ? 30 : 0, lastOk: "10:00", offline: false, error: "", pending: 0 }),
     bw_entries: () => entries,
     bw_copy: ({ reveal }) => (reveal ? "contraseña-de-ejemplo" : null),
     conn_save: ({ conn: given }) => { const conn = { ...given, id: given.id || `n${conns.length}` }; const i = conns.findIndex((c) => c.id === conn.id); i < 0 ? conns.push(conn) : (conns[i] = conn); return conn; },
@@ -77,6 +83,23 @@
     route_learn: ({ id, via }) => { via === null ? delete routes.learned[id] : (routes.learned[id] = via); return null; },
     route_bridge: ({ id, on }) => { routes.bridges = routes.bridges.filter((x) => x !== id); if (on) routes.bridges.push(id); return null; },
     route_check: () => 12,
+    route_vpn: ({ client, how }) => { const k = client.toLowerCase(); how ? (routes.vpn[k] = how) : delete routes.vpn[k]; return null; },
+    route_here: ({ on }) => { routes.here = on; return null; },
+    route_once: ({ id, via }) => { via ? (once[id] = via) : delete once[id]; return null; },
+    stat_path: ({ path }) => ({ exists: path in files, dir: false, size: (files[path] || "").length, modified: 1 }),
+    read_text_file: ({ path }) => { if (!(path in files)) throw { code: "io", message: "no existe" }; return { path, text: files[path], encoding: "utf-8", eol: "LF", binary: false, size: files[path].length }; },
+    write_text_file: ({ path, text }) => { files[path] = text; return 1; },
+    bw_unlock: ({ team: t }) => { if (t) teamOpen = true; return { installed: true, unlocked: true, minutesLeft: 30, status: "unlocked" }; },
+    bw_lock: ({ team: t }) => { if (t !== false) teamOpen = false; return null; },
+    bw_team_load: () => {
+      const item = (itemId, name, host, group, protocol) => ({ itemId, itemName: `${group} > ${name}`, name, host, group, protocol, port: protocol === "rdp" ? 3389 : 22, user: "admin", kind: "generic", url: "", notes: "" });
+      const list = [item("e1", "MX-ONE", "10.129.10.10", "Cliente Ejemplo", "ssh"), item("t2", "OAS2", "10.50.0.12", "Clínica Prueba/Sede", "ssh"), item("t3", "MiCC", "10.50.0.20", "Clínica Prueba/Sede", "rdp")];
+      team = list.map((p) => ({ ...C(`equipo-bw-${p.itemId}`, p.name, p.host, p.group, p.protocol), secretSource: "bitwarden", secretRef: p.itemId, vault: "team", shared: true }));
+      return { conns: list, skipped: [{ id: "s1", name: "CLÍNICA PRUEBA > SIN IP - SSH", reason: "No tiene IP", fix: true }], guides: [], access: [{ client: "Clínica Prueba", text: "VPN de prueba", entries: [{ id: "v9", name: "Clínica Prueba > FORTI - ANA - VPN", kind: "VPN", vault: "team" }], creds: [] }], merged: [], collection: "CLIENTES", ignored: 0 };
+    },
+    bw_team_clear: () => { team = []; return null; },
+    conn_delete_many: ({ ids }) => { let n = 0; for (const id of ids) { const i = conns.findIndex((c) => c.id === id); if (i >= 0) { conns.splice(i, 1); n++; } } return n; },
+    client_material: ({ client }) => client !== "Cliente Ejemplo" ? [] : [["captura", "MX-ONE 2026-12-20.png"], ["grabacion", "Incidencia 4512.cast"], ["salida", "MX-ONE - version.txt"], ["informe", "Intervención 20-12.md"], ["registro", "MX-ONE_10.129.10.10.log"], ["captura", "MiCC 2026-12-18.png"]].map(([kind, name], i) => ({ kind, name, path: `C:\\Users\\prueba\\Documents\\Drakode\\${name}`, size: 2048 * (i + 1), at: 1766200000 - i * 86400 })),
     bridge_script: () => "# Texto de prueba\nWrite-Host 'Listo'",
     conn_login: () => null,
     bw_account: () => account,

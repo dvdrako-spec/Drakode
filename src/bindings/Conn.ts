@@ -101,6 +101,10 @@ keepAlive?: number,
  */
 edited?: { [key in string]: string }, 
 /**
+ * 2.5: de qué bóveda es `secret_ref`: "" la tuya, `team` la de la empresa.
+ */
+vault?: string, 
+/**
  * 2.4: por dónde pasa de verdad (la suya, la aprendida o la del cliente).
  * Solo la rellena `conn_list` para la interfaz: no se guarda.
  */

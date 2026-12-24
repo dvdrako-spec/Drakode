@@ -54,6 +54,8 @@ Drakode reúne en una sola ventana lo que normalmente piden tres programas: **un
 - Conexiones en árbol por cliente y tipo de equipo, con iconos para SSH, RDP, web y credenciales.
 - Túneles local, remoto y SOCKS con puerto automático, estado real del destino y reconexión propia; salto por bastión.
 - Una máquina virtual con la VPN del cliente puede hacer de puente para SSH, escritorio remoto y web.
+- Con una VPN que corta la red, «Abrir en mi MV» abre la conexión en el Drakode de la máquina virtual por la carpeta compartida.
+- La bóveda de Bitwarden de la empresa llena el árbol «Equipo», aparte de tus conexiones y en solo lectura.
 - Abrir todas las conexiones de una carpeta de golpe, cada una en su panel.
 - Reconectar con <kbd>Enter</kbd>, keepalive y duplicar sesión.
 - Ratón estilo PuTTY: seleccionar copia, clic derecho pega.

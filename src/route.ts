@@ -7,7 +7,7 @@
 import { realConn } from "./anon";
 import { api, Conn, Routes } from "./api";
 import { app } from "./app";
-import { bwState } from "./bwkey";
+import { bwState, ofTeam } from "./bwkey";
 import { lastUsed } from "./connstate";
 import { stripClient } from "./group";
 import { displayName } from "./names";
@@ -63,6 +63,9 @@ export async function dropOnce(id: string) {
 /** El puente (u otra SSH) por el que pasa un cliente entero, o "". */
 export const clientHop = (client: string) => routes.clients[clientKey(client)] || "";
 
+/** Todas las conexiones por las que pasa algún cliente o equipo. */
+export const hopIds = (): string[] => [...Object.values(routes.clients), ...Object.values(routes.learned), ...routes.bridges].filter((x): x is string => typeof x === "string");
+
 export function destOf(c0: Conn): { host: string; port: number } {
   const c = realConn(c0);
   if (c.protocol === "web") {
@@ -106,7 +109,7 @@ function candidates(c: Conn): Conn[] {
   const client = clientKey(clientName(c));
   if (!client) return [];
   const on = (x: Conn) => app.remote.connected.has(x.id);
-  const quiet = (x: Conn) => on(x) || (lastUsed(x.id) > 0 && (x.auth === "agent" || (x.secretSource === "bitwarden" && !!x.secretRef && bwState().unlocked)));
+  const quiet = (x: Conn) => on(x) || (lastUsed(x.id) > 0 && (x.auth === "agent" || (x.secretSource === "bitwarden" && !!x.secretRef && bwState(ofTeam(x)).unlocked)));
   const rank = (x: Conn) => (on(x) ? 0 : 2) + (x.kind === "mxone" ? 0 : 1);
   return app.remote.conns.filter((x) => isSsh(x) && x.id !== c.id && clientKey(clientName(x)) === client && !searching.has(x.id) && !passes(x, c.id) && quiet(x)).sort((a, b) => rank(a) - rank(b)).slice(0, 4);
 }

@@ -5,7 +5,7 @@
 import { hopConn } from "./route";
 import { api, Conn } from "./api";
 import { app } from "./app";
-import { unlock, bwState, accessCached, copyFromVault, openItem } from "./bwkey";
+import { unlock, bwState, ofTeam, accessCached, copyFromVault, openItem } from "./bwkey";
 import { credRow } from "./clientcreds";
 import { writeClip } from "./clip";
 import { connMenuFor, connState, openConn } from "./connections";
@@ -105,7 +105,7 @@ export function secretCell(c: Conn, changed: () => void): HTMLElement {
   const reveal = async (): Promise<void> => {
     if (left) return hide();
     if (settings.demoMode) return toast("En el modo demo no se enseñan contraseñas");
-    if (!bwState().unlocked && !(await unlock())) return;
+    if (!bwState(ofTeam(c)).unlocked && !(await unlock(ofTeam(c)))) return;
     eye.classList.add("on");
     try {
       const pw = await api.bwCopy(c.id, "password", true);
@@ -124,7 +124,7 @@ export function secretCell(c: Conn, changed: () => void): HTMLElement {
       }, 1000);
     } catch (e) {
       hide();
-      if (errCode(e) === "locked" && (await unlock())) return reveal();
+      if (errCode(e) === "locked" && (await unlock(ofTeam(c)))) return reveal();
       toast(errMsg(e), "error");
     }
   };

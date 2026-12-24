@@ -110,6 +110,8 @@ export interface Settings {
   testEnv: TestEnv;
   /** 1.5.4: Bitwarden (preparación): servidor y ruta de la CLI `bw` (vacía = buscarla). */
   bitwarden: { server: string; cli: string; email?: string };
+  /** 2.5: la bóveda de la empresa que llena el árbol «Equipo». null: no se usa. */
+  bitwardenTeam: { server: string; email: string } | null;
   /** 1.6: funciones avanzadas escondidas por defecto (Ajustes › Avanzado). */
   extras: Record<ExtraKey, boolean>;
   /** 1.6: último panel lateral (conexiones, archivos…); se recuerda al reiniciar. */
@@ -240,6 +242,7 @@ export const defaults: Settings = {
   rdpHiDpi: true,
   testEnv: { linux: { host: "", port: 22, user: "" }, rdp: { host: "", port: 3389, user: "" }, web: { host: "", port: 443, user: "" } },
   bitwarden: { server: "https://vault.bitwarden.com", cli: "" },
+  bitwardenTeam: null,
   extras: { hex: false, f12: false, lsp: false, dirCompare: false, thumbs: false, capture: false },
   sideView: "conns",
   teamFile: "",

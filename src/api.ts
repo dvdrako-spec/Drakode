@@ -79,7 +79,7 @@ export interface BwStatus {
   minutesLeft: number;
 }
 export interface BwPlannedConn { itemId: string; itemName: string; name: string; group: string; host: string; port: number; user: string; protocol: "ssh" | "rdp" | "web"; kind: string; url: string; notes: string }
-export interface BwEntryRef { name: string; id: string; kind?: string; note?: boolean }
+export interface BwEntryRef { name: string; id: string; kind?: string; note?: boolean; vault?: string }
 /** Acceso de un cliente. `entries`: VPN y 【ACCESO】. `creds` (2.3): lo que no es una conexión (programas, SQL, webs de dentro). */
 export interface BwAccess { client: string; text: string; entries: BwEntryRef[]; creds?: BwEntryRef[] }
 export interface BwImportPlan { conns: BwPlannedConn[]; skipped: BwSkipped[]; guides: string[]; access: BwAccess[]; merged: { folder: string; variants: string[] }[]; collection: string; ignored: number }
@@ -396,32 +396,37 @@ export const api = {
   openDefaultApps: () => invoke<void>("open_default_apps"),
 
   // Bitwarden (1.5.4, preparación: solo estado y lectura de nombres/notas)
-  bwStatus: (server: string, cli: string) => invoke<BwStatus>("bw_status", { server, cli }),
+  bwStatus: (server: string, cli: string, team = false) => invoke<BwStatus>("bw_status", { server, cli, team }),
   bwParseNote: (text: string) => invoke<BwNoteSection[]>("bw_parse_note", { text }),
   bwParseName: (name: string) => invoke<{ item: BwItemName | null; connections: string | null }>("bw_parse_name", { name }),
-  bwUnlock: (server: string, cli: string, email: string, password: string) => invoke<BwStatus>("bw_unlock", { server, cli, email, password }),
-  bwLoginCode: (code: string) => invoke<BwStatus>("bw_login_code", { code }),
-  bwLoginCancel: () => invoke<void>("bw_login_cancel"),
+  bwUnlock: (server: string, cli: string, email: string, password: string, team = false) => invoke<BwStatus>("bw_unlock", { server, cli, email, password, team }),
+  bwLoginCode: (code: string, team = false) => invoke<BwStatus>("bw_login_code", { code, team }),
+  bwLoginCancel: (team = false) => invoke<void>("bw_login_cancel", { team }),
   /** 2.4: qué cuenta está abierta y si Drakode puede guardar en ella. */
   bwAccount: (cli: string) => invoke<BwAccount>("bw_account", { cli }),
-  bwLogout: (cli: string) => invoke<void>("bw_logout", { cli }),
+  bwLogout: (cli: string, team = false) => invoke<void>("bw_logout", { cli, team }),
   /** Sin `password`: la que ha funcionado al conectar (está en memoria, no pasa por aquí). */
   bwSave: (connId: string, withPassword: boolean, password?: string) => invoke<BwSaved>("bw_save", { connId, withPassword, password: password || null }),
-  bwLock: () => invoke<void>("bw_lock"),
+  /** Sin decir cuál, bloquea las dos bóvedas. */
+  bwLock: (team?: boolean) => invoke<void>("bw_lock", { team: team ?? null }),
+  /** 2.5: carga la bóveda de la empresa en el árbol «Equipo» (solo lectura), o la quita. */
+  bwTeamLoad: () => invoke<BwImportPlan>("bw_team_load"),
+  bwTeamClear: () => invoke<void>("bw_team_clear"),
+  connDeleteMany: (ids: string[]) => invoke<number>("conn_delete_many", { ids }),
   bwImportPlan: () => invoke<BwImportPlan>("bw_import_plan"),
   bwImportApply: (conns: BwPlannedConn[], replace: boolean) => invoke<number>("bw_import_apply", { conns, replace }),
   /** 1.7: por qué no se pudo dar la contraseña de esta conexión la última vez. */
   bwWhy: (connId: string) => invoke<BwMiss | null>("bw_why", { connId }),
-  bwSync: () => invoke<BwSync>("bw_sync"),
-  bwState: () => invoke<BwSync>("bw_state"),
+  bwSync: (team = false) => invoke<BwSync>("bw_sync", { team }),
+  bwState: (team = false) => invoke<BwSync>("bw_state", { team }),
   /** Copia usuario o contraseña al portapapeles (la contraseña se borra a los 30 s). */
   bwCopy: (connId: string, field: "username" | "password", reveal = false) => invoke<string>("bw_copy", { connId, field, reveal }),
-  bwNote: (itemId: string) => invoke<string>("bw_note", { itemId }),
-  bwCopyItem: (itemId: string, field: "username" | "password", reveal = false) => invoke<string>("bw_copy_item", { itemId, field, reveal }),
+  bwNote: (itemId: string, vault = "") => invoke<string>("bw_note", { itemId, vault }),
+  bwCopyItem: (itemId: string, field: "username" | "password", vault = "") => invoke<string>("bw_copy_item", { itemId, field, vault }),
   /** 1.7: abre otra ventana de Drakode que abrirá `handoff`. */
   windowDetach: (handoff: string, title: string) => invoke<string>("window_detach", { handoff, title }),
   windowHandoff: () => invoke<string | null>("window_handoff"),
-  bwEntries: () => invoke<BwEntry[]>("bw_entries"),
+  bwEntries: (team = false) => invoke<BwEntry[]>("bw_entries", { team }),
   /** 2.3.1: permiso para leer la bóveda entera si no hay colección CLIENTES (hasta cerrar Drakode). */
   bwAllowWholeVault: () => invoke<void>("bw_allow_whole_vault"),
   bwCheck: (ids: string[]) => invoke<BwCheck[]>("bw_check", { ids }),

@@ -62,7 +62,7 @@ const tests = {
     assert.ok(await d.getByLabel("Hospital Norte").isChecked(), "el cliente desde el que se abre viene marcado");
     await d.getByRole("button", { name: "Copiar el texto" }).click();
     await p.waitForFunction(() => window.__calls.some((x) => x[0] === "bridge_script"));
-    await d.getByLabel("IP de la máquina").fill("192.168.1.50");
+    await d.getByLabel("IP de la máquina").fill("192.168.1.60");
     await d.getByLabel("La contraseña que inventaste").fill("mal");
     await d.getByRole("button", { name: "Probar" }).click();
     await has(p, ".dialog.bridge .br-say.err", /contraseña/i);
@@ -72,8 +72,8 @@ const tests = {
     await p.shot("probado");
     await d.getByRole("button", { name: "Guardar" }).click();
     await d.waitFor({ state: "detached" });
-    const saved = await p.evaluate(() => window.__DRAKODE_MOCK__.handlers.conn_list().find((c) => c.host === "192.168.1.50"));
-    assert.equal(saved.host, "192.168.1.50");
+    const saved = await p.evaluate(() => window.__DRAKODE_MOCK__.handlers.conn_list().find((c) => c.host === "192.168.1.60"));
+    assert.equal(saved.host, "192.168.1.60");
     assert.ok(!JSON.stringify(saved).includes("clave-larga"), "la contraseña no va en la conexión");
     const [rc] = await p.calls("route_client");
     assert.equal(rc.client.toLowerCase(), "hospital norte");
@@ -231,6 +231,161 @@ const tests = {
     await p.getByRole("button", { name: "Apagar todos" }).click();
     await p.getByRole("button", { name: "Encender todos" }).waitFor();
     await p.shot("apagados");
+    await p.context().close();
+  },
+
+  // 2.5: la VPN corta la red con la máquina. Se dice, y se abre allí por la carpeta.
+  async cortada() {
+    const p = await open("cortada", `if (c === "route_check") throw { code: "hop_down", message: "no llega" }; if (c === "rdp_connect") return 7;
+      if (c === "write_text_file" && a.path.endsWith("drakode-mv-peticion.json") && !window.__mute) { const r = JSON.parse(a.text); window.__DRAKODE_MOCK__.files["C:\\\\comun\\\\drakode-mv-respuesta.json"] = JSON.stringify({ v: 1, n: r.n, equipo: "MV-PRUEBAS", estado: r.tipo === "hola" ? "hola" : "abierta" }); }`,
+      { settings: { syncDir: "C:\\comun" }, before: `window.__DRAKODE_ROUTES__ = { clients: { "hospital norte": "c8" }, bridges: ["c8"], here: false }` });
+    await p.conn("10.40.0.21").dblclick();
+    await has(p, ".main", "la VPN corta la red entre los dos");
+    await p.shot("aviso");
+    assert.deepEqual((await p.calls("route_vpn")).at(-1), { client: "Hospital Norte", how: "corta" });
+    await p.locator(".main").getByRole("button", { name: "Abrir en mi MV" }).first().click();
+    await p.toast("se ha abierto en MV-PRUEBAS").waitFor();
+    // Lo que se deja en la carpeta: qué conexión y nada más.
+    const last = JSON.parse((await p.calls("write_text_file")).filter((x) => x.path.endsWith("peticion.json")).at(-1).text);
+    assert.deepEqual(Object.keys(last).sort(), ["de", "id", "n", "tipo", "v"]);
+    assert.equal(last.id, "c6");
+    // «Sí, siempre»: la próxima va sola a la máquina.
+    await p.toast("¿Abro siempre").getByRole("button", { name: "Sí, siempre" }).click();
+    await p.waitForFunction(() => window.__DRAKODE_MOCK__.routes.vpn["hospital norte"] === "mv");
+    const n = (await p.calls("rdp_connect")).length;
+    await p.conn("10.40.0.10").dblclick();
+    await p.waitForFunction(() => window.__calls.some((x) => x[0] === "write_text_file" && x[1].text.includes('"c5"')));
+    assert.equal((await p.calls("sftp_connect")).filter((x) => x.id === "c5" || x.connId === "c5").length, 0, "en el PC no se intenta");
+    assert.equal((await p.calls("rdp_connect")).length, n);
+    // Si la máquina no contesta, se dice.
+    await p.evaluate(() => (window.__mute = true));
+    await p.conn("10.40.0.10").dblclick();
+    await p.locator(".toast", { hasText: "La máquina virtual no contesta" }).waitFor({ timeout: 20000 });
+    await p.context().close();
+  },
+
+  // 2.5: el otro lado: la máquina abre solo lo que ya tiene guardado.
+  async maquina() {
+    const p = await open("maquina", "", { settings: { syncDir: "C:\\comun" }, before: `window.__DRAKODE_ROUTES__ = { here: true, bridges: ["c8"] }` });
+    const file = (n) => `C:\\comun\\drakode-mv-${n}.json`;
+    const ask = async (o) => {
+      await p.evaluate(([f, t]) => (window.__DRAKODE_MOCK__.files[f] = t), [file("peticion"), typeof o === "string" ? o : JSON.stringify(o)]);
+      await p.waitForTimeout(3300);
+      return p.evaluate((f) => JSON.parse(window.__DRAKODE_MOCK__.files[f] || "null"), file("respuesta"));
+    };
+    const opened = async () => (await p.calls("term_open")).length + (await p.calls("rdp_connect")).length;
+    await p.waitForTimeout(3300);
+    assert.equal((await ask("{ a medias")), null, "un archivo a medias no hace nada");
+    assert.equal((await ask({ v: 1, n: "a1", de: "PC", tipo: "hola", id: "" })).estado, "hola");
+    // Con datos de más (dirección, orden) solo cuenta el id, y ese no existe.
+    assert.equal((await ask({ v: 1, n: "a2", de: "PC", tipo: "abrir", id: "inventada", host: "10.6.6.6", commands: ["reboot"] })).estado, "no-esta");
+    assert.equal((await ask({ v: 1, n: "a3", de: "PC", tipo: "ejecutar", id: "c1" })).estado, "no");
+    assert.equal((await ask({ v: 1, n: "a4", de: "PC", tipo: "abrir", id: "c8" })).estado, "no", "la propia máquina no");
+    assert.equal(await opened(), 0);
+    assert.equal((await ask({ v: 1, n: "a5", de: "PC-DANY", tipo: "abrir", id: "c5" })).estado, "abierta");
+    await p.toast("pedida desde PC-DANY").waitFor();
+    await p.waitForSelector(".term-host .xterm-rows");
+    assert.equal(await opened(), 1);
+    await p.waitForTimeout(2000);
+    assert.equal(await opened(), 1, "la misma petición no se abre dos veces");
+    await p.shot("abierta");
+    await p.context().close();
+  },
+
+  // 2.5: esta vez por la máquina, sin cambiar lo guardado.
+  async esta_vez() {
+    const p = await open("esta-vez", "", { before: `window.__DRAKODE_ROUTES__ = { bridges: ["c8"], here: false }` });
+    await p.conn("10.40.0.10").click({ button: "right" });
+    await p.locator(".menu button", { hasText: /^Abrir$/ }).hover();
+    await p.shot("menu");
+    await p.locator(".menu button", { hasText: "Esta vez por" }).click();
+    await p.waitForSelector(".term-host .xterm-rows");
+    assert.deepEqual((await p.calls("route_once"))[0], { id: "c5", via: "c8" });
+    for (const c of ["conn_save", "route_client", "route_learn"]) assert.equal((await p.calls(c)).filter((x) => x.via !== null).length, 0, `${c}: no se guarda nada`);
+    await p.context().close();
+  },
+
+  // 2.5: la bóveda de la empresa en «Equipo», a la vez que la personal.
+  async equipo() {
+    const p = await open("equipo", "", { ...unlocked, settings: { clientView: "cards" } });
+    await p.keyboard.press("Control+Comma");
+    await p.locator(".s-nav", { hasText: "Bitwarden" }).click();
+    const row = p.locator(".bw-account", { hasText: "Sin configurar" });
+    await row.scrollIntoViewIfNeeded();
+    await row.getByRole("button", { name: "Conectar…" }).click();
+    const d = p.locator(".dialog");
+    await d.getByLabel("Servidor").fill("https://vw.empresa.example");
+    await d.getByLabel("Correo").fill("tecnico@empresa.example");
+    await p.shot("cuenta");
+    await d.getByRole("button", { name: "Seguir" }).click();
+    await p.locator(".dialog input[type=password]").fill("maestra");
+    await p.locator(".dialog").getByRole("button", { name: "Desbloquear" }).click();
+    await has(p, ".bw-tree", "3 conexiones de 2 clientes");
+    const [u] = await p.calls("bw_unlock");
+    assert.deepEqual([u.team, u.email, u.server], [true, "tecnico@empresa.example", "https://vw.empresa.example"]);
+    assert.equal((await p.calls("bw_logout")).length, 0, "la personal sigue abierta");
+    await p.locator(".bw-tree", { hasText: "3 conexiones de 2" }).scrollIntoViewIfNeeded();
+    await p.shot("cargada");
+    // La que ya estaba en Personal, desde esa misma entrada.
+    await p.getByRole("button", { name: "Quitarlas de mi árbol…" }).click();
+    await p.locator(".dialog").getByRole("button", { name: "Quitarlas", exact: true }).click();
+    await has(p, ".bw-tree", "Quitadas de tu árbol");
+    assert.deepEqual((await p.calls("conn_delete_many"))[0], { ids: ["c1"] });
+    assert.ok(!JSON.stringify(await p.evaluate(() => window.__calls.filter((x) => /^save_/.test(x[0])))).includes("maestra"));
+    // En el árbol, aparte de lo suyo, y con su contraseña de la otra bóveda.
+    await has(p, ".conn-section", "Equipo");
+    await has(p, ".conn-section", "Personal");
+    const folder = p.locator(".conn-tree .conn-folder", { hasText: "Clínica Prueba" }).first();
+    await folder.waitFor();
+    if (!(await p.conn("10.50.0.12").isVisible())) await folder.locator(".chev").click();
+    if (!(await p.conn("10.50.0.12").isVisible())) await p.locator(".conn-tree .conn-folder", { hasText: "Sede" }).first().locator(".chev").click();
+    await p.shot("arbol");
+    // Bloqueada: se pide desbloquear la de la empresa, no la personal.
+    await p.evaluate(() => window.__DRAKODE_MOCK__.handlers.bw_lock({ team: true }));
+    await p.locator(".conn-tree .conn-folder", { hasText: "Clínica Prueba" }).first().locator(".label").click();
+    await has(p, ".cpage", "OAS2");
+    await p.locator("[data-bw]").first().click();
+    await has(p, ".menu", "Empresa");
+    await p.shot("llave");
+    await p.keyboard.press("Escape");
+    await p.context().close();
+  },
+
+  // 2.5: todas las sesiones a la vista, y el material del cliente.
+  async vista() {
+    const p = await open("vista", `if (c === "rdp_connect") return 7`);
+    await p.keyboard.press("Control+Shift+A");
+    await p.toast("No hay ninguna sesión abierta").waitFor();
+    for (const ip of ["10.129.10.10", "10.40.0.10", "10.129.10.31"]) {
+      await p.conn(ip).dblclick();
+      await p.waitForTimeout(500);
+    }
+    await p.evaluate(() => [1, 2, 3].forEach((id) => window.__DRAKODE_MOCK__.emit("term", { id, kind: "data", data: btoa("admin@equipo:~$ uptime\r\n 10:02 up 41 days, load average: 0.12\r\nadmin@equipo:~$ ") })));
+    await p.waitForTimeout(400);
+    await p.keyboard.press("Control+Shift+A");
+    const ov = p.locator(".ov");
+    await ov.waitFor();
+    assert.equal(await ov.locator("section").count(), 2, "agrupadas por cliente");
+    for (const b of await ov.locator(".ov-card").all()) assert.ok((await b.boundingBox()).height > 150, "todas las tarjetas se ven enteras");
+    await p.waitForTimeout(500);
+    await p.shot("todas");
+    await ov.getByLabel("Filtrar por equipo o cliente").fill("hospital");
+    assert.equal(await ov.locator("section").count(), 1);
+    await p.keyboard.press("Escape");
+    await ov.waitFor({ state: "detached" });
+    await p.keyboard.press("Control+Shift+A");
+    await ov.locator("section", { hasText: "Hospital Norte" }).getByRole("button").first().click();
+    await ov.waitFor({ state: "detached" });
+    await p.waitForFunction(() => document.querySelector(".tab.active")?.textContent.includes("MX-ONE"));
+    await p.locator(".conn-tree .conn-folder", { hasText: "Cliente Ejemplo" }).first().locator(".label").click();
+    await p.locator(".cp-mat").first().waitFor();
+    assert.equal(await p.locator(".cp-mat").count(), 5);
+    await p.locator(".cp-mat").last().scrollIntoViewIfNeeded();
+    await p.shot("material");
+    await p.getByRole("button", { name: "Ver todo (6)" }).click();
+    await p.locator(".mat-list .cp-mat").nth(5).waitFor();
+    await p.waitForTimeout(400);
+    await p.shot("material-todo");
     await p.context().close();
   },
 

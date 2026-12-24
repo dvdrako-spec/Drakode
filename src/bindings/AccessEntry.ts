@@ -12,4 +12,8 @@ kind?: string,
 /**
  * 2.3: la entrada tiene una nota que leer.
  */
-note?: boolean, };
+note?: boolean, 
+/**
+ * 2.5: `team`: está en la bóveda de la empresa, no en la tuya.
+ */
+vault?: string, };

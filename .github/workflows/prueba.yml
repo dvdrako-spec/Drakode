@@ -1,0 +1,52 @@
+name: Versión de prueba
+
+# Compila un Drakode portable para probarlo antes de publicar. No crea ninguna
+# release ni toca las actualizaciones: el zip queda en «Artifacts».
+# Se lanza al poner la etiqueta «prueba» a una PR, y con cada cambio mientras la tenga.
+
+on:
+  pull_request:
+    types: [labeled, synchronize]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prueba-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  portable:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.pull_request.labels.*.name, 'prueba')
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - name: Compilar sin instalador
+        run: npx tauri build --no-bundle
+      - name: Preparar la carpeta portable
+        shell: pwsh
+        run: |
+          $d = New-Item -ItemType Directory Drakode-prueba
+          Copy-Item src-tauri/target/release/drakode.exe $d
+          "Con este archivo al lado, Drakode guarda sus datos en esta carpeta." | Set-Content $d/portable.txt -Encoding utf8
+          Invoke-WebRequest "https://vault.bitwarden.com/download/?app=cli&platform=windows" -OutFile bw.zip -MaximumRedirection 10
+          New-Item -ItemType Directory $d/bw | Out-Null
+          Expand-Archive bw.zip -DestinationPath $d/bw -Force
+          & $d/bw/bw.exe --version
+          if ($LASTEXITCODE -ne 0) { throw 'bw.exe no arranca' }
+          Get-ChildItem $d -Recurse | Select-Object FullName, Length
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Drakode-prueba
+          path: Drakode-prueba
+          retention-days: 30

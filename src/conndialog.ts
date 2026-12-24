@@ -194,10 +194,13 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
 
     // ----- 2.3: contraseña desde Bitwarden -----
     let ref = c.secretSource === "bitwarden" ? c.secretRef || "" : "";
+    // Una copia de «Equipo» sigue usando la bóveda de la empresa hasta que se elija otra entrada.
+    let vault = ref ? c.vault || "" : "";
     let refName = "";
     const link = h("div.bw-link");
     const setLink = (e: BwEntry | null) => {
       ref = e?.id || "";
+      vault = "";
       refName = e?.name || "";
       if (e) {
         if (!user.value.trim() || user.dataset.auto) {
@@ -223,10 +226,10 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
       secretField.hidden = !!ref || proto !== "ssh" || auth === "agent";
       if (proto === "cred" || (proto === "ssh" && auth !== "password")) return;
       const small = (label: string, fn: () => void) => h("button.btn.small", { type: "button", onclick: fn }, label);
-      if (ref) link.append(h("span.fstate.ok", null, "Contraseña de Bitwarden"), h("span.bw-name", { title: refName }, refName), small("Cambiar…", choose), small("Quitar", () => setLink(null)));
+      if (ref) link.append(h("span.fstate.ok", null, vault ? "Contraseña de la empresa" : "Contraseña de Bitwarden"), h("span.bw-name", { title: refName }, refName), small("Cambiar…", choose), small("Quitar", () => setLink(null)));
       else link.append(h("span.muted", null, proto === "ssh" ? "O que la ponga Bitwarden:" : "La contraseña se pide al conectar, o la pone Bitwarden:"), small("Elegir entrada…", choose));
     };
-    if (ref && bwState().unlocked) vaultEntries().then((l) => {
+    if (ref && bwState(!!vault).unlocked) vaultEntries(!!vault).then((l) => {
       const e = l.find((x) => x.id === ref);
       if (e && existing) {
         refName = e.name;
@@ -455,6 +458,7 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
       keepAlive: ka.value === "" ? undefined : Number(ka.value),
       secretSource: ref ? "bitwarden" : c.secretSource === "bitwarden" ? "" : c.secretSource,
       secretRef: ref,
+      vault,
       // Enlazada (o desenlazada) a mano: no se pierde al volver a cargar el árbol.
       personal: c.personal || ref !== (c.secretSource === "bitwarden" ? c.secretRef || "" : "") || undefined,
     });

@@ -73,7 +73,10 @@ fn find(base: &Path, logs: &Path, client: &str, names: &[String]) -> Vec<Materia
             if key(c) == k {
                 add(&mut out, "informe", &f);
             }
-        } else if hosts.iter().any(|h| !h.is_empty() && stem.strip_prefix(h.as_str()).is_some_and(|r| r.starts_with('_') && r[1..].starts_with(|c: char| c.is_ascii_digit()))) {
+        } else if hosts
+            .iter()
+            .any(|h| !h.is_empty() && stem.strip_prefix(h.as_str()).is_some_and(|r| r.starts_with('_') && r[1..].starts_with(|c: char| c.is_ascii_digit())))
+        {
             add(&mut out, "salida", &f);
         }
     }

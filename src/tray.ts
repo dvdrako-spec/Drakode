@@ -14,7 +14,7 @@ async function push() {
     .sort((a, b) => lastUsed(b.id) - lastUsed(a.id))
     .slice(0, 10)
     .map((c) => [c.id, c.group ? `${c.name}  ·  ${c.group.split("/")[0]}` : c.name] as [string, string]);
-  await invoke("tray_set", { recent, bwLocked: !bw.bwState().unlocked }).catch(() => {});
+  await invoke("tray_set", { recent, bwLocked: !bw.bwState().unlocked && !bw.bwState(true).unlocked }).catch(() => {});
 }
 
 function schedule() {
@@ -29,7 +29,7 @@ export function initTray() {
       const c = app.remote.conns.find((x) => x.id === id.slice(5));
       if (c) (await import("./connections")).openConn(c);
     } else if (id === "palette") (await import("./palette")).openPalette();
-    else if (id === "bw-unlock") (await import("./bwkey")).unlock();
+    else if (id === "bw-unlock") (await import("./bwkey")).unlockUsual();
     else if (id === "bw-lock") (await import("./bwkey")).lockNow();
     schedule();
   }).catch(() => {});

@@ -632,6 +632,10 @@ pub struct AccessEntry {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(optional, as = "Option<bool>")]
     pub note: bool,
+    /// 2.5: `team`: está en la bóveda de la empresa, no en la tuya.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    #[ts(optional, as = "Option<String>")]
+    pub vault: String,
 }
 
 /// 2.3: una entrada de la bóveda para elegirla de una lista. Nunca la contraseña.
@@ -873,6 +877,7 @@ pub fn plan_import(items: &[VaultItem], collection: &str) -> ImportPlan {
             id: it.map(|i| i.id.clone()).unwrap_or_default(),
             kind: parse_item_name(name).map(|n| n.protocol).unwrap_or_default(),
             note: it.is_some_and(|i| i.has_note),
+            ..Default::default()
         }
     };
     // 2.3: lo que no es una conexión, para no perderlo: (cliente, sede, equipo, entrada).

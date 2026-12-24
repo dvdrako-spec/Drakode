@@ -76,7 +76,7 @@ export async function openOverview() {
           shots.push({ t, box });
           draw(shots[shots.length - 1]);
           const st = state(t);
-          return h(`button.ov-card${t === now ? ".now" : ""}`, { onclick: () => go(t), "aria-label": `${t.title()}, ${kind}, ${st === "on" ? "conectada" : st === "busy" ? "conectando" : "cortada"}` },
+          return h(`button.ov-card${t === now ? ".front" : ""}`, { onclick: () => go(t), "aria-label": `${t.title()}, ${kind}, ${st === "on" ? "conectada" : st === "busy" ? "conectando" : "cortada"}` },
             box,
             h("span.ov-cap", null, h(`i.ov-dot.${st}`), c ? connTile(c) : null, h("b", null, stripClient(t.title(), displayName(client))), h("small", null, kind)));
         }))));
@@ -125,5 +125,5 @@ export async function openOverview() {
   window.addEventListener("keydown", onKey, true);
   render();
   document.body.append(el);
-  (body.querySelector<HTMLElement>(".ov-card.now") || cards()[0])?.focus();
+  (body.querySelector<HTMLElement>(".ov-card.front") || cards()[0])?.focus();
 }

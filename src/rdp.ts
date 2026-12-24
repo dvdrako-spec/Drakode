@@ -455,7 +455,7 @@ export class RdpTab extends CustomTab {
     clear(this.overlay);
     this.overlay.append(h("div.rdp-msg", null, h("div", null, text),
       h("div", { style: { display: "flex", gap: "8px", justifyContent: "center", flexWrap: "wrap" } },
-        h("button.btn.primary.small", { onclick: () => this.reconnectNow() }, "Volver a conectar"), ...extra)));
+        h(`button.btn.small${extra.some((x) => x.classList.contains("primary")) ? "" : ".primary"}`, { onclick: () => this.reconnectNow() }, "Volver a conectar"), ...extra)));
     this.overlay.hidden = false;
   }
 

@@ -5,6 +5,25 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ## [Sin publicar]
 
+## [2.5.0]
+
+### Añadido
+- «Abrir en mi MV»: para las VPN que cortan la red entre el PC y la máquina virtual. Este Drakode deja en la carpeta compartida qué conexión abrir (solo el id de una ya guardada) y el Drakode de la máquina la abre.
+- «Esta vez por Mi MV» en el menú «Abrir» y en los errores de conexión: pasa por la máquina sin cambiar lo guardado.
+- Drakode recuerda cómo es la VPN de cada cliente (deja pasar por la máquina, corta la red o se abre siempre en ella) y propone el camino que funciona.
+- Bóveda de la empresa en el árbol «Equipo», con su propia sesión de Bitwarden y a la vez que la personal. Solo lectura. Se pone al día al desbloquearla y permite quitar del árbol personal las conexiones repetidas.
+- Material del cliente: capturas, grabaciones, salidas, informes y registros juntos en su página.
+- Vista general de las sesiones abiertas, agrupadas por cliente (Ctrl+Mayús+A).
+- Las líneas y los textos marcados con color en el editor y en los registros se conservan al volver a abrir el archivo.
+
+### Cambiado
+- Las salidas de la terminal y los informes se proponen guardar en una carpeta por cliente.
+- Preparar la máquina virtual instala el servidor SSH con winget y solo usa Windows Update si winget no puede, con un límite de 10 minutos.
+
+### Corregido
+- Si el PC no llega a la máquina virtual, se dice eso, y no que la máquina responde pero no llega al equipo.
+- Preparar la máquina virtual también desactiva la regla de cortafuegos que crea el instalador de OpenSSH, que dejaba el puerto 22 abierto a cualquier red.
+
 ## [2.4.0] - 2026-12-24
 
 ### Añadido
