@@ -57,7 +57,7 @@ pub async fn exec(handle: &client::Handle<crate::sftp::Client>, pass: &Sudo, com
 fn refused(out: &str) -> E {
     let low = out.to_lowercase();
     let any = |l: &[&str]| l.iter().any(|x| low.contains(x));
-    if any(&["not in the sudoers", "not allowed to", "may not run sudo"]) {
+    if any(&["not in the sudoers", "not allowed to", "may not run sudo", "afraid i can't do that"]) {
         E::code("sudo_no", "Este usuario no tiene permiso de administrador (sudo) en el equipo")
     } else if any(&["not found", "no such file"]) {
         E::code("sudo_no", "Este equipo no tiene sudo")
@@ -471,6 +471,8 @@ mod tests {
     fn quoting() {
         assert_eq!(quote("/a b/c'd"), "'/a b/c'\\''d'");
         assert_eq!(refused("user is not in the sudoers file.").code, "sudo_no");
+        // sudo-rs, el de las Ubuntu nuevas.
+        assert_eq!(refused("sudo: I'm sorry ana. I'm afraid I can't do that").code, "sudo_no");
         assert_eq!(refused("Sorry, try again.").code, "sudo_secret");
     }
 }
