@@ -59,6 +59,10 @@ Drakode reúne en una sola ventana lo que normalmente piden tres programas: **un
 - Ratón estilo PuTTY: seleccionar copia, clic derecho pega.
 - Registro de sesión automático por cliente, equipo y fecha.
 - Escritorio remoto en una pestaña (IronRDP, sin mstsc): se adapta al tamaño, portapapeles, Ctrl+Alt+Supr, varios monitores y miniaturas; también por el túnel SSH del cliente.
+- En el escritorio remoto, archivos e imágenes por el portapapeles, sonido, copiar texto de la pantalla y escribir como teclado.
+- Consultas SQL Server de solo lectura, también por el túnel del cliente.
+- Archivos como administrador (`sudo`), qué llena el disco, reiniciar y volver a entrar, y cambio de contraseñas caducadas.
+- Avisos de Windows cuando termina un comando o sale un texto en la terminal.
 - Conexión rápida: escribe `usuario@ip:puerto` y conecta sin guardar.
 - Webs de los equipos (p. ej. el SBC) en una pestaña, por el túnel del cliente, con cookies separadas por cliente y certificados recordados.
 - Doble panel SFTP estilo WinSCP (también servidor ↔ servidor), permisos con casillas, agente SSH y gestor de huellas.
@@ -225,6 +229,7 @@ Para informar de una vulnerabilidad, sigue [SECURITY.md](SECURITY.md).
 | Caché de logs remotos y `.gz` | `%LOCALAPPDATA%\es.dany.drakode\cache\` |
 | Registros de sesión | `Documentos\Drakode\registros\<cliente>\<equipo>\<fecha>.log` |
 | Copias de configuración | `Documentos\Drakode\copias\<cliente>\<equipo>\<fecha_hora>\` |
+| Copia antes de actualizar | `%APPDATA%\Drakode\antes-de-actualizar\` |
 | Modo portable | Carpeta `datos` junto al ejecutable |
 
 </details>

@@ -197,3 +197,9 @@ export function marked(text: string, marks: number[]): HTMLElement {
   flush();
   return span;
 }
+
+/** 2.5: «la misma conexión, como administrador» (admin.rs). */
+export const ADMIN = "admin-";
+export const isAdmin = (id: string) => id.startsWith(ADMIN);
+/** La conexión de siempre de una «(administrador)». */
+export const baseId = (id: string) => (isAdmin(id) ? id.slice(ADMIN.length) : id);

@@ -15,6 +15,7 @@ import { endTask, setTask } from "./tasks";
 import { markFailed, markOk } from "./connstate";
 import { askAccess, offerSave, syncOnce } from "./access";
 import { findRoute, hopOf, loadRoutes, retireMachine, whyNot, otherClient } from "./route";
+import { askSudo, baseId, canAdmin, denied, isAdmin, openFileAdmin, openFolderAdmin } from "./admin";
 import { basename, clear, dirname, errCode, errMsg, fmtDate, fmtSize, h, joinLocal, joinRemote, remoteParent, svg } from "./util";
 
 interface PaneState {
@@ -178,7 +179,7 @@ export class RemoteView {
 
   /** Solo las conexiones SSH tienen archivos y terminal. */
   sshConns(): Conn[] {
-    return this.conns.filter((c) => (c.protocol || "ssh") === "ssh");
+    return this.conns.filter((c) => (c.protocol || "ssh") === "ssh" && (!c.elevated || c.id === this.current?.id));
   }
 
   activeConnLabel(): string {
@@ -333,6 +334,11 @@ export class RemoteView {
         const a = await askAccess(c, code === "auth_failed" || (c.auth === "key" && !!secret));
         if (!a) return false;
         return this.connectNow(id, a === "retry" ? undefined : a.password, accept, depth);
+      }
+      // 2.5: archivos como administrador: sudo pide su contraseña.
+      if (code === "sudo_secret" && c.elevated && !this.quiet.has(id)) {
+        if (depth < 12 && (await askSudo(c, depth > 0))) return this.connectNow(id, secret, accept, depth + 1);
+        return false;
       }
       if (code === "hop_down") {
         // 2.5: la sesión del equipo por el que pasa estaba muda: se abre otra, si se puede.
@@ -551,9 +557,13 @@ export class RemoteView {
   }
 
   /** 1.9: lleva el panel del servidor a una carpeta (Ctrl+clic en una ruta de la terminal). */
-  async goRemote(dir: string) {
+  async goRemote(dir: string, file = "") {
     this.followSeen.set(this.current?.id || "", dir);
-    this.go(this.remote, dir);
+    await this.go(this.remote, dir);
+    if (!file || this.remote.path !== dir) return;
+    this.remote.sel.clear();
+    this.remote.sel.add(file);
+    this.renderPane(this.remote);
   }
 
   private other(p: PaneState): PaneState {
@@ -604,7 +614,11 @@ export class RemoteView {
       } else p.sel.clear();
     } catch (e) {
       if (quiet || stale()) return;
-      toast(errMsg(e), "error");
+      // 2.5: sin permiso: se ofrece entrar como administrador.
+      const id = p.side === "remote" ? this.current?.id || "" : "";
+      const to = p.path;
+      if (id && denied(e) && canAdmin(id)) toast(`No tienes permiso para ver «${to}»`, "error", 9000, ["Abrir como administrador", () => openFolderAdmin(id, to)]);
+      else toast(errMsg(e), "error");
       // La ruta que se enseña es siempre la de los archivos que se ven.
       if (p.okConn === conn && p.okPath) p.path = p.okPath;
       else {
@@ -1295,6 +1309,17 @@ export class RemoteView {
       items.push(p.side === "local"
         ? { label: s2s ? "Copiar al servidor de la derecha" : "Subir al servidor", key: "F5", action: () => this.upload() }
         : { label: s2s ? "Copiar al servidor de la izquierda" : "Bajar al equipo", key: "F6", action: () => this.download() });
+    }
+    if (p.side === "remote" && this.current) {
+      const c = this.current;
+      const dir = e?.dir ? e.path : p.path;
+      if (e && !e.dir) items.push({ label: "Versiones anteriores…", action: async () => {
+        const t = await app.ws.openRemote(c.id, c.name, e.path, { asText: true });
+        if (t) app.ws.showHistory(t);
+      } });
+      if (canAdmin(c.id)) items.push({ label: "Abrir como administrador", action: () => (e && !e.dir ? openFileAdmin(c.id, e.path) : openFolderAdmin(c.id, dir)) });
+      if (isAdmin(c.id)) items.push({ label: "Volver a mi usuario", action: async () => { await this.selectConn(baseId(c.id)); await this.goRemote(p.path); } });
+      if (!e || e.dir) items.push({ label: "Qué llena el disco", action: async () => (await import("./diskview")).openDisk(c, dir) });
     }
     const view: MenuItem[] = [];
     if (e && p.side === "remote" && !e.dir && this.current) {

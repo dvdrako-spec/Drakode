@@ -1,0 +1,253 @@
+// 2.5: administrador, disco, avisos, quién está dentro, reiniciar, contraseña
+// caducada, consultas SQL y volver a la versión anterior, con el backend simulado.
+// Uso: npm run build && node tests/ui/funciones.mjs [carpeta-capturas]
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { createServer } from "node:http";
+import { mkdir, readFile } from "node:fs/promises";
+import { extname, join, resolve } from "node:path";
+
+const { chromium } = await import("playwright").catch(() => createRequire(import.meta.url)("playwright"));
+const root = resolve(process.env.DIST || "dist");
+const out = process.argv[2] && resolve(process.argv[2]);
+if (out) await mkdir(out, { recursive: true });
+const mime = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".png": "image/png" };
+const server = createServer(async (req, res) => {
+  const p = join(root, new URL(req.url, "http://x").pathname.replace(/\/$/, "/index.html"));
+  try {
+    const body = await readFile(p);
+    res.writeHead(200, { "content-type": mime[extname(p)] || "application/octet-stream" });
+    res.end(body);
+  } catch { res.writeHead(404); res.end(); }
+}).listen(0);
+const mock = await readFile(resolve("tests/ui/mock.js"), "utf8");
+const browser = await chromium.launch();
+const errors = [];
+const pages = {};
+
+/** `hook`: código que ve cada orden antes que mock.js (`c` el nombre, `a` los datos). */
+async function open(name, hook = "", { settings = {}, before = "" } = {}) {
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: out ? 2 : 1 });
+  await ctx.addInitScript(`${before};window.__DRAKODE_SETTINGS__ = ${JSON.stringify({ theme: process.env.THEME || "dark", termGpu: "off", ...settings })};\n${mock}
+(() => {
+  const old = window.__TAURI_INTERNALS__.invoke;
+  window.__calls = [];
+  window.__TAURI_INTERNALS__.invoke = async (c, a = {}) => { window.__calls.push([c, a]); ${hook}; return old(c, a); };
+})();`);
+  const p = await ctx.newPage();
+  p.setDefaultTimeout(12000);
+  p.on("pageerror", (e) => errors.push(`${name}: ${e.message}`));
+  await p.goto(`http://127.0.0.1:${server.address().port}/`);
+  await p.waitForSelector(".titlebar");
+  await p.waitForSelector(".conn-tree .conn-row");
+  pages[name] = p;
+  p.shot = (n) => out && p.screenshot({ path: join(out, `funciones-${name}-${n}.png`) });
+  p.calls = (cmd) => p.evaluate((c) => window.__calls.filter((x) => x[0] === c).map((x) => x[1]), cmd);
+  p.conn = (ip) => p.locator(".conn-tree .conn-row", { hasText: ip }).first();
+  p.toast = (t) => p.locator(".toast", { hasText: t }).first();
+  return p;
+}
+const has = (p, sel, text) => p.locator(sel, { hasText: text }).first().waitFor();
+const unlocked = { before: "window.__DRAKODE_UNLOCKED__ = true" };
+
+const say = (p, text, id = 1) => p.evaluate(([i, d]) => window.__DRAKODE_MOCK__.emit("term", { id: i, kind: "data", data: btoa(d) }), [id, text]);
+const ssh = async (p) => {
+  await p.conn("10.129.10.10").dblclick();
+  await p.waitForFunction(() => window.__calls.some((x) => x[0] === "term_open"));
+  await p.waitForSelector(".term-host .xterm-rows");
+  await say(p, "admin@eq:~$ ");
+  await p.waitForTimeout(150);
+};
+const menu = async (p, item) => {
+  await p.locator(".titlebar").getByRole("button", { name: "Menú", exact: true }).click();
+  if (item) await p.locator(".menu button", { hasText: item }).first().click();
+};
+const files = `
+  if (c === "sftp_list" && a.path === "/etc/privado" && !a.id.startsWith("admin-")) throw { code: "denied", message: "No tienes permiso" };
+  if (c === "sftp_list") return [{ name: "privado", path: "/etc/privado", dir: true, size: 0, modified: 1765000000 }, { name: "rutas.conf", path: a.path + "/rutas.conf", dir: false, size: 40, modified: 1765000000 }];
+  if (c === "conn_admin") { window.__admin = true; return { ...(await old("conn_list", {})).find((x) => x.id === a.id), id: "admin-" + a.id, name: "MX-ONE (administrador)", elevated: true, temporary: true }; }
+  if (c === "conn_list" && window.__admin) { const l = await old(c, a); const b = l.find((x) => x.id === "c1"); return [...l, { ...b, id: "admin-c1", name: "MX-ONE (administrador)", elevated: true, temporary: true }]; }
+  if (c === "sftp_connect" && a.id === "admin-c1" && !window.__sudo) throw { code: "sudo_secret", message: "Hace falta la contraseña" };
+  if (c === "sudo_secret") { window.__sudo = a.secret; return null; }`;
+
+const tests = {
+  // Sin permiso: se ofrece entrar como administrador, se pide la de sudo y no ensucia el árbol.
+  async administrador() {
+    const p = await open("administrador", files);
+    const n = await p.locator(".conn-tree .conn-row").count();
+    await ssh(p);
+    await menu(p, "Abrir SFTP");
+    const row = p.locator(".frow", { hasText: "privado" }).last();
+    await row.dblclick();
+    await p.toast("No tienes permiso").getByRole("button", { name: "Abrir como administrador" }).click();
+    await p.locator(".dialog input[type=password]").fill("s3");
+    await p.keyboard.press("Enter");
+    await p.waitForFunction(() => window.__calls.some((x) => x[0] === "sftp_list" && x[1].id === "admin-c1" && x[1].path === "/etc/privado"));
+    assert.equal(await p.evaluate(() => window.__sudo), "s3");
+    assert.equal(await p.locator(".conn-tree .conn-row").count(), n, "la de administrador no sale en el árbol");
+    await p.shot("dentro");
+    await p.context().close();
+  },
+
+  async disco() {
+    const p = await open("disco", `
+      if (c === "disk_volumes") return [{ mount: "/", total: 1e11, used: 9.3e10, free: 7e9 }, { mount: "/var", total: 5e10, used: 1e10, free: 4e10 }];
+      if (c === "disk_usage") return { total: 9e10, partial: true, items: a.path === "/" ? [{ path: "/var", dir: true, size: 6e10 }, { path: "/usr", dir: true, size: 2e10 }] : [{ path: "/var/log", dir: true, size: 5e10 }] };
+      if (c === "disk_biggest") return [{ path: "/var/log/viejo.log", dir: false, size: 3e10 }];`);
+    await p.conn("10.129.10.10").click({ button: "right" });
+    await p.locator(".menu button", { hasText: /^Abrir$|Abrir…/ }).first().hover().catch(() => {});
+    await p.locator(".menu button", { hasText: "Qué llena el disco" }).click();
+    await has(p, ".dk-vol.bad", "93 %");
+    await p.locator(".dk-row", { hasText: "var" }).first().click();
+    await has(p, ".dk-row", "log");
+    await p.shot("carpetas");
+    await p.getByRole("button", { name: "Archivos más grandes de aquí" }).click();
+    await has(p, ".dk-row", "log/viejo.log");
+    assert.equal((await p.calls("disk_biggest"))[0].path, "/var");
+    await p.context().close();
+  },
+
+  // Avisa al terminar (y no antes) y cuando sale un texto, aunque venga partido.
+  async avisame() {
+    const p = await open("avisame", `if (c === "term_write") { window.__DRAKODE_MOCK__.emit("term", { id: 1, kind: "data", data: btoa(a.data === "\\r" ? "\\r\\n" : a.data) }); return null; }`);
+    await ssh(p);
+    await menu(p, "Avísame cuando termine");
+    await p.toast("próximo comando").waitFor();
+    await has(p, ".tab", "AVISO");
+    await p.keyboard.type("sleep 9");
+    await p.keyboard.press("Enter");
+    await say(p, "trabajando\r\n");
+    await p.waitForTimeout(1000);
+    assert.equal(await p.locator(".toast", { hasText: "Ha terminado" }).count(), 0);
+    await say(p, "admin@eq:~$ ");
+    await p.toast("Ha terminado en").waitFor();
+    await menu(p, "Avísame cuando salga");
+    await p.locator(".dialog input").fill("SINCRONIZACIÓN lista");
+    await p.keyboard.press("Enter");
+    // Sin tener la ventana delante: aviso de Windows.
+    await p.evaluate(() => { document.hasFocus = () => false; });
+    await say(p, "10:01 \x1b[32msincroniza");
+    await say(p, "cion\x1b[0m lista\r\n");
+    await p.waitForFunction(() => window.__calls.some((x) => x[0] === "notify"));
+    assert.match((await p.calls("notify"))[0].body, /10:01 sincronizacion lista/);
+    await p.context().close();
+  },
+
+  async dentro() {
+    const p = await open("dentro", `if (c === "ssh_who") return [{ user: "ana", from: "10.0.0.5", idle: "5m", tty: "pts/1" }]`);
+    await ssh(p);
+    await has(p, ".term-banner", "También está dentro ana desde 10.0.0.5");
+    await p.shot("aviso");
+    await p.context().close();
+    const q = await open("dentro-no", `if (c === "ssh_who") throw new Error("no")`, { settings: { whoInside: false } });
+    await ssh(q);
+    assert.equal((await q.calls("ssh_who")).length, 0);
+    await q.context().close();
+  },
+
+  // Caducada: se detecta al entrar, se contesta a passwd y se guarda en Bitwarden.
+  async caducada() {
+    const p = await open("caducada", `
+      if (c === "term_type_secret") { window.__step = "old"; setTimeout(() => window.__say("\\r\\nNew password: "), 50); return null; }
+      if (c === "term_write") {
+        const n = (window.__news ||= []); n.push(a.data);
+        setTimeout(() => window.__say(n.length === 1 ? "\\r\\nRetype new password: " : "\\r\\npasswd: password updated successfully\\r\\n"), 50);
+        return null;
+      }`, { before: `window.__DRAKODE_UNLOCKED__ = true; window.__say = (t) => window.__DRAKODE_MOCK__.emit("term", { id: 1, kind: "data", data: btoa(t) })` });
+    await p.conn("10.129.10.10").dblclick();
+    await p.waitForFunction(() => window.__calls.some((x) => x[0] === "term_open"));
+    await p.waitForSelector(".term-host .xterm-rows");
+    await say(p, "WARNING: Your password has expired.\r\nYou must change your password now and login again!\r\nChanging password for admin.\r\nCurrent password: ");
+    await p.locator(".term-banner button", { hasText: "Cambiarla y guardarla" }).click();
+    const v = await p.getByLabel("Contraseña nueva").inputValue();
+    assert.ok(v.length === 18 && /[a-z]/.test(v) && /[A-Z]/.test(v) && /\d/.test(v) && /[-_.+=]/.test(v));
+    await p.shot("dialogo");
+    await p.locator(".dialog").getByRole("button", { name: "Cambiarla" }).click();
+    await has(p, ".dialog", "Guardada en tu Bitwarden personal");
+    assert.deepEqual(await p.evaluate(() => window.__news), [v + "\r", v + "\r"]);
+    const [b] = await p.calls("bw_save");
+    assert.equal(b.password, v);
+    await p.context().close();
+  },
+
+  // El servidor la rechaza: se dice por qué y no se guarda nada.
+  async rechazada() {
+    const p = await open("rechazada", `
+      if (c === "term_type_secret") { setTimeout(() => window.__say("\\r\\nNew password: "), 50); return null; }
+      if (c === "term_write") {
+        if (a.data === "passwd\\r") setTimeout(() => window.__say("passwd\\r\\nCurrent password: "), 50);
+        else if (a.data !== "\\x03") setTimeout(() => window.__say("\\r\\nBAD PASSWORD: it is based on a dictionary word\\r\\nNew password: "), 50);
+        return null;
+      }`, { before: `window.__DRAKODE_UNLOCKED__ = true; window.__say = (t) => window.__DRAKODE_MOCK__.emit("term", { id: 1, kind: "data", data: btoa(t) })` });
+    await ssh(p);
+    await menu(p, "Cambiar la contraseña…");
+    await p.locator(".dialog").getByRole("button", { name: "Cambiarla" }).click();
+    await has(p, ".dialog", "BAD PASSWORD: it is based on a dictionary word");
+    assert.equal((await p.calls("bw_save")).length, 0);
+    await p.context().close();
+  },
+
+  // Reinicia, espera a que se apague y vuelve a entrar en la misma pestaña.
+  async reiniciar() {
+    const p = await open("reiniciar", `
+      if (c === "ssh_reboot") { window.__off = Date.now(); setTimeout(() => window.__DRAKODE_MOCK__.emit("term", { id: 1, kind: "closed", dropped: true }), 300); return null; }
+      const off = window.__off && Date.now() - window.__off < 9000;
+      if (c === "test_probe" && a.host === "10.129.10.10") return { ok: !off, ms: 5, error: "" };
+      if (c === "sftp_connect" && off) throw { code: "connect", message: "Sin respuesta" };`, { settings: { autoReconnect: false } });
+    await ssh(p);
+    await menu(p, "Reiniciar y volver a entrar…");
+    await p.locator(".dialog").getByRole("button", { name: "Reiniciar" }).click();
+    await p.locator(".toast", { hasText: "ha vuelto" }).waitFor({ timeout: 40000 });
+    await p.waitForFunction(() => window.__calls.filter((x) => x[0] === "term_open").length === 2);
+    assert.equal(await p.locator(".titlebar .tab").count(), 1);
+    await p.context().close();
+  },
+
+  async version() {
+    const p = await open("version", `if (c === "previous_version") return { version: "2.4.0", copy: "C:\\\\copia" }; if (c === "app_version") return "2.5.0"`);
+    await p.waitForFunction(() => window.__calls.some((x) => x[0] === "global_key_set" && x[1].key === "Ctrl+Alt+K"));
+    await p.getByRole("button", { name: "Entendido" }).click();
+    await p.keyboard.press("Control+Comma");
+    await p.locator(".s-nav", { hasText: "Aspecto" }).or(p.locator(".s-nav", { hasText: "General" })).first().click();
+    const k = p.getByLabel("Atajo para traer Drakode");
+    await k.click();
+    await p.keyboard.press("Control+Shift+KeyD");
+    await p.waitForFunction(() => window.__calls.some((x) => x[0] === "global_key_set" && x[1].key === "Ctrl+Shift+D"));
+    await p.locator(".s-nav", { hasText: "Acerca" }).click();
+    await p.getByRole("button", { name: "Volver a la versión anterior…" }).click();
+    await p.locator(".dialog").getByRole("button", { name: "Volver a la 2.4.0" }).click();
+    await p.waitForFunction(() => window.__calls.some((x) => x[0] === "install_previous"));
+    await p.context().close();
+  },
+
+  async sql() {
+    const p = await open("sql", `
+      if (c === "sql_open") return { id: 3, server: "MICC", database: "CCMData", version: "SQL Server 2019", user: "sa", databases: ["CCMData", "master"] };
+      if (c === "sql_tables") return [{ schema: "dbo", name: "Llamadas", view: false, rows: 2 }];
+      if (c === "sql_query") { if (/delete/i.test(a.sql)) throw { code: "sql_write", message: "Solo lectura: DELETE no se puede" }; return { columns: [{ name: "id", num: true }, { name: "agente", num: false }], rows: [["1", "ana"], ["2", null]], more: false, ms: 12 }; }`, unlocked);
+    await p.conn("10.129.10.20").click({ button: "right" });
+    await p.locator(".menu button", { hasText: /^Abrir$|Abrir…/ }).first().hover().catch(() => {});
+    await p.locator(".menu button", { hasText: "Consultas SQL" }).click();
+    await p.waitForFunction(() => window.__calls.some((x) => x[0] === "sql_open"));
+    await has(p, ".sql-tab, [class^=sql]", "Llamadas");
+    await p.locator(".sql-table").first().click();
+    await has(p, ".sql-tab td", "ana");
+    await p.shot("tablas");
+    await p.locator(".sql-tab textarea").fill("DELETE FROM Llamadas");
+    await p.keyboard.press("F5");
+    await has(p, ".sql-tab", "Solo lectura: DELETE no se puede");
+    await p.context().close();
+  },
+};
+const only = process.env.ONLY?.split(",");
+const bad = [];
+await Promise.all(Object.entries(tests).filter(([k]) => !only || only.includes(k)).map(async ([k, f]) => {
+  try { await f(); } catch (e) { if (out) await pages[k]?.screenshot({ path: join(out, `fallo-${k}.png`) }).catch(() => {}); bad.push(`${k}: ${e.message}\n${(e.stack || "").split("\n").filter((l) => l.includes("funciones.mjs")).slice(0, 2).join("\n")}`); }
+}));
+await browser.close();
+server.close();
+if (bad.length || errors.length) {
+  console.error([...bad, ...errors].join("\n\n"));
+  process.exit(1);
+}
+console.log("Funciones: OK");

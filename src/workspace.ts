@@ -15,7 +15,8 @@ import { Lang, langFor, LANGS } from "./languages";
 import { wordCount } from "./markdown";
 import { addRecent, extra, settings } from "./settings";
 import { ask, contextMenu, MenuItem, toast } from "./ui";
-import { basename, clear, debounce, errCode, errMsg, fmtNum, h, isWin } from "./util";
+import { asAdmin, canAdmin, denied, openFileAdmin } from "./admin";
+import { baseId, basename, clear, debounce, errCode, errMsg, fmtNum, h, isWin } from "./util";
 import { foldAll, Group, isFolded, toggleFold } from "./group";
 import { CustomTab, SessionRef, StatusItem, Tab, TAB_COLORS, TabRef, TextTab } from "./tabs";
 import { baseExtensions, langC, langExt, roC, tabC, tabExt, wrapC, wsC } from "./editorext";
@@ -632,7 +633,8 @@ export class Workspace {
         const { openLogRemote } = await import("./logview");
         return openLogRemote(connId, connName, path);
       }
-      toast(errMsg(e), "error");
+      if (denied(e) && canAdmin(connId)) toast(`No tienes permiso para abrir «${basename(path)}»`, "error", 9000, ["Abrir como administrador", () => openFileAdmin(connId, path)]);
+      else toast(errMsg(e), "error");
       return null;
     }
     if (doc.binary) {
@@ -651,7 +653,7 @@ export class Workspace {
     this.fillFromDoc(t, doc);
     t.mtime = doc.modified || 0;
     this.addTab(t);
-    addRecent({ path, kind: "remote", connId, connName });
+    addRecent({ path, kind: "remote", connId: baseId(connId), connName });
     api.historyAdd(t.historyKey(), t.displayPath(), doc.text, "descargado", "").catch(() => {});
     return t;
   }
@@ -970,11 +972,22 @@ export class Workspace {
         return m;
       }
       if (errCode(e) !== "unsafe_replace") throw e;
+      const admin = canAdmin(s.connId);
       const r = await ask("Este archivo no se puede cambiar de forma segura", `${errMsg(e)}\n\nSi escribes encima y se corta la conexión, puede quedar a medias. Antes se guarda en este equipo una copia de lo que hay ahora. En esta pestaña no se volverá a preguntar.`, [
         { label: "Cancelar", value: "no" },
         { label: "Escribir encima", value: "over", danger: true },
-        { label: "Guardar aquí…", value: "here", primary: true },
+        { label: "Guardar aquí…", value: "here", primary: !admin },
+        ...(admin ? [{ label: "Guardar como administrador", value: "sudo", primary: true }] : []),
       ], "no");
+      if (r === "sudo") {
+        // Se queda abierta como administrador: las siguientes ya no preguntan.
+        const a = await asAdmin(s.connId);
+        if (!a) return null;
+        s.connId = a;
+        s.connName = app.remote.conns.find((c) => c.id === a)?.name || s.connName;
+        t.group?.renderTabs();
+        return await api.sftpWriteText(a, path, text, t.encoding, t.eol);
+      }
       if (r === "over") return overwrite();
       if (r === "here") {
         const local = await saveDialog({ defaultPath: basename(path), title: "Guardar una copia en este equipo" });
@@ -1507,6 +1520,10 @@ export class Workspace {
     this.changed();
   }
 
+  /** 2.5: el historial de un archivo, si no está ya abierto. */
+  showHistory(t: Tab) {
+    if (t instanceof TextTab && !t.historyOpen) this.toggleHistory(t);
+  }
   toggleHistory(t: Tab | null = this.active) {
     if (!(t instanceof TextTab) || !t.historyKey()) return;
     t.historyOpen = !t.historyOpen;

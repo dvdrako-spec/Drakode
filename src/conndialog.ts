@@ -90,7 +90,7 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
     const prodRow = h("label", { style: { display: "flex", gap: "8px", alignItems: "center", cursor: "pointer" }, "data-tip": "La terminal pide confirmación antes de reboot, rm, kill… (la lista está en Ajustes › Conexiones) y la pestaña se ve en rojo." },
       prod, h("span", null, "Equipo en producción (confirmar antes de comandos peligrosos)"));
 
-    const sshConns = rv.conns.filter((x) => x.protocol === "ssh" && x.id !== c.id);
+    const sshConns = rv.conns.filter((x) => x.protocol === "ssh" && !x.elevated && x.id !== c.id);
     const connSelect = (value: string, none: string) =>
       h("select.input", null, h("option", { value: "" }, none), ...sshConns.map((x) => h("option", { value: x.id, selected: x.id === value }, `${x.name} · ${x.host}`))) as HTMLSelectElement;
     const jump = connSelect(c.jump, "Directo");

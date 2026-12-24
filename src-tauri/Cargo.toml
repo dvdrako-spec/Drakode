@@ -79,7 +79,7 @@ pageant = "0.2"
 webview2-com = "0.39"
 windows-core = "0.62"
 # Lector de texto de Windows para el escritorio remoto (2.5).
-windows = { version = "0.62", features = ["Media_Ocr", "Graphics_Imaging", "Storage_Streams", "Foundation_Collections"] }
+windows = { version = "0.62", features = ["Media_Ocr", "Graphics_Imaging", "Storage_Streams", "Foundation_Collections", "UI_Notifications", "Data_Xml_Dom"] }
 # RDP con servidores antiguos (TLS 1.0/1.1 o cifrados viejos): el TLS de
 # Windows (SChannel), el mismo que usa mstsc, cuando rustls no puede.
 tokio-native-tls = "0.3"
@@ -87,6 +87,8 @@ tokio-native-tls = "0.3"
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 # Actualización automática desde GitHub Releases (firma minisign, ver release.yml).
 tauri-plugin-updater = "2.14"
+# Un atajo que trae Drakode desde cualquier programa (2.5).
+tauri-plugin-global-shortcut = "2"
 
 [dev-dependencies]
 tempfile = "3"

@@ -11,7 +11,7 @@ const ID: &str = "drakode-tray";
 
 // `get_window` y no `get_webview_window`: con una pestaña web abierta la ventana
 // tiene varios navegadores dentro y la segunda no la encuentra.
-fn show_main(app: &AppHandle) {
+pub fn show_main(app: &AppHandle) {
     if let Some(w) = app.get_window("main") {
         let _ = w.unminimize();
         let _ = w.show();

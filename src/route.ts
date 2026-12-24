@@ -103,7 +103,7 @@ function candidates(c: Conn): Conn[] {
   const on = (x: Conn) => app.remote.connected.has(x.id);
   const quiet = (x: Conn) => on(x) || (lastUsed(x.id) > 0 && (x.auth === "agent" || (x.secretSource === "bitwarden" && !!x.secretRef && bwState(ofTeam(x)).unlocked)));
   const rank = (x: Conn) => (on(x) ? 0 : 2) + (x.kind === "mxone" ? 0 : 1);
-  return app.remote.conns.filter((x) => isSsh(x) && x.id !== c.id && clientKey(clientName(x)) === client && !searching.has(x.id) && !passes(x, c.id) && quiet(x)).sort((a, b) => rank(a) - rank(b)).slice(0, 4);
+  return app.remote.conns.filter((x) => isSsh(x) && !x.elevated && x.id !== c.id && clientKey(clientName(x)) === client && !searching.has(x.id) && !passes(x, c.id) && quiet(x)).sort((a, b) => rank(a) - rank(b)).slice(0, 4);
 }
 
 /**
@@ -204,7 +204,7 @@ export async function setClientHop(client: string, via: string) {
 export function clientHopMenu(client: string): MenuItem {
   const cur = clientHop(client);
   const mark = (on: boolean, label: string) => `${on ? "✓ " : ""}${label}`;
-  const own = app.remote.conns.filter((c) => isSsh(c) && clientKey(clientName(c)) === clientKey(client));
+  const own = app.remote.conns.filter((c) => isSsh(c) && !c.elevated && clientKey(clientName(c)) === clientKey(client));
   return {
     label: "Pasar por",
     items: [
@@ -227,7 +227,7 @@ export function connHopMenu(c0: Conn): MenuItem | null {
     if (!id) await learn(c, null);
     else await app.remote.reloadConns();
   };
-  const list = app.remote.conns.filter((x) => isSsh(x) && x.id !== c.id && clientKey(clientName(x)) === clientKey(clientName(c)) && !passes(x, c.id));
+  const list = app.remote.conns.filter((x) => isSsh(x) && !x.elevated && x.id !== c.id && clientKey(clientName(x)) === clientKey(clientName(c)) && !passes(x, c.id));
   return {
     label: "Pasar por",
     items: [

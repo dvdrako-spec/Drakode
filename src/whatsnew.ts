@@ -12,9 +12,9 @@ import { h } from "./util";
 /** Tres líneas por versión: lo que más se nota. */
 const NOTES: Record<string, string[]> = {
   "2.5.0": [
-    "La bóveda de la empresa sale en «Equipo», aparte de tus conexiones y a la vez que tu cuenta personal. Se conecta en Ajustes › Bitwarden.",
-    "Ctrl+Tab enseña las pestañas en miniatura y Ctrl+Mayús+A, todas las sesiones por cliente. Si una se corta, el aviso va encima de ella, con la cuenta atrás.",
-    "La página del cliente tiene los datos de su VPN para copiar y sus capturas, grabaciones e informes en miniatura. Las líneas de color siguen ahí al volver a abrir el archivo.",
+    "Escritorio remoto: copia y pega archivos e imágenes, oye el sonido, copia texto de la pantalla y escribe como teclado donde no se puede pegar. Y consultas SQL de solo lectura con clic derecho en un servidor Windows.",
+    "Servidores: abre archivos como administrador, mira qué llena el disco, reinicia y vuelve a entrar solo, y cambia una contraseña caducada guardándola en tu Bitwarden. En el menú ⋯ de la terminal, «Avísame».",
+    "La bóveda de la empresa sale en «Equipo» (Ajustes › Bitwarden). Ctrl+Tab enseña miniaturas, Ctrl+Mayús+A todas las sesiones y Ctrl+Alt+K trae Drakode desde cualquier programa.",
   ],
   "2.4.0": [
     "Usuario y contraseña se piden en la propia pestaña, y se pueden guardar en tu Bitwarden personal. Si no llega directo, Drakode busca otro camino o espera a que el equipo responda.",

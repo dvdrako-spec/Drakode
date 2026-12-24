@@ -14,6 +14,18 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 - Ctrl+Tab enseña las pestañas en miniatura mientras se mantiene Ctrl, y con las flechas se cambia de cliente.
 - Pase de acceso en la página del cliente: puerta de enlace, puerto, usuario y contraseña de su VPN, cada uno con su botón de copiar, y los pasos para entrar.
 - Las líneas y los textos marcados con color en el editor y en los registros se conservan al volver a abrir el archivo.
+- Escritorio remoto: copiar y pegar archivos e imágenes en los dos sentidos, sonido del equipo remoto, copiar el texto de una zona de la pantalla (lo lee Windows en este equipo) y escribir lo copiado como si se tecleara, para la pantalla de entrada y las consolas donde no se puede pegar.
+- Consultas SQL de solo lectura a SQL Server, directas o por el túnel del cliente: tablas, resultados y exportar a CSV. Cada consulta se deshace al terminar y no bloquea a nadie.
+- Archivos de un servidor como administrador, con `sudo`: abrir, editar y guardar lo que solo puede tocar root.
+- Qué llena el disco: discos, carpetas y archivos más grandes de un servidor.
+- Al subir un archivo encima de otro, el que había queda en «Versiones anteriores».
+- Terminal: aviso de Windows al terminar un comando o al salir un texto, quién más está dentro al entrar, reiniciar un equipo y volver a entrar solo, y cambiar la contraseña (también si ha caducado) guardándola en Bitwarden.
+- Atajo de Windows que trae Drakode desde cualquier programa y abre el buscador (Ctrl+Alt+K, se cambia en Ajustes).
+- Volver a la versión anterior desde Ajustes › Acerca de Drakode, con la firma comprobada, y copia de conexiones y ajustes antes de cada actualización.
+
+### Corregido
+- La huella de cada servidor se recuerda por cliente: dos clientes con la misma IP ya no se confunden.
+- La auditoría da por buenos los casos que Drakode ya resolvía de otra manera, y PowerShell como administrador puede abrirse dentro de Drakode si `sudo` de Windows 11 está activado.
 
 ### Cambiado
 - Al conectar, los pasos van sobre una línea con lo que tarda cada uno. Si uno falla, la línea se para ahí.

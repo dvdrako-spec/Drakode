@@ -579,6 +579,12 @@ pub async fn open_with(conn: &Conn, secret: Option<Secret>, accept: Option<Strin
 
 const AUTH_TIMEOUT: Duration = Duration::from_secs(60);
 
+/// 2.5: tras la contraseña, ¿pide otra nueva? (caducada, sin llegar a la terminal).
+fn new_password_wanted(prompt: &str) -> bool {
+    let p = prompt.to_lowercase();
+    ["new password", "current password", "(current)", "contraseña nueva", "nueva contraseña", "contraseña actual", "old password"].iter().any(|x| p.contains(x))
+}
+
 /// Autenticación «keyboard-interactive» con la contraseña de la conexión.
 async fn keyboard_auth(handle: &mut client::Handle<Client>, user: &str, pw: &Secret) -> CmdResult<bool> {
     use client::KeyboardInteractiveAuthResponse as R;
@@ -592,6 +598,12 @@ async fn keyboard_auth(handle: &mut client::Handle<Client>, user: &str, pw: &Sec
             R::InfoRequest { prompts, .. } => prompts,
         };
         if sent && !prompts.is_empty() {
+            if new_password_wanted(&prompts[0].prompt) {
+                return Err(E::code(
+                    "auth_failed",
+                    "La contraseña ha caducado y este equipo la pide antes de dejar entrar: cámbiala con «ssh» desde PowerShell y vuelve a conectar",
+                ));
+            }
             return Err(E::code("auth_failed", format!("El servidor pide otro dato además de la contraseña: «{}»", prompts[0].prompt.trim())));
         }
         sent |= prompts.iter().any(|p| !p.echo);
@@ -1713,7 +1725,7 @@ mod legacy_tests {
 /// DRAKODE_TEST_HOST=127.0.0.1 DRAKODE_TEST_PORT=2222 DRAKODE_TEST_USER=u DRAKODE_TEST_PASS=p
 /// DRAKODE_TEST_KEY=/ruta/clave DRAKODE_TEST_KEYPASS=frase cargo test -- --ignored sftp_real
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use tokio::io::AsyncWriteExt;
 
@@ -1769,7 +1781,7 @@ mod tests {
         }
     }
 
-    fn test_conn() -> Conn {
+    pub fn test_conn() -> Conn {
         Conn {
             id: "prueba".into(),
             name: "prueba".into(),

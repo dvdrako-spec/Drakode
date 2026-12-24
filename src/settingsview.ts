@@ -170,6 +170,41 @@ class SettingsTab extends CustomTab {
     if (!any) this.body.appendChild(h("p.desc", null, `Nada en Ajustes contiene «${q}».`));
   }
 
+  /** 2.5: recuadro que aprende el atajo que se pulsa. */
+  private keyField(): HTMLElement {
+    const show = () => (settings.globalKey ?? "Ctrl+Alt+K") || "Ninguno";
+    const b = h("button.btn.small.mono", { type: "button", "aria-label": "Atajo para traer Drakode" }, show());
+    const set = async (k: string) => {
+      const { setGlobalKey } = await import("./tray");
+      const old = settings.globalKey;
+      try {
+        await setGlobalKey(k);
+        update({ globalKey: k });
+      } catch (e) {
+        toast(errMsg(e), "error", 7000);
+        setGlobalKey(old ?? "Ctrl+Alt+K").catch(() => {});
+      }
+      b.textContent = show();
+      b.blur();
+    };
+    b.addEventListener("focus", () => (b.textContent = "Pulsa las teclas…"));
+    b.addEventListener("blur", () => (b.textContent = show()));
+    b.addEventListener("keydown", (e) => {
+      if (e.key === "Tab") return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === "Escape") return b.blur();
+      if (e.key === "Delete" || e.key === "Backspace") return void set("");
+      const m = /^(?:Key([A-Z])|Digit(\d)|(F\d{1,2})|(Space))$/.exec(e.code);
+      if (!m) return;
+      const mods = [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift"].filter(Boolean);
+      // Sin Ctrl ni Alt dejaría esa tecla sin usar en todo Windows.
+      if (!e.ctrlKey && !e.altKey) return toast("Tiene que llevar Ctrl o Alt");
+      set([...mods, m[1] || m[2] || m[3] || m[4]].join("+"));
+    });
+    return b;
+  }
+
   private row(label: string, desc: string, control: HTMLElement) {
     this.body.appendChild(h("div.srow", null, h("div.sl", null, h("b", null, label), desc ? h("span", null, desc) : null), control));
   }
@@ -203,6 +238,7 @@ class SettingsTab extends CustomTab {
 
   private general() {
     this.body.append(h("h2", null, "General"), h("p.desc", null, "Aspecto de Drakode."));
+    this.row("Atajo para traer Drakode", "Desde cualquier programa de Windows, trae Drakode y abre el buscador de Ctrl K. Pulsa en el recuadro y luego las teclas; Supr lo quita.", this.keyField());
     this.row("Tema", "Claro, oscuro o el de Windows.", this.select(settings.theme, [["system", "Automático (como Windows)"], ["light", "Claro"], ["dark", "Oscuro"]], (v) => update({ theme: v })));
     this.row("Efecto Mica", "Fondo translúcido de Windows 11 en el marco de la ventana. En Windows 10, en máquinas virtuales o sin tarjeta gráfica se queda el color sólido.", this.toggle(settings.mica, (v) => update({ mica: v })));
     this.row("Efectos animados", "El logo al arrancar, al conectar y si se corta la sesión, la llave de Bitwarden y el ✓ de las subidas. «Automático» los quita solo en máquinas virtuales, en PCs justos y si Windows tiene las animaciones desactivadas.", this.select(settings.effects || "auto", [["auto", "Automático"], ["on", "Siempre"], ["off", "Nunca"]], (v) => update({ effects: v })));
@@ -396,6 +432,7 @@ class SettingsTab extends CustomTab {
     this.row("mstsc en grande", "Cómo sale el Escritorio remoto de Windows: en el monitor donde está Drakode, a pantalla completa o maximizado.", this.select(settings.rdpExternal || "full", [["full", "Pantalla completa"], ["max", "Maximizado"]], (v) => update({ rdpExternal: v })));
     this.row("Si falla el escritorio integrado, abrir mstsc", "Avisa del motivo y abre el Escritorio remoto de Windows por el mismo camino (túnel incluido).", this.toggle(settings.rdpFallback !== false, (v) => update({ rdpFallback: v })));
     this.row("Escritorio remoto con poco ancho de banda", "Para VPN lentas: sin fondo de escritorio, temas ni animaciones y sin HiDPI; el equipo remoto manda mucho menos. También se puede activar en cada sesión (menú ⋯).", this.toggle(!!settings.rdpLowBandwidth, (v) => update({ rdpLowBandwidth: v })));
+    this.row("Quién más está dentro", "Al entrar por SSH, dice si hay otra persona conectada a ese equipo y desde dónde.", this.toggle(settings.whoInside !== false, (v) => update({ whoInside: v })));
     this.row("Sonido del escritorio remoto", "Lo que suena en el equipo remoto se oye aquí. Se puede quitar en cada sesión (menú ⋯). Con poco ancho de banda no se manda.", this.toggle(settings.rdpSound !== false, (v) => update({ rdpSound: v })));
     this.row("Escritorio remoto nítido en pantallas HiDPI", "Pide la resolución real de la pantalla y la escala de Windows (125 %, 150 %…). Desactívalo si la conexión es lenta.", this.toggle(settings.rdpHiDpi, (v) => update({ rdpHiDpi: v })));
     this.row("Webs de los equipos", "En una pestaña de Drakode (por el SSH del cliente, cookies separadas por cliente, certificados recordados) o en el navegador de Windows.", this.select(settings.webMode, [["tab", "En una pestaña"], ["browser", "En el navegador"]], (v) => update({ webMode: v })));
@@ -558,7 +595,8 @@ class SettingsTab extends CustomTab {
           h("div", { style: { flexGrow: "1", display: "flex", flexDirection: "column" } }, h("b", null, "Actualizaciones"),
             h("span", { style: { fontSize: "12px", color: "var(--muted)" } }, "Al arrancar se mira si hay una versión nueva en GitHub. Antes de instalarla se comprueba su firma.")),
           this.toggle(settings.autoUpdate, (v) => update({ autoUpdate: v })),
-          h("button.btn.small", { onclick: () => import("./updates").then((m) => m.checkForUpdates(true)) }, "Buscar ahora"))),
+          h("button.btn.small", { onclick: () => import("./updates").then((m) => m.checkForUpdates(true)) }, "Buscar ahora"),
+          h("button.btn.small", { onclick: () => import("./updates").then((m) => m.goBackVersion()) }, "Volver a la versión anterior…"))),
       h("div.box", null,
         h("b", null, "Atajos principales"),
         h("div", { style: { display: "grid", gridTemplateColumns: "180px 1fr", gap: "6px 12px", fontSize: "12.5px" } },

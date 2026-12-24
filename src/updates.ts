@@ -76,6 +76,47 @@ export async function checkForUpdates(manual = false) {
   }
 }
 
+/** 2.5: vuelve a la versión que había antes de actualizar, con la misma comprobación de firma. */
+export async function goBackVersion() {
+  if (busy) return;
+  const p = await api.previousVersion().catch(() => ({ version: "", copy: "" }));
+  if (!p.version) return toast("No hay una versión anterior a la que volver.");
+  const now = await api.version().catch(() => "");
+  const portable = await api.appPaths().then((x) => x.portable).catch(() => false);
+  const r = await ask(`¿Volver a Drakode ${p.version}?`, portable
+    ? `Estás usando la versión portable: descarga Drakode_${p.version}_x64_portable.exe y cámbiala por esta.`
+    : `Se descarga de GitHub, se comprueba su firma y se instala. Drakode se cierra y se vuelve a abrir. Tus conexiones y ajustes se quedan, y no se te volverá a ofrecer la ${now}.${p.copy ? `\n\nHay una copia de cómo estaban antes de actualizar en:\n${p.copy}` : ""}`,
+    [{ label: "Cancelar", value: "no" }, { label: portable ? "Abrir descargas" : `Volver a la ${p.version}`, value: "go", primary: true }], "no");
+  if (r !== "go") return;
+  if (portable) {
+    const { openUrl } = await import("@tauri-apps/plugin-opener");
+    return void openUrl(`https://github.com/dvdrako-spec/Drakode/releases/tag/v${p.version}`).catch(() => toast(RELEASES));
+  }
+  if (!(await app.remote.confirmQuit()) || !(await app.ws.confirmQuit())) return;
+  busy = true;
+  const id = "previous";
+  const { listen } = await import("@tauri-apps/api/event");
+  const { setTask, endTask } = await import("./tasks");
+  const off = await listen<number>("previous-progress", (e) => setTask({ id, label: `Descargando Drakode ${p.version}`, detail: `${e.payload} %`, progress: e.payload / 100 }));
+  try {
+    app.ws.saveSession();
+    const before = settings.skipVersion;
+    update({ skipVersion: now });
+    if (!(await flushSettings())) return;
+    setTask({ id, label: `Descargando Drakode ${p.version}`, detail: "", progress: null });
+    await api.installPrevious().catch((e) => {
+      update({ skipVersion: before });
+      throw e;
+    });
+  } catch (e) {
+    toast(`No se pudo volver a la ${p.version}: ${errMsg(e)}`, "error", 9000);
+  } finally {
+    off();
+    endTask(id);
+    busy = false;
+  }
+}
+
 /** Al arrancar, si está activado, se mira sin molestar (unos segundos después). */
 export function scheduleUpdateCheck() {
   if (!settings.autoUpdate) return;

@@ -35,6 +35,7 @@ mod sshconfig;
 mod sshx;
 mod store;
 mod sync;
+mod system;
 mod term;
 mod tools;
 mod transfers;
@@ -325,6 +326,7 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .manage(sftp::Sftp::default())
         .manage(logs::Logs::default())
         .manage(Arc::new(transfers::Transfers::default()))
@@ -339,7 +341,7 @@ pub fn run() {
         .setup(|app| {
             mark("rust");
             // Antes de nada: traer los datos de Nodo (nombre hasta la 1.3.0) si es la primera vez.
-            let _ = store::app_dir();
+            system::note_version(&store::app_dir(), env!("CARGO_PKG_VERSION"));
             if let Ok(dir) = app.path().resource_dir() {
                 bitwarden::set_resource_dir(dir);
             }
@@ -377,6 +379,10 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             set_mica,
+            system::notify,
+            system::global_key_set,
+            system::previous_version,
+            system::install_previous,
             diag::conn_diagnose,
             gpu_info,
             clip::clip_seq,

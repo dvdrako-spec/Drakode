@@ -49,6 +49,14 @@ jobs:
   # servidor OpenSSH en Linux con contraseña y con clave ed25519 protegida.
   sftp-real:
     runs-on: ubuntu-latest
+    # 2.5: las consultas SQL se prueban contra un SQL Server de verdad.
+    services:
+      sql:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: "Y"
+          MSSQL_SA_PASSWORD: Prueba-2026x
+        ports: ["1433:1433"]
     steps:
       - uses: actions/checkout@v4
 
@@ -66,8 +74,10 @@ jobs:
       - name: Servidor SSH de prueba
         run: bash .github/scripts/sshd-prueba.sh
 
-      - name: Pruebas contra el servidor (sftp_real, transfers_real)
+      - name: Pruebas contra el servidor (sftp_real, transfers_real, sql_real…)
         working-directory: src-tauri
+        env:
+          DRAKODE_TEST_SQL_PASS: Prueba-2026x
         run: xvfb-run -a cargo test --lib -- --ignored --nocapture --test-threads=1 _real
 
       # Los tipos de src/bindings salen de Rust (ts-rs): si alguien cambia una
@@ -116,6 +126,8 @@ jobs:
         run: node tests/ui/efectos.mjs capturas
       - name: Conexiones (rutas, acceso, túneles y Bitwarden)
         run: node tests/ui/conexiones.mjs capturas
+      - name: Funciones de la 2.5 (administrador, disco, avisos, contraseña, SQL…)
+        run: node tests/ui/funciones.mjs capturas
       - uses: actions/upload-artifact@v4
         if: always()
         with:

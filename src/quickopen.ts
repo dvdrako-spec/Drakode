@@ -118,7 +118,7 @@ export async function quickOpen(global = false) {
       },
     };
   };
-  for (const c of app.remote.conns) base.push(connItem(c));
+  for (const c of app.remote.conns) if (!c.elevated) base.push(connItem(c));
 
   /**
    * 2.3: «mxone de cliente ejemplo»: la conexión, lo demás de ese cliente y su página.

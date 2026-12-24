@@ -243,6 +243,10 @@ export const api = {
   /** 2.5: esta vez por otra SSH, sin guardar nada ("" = como siempre). */
   routeCheck: (hop: string, host: string, port: number) => invoke<number>("route_check", { hop, host, port }),
   /** 2.4: entrar ahora con otro usuario o entrada de Bitwarden (null: como está guardada). */
+  notify: (title: string, body: string, key: string) => invoke<void>("notify", { title, body, key }),
+  globalKeySet: (key: string) => invoke<void>("global_key_set", { key }),
+  previousVersion: () => invoke<{ version: string; copy: string }>("previous_version"),
+  installPrevious: () => invoke<void>("install_previous"),
   connLogin: (connId: string, user: string | null, item = "", keep = false) => invoke<void>("conn_login", { connId, user, item, keep }),
   tunnelStop: (connId: string, key: string) => invoke<void>("tunnel_stop", { connId, key }),
   sshKeygen: (path: string, passphrase: string, comment: string) =>

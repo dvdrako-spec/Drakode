@@ -88,7 +88,7 @@ export function searchConns(conns: Conn[], query: string): ConnSearch {
   const none: ConnSearch = { hits: [], client: "", rest: [], missing: [] };
   const qs = words(query);
   if (!qs.length) return none;
-  const docs = index(conns.filter((c) => !c.temporary));
+  const docs = index(conns.filter((c) => !c.temporary && !c.elevated));
   const hits: { d: Doc; score: number; byClient: boolean }[] = [];
   for (const d of docs) {
     let score = 0;

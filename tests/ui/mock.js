@@ -109,6 +109,9 @@
       return { image: "", text: "admin@mxone:~$ systemctl --failed\n  UNIT           LOAD   ACTIVE SUB\n  snmpd.service  loaded failed failed\nadmin@mxone:~$ sudo systemctl restart snmpd", secs: /\.cast$/.test(path) ? 245 : 0 };
     },
     conn_login: () => null,
+    ssh_who: () => [],
+    conn_temp: ({ conn }) => { const c = { ...conn, temporary: true }; conns.push(c); return c; },
+    previous_version: () => ({ version: "", copy: "" }),
     bw_account: () => account,
     bw_logout: () => { account = { email: "", server: "", writable: false }; return null; },
     bw_save: () => ({ state: "saved", itemId: "n1" }),

@@ -617,6 +617,14 @@ pub fn forget(app: &AppHandle, conn_id: &str) {
 fn connector_err(e: &ironrdp_connector::ConnectorError) -> E {
     let m = format!("{e}");
     let low = m.to_lowercase();
+    // 2.5: el motivo de Windows viene en la causa (NTSTATUS), no en el mensaje.
+    let why = format!("{e:?}").to_lowercase();
+    if ["password_expired", "password_must_change", "passwordexpired", "passwordmustchange", "0xc0000071", "0xc0000224", "3221225585", "3221226020"]
+        .iter()
+        .any(|x| why.contains(x))
+    {
+        return E::code("auth_failed", "La contraseña de este usuario ha caducado: hay que cambiarla en Windows (o con mstsc, si el equipo lo deja)");
+    }
     if low.contains("logon") || low.contains("credssp") || low.contains("authentication") || low.contains("access denied") || low.contains("sec_e_logon") {
         return E::code("auth_failed", "Usuario o contraseña no aceptados por el equipo");
     }
@@ -977,7 +985,7 @@ mod tests {
     /// DRAKODE_TEST_RDP=usuario:contraseña:pantalla (p. ej. drakode:prueba:10).
     #[tokio::test(flavor = "multi_thread")]
     #[ignore]
-    async fn rdp_real() {
+    async fn rdp_manual() {
         let v = std::env::var("DRAKODE_TEST_RDP").unwrap();
         let [user, pass, display] = v.split(':').collect::<Vec<_>>()[..] else { panic!("usuario:contraseña:pantalla") };
         let conn: crate::sftp::Conn =

@@ -5,6 +5,7 @@ import { h } from "./util";
 const SHEET: [string, [string, string][]][] = [
   ["General", [
     ["Ctrl+K", "Buscar conexión, pestaña o IP (o escribir usuario@ip para conectar)"],
+    ["Ctrl+Alt+K", "Desde cualquier programa: traer Drakode y buscar (se cambia en Ajustes › General)"],
     ["Ctrl+B", "Esconder o enseñar el árbol de Conexiones"],
     ["Ctrl+E", "Cambiar entre Archivos (SFTP) y el editor"],
     ["Ctrl+,", "Ajustes"],

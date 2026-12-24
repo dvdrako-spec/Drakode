@@ -27,6 +27,8 @@ import { colorCommand, MORE_RE, OutputHighlighter, palette, splitPrompt } from "
 import { markFailed, markOk } from "./connstate";
 import { accessHost } from "./access";
 import { hopConn } from "./route";
+import { lasted, plain, tell, TextWatch, Watch } from "./notify";
+import { EXPIRED_RE } from "./passchange";
 import { CutStrip, cutTitle } from "./cutstrip";
 import { stripClient } from "./group";
 import { displayName } from "./names";
@@ -353,6 +355,85 @@ export class TerminalTab extends CustomTab {
     out.push({ icon: I.focus, label: "Pantalla completa", key: "F11", pressed: isFull(), run: () => setFull(!isFull()) });
     return out;
   }
+  // ----- 2.5: «Avísame» y cambio de contraseña -----
+  /** Quien quiera leer la salida según llega (cambio de contraseña). */
+  onText: ((text: string) => void) | null = null;
+  private watch: Watch | null = null;
+  private textWatch: TextWatch | null = null;
+  private endTimer = 0;
+  atPrompt = () => this.blocks.atPrompt();
+  focus = () => this.term.focus();
+  /** Escribe en el equipo sin pasar por avisos ni historial. */
+  raw(text: string) {
+    if (this.state === "open") api.termWrite(this.termId, text).catch(() => {});
+  }
+  private setWatch(w: Watch | null) {
+    this.watch = w;
+    this.textWatch = w?.kind === "text" ? new TextWatch(w.text) : null;
+    clearTimeout(this.endTimer);
+    this.group?.renderTabs();
+  }
+  private watchItems(): MenuItem[] {
+    if (this.watch) return [{ label: this.watch.kind === "end" ? "Ya no avisar al terminar" : `Ya no avisar cuando salga «${this.watch.text}»`, action: () => this.setWatch(null) }];
+    if (this.state !== "open") return [];
+    return [
+      ...(this.mode === "tail" ? [] : [{ label: "Avísame cuando termine", action: () => {
+        const busy = !this.atPrompt();
+        this.setWatch({ kind: "end", busy, t0: Date.now() });
+        toast(busy ? "Te aviso en cuanto termine" : "Te aviso cuando termine el próximo comando");
+        this.term.focus();
+      } }]),
+      { label: "Avísame cuando salga un texto…", action: async () => {
+        const text = await prompt("Avísame cuando salga", "Texto (da igual mayúsculas y tildes)", this.term.getSelection().trim().split("\n")[0].slice(0, 80), { okLabel: "Avisar" });
+        if (text?.trim()) this.setWatch({ kind: "text", text: text.trim() });
+        this.term.focus();
+      } },
+    ];
+  }
+  private watchOutput(text: string) {
+    this.onText?.(plain(text));
+    const w = this.watch;
+    if (!w) return;
+    if (w.kind === "text") {
+      const line = this.textWatch!.feed(text);
+      if (!line) return;
+      this.setWatch(null);
+      tell(this, `Ha salido «${w.text}» en ${displayName(this.conn.name)}`, line.slice(0, 200));
+      return;
+    }
+    // Ha terminado cuando el prompt vuelve y se queda quieto un momento.
+    clearTimeout(this.endTimer);
+    this.endTimer = window.setTimeout(() => {
+      if (this.watch !== w || !w.busy || !this.atPrompt()) return;
+      this.setWatch(null);
+      tell(this, `Ha terminado en ${displayName(this.conn.name)}`, `Ha tardado ${lasted(Date.now() - w.t0)}`);
+    }, 700);
+  }
+
+  // Contraseña caducada: el equipo lo dice al entrar.
+  private openedAt = 0;
+  private sawExpired = false;
+  private checkExpired(text: string) {
+    if (this.sawExpired || this.mode !== "ssh" || Date.now() - this.openedAt > 20_000 || !EXPIRED_RE.test(plain(text))) return;
+    this.sawExpired = true;
+    window.setTimeout(() => this.setBanner("La contraseña ha caducado y el equipo pide otra.", "error", ["Cambiarla y guardarla…", () => { this.setBanner("", ""); this.newPassword(true); }]), 300);
+  }
+  private newPassword(expired: boolean) {
+    import("./passchange").then((m) => m.changePassword(this, expired));
+  }
+
+  /** Quién más está dentro del equipo, en el mismo aviso de «Conectado». */
+  private async showInside(msg: string) {
+    if (this.mode !== "ssh" || settings.whoInside === false) return;
+    const id = this.termId;
+    const all = await api.sshWho(this.conn.id).catch(() => []);
+    if (!all.length || this.state !== "open" || this.termId !== id || this.sawExpired) return;
+    const m = await import("./admin");
+    const who = all.length === 1 ? `También está dentro ${m.whoText(all[0])}` : `También hay ${all.length} sesiones más: ${all.slice(0, 3).map(m.whoText).join(", ")}${all.length > 3 ? "…" : ""}`;
+    this.setBanner(`${msg} · ${who}`, this.guarded() ? "error" : "info");
+    if (!this.guarded()) this.bannerTimer = window.setTimeout(() => { if (this.state === "open") this.setBanner("", ""); }, 12_000);
+  }
+
   sessionMenu(): MenuItem[] {
     const items: MenuItem[] = [
       { label: app.ws.groups.length > 1 ? "Quitar la división" : "Dividir sesión", key: "Ctrl+\\", action: () => this.splitView() },
@@ -367,6 +448,11 @@ export class TerminalTab extends CustomTab {
       items.push({ label: "Escribir la contraseña (Bitwarden)", key: "Ctrl+Mayús+P", action: () => this.typeSecret() });
       items.push({ label: "Abrir SFTP de esta conexión", key: "Ctrl+E", action: () => import("./filestab").then((m) => m.openFiles(this.conn.id)) });
       items.push({ label: "Túneles…", action: () => import("./tunnelspanel").then((m) => m.openTunnels(this.conn)) });
+    }
+    items.push(...this.watchItems());
+    if (this.mode === "ssh") {
+      if (this.state === "open") items.push({ label: "Cambiar la contraseña…", action: () => (this.atPrompt() || this.sawExpired ? this.newPassword(this.sawExpired && !this.atPrompt()) : toast("Termina antes lo que está corriendo en la terminal")) });
+      items.push({ label: "Reiniciar y volver a entrar…", action: () => import("./admin").then((m) => m.rebootAndBack(this.conn)) });
     }
     if (this.mode !== "tail") items.push({ label: "Duplicar la sesión", key: "Ctrl+Mayús+D", action: () => this.duplicate() });
     items.push(this.editorItem());
@@ -405,6 +491,7 @@ export class TerminalTab extends CustomTab {
   badge() {
     if (this.rec) return { text: "● GRAB", tip: "Grabando la sesión para reproducirla (menú ⋯ › Parar la grabación)" };
     const rec = this.state === "open" && !!this.logFile;
+    if (this.watch && !this.guarded()) return { text: "AVISO", tip: this.watch.kind === "end" ? "Te avisa cuando termine (menú ⋯)" : `Te avisa cuando salga «${this.watch.text}» (menú ⋯)` };
     if (this.guarded()) return { text: rec ? "PROD · REC" : "PROD", tip: `Equipo en producción: se pide confirmación antes de comandos peligrosos${rec ? `. Grabando la sesión en ${this.logFile}` : ""}` };
     return rec ? { text: "REC", tip: `Grabando la sesión en ${this.logFile}` } : null;
   }
@@ -692,6 +779,9 @@ export class TerminalTab extends CustomTab {
           if (this.state === "open") this.setBanner("", "");
         }, 4000);
       }
+      this.openedAt = Date.now();
+      this.sawExpired = false;
+      this.showInside(msg + (this.guarded() ? " · EQUIPO EN PRODUCCIÓN" : ""));
       if (this.group?.active === this) this.term.focus();
       const first = early.get(this.termId);
       early.delete(this.termId);
@@ -737,6 +827,8 @@ export class TerminalTab extends CustomTab {
         }
         text = demo.demoText(text);
       }
+      this.watchOutput(text);
+      this.checkExpired(text);
       this.rec?.output(text);
       const alt = this.term.buffer.active.type === "alternate";
       if (settings.termHighlight && !alt) {
@@ -753,6 +845,10 @@ export class TerminalTab extends CustomTab {
       this.term.write(this.hl.flush());
       live.delete(ev.id);
       this.state = "closed";
+      if (this.watch) {
+        this.setWatch(null);
+        tell(this, `Se ha cerrado la sesión de ${displayName(this.conn.name)}`, "Estaba pendiente de avisarte.");
+      }
       this.checkAsk();
       if (ev.dropped && this.mode !== "local") {
         this.setCut(true);
@@ -961,7 +1057,10 @@ export class TerminalTab extends CustomTab {
       if (d.includes("\r")) this.restart();
       return;
     }
-    if (d.includes("\r")) this.blocks.mark();
+    if (d.includes("\r")) {
+      this.blocks.mark();
+      if (this.watch?.kind === "end" && !this.watch.busy) Object.assign(this.watch, { busy: true, t0: Date.now() });
+    }
     if (d === "\r") this.paintCommand();
     // 1.8: historial por cliente (lo escrito en la línea, al pulsar Intro).
     if (this.mode === "ssh" && d.includes("\r")) {
@@ -1459,6 +1558,7 @@ export class TerminalTab extends CustomTab {
     this.disposed = true;
     this.unhost();
     clearTimeout(this.askTimer);
+    clearTimeout(this.endTimer);
     this.offSettings();
     clearInterval(this.reconnectTimer);
     clearInterval(this.tunTimer);

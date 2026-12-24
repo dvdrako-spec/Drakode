@@ -329,3 +329,23 @@ body.pres .now{display:none!important}
 .sql-msg{display:grid;justify-items:center;gap:14px;max-width:440px;text-align:center}.sql-msg p{margin:0}
 @container (max-width:700px){.sql-side{width:170px}}
 .ktile.k-sql{--kc:#d9a35b}.cicon.sql{color:#c98a2b}
+
+/* 2.5: qué llena el disco */
+.dk-tab{flex:1;min-height:0;overflow:auto;background:var(--bg)}
+.dk-in{max-width:880px;margin:0 auto;padding:24px 28px 40px;display:grid;gap:18px}
+.dk-vols{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px}
+.dk-vol{display:grid;gap:4px;padding:12px 14px;border:1px solid var(--border);border-radius:8px;background:none;color:var(--text);text-align:left;font:13px var(--font-ui);cursor:pointer}
+.dk-vol:hover{background:var(--hover)}.dk-vol span{color:var(--muted);font-size:12.5px}
+.dk-vol>i,.dk-bar{display:block;height:4px;border-radius:2px;background:var(--border);overflow:hidden}.dk-vol>i{margin-top:4px}
+.dk-vol i i,.dk-bar i{display:block;height:100%;background:var(--accent)}.dk-vol.warn i i{background:var(--warn,#d99a2b)}.dk-vol.bad i i{background:var(--danger)}
+.dk-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.dk-crumbs{display:flex;flex-wrap:wrap}.dk-crumbs button{padding:3px 7px;border:0;border-radius:5px;background:none;color:var(--text);font:14px var(--font-mono);cursor:pointer}.dk-crumbs button:hover{background:var(--hover)}
+.dk-crumbs button+button:not(:nth-child(2))::before{content:"/";color:var(--muted);margin:0 9px 0 -9px}
+.dk-list{display:grid;gap:1px;justify-items:start}.dk-list p{margin:0 0 8px}
+.dk-part{display:flex;align-items:center;gap:12px;flex-wrap:wrap;color:var(--muted);font-size:13px}
+.dk-row{display:grid;grid-template-columns:18px minmax(0,1fr) 160px 84px;align-items:center;gap:12px;width:100%;padding:7px 8px;border:0;border-radius:6px;background:none;color:var(--text);font:13.5px var(--font-ui);text-align:left;cursor:pointer}
+.dk-row:hover,.dk-row:focus-visible{background:var(--hover)}.dk-row svg{width:16px;height:16px;color:var(--muted)}
+.dk-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.dk-size{text-align:right;font-variant-numeric:tabular-nums}
+
+/* 2.5: cambiar la contraseña */
+.pc-row{display:flex;gap:6px}.pc-row .input{flex:1;font-family:var(--font-mono);font-size:15px}

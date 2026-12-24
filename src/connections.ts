@@ -398,7 +398,7 @@ export class ConnPanel implements SidePanel {
   /** Conexiones que pasan el filtro. */
   private visible(): Conn[] {
     const q = this.filter.value.trim().toLowerCase();
-    return app.remote.conns.filter((c) => this.passOnly(c) && (!q || `${c.name} ${c.host} ${c.group} ${c.user} ${c.url} ${c.notes}`.toLowerCase().includes(q)));
+    return app.remote.conns.filter((c) => !c.elevated && !(c.temporary && c.id.startsWith("sql-")) && this.passOnly(c) && (!q || `${c.name} ${c.host} ${c.group} ${c.user} ${c.url} ${c.notes}`.toLowerCase().includes(q)));
   }
 
   onShow() {
@@ -615,6 +615,8 @@ export class ConnPanel implements SidePanel {
         } },
       );
       openMore.push({ label: "Una web por esta conexión…", action: () => openWebVia(c) });
+      openMore.push({ label: "Qué llena el disco", action: () => import("./diskview").then((m) => m.openDisk(c)) });
+      more.push({ label: "Reiniciar y volver a entrar…", action: () => import("./admin").then((m) => m.rebootAndBack(c)) });
       more.push({ label: "Copia de configuración", action: () => import("./backupcfg").then((m) => m.configBackup(c)) });
       more.push({ label: "Túneles…", action: () => openTunnels(c) });
       more.push({ label: "Instalar mi clave pública en el servidor…", action: () => import("./conndialog").then((m) => m.installPublicKey(c)) });
