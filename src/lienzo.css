@@ -182,3 +182,50 @@ body.pres .now{display:none!important}
 .queue-list .qrow.live{--ci:var(--text);background:var(--fill)!important;color:var(--text)!important;border-radius:6px;min-height:40px}.queue-list .qrow.live .bar{height:4px}
 /* Con Mica, el marco deja ver un poco el fondo de Windows. */
 :root.mica,:root.mica.has-client{--frame:color-mix(in srgb,var(--panel) 90%,transparent)!important}
+
+/* 2.5: vista general de las sesiones abiertas (Ctrl+Mayús+A) */
+.scrim.ov{display:block;padding:44px 48px 48px;overflow:auto;background:var(--bg);backdrop-filter:none;animation:ov-in .14s ease-out}
+@keyframes ov-in{from{opacity:0}}
+@media (prefers-reduced-motion:reduce){.scrim.ov{animation:none}}
+.ov header{display:flex;align-items:center;gap:24px;margin:0 0 28px}
+.ov h1{font-size:24px;font-weight:600;letter-spacing:-.012em;margin:0;flex:1}
+.ov header label{display:flex;align-items:center;gap:8px;width:300px;height:34px;padding:0 11px;border:1px solid var(--line2);border-radius:6px;color:var(--muted)}
+.ov header label:focus-within{border-color:var(--text-3)}
+.ov header svg{width:15px;height:15px;flex:none}
+.ov header input{flex:1;min-width:0;border:0;outline:0;background:none;color:var(--text);font:inherit;font-size:13px}
+.ov section{margin:0 0 30px}
+.ov h2{display:flex;align-items:center;gap:9px;font-size:14px;font-weight:550;margin:0 0 12px;color:var(--text)}
+.ov h2 i{width:8px;height:8px;border-radius:2px;background:var(--gc)}
+.ov h2 small{font-size:12.5px;font-weight:400;color:var(--muted)}
+.ov-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:18px}
+.ov-card{display:block;text-align:left;padding:0;border:1px solid var(--line2);border-radius:8px;background:none;color:var(--text);overflow:hidden;font:inherit;cursor:pointer}
+.ov-card:hover{border-color:var(--text-3)}
+.ov-card.now{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.ov-card:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.ov-shot{height:156px;padding:10px 12px;overflow:hidden;background:var(--fill);display:flex;flex-direction:column;justify-content:flex-end}
+.ov-shot.img{padding:0;justify-content:center}
+.ov-shot img,.ov-shot .tpeek-img{width:100%;height:100%;object-fit:contain;border-radius:0}
+.ov-shot .tpeek-text{font-size:9.5px;color:var(--text-2)}
+.ov-shot .tpeek-web{margin:auto;text-align:center}
+.ov-none{margin:auto;color:var(--muted);font-size:12.5px}
+.ov-cap{display:flex;align-items:center;gap:8px;padding:9px 12px;border-top:1px solid var(--line2);font-size:13px}
+.ov-cap b{flex:1;min-width:0;font-weight:550;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ov-cap small{font-size:12px;color:var(--muted)}
+.ov-dot{width:7px;height:7px;border-radius:50%;background:var(--danger);flex:none}
+.ov-dot.on{background:var(--ok)}
+.ov-dot.busy{background:var(--warn,#d9a441)}
+.ov-empty{color:var(--muted)}
+
+/* 2.5: material del cliente */
+.cp-material:empty{display:none}
+.cp-sec .cp-all{float:right;border:0;background:none;color:var(--muted);font:inherit;font-weight:400;cursor:pointer;padding:0}
+.cp-sec .cp-all:hover{color:var(--text)}
+.cp-mat{display:grid;grid-template-columns:84px minmax(0,1fr) auto;gap:14px;align-items:baseline;width:100%;padding:7px 0;border:0;border-top:1px solid var(--line);background:none;color:var(--text);font:inherit;font-size:13px;text-align:left;cursor:pointer}
+.cp-mat:first-child{border-top:0}
+.cp-mat .k,.cp-mat .w{color:var(--muted);font-size:12.5px}
+.cp-mat .n{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cp-mat:hover .n{text-decoration:underline;text-underline-offset:3px}
+.mat-top{display:flex;gap:12px;align-items:center;margin:0 0 10px}
+.mat-top .mat-chips{display:flex;gap:6px;flex-wrap:wrap;flex:1}
+.mat-top .input{width:210px}
+.mat-list{height:min(52vh,460px);overflow:auto}

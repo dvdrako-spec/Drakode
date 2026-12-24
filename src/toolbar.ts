@@ -333,6 +333,7 @@ export class Toolbar {
     // ----- Herramientas
     cur = tools;
     M(I.search, "Buscar conexión o pestaña…", "Ctrl+K", () => import("./palette").then((m) => m.openPalette()));
+    M(I.grid, "Sesiones abiertas", "Ctrl+Mayús+A", () => import("./overview").then((m) => m.openOverview()));
     if (t?.sessionRef()) M(I.split, "Sacar la pestaña a otra ventana", null, () => import("./detach").then((m) => m.detachTab(t)));
     if (text) M(I.format, "Hash del texto (MD5, SHA-1, SHA-256)…", null, () => { const w = app.ws.view; if (w) import("./npp").then((m) => m.hashDialog(w)); });
     M(I.terminal, "Reproducir una grabación…", null, () => import("./recorder").then((m) => m.pickRecording()));

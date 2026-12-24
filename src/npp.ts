@@ -149,6 +149,9 @@ export function markWithStyle(v: EditorView, style: number) {
   v.dispatch({ effects: addStyle.of({ style, text }) });
 }
 
+export const styleWords = (st: EditorState) => st.field(styles, false)?.words || [];
+export const addStyles = (words: { style: number; text: string }[]) => words.map((w) => addStyle.of(w));
+
 /** Textos marcados de este documento (para ver solo sus líneas). */
 export const stylesOf = (st: EditorState): DecorationSet => st.field(styles, false)?.decos || Decoration.none;
 export function styledRanges(st: EditorState, fn: (from: number, style: number) => void) {

@@ -14,6 +14,7 @@ mod history;
 mod ide;
 mod localfiles;
 mod logs;
+mod material;
 mod profiles;
 mod pruebas;
 mod rdm;
@@ -400,7 +401,11 @@ pub fn run() {
             routes::route_learn,
             routes::bridge_script,
             routes::route_bridge,
+            routes::route_vpn,
+            routes::route_here,
+            routes::route_once,
             routes::route_check,
+            material::client_material,
             sftp::conn_login,
             bwwrite::bw_account,
             bwwrite::bw_logout,

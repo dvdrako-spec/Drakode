@@ -14,7 +14,7 @@ import { displayName } from "./names";
 import { endTask, setTask } from "./tasks";
 import { markFailed, markOk } from "./connstate";
 import { askAccess, offerSave, syncOnce } from "./access";
-import { findRoute, hopOf, isBridge, loadRoutes, whyNot } from "./route";
+import { direct, findRoute, hopOf, isBridge, loadRoutes, whyNot } from "./route";
 import { basename, clear, dirname, errCode, errMsg, fmtDate, fmtSize, h, joinLocal, joinRemote, remoteParent, svg } from "./util";
 
 interface PaneState {
@@ -267,7 +267,11 @@ export class RemoteView {
       await findRoute(c);
     }
     try {
+      // 2.5: por la red local contesta al momento; si no, no se esperan los 20 s del SSH.
+      if (isBridge(id) && !this.connected.has(id) && !(await direct(c, 5000))) throw { code: "timeout", message: `Sin respuesta de ${c.host}` };
       const r = await api.sftpConnect(id, secret, accept, settings.keepAlive ?? 30);
+      const hop = hopOf(c);
+      if (hop && isBridge(hop)) import("./mv").then((m) => m.bridgeWorked(c));
       this.connected.add(id);
       markOk(id);
       this.onConnChange();
@@ -310,10 +314,18 @@ export class RemoteView {
         this.setStatus(`Conectando primero con el bastión ${j.name}…`);
         const quiet = this.quiet.has(id);
         if (quiet) this.quiet.add(j.id);
-        const ok = await this.connect(j.id).finally(() => quiet && this.quiet.delete(j.id));
+        this.asHop.add(j.id);
+        const ok = await this.connect(j.id).finally(() => {
+          this.asHop.delete(j.id);
+          if (quiet) this.quiet.delete(j.id);
+        });
         if (!ok) {
           if (await this.reroute(c)) return this.connectNow(id, secret, accept, depth + 1);
           const why = this.lastError.get(j.id);
+          if (isBridge(j.id) && why?.code === "timeout" && !this.quiet.has(id)) {
+            this.lastError.set(id, { code: "hop_down", msg: await (await import("./mv")).bridgeDown(c, j) });
+            return false;
+          }
           this.lastError.set(id, { code: "need_jump", msg: why ? whyNot(j, why.code, why.msg) : `No se ha podido abrir ${j.name}` });
           return false;
         }
@@ -335,6 +347,12 @@ export class RemoteView {
         if (!a) return false;
         return this.connectNow(id, a === "retry" ? undefined : a.password, accept, depth);
       }
+      if (code === "hop_down") {
+        // 2.5: la sesión del equipo por el que pasa estaba muda: se abre otra, si se puede.
+        const hop = hopOf(c);
+        this.connected.delete(hop);
+        if (hop && depth < 2) return this.connectNow(id, secret, accept, depth + 1);
+      }
       if (unreachable(code, msg) || code === "via_dest") {
         if (this.quiet.has(id)) return false;
         if (await this.reroute(c)) return this.connectNow(id, secret, accept, depth + 1);
@@ -342,7 +360,7 @@ export class RemoteView {
         if (why !== msg) this.lastError.set(id, { code, msg: why });
         markFailed(id, why !== msg ? why : "No llega al equipo (¿VPN o IP?)");
         // Si hay una pestaña que ya lo cuenta, el aviso sobra.
-        if (!this.told(id)) toast(why !== msg ? why : `No llega a ${c.name} (${c.host}:${c.port}). ¿Está conectada la VPN del cliente? ¿Es correcta la IP?\n${msg}`, "error", 9000);
+        if (!this.told(id) && !this.asHop.has(id)) toast(why !== msg ? why : `No llega a ${c.name} (${c.host}:${c.port}). ¿Está conectada la VPN del cliente? ¿Es correcta la IP?\n${msg}`, "error", 9000);
         return false;
       }
       if (this.quiet.has(id)) return false;
@@ -364,6 +382,8 @@ export class RemoteView {
     }
   }
 
+  /** Se abren para pasar por ellas: si no responden, lo cuenta quien las necesita. */
+  asHop = new Set<string>();
   private rerouted = new Set<string>();
   /** Otro camino para llegar, una vez por intento. */
   private async reroute(c: Conn): Promise<boolean> {

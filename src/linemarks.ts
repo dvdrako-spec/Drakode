@@ -6,7 +6,8 @@ import { unfoldAll } from "@codemirror/language";
 import { SearchQuery } from "@codemirror/search";
 import { app } from "./app";
 import { writeClip } from "./clip";
-import { clearStyles, MARK_COLORS, markWithStyle, styledRanges, stylesOf } from "./npp";
+import { keepColors, lineHash, placeLines, SavedColors, SavedLine } from "./colorstore";
+import { addStyles, clearStyles, MARK_COLORS, markWithStyle, styledRanges, stylesOf, styleWords } from "./npp";
 import { MenuItem, toast } from "./ui";
 import { clear, fmtNum, h } from "./util";
 
@@ -287,8 +288,44 @@ export function colorMenus(v: EditorView): MenuItem[] {
   ];
 }
 
-export function lineMarksExt(): Extension {
+/** 2.5: los colores de este archivo se guardan al cambiar. `key`: "" = no se guardan. */
+function remember(key: () => string): Extension {
+  return EditorView.updateListener.of((u) => {
+    const a = u.startState.field(lineMarks, false), b = u.state.field(lineMarks, false);
+    if (a === b && styleWords(u.startState) === styleWords(u.state)) return;
+    const k = key();
+    if (!k) return;
+    const st = u.state;
+    keepColors(k, () => {
+      const lines: SavedLine[] = [];
+      st.field(lineMarks).between(0, st.doc.length, (p, _t, d) => {
+        const l = st.doc.lineAt(p);
+        lines.push([l.number, d.spec.mk, lineHash(l.text)]);
+      });
+      return { lines, words: styleWords(st).map((w): [number, string] => [w.style, w.text]) };
+    });
+  });
+}
+
+/** 2.5: los colores guardados de un archivo, como cambios para su estado. */
+export function colorEffects(st: EditorState, s: SavedColors): StateEffect<unknown>[] {
+  const seen = new Map<number, string>();
+  const at = (n: number) => {
+    let x = seen.get(n);
+    if (x === undefined) seen.set(n, (x = lineHash(st.doc.line(n).text)));
+    return x;
+  };
+  const ok = (c: number) => Number.isInteger(c) && c >= 0 && c < MARK_COLORS.length;
+  const put = placeLines(s.lines.filter((l) => ok(l[1])), st.doc.lines, at);
   return [
+    ...MARK_COLORS.map((_, c) => ({ c, from: [...new Set(put.filter((x) => x[1] === c).map(([n]) => st.doc.line(n).from))] })).filter((x) => x.from.length).map((x) => setMarks.of({ from: x.from, style: x.c })),
+    ...addStyles(s.words.filter((w) => ok(w[0]) && typeof w[1] === "string" && w[1]).map(([style, text]) => ({ style, text }))),
+  ];
+}
+
+export function lineMarksExt(key: () => string = () => ""): Extension {
+  return [
+    remember(key),
     lineMarks,
     filterField,
     Prec.high(keymap.of([

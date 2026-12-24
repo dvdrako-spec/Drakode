@@ -25,7 +25,18 @@ pub struct Routes {
     pub learned: BTreeMap<String, String>,
     /// Conexiones que son un puente (la máquina virtual con la VPN): van siempre directas.
     pub bridges: Vec<String>,
+    /// 2.5: cómo es la VPN de cada cliente (primera carpeta, en minúsculas):
+    /// «ok» (el puente funciona con ella), «corta» (deja al PC sin llegar a la
+    /// máquina) o «mv» (sus equipos se abren siempre en el Drakode de la máquina).
+    pub vpn: BTreeMap<String, String>,
+    /// 2.5: este equipo es la máquina virtual: abre lo que le pide el otro
+    /// Drakode y no pasa por sí mismo. None: aún no se ha dicho.
+    #[ts(optional)]
+    pub here: Option<bool>,
 }
+
+/// El usuario que crea `puente-windows.ps1`.
+const BRIDGE_USER: &str = "drakode";
 
 /// El cliente de una conexión: la primera carpeta, sin contar mayúsculas.
 pub fn client_key(group: &str) -> String {
@@ -37,11 +48,17 @@ pub fn load() -> Routes {
 }
 
 impl Routes {
+    /// ¿Se puede pasar por esa conexión? Si este equipo es la máquina virtual, no
+    /// por el puente, que es él mismo (llega con la configuración del PC).
+    pub fn usable(&self, hop: &Conn) -> bool {
+        !(self.here == Some(true) && hop.user == BRIDGE_USER)
+    }
+
     /// La vía de una conexión: id de otra SSH, o vacío si va directa. `exists`
     /// dice si esa otra conexión sigue estando.
     pub fn of(&self, c: &Conn, exists: &dyn Fn(&str) -> bool) -> String {
         let own = if c.protocol == "ssh" || c.protocol.is_empty() { &c.jump } else { &c.via };
-        if !own.trim().is_empty() {
+        if !own.trim().is_empty() && (self.here != Some(true) || exists(own.trim())) {
             return own.trim().to_string();
         }
         // El propio puente no pasa por sí mismo ni por otro puente.
@@ -116,15 +133,52 @@ pub async fn route_bridge(id: String, on: bool) -> CmdResult<()> {
     })
 }
 
+/// 2.5: apunta cómo es la VPN de un cliente (vacío: olvidarlo).
+#[tauri::command]
+pub async fn route_vpn(client: String, how: String) -> CmdResult<()> {
+    let k = client_key(&client);
+    if k.is_empty() || !["", "ok", "corta", "mv"].contains(&how.as_str()) {
+        return Err(crate::error::E::msg("Dato no válido"));
+    }
+    if load().vpn.get(&k).map(String::as_str).unwrap_or("") == how {
+        return Ok(());
+    }
+    crate::store::update_json(FILE, |r: &mut Routes| {
+        if how.is_empty() {
+            r.vpn.remove(&k);
+        } else {
+            r.vpn.insert(k, how);
+        }
+    })
+}
+
+/// 2.5: este equipo es (o no) la máquina virtual.
+#[tauri::command]
+pub async fn route_here(on: bool) -> CmdResult<()> {
+    crate::store::update_json(FILE, |r: &mut Routes| r.here = Some(on))
+}
+
+/// 2.5: abrir una conexión esta vez por otro camino, sin guardar nada (vacío:
+/// como siempre). Se olvida al cerrar Drakode.
+#[tauri::command]
+pub async fn route_once(state: tauri::State<'_, crate::sftp::Sftp>, id: String, via: String) -> CmdResult<()> {
+    state.set_once(&id, &via);
+    Ok(())
+}
+
 /// ¿Se llega a `host:port` desde esa sesión SSH ya abierta? Devuelve los milisegundos.
 #[tauri::command]
 pub async fn route_check(state: tauri::State<'_, crate::sftp::Sftp>, hop: String, host: String, port: u16) -> CmdResult<u64> {
     let live = state.get(&hop).await?;
     let t0 = std::time::Instant::now();
-    tokio::time::timeout(std::time::Duration::from_secs(7), crate::tunnels::reaches(&live, &host, port))
-        .await
-        .map_err(|_| crate::error::E::code("via_dest", format!("{} no llega a {host}:{port}", live.conn.name)))?
-        .map_err(|e| crate::error::E::code("via_dest", e))?;
+    let why = match tokio::time::timeout(std::time::Duration::from_secs(7), crate::tunnels::reaches(&live, &host, port)).await {
+        Ok(Ok(_)) => None,
+        Ok(Err(e)) => Some(e),
+        Err(_) => Some(format!("{} no llega a {host}:{port}", live.conn.name)),
+    };
+    if let Some(why) = why {
+        return Err(state.hop_error(&hop, &live, why).await);
+    }
     Ok(t0.elapsed().as_millis() as u64)
 }
 
@@ -166,6 +220,21 @@ mod tests {
         // «Directo» aprendido no se salta el puente del cliente.
         r.learned.insert("micc".into(), String::new());
         assert_eq!(r.of(&rdp, &yes), "mv");
+    }
+
+    #[test]
+    fn the_machine_does_not_go_through_itself() {
+        let bridge = Conn { user: "drakode".into(), ..conn("mv", "ssh", "") };
+        let mut r = Routes::default();
+        assert!(r.usable(&bridge));
+        let own = Conn { jump: "mv".into(), ..conn("a", "ssh", "C") };
+        assert_eq!(r.of(&own, &|_| true), "mv");
+        // En la propia máquina, lo que en el PC pasa por ella va directo.
+        r.here = Some(true);
+        assert!(!r.usable(&bridge));
+        assert!(r.usable(&conn("mxone", "ssh", "C")));
+        let ok = r.clone();
+        assert_eq!(r.of(&own, &|_| ok.usable(&bridge)), "");
     }
 
     #[test]

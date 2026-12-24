@@ -15,6 +15,7 @@ import { CustomTab, StatusItem } from "./workspace";
 import type { SessionRef } from "./tabs";
 import { keepWindowMode } from "./winrescue";
 import { accessHost, askAccess, offerSave } from "./access";
+import { wayOut } from "./mv";
 import { destOf, direct, findRoute, hopOf, openHop } from "./route";
 
 interface WebEvent {
@@ -242,7 +243,7 @@ export class WebTab extends CustomTab {
           this.open();
         });
         this.slot.replaceChildren(h("div.side-note", null, "Esperando a que responda. Se abrirá en cuanto lo haga."));
-      } }, "Abrir cuando responda")));
+      } }, "Abrir cuando responda"), ...(this.via ? [] : wayOut(this.conn, () => this.open()))));
   }
 
   private async openNow() {

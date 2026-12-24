@@ -20,7 +20,8 @@ import { CustomTab, SessionRef, StatusItem, Tab, TAB_COLORS, TabRef, TextTab } f
 import { baseExtensions, langC, langExt, roC, tabC, tabExt, wrapC, wsC } from "./editorext";
 import { whitespaceExt } from "./editmenu";
 import { nppC, nppExt } from "./npp";
-import { colorMenus, lineMarksExt, markedCount } from "./linemarks";
+import { colorKey, savedColors } from "./colorstore";
+import { colorEffects, colorMenus, lineMarksExt, markedCount } from "./linemarks";
 import { foldPattern } from "./foldtext";
 import { formatForSave, hasLsp, ideC, ideClose, ideExt } from "./ide";
 import { renderBreadcrumbs, updateBreadcrumbs } from "./breadcrumbs";
@@ -447,12 +448,24 @@ export class Workspace {
     document.dispatchEvent(new Event("drakode-view-change"));
   }
 
+  private colorKeyOf(t: TextTab): string {
+    const s = t.source;
+    return s.kind === "untitled" ? "" : colorKey(s.path, s.kind === "remote" ? s.connId : "");
+  }
+
+  /** 2.5: las líneas que se marcaron la última vez que estuvo abierto. */
+  private async restoreColors(t: TextTab) {
+    const s = await savedColors(this.colorKeyOf(t));
+    const effects = s && colorEffects(t.state, s);
+    if (effects?.length) this.reconfigure(t, effects);
+  }
+
   makeState(doc: string, t: TextTab): EditorState {
     return EditorState.create({
       doc,
       extensions: [
         baseExtensions(this.onUpdate),
-        lineMarksExt(),
+        lineMarksExt(() => this.colorKeyOf(t)),
         langC.of(langExt(t.lang)),
         wrapC.of(settings.wrap ? EditorView.lineWrapping : []),
         roC.of([EditorState.readOnly.of(t.readonly), EditorView.editable.of(!t.readonly)]),
@@ -651,6 +664,7 @@ export class Workspace {
     if (t.lang.id === "markdown") t.mdMode = "split";
     t.state = this.makeState(doc.text, t);
     t.saved = t.state.doc;
+    this.restoreColors(t).catch(() => {});
   }
 
   newFile(g: Group = this.focused) {
@@ -1135,6 +1149,7 @@ export class Workspace {
     const conn = t.tabConn();
     // Con «force» (sacar a otra ventana, pruebas, sustituir) no hay avisos.
     const quiet = force;
+    if (conn && !this.allTabs().some((x) => x.tabConn()?.id === conn.id)) import("./route").then((m) => m.dropOnce(conn.id));
     const ended = conn ? noteClose(conn, this.allTabs().map((x) => x.tabConn()).filter((c): c is NonNullable<typeof c> => !!c)) : null;
     const visit = quiet ? null : ended;
     const report: [string, () => void] | null = visit ? ["Informe", () => openReport(visit)] : null;

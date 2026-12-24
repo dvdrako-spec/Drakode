@@ -16,7 +16,8 @@ import { folderIcon } from "./fileicon";
 import { failReason, lastUsed, markUsed, onConnState } from "./connstate";
 import { writeClip } from "./clip";
 import { connTile } from "./conntype";
-import { bridges, clientHopMenu, connHopMenu, hopConn, hopOf, isBridge, openHop, shortName } from "./route";
+import { openItems } from "./mv";
+import { bridges, clientHopMenu, clientName, connHopMenu, hopConn, hopOf, isBridge, isOnce, vpnOf, openHop, shortName } from "./route";
 import { clientTunnels, hasTunnels, openTunnels } from "./tunnelspanel";
 import { hideCard, justOpened, leaveSoon, pinSoon, scheduleCard } from "./conncard";
 
@@ -89,11 +90,16 @@ export async function openMstsc(c: Conn): Promise<void> {
 }
 
 /** Doble clic: SSH → terminal; RDP y web → pestaña (o mstsc / navegador, `external`); web → navegador; credencial → copia el usuario. */
-export async function openConn(c: Conn, external = false) {
+export async function openConn(c: Conn, external = false, thisPc = false) {
   const p = proto(c);
   // El puente no tiene terminal: se abre su ventana.
   if (isBridge(c.id)) return (await import("./bridge")).openBridge();
   markUsed(c.id);
+  // 2.5: la VPN de este cliente corta la red: la abre el Drakode de la máquina.
+  if (!external && !thisPc && !c.temporary && p !== "cred" && vpnOf(clientName(c)) === "mv" && !isOnce(c.id)) {
+    const mv = await import("./mv");
+    if (mv.canAsk()) return void (await mv.openInMv(c));
+  }
   try {
     if (p === "ssh") {
       (await import("./terminal")).openTerminal(c.id);
@@ -629,6 +635,7 @@ export class ConnPanel implements SidePanel {
     }
     // 2.4: apagado o reiniciando: esperar y entrar en cuanto conteste.
     if (p !== "cred" && !on) openMore.push({ label: "Cuando responda", action: () => import("./waitfor").then((m) => m.waitFor(c)) });
+    openMore.push(...openItems(c));
     if (openMore.length) items.push({ label: "Abrir", items: openMore });
     const hopMenu = connHopMenu(c);
     if (hopMenu) more.unshift(hopMenu);

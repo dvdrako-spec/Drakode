@@ -27,6 +27,7 @@ import type { Conn } from "./bindings/Conn";
 import type { Entry } from "./bindings/Entry";
 import type { Tunnel } from "./bindings/Tunnel";
 import type { TunnelState } from "./bindings/TunnelState";
+import type { Material } from "./bindings/Material";
 import type { Routes } from "./bindings/Routes";
 import type { BwAccount } from "./bindings/BwAccount";
 import type { BwSaved } from "./bindings/BwSaved";
@@ -51,7 +52,7 @@ import type { Perms } from "./bindings/Perms";
 import type { KnownHost } from "./bindings/KnownHost";
 export type { Perms, KnownHost };
 export type { ToolStatus, ScDiag, Side, CmpItem, CmpResult, HexChunk };
-export type { Conn, Entry, Tunnel, TunnelState, Routes, BwAccount, BwSaved, ExecOut, Progress, TransferReq, Connected, SyncPlan, SyncAction, SyncProgress, RdmImport, BackupReq, BackupReport };
+export type { Conn, Entry, Tunnel, TunnelState, Material, Routes, BwAccount, BwSaved, ExecOut, Progress, TransferReq, Connected, SyncPlan, SyncAction, SyncProgress, RdmImport, BackupReq, BackupReport };
 export type Protocol = Conn["protocol"];
 /** Evento de ratón/teclado para el escritorio remoto (rdp.rs: InputEv). */
 export type RdpInput =
@@ -222,6 +223,13 @@ export const api = {
   routeClient: (client: string, via: string, conns: string[]) => invoke<void>("route_client", { client, via, conns }),
   /** "" = directo; null = olvidarlo. */
   routeLearn: (id: string, via: string | null) => invoke<void>("route_learn", { id, via }),
+  /** 2.5: lo guardado de un cliente, lo más nuevo primero. */
+  clientMaterial: (client: string, names: string[], logs: string) => invoke<Material[]>("client_material", { client, names, logs }),
+  /** 2.5: cómo es la VPN de un cliente: «ok», «corta», «mv» o "" (olvidarlo). */
+  routeVpn: (client: string, how: string) => invoke<void>("route_vpn", { client, how }),
+  routeHere: (on: boolean) => invoke<void>("route_here", { on }),
+  /** 2.5: esta vez por otra SSH, sin guardar nada ("" = como siempre). */
+  routeOnce: (id: string, via: string) => invoke<void>("route_once", { id, via }),
   routeBridge: (id: string, on: boolean) => invoke<void>("route_bridge", { id, on }),
   routeCheck: (hop: string, host: string, port: number) => invoke<number>("route_check", { hop, host, port }),
   bridgeScript: () => invoke<string>("bridge_script"),

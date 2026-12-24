@@ -215,6 +215,8 @@ pub struct Sftp {
     /// 2.4: con qué usuario o entrada de Bitwarden se entra ahora, si no es lo
     /// guardado en la conexión (se eligió en la pestaña). Solo en memoria.
     logins: Mutex<HashMap<String, Login>>,
+    /// 2.5: conexiones que esta vez van por otra SSH («Esta vez por Mi MV»). Solo en memoria.
+    once: Mutex<HashMap<String, String>>,
 }
 
 #[derive(Clone, Default)]
@@ -233,6 +235,30 @@ impl Sftp {
             Some(l) if !l.handle.is_closed() => Ok(l.clone()),
             _ => Err(E::code("not_connected", "La conexión no está abierta")),
         }
+    }
+
+    pub fn set_once(&self, id: &str, via: &str) {
+        let mut g = lock(&self.once);
+        if via.is_empty() || via == id {
+            g.remove(id);
+        } else {
+            g.insert(id.to_string(), via.to_string());
+        }
+    }
+
+    /// 2.5: no se llega a un equipo a través de `hop`. ¿Es el equipo, o es que
+    /// `hop` ya no contesta? Una VPN que corta la red local deja la sesión
+    /// abierta pero muda; entonces se suelta para no volver a usarla.
+    pub async fn hop_error(&self, hop: &str, live: &Arc<Live>, why: String) -> E {
+        let ping = tokio::time::timeout(Duration::from_secs(4), live.handle.send_ping()).await;
+        if matches!(ping, Ok(Ok(()))) && !live.handle.is_closed() {
+            return E::code("via_dest", why);
+        }
+        let mut map = self.live.lock().await;
+        if map.get(hop).is_some_and(|l| Arc::ptr_eq(l, live)) {
+            map.remove(hop);
+        }
+        E::code("hop_down", format!("{} ha dejado de responder", live.conn.name))
     }
 }
 
@@ -673,7 +699,12 @@ fn find_conn(state: &Sftp, id: &str) -> Option<Conn> {
             .or_else(|| lock(&state.team).iter().find(|c| c.id == id).cloned())
     };
     let mut c = get(id)?;
-    crate::routes::load().apply(&mut c, &|x| get(x).is_some());
+    let routes = crate::routes::load();
+    routes.apply(&mut c, &|x| get(x).is_some_and(|h| routes.usable(&h)));
+    if let Some(via) = lock(&state.once).get(id).filter(|v| get(v).is_some()) {
+        let ssh = c.protocol == "ssh" || c.protocol.is_empty();
+        *(if ssh { &mut c.jump } else { &mut c.via }) = via.clone();
+    }
     if let Some(l) = lock(&state.logins).get(id) {
         c.user = l.user.clone();
         if !l.item.is_empty() {
@@ -717,9 +748,13 @@ pub async fn conn_list(state: tauri::State<'_, Sftp>) -> CmdResult<Vec<Conn>> {
     all.extend(temp);
     all.extend(lock(&state.team).iter().cloned());
     let routes = crate::routes::load();
-    let ids: std::collections::HashSet<String> = all.iter().map(|c| c.id.clone()).collect();
+    let ids: std::collections::HashSet<String> = all.iter().filter(|c| routes.usable(c)).map(|c| c.id.clone()).collect();
+    let once = lock(&state.once).clone();
     for c in &mut all {
-        c.route = routes.of(c, &|id| ids.contains(id));
+        c.route = match once.get(&c.id) {
+            Some(via) if ids.contains(via) => via.clone(),
+            _ => routes.of(c, &|id| ids.contains(id)),
+        };
     }
     Ok(all)
 }
@@ -969,7 +1004,8 @@ pub async fn sftp_test(state: tauri::State<'_, Sftp>, conn: Conn, secret: Option
         secret = secrets::lookup_async(&conn).await;
     }
     let mut conn = conn;
-    crate::routes::load().apply(&mut conn, &|id| find_conn(&state, id).is_some());
+    let routes = crate::routes::load();
+    routes.apply(&mut conn, &|id| find_conn(&state, id).is_some_and(|h| routes.usable(&h)));
     let jump = jump_for(&state, &conn).await?;
     let live = open_with(&conn, secret, accept, false, OpenOpts { keepalive: 30, jump, ..Default::default() }).await?;
     let home = match live.sftp() {
@@ -1044,9 +1080,17 @@ pub async fn connect_id(app: &tauri::AppHandle, id: &str, secret: Option<Secret>
     }
     let jump = jump_for(&state, &conn).await?;
     let step = step_emitter(app, &id);
+    let hop = jump.clone();
     let live = match open_with(&conn, secret, accept, false, OpenOpts { keepalive, jump, step: Some(step.clone()) }).await {
         Ok(l) => l,
-        Err(e) => {
+        Err(mut e) => {
+            if let Some(h) = hop.filter(|_| e.code == "via_dest" || e.code == "timeout") {
+                let real = state.hop_error(conn.jump.trim(), &h, e.message.clone()).await;
+                if real.code == "hop_down" {
+                    step("route", "fail", &real.message);
+                    e = real;
+                }
+            }
             if e.code == "need_secret" {
                 step("auth", "fail", &e.message);
             }

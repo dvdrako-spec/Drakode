@@ -69,7 +69,7 @@ export async function afterStart() {
     update({ lastVersion: version });
     if (notes) showNews(version, notes);
   }
-  import("./foldersync").then((m) => m.startFolderSync()).catch(() => {});
+  import("./foldersync").then((m) => m.startFolderSync()).then(() => import("./mv")).then((m) => m.startMv()).catch(() => {});
 }
 
 function showNews(version: string, notes: string[]) {

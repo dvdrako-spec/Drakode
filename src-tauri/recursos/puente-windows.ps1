@@ -1,5 +1,5 @@
 # Drakode: prepara este Windows como puente. Se pega en PowerShell como administrador.
-# - Activa el servidor SSH que trae Windows y lo deja arrancando solo.
+# - Instala el servidor SSH de Microsoft y lo deja arrancando solo.
 # - Crea el usuario local "drakode", sin permisos de administrador. Por SSH solo
 #   entra el, y solo para pasar conexiones: no abre consola ni copia archivos.
 # - El cortafuegos lo limita a la red local de este equipo.
@@ -12,6 +12,12 @@ function Prepare-Bridge {
   $dir = Join-Path $env:ProgramData 'ssh'
   $conf = Join-Path $dir 'sshd_config'
   $keep = Join-Path $dir 'sshd_config.antes-de-drakode'
+  # Reglas que dejan entrar al servidor SSH desde cualquier sitio: la de Windows y la
+  # del instalador de Microsoft (winget), que tiene por nombre un GUID.
+  function Get-OpenRules {
+    Get-NetFirewallRule -Name 'OpenSSH-Server-In-TCP' -ErrorAction SilentlyContinue
+    Get-NetFirewallRule -DisplayName 'OpenSSH SSH Server*' -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'OpenSSH-Server-In-TCP' }
+  }
   $me = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
   if (-not $me.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     Write-Host 'Abre PowerShell como administrador (clic derecho, Ejecutar como administrador) y pegalo otra vez.' -ForegroundColor Yellow
@@ -19,7 +25,7 @@ function Prepare-Bridge {
   }
   if ($Remove) {
     Get-NetFirewallRule -DisplayName $rule -ErrorAction SilentlyContinue | Remove-NetFirewallRule
-    Get-NetFirewallRule -Name 'OpenSSH-Server-In-TCP' -ErrorAction SilentlyContinue | Enable-NetFirewallRule
+    Get-OpenRules | Enable-NetFirewallRule
     if (Get-Service sshd -ErrorAction SilentlyContinue) { Stop-Service sshd; Set-Service sshd -StartupType Manual }
     if (Test-Path $keep) { Move-Item $keep $conf -Force }
     if (Get-LocalUser $user -ErrorAction SilentlyContinue) { Remove-LocalUser $user }
@@ -37,13 +43,26 @@ function Prepare-Bridge {
     }
   }
 
-  Write-Host '1 de 4  Servidor SSH de Windows (la primera vez tarda unos minutos)...'
+  Write-Host '1 de 4  Servidor SSH (la primera vez puede tardar unos minutos)...'
   if (-not (Get-Service sshd -ErrorAction SilentlyContinue)) {
-    $cap = Get-WindowsCapability -Online -Name 'OpenSSH.Server*' | Select-Object -First 1
-    if (-not $cap) { throw 'Este Windows no ofrece el servidor OpenSSH.' }
-    Add-WindowsCapability -Online -Name $cap.Name | Out-Null
+    # Primero el instalador de Microsoft, que no depende de Windows Update.
+    if (Get-Command winget -ErrorAction SilentlyContinue) {
+      Write-Host '        Con winget...'
+      try {
+        $ErrorActionPreference = 'Continue'
+        winget install --id Microsoft.OpenSSH.Preview -e --source winget --silent --accept-package-agreements --accept-source-agreements --disable-interactivity | Out-Null
+      } catch { Write-Host "        winget: $_" } finally { $ErrorActionPreference = 'Stop' }
+    }
   }
-  if (-not (Get-Service sshd -ErrorAction SilentlyContinue)) { throw 'Windows no ha instalado el servidor SSH. Reinicia, comprueba que hay internet y repitelo.' }
+  if (-not (Get-Service sshd -ErrorAction SilentlyContinue)) {
+    Write-Host '        Con Windows Update (como mucho 10 minutos)...'
+    $job = Start-Job { Get-WindowsCapability -Online -Name 'OpenSSH.Server*' | Select-Object -First 1 | ForEach-Object { Add-WindowsCapability -Online -Name $_.Name } }
+    $null = Wait-Job $job -Timeout 600
+    Remove-Job $job -Force
+  }
+  if (-not (Get-Service sshd -ErrorAction SilentlyContinue)) {
+    throw 'No se ha podido instalar el servidor SSH. Comprueba que hay internet y que la VPN esta desconectada. A mano: winget install --id Microsoft.OpenSSH.Preview -e , y pega otra vez este texto.'
+  }
 
   Write-Host '2 de 4  Usuario drakode...'
   while (-not $Password -or $Password.Length -eq 0) { $Password = Read-Host 'Inventa una contrasena para el puente (la pondras en Drakode)' -AsSecureString }
@@ -81,8 +100,8 @@ function Prepare-Bridge {
   Restart-Service sshd
 
   Write-Host '4 de 4  Cortafuegos...'
-  # La regla de Windows deja entrar desde cualquier sitio (tambien desde la VPN): se cambia por una de la red local.
-  Get-NetFirewallRule -Name 'OpenSSH-Server-In-TCP' -ErrorAction SilentlyContinue | Disable-NetFirewallRule
+  # Las que vienen con el servidor dejan entrar desde cualquier sitio (tambien desde la VPN): se cambian por una de la red local.
+  Get-OpenRules | Disable-NetFirewallRule
   Get-NetFirewallRule -DisplayName $rule -ErrorAction SilentlyContinue | Remove-NetFirewallRule
   New-NetFirewallRule -DisplayName $rule -Direction Inbound -Action Allow -Protocol TCP -LocalPort 22 -RemoteAddress LocalSubnet -Profile Any | Out-Null
 

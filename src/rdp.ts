@@ -17,6 +17,7 @@ let bwMod: typeof import("./bwkey") | null = null;
 import("./bwkey").then((m) => (bwMod = m));
 import { markFailed, markOk } from "./connstate";
 import { accessHost, askAccess, offerSave, syncOnce } from "./access";
+import { wayOut } from "./mv";
 import { findRoute, hopConn, hopOf, openHop } from "./route";
 
 interface RdpEvent {
@@ -273,7 +274,7 @@ export class RdpTab extends CustomTab {
       // Reconectando solo: el SSH del cliente también puede tardar en volver.
       if (this.attempt && !/secret|auth|hostkey|locked/.test(way.code)) return this.scheduleReconnect(way.why);
       markFailed(this.conn.id, way.why);
-      this.closedOverlay(way.why, this.waitBtn());
+      this.closedOverlay(way.why, ...this.waysOut());
       return;
     }
     // La pestaña recién creada aún no tiene tamaño: se espera a que se pinte.
@@ -327,12 +328,13 @@ export class RdpTab extends CustomTab {
           if (stale()) return;
           if (other) return this.connect(password, accept);
         }
-        return this.closedOverlay(`No llega al equipo ${this.conn.host}:${this.conn.port || 3389}. ¿Está conectada la VPN del cliente? ¿Es correcta la IP? (${errMsg(e)})`, this.waitBtn());
+        return this.closedOverlay(`No llega al equipo ${this.conn.host}:${this.conn.port || 3389}. ¿Está conectada la VPN del cliente? ¿Es correcta la IP? (${errMsg(e)})`, ...this.waysOut());
       }
       this.fallbackMstsc(errMsg(e));
     }
   }
 
+  private waysOut = () => [this.waitBtn(), ...wayOut(this.conn, () => this.reconnectNow())];
   /** 2.4: esperar a que el equipo responda y entonces entrar. */
   private waitBtn(): HTMLElement {
     return h("button.btn.small", { onclick: async () => {
@@ -447,13 +449,13 @@ export class RdpTab extends CustomTab {
     this.overlay.hidden = false;
   }
 
-  private closedOverlay(text: string, extraBtn?: HTMLElement) {
+  private closedOverlay(text: string, ...extra: HTMLElement[]) {
     this.phase = "closed";
     this.paint();
     clear(this.overlay);
     this.overlay.append(h("div.rdp-msg", null, h("div", null, text),
-      h("div", { style: { display: "flex", gap: "8px", justifyContent: "center" } },
-        h("button.btn.primary.small", { onclick: () => this.reconnectNow() }, "Volver a conectar"), extraBtn || null)));
+      h("div", { style: { display: "flex", gap: "8px", justifyContent: "center", flexWrap: "wrap" } },
+        h("button.btn.primary.small", { onclick: () => this.reconnectNow() }, "Volver a conectar"), ...extra)));
     this.overlay.hidden = false;
   }
 

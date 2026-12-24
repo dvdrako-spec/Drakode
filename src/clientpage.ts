@@ -13,6 +13,7 @@ import { lastUsed, onConnState, whenText } from "./connstate";
 import { realConn } from "./anon";
 import { autoColor, clientColor, inkOn, stripClient } from "./group";
 import { logoSvg } from "./logo";
+import { materialOf, materialSection } from "./material";
 import { clientHop, clientHopMenu, hopConn } from "./route";
 import { I } from "./icons";
 import { displayName } from "./names";
@@ -68,6 +69,7 @@ export class ClientTab extends CustomTab {
   }
   onShow() {
     this.render();
+    this.loadMaterial();
   }
 
   private ccolor(): string {
@@ -170,7 +172,8 @@ export class ClientTab extends CustomTab {
       h("div.cp-sec", null, "Equipos"),
       conns.length ? (listed ? table() : h("div.cp-grid", null, ...conns.map(card))) : h("div.side-note", null, "Este cliente aún no tiene equipos."),
       recent.length ? h("div.cp-sec", null, "Actividad reciente") : null,
-      recent.length ? h("div.cp-activity", null, ...recent.map((c) => h("div.cp-act", null, h("span.when", null, whenText(lastUsed(c.id))), h("span", null, `${stripClient(displayName(c.name), this.client)} · ${KIND_LABEL[connKind(c)].split(" · ")[0]}`)))) : null);
+      recent.length ? h("div.cp-activity", null, ...recent.map((c) => h("div.cp-act", null, h("span.when", null, whenText(lastUsed(c.id))), h("span", null, `${stripClient(displayName(c.name), this.client)} · ${KIND_LABEL[connKind(c)].split(" · ")[0]}`)))) : null,
+      this.mats);
 
     const side = h("aside.cp-side", null,
       acc && (acc.text || acc.entries.length) ? h("section.cp-box", null,
@@ -184,6 +187,13 @@ export class ClientTab extends CustomTab {
 
     clear(this.el);
     this.el.append(head, h(`div.cp-body${listed ? ".listed" : ""}`, null, left, side));
+  }
+
+  /** 2.5: capturas, grabaciones, salidas, informes y registros del cliente. */
+  private mats = h("div.cp-material");
+  private async loadMaterial() {
+    const list = await materialOf(this.client);
+    this.mats.replaceChildren(...materialSection(this.client, list));
   }
 
   /** Puerto y, si hay contraseña en el gestor, el usuario. Las que van por túnel se dejan. */

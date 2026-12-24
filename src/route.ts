@@ -13,12 +13,12 @@ import { stripClient } from "./group";
 import { displayName } from "./names";
 import { settings } from "./settings";
 import type { MenuItem } from "./ui";
-import { errMsg } from "./util";
+import { errCode, errMsg } from "./util";
 
-let routes: Routes = { clients: {}, learned: {}, bridges: [] };
+let routes: Routes = { clients: {}, learned: {}, bridges: [], vpn: {} };
 
 export async function loadRoutes() {
-  routes = await api.routesGet().then((r) => r || routes).catch(() => routes);
+  routes = await api.routesGet().then((r) => (r ? { ...r, vpn: r.vpn || {} } : routes)).catch(() => routes);
 }
 
 const isSsh = (c: Conn) => (c.protocol || "ssh") === "ssh";
@@ -36,6 +36,30 @@ export function hopOf(c0: Conn): string {
 export const hopConn = (c: Conn): Conn | undefined => app.remote.conns.find((x) => x.id === hopOf(c));
 export const isBridge = (id: string) => routes.bridges.includes(id);
 export const bridges = (): Conn[] => app.remote.conns.filter((c) => isBridge(c.id));
+/** 2.5: cómo es la VPN de un cliente: «ok», «corta», «mv» o "" si no se sabe. */
+export const vpnOf = (client: string) => routes.vpn[clientKey(client)] || "";
+/** 2.5: ¿es este equipo la máquina virtual? null: no se ha dicho. */
+export const here = (): boolean | null => routes.here ?? null;
+export async function learnVpn(client: string, how: string) {
+  if (!client || vpnOf(client) === how) return;
+  await api.routeVpn(client, how).catch(() => {});
+  await loadRoutes();
+  app.sidebar.connsChanged();
+}
+/** 2.5: conexiones que esta vez van por otro camino (no se guarda). */
+const once = new Set<string>();
+export const isOnce = (id: string) => once.has(id);
+export async function setOnce(id: string, via: string) {
+  await api.routeOnce(id, via);
+  once.add(id);
+  await app.remote.reloadConns();
+}
+/** Se ha cerrado su última pestaña: la próxima vez, por donde siempre. */
+export async function dropOnce(id: string) {
+  if (!once.delete(id)) return;
+  await api.routeOnce(id, "").catch(() => {});
+  await app.remote.reloadConns();
+}
 /** El puente (u otra SSH) por el que pasa un cliente entero, o "". */
 export const clientHop = (client: string) => routes.clients[clientKey(client)] || "";
 
@@ -103,7 +127,7 @@ export async function findRoute(c0: Conn, failed = false): Promise<boolean> {
 }
 
 async function search(c: Conn, failed: boolean): Promise<boolean> {
-  if (settings.autoRoute === false || c.temporary || c.protocol === "cred" || (isSsh(c) ? c.jump : c.via) || isBridge(c.id)) return false;
+  if (once.has(c.id) || settings.autoRoute === false || c.temporary || c.protocol === "cred" || (isSsh(c) ? c.jump : c.via) || isBridge(c.id)) return false;
   const known = routes.learned[c.id];
   if (!failed && known !== undefined) return false;
   if (known === undefined && clientHop(clientName(c))) return false;
@@ -132,7 +156,7 @@ async function search(c: Conn, failed: boolean): Promise<boolean> {
 /** Por qué no se llega, dicho con el punto exacto del camino que falla. */
 export function whyNot(c: Conn, code: string, msg: string): string {
   const d = destOf(c);
-  if (isBridge(c.id)) return code === "timeout" || /timed out|refused|unreachable|no route|10060|10061|10065|tiempo de espera/i.test(msg) ? `${displayName(c.name)} no responde. ¿Está encendida?` : msg;
+  if (isBridge(c.id)) return code === "timeout" || /timed out|refused|unreachable|no route|10060|10061|10065|tiempo de espera/i.test(msg) ? `Este PC no llega a ${displayName(c.name)} (${d.host}). ¿Está encendida? Si lo está, puede que la VPN corte la red entre los dos.` : msg;
   const hop = hopConn(c);
   if (hop && code === "via_dest") {
     const n = displayName(hop.name);
@@ -152,14 +176,23 @@ export async function openHop(c: Conn, override = "", dest = destOf(c)): Promise
     if (!hop) return { hop, why: "", code: "" };
     const h = app.remote.conns.find((x) => x.id === hop);
     const name = h ? displayName(h.name) : "el equipo por el que pasa";
-    if (!(await app.remote.ensureConnected(hop))) {
+    app.remote.asHop.add(hop);
+    if (!(await app.remote.ensureConnected(hop).finally(() => app.remote.asHop.delete(hop)))) {
       const e = app.remote.lastError.get(hop);
+      if (h && isBridge(hop) && e?.code === "timeout") return { hop, why: await (await import("./mv")).bridgeDown(c, h), code: "hop_down" };
       return { hop, why: h && isBridge(hop) && e ? whyNot(h, e.code, e.msg) : `No se ha podido abrir ${name}, por donde se llega a este equipo.${e ? ` ${e.msg}` : ""}`, code: e?.code || "" };
     }
     try {
       await api.routeCheck(hop, dest.host, dest.port);
+      if (isBridge(hop)) import("./mv").then((m) => m.bridgeWorked(c));
       return { hop, why: "", code: "" };
     } catch (e) {
+      if (errCode(e) === "hop_down") {
+        // La sesión estaba abierta pero muda: si aún se llega a él, se abre otra.
+        app.remote.connected.delete(hop);
+        if (again) continue;
+        return { hop, why: h && isBridge(hop) ? await (await import("./mv")).bridgeDown(c, h) : errMsg(e), code: "hop_down" };
+      }
       if (again && !override && (await findRoute(c, true))) continue;
       return { hop, why: whyNot(c, "via_dest", errMsg(e)), code: "via_dest" };
     }
@@ -170,6 +203,8 @@ export async function openHop(c: Conn, override = "", dest = destOf(c)): Promise
 export async function setClientHop(client: string, via: string) {
   const ids = app.remote.conns.filter((c) => clientKey(clientName(c)) === clientKey(client)).map((c) => c.id);
   await api.routeClient(client, via, ids);
+  // Se ha elegido otro camino: ya no se abre siempre en la máquina.
+  if (vpnOf(client) === "mv") await api.routeVpn(client, "").catch(() => {});
   await loadRoutes();
   await app.remote.reloadConns();
   app.sidebar.connsChanged();
@@ -190,8 +225,10 @@ export function clientHopMenu(client: string): MenuItem {
   return {
     label: "Pasar por",
     items: [
-      { label: mark(!cur, "Automático (directo o por su SSH)"), action: () => setClientHop(client, "") },
+      { label: mark(!cur && vpnOf(client) !== "mv", "Automático (directo o por su SSH)"), action: () => setClientHop(client, "") },
       ...[...bridges(), ...own].map((c) => ({ label: mark(cur === c.id, shortName(c)), action: () => setClientHop(client, c.id) })),
+      // 2.5: la VPN corta la red con la máquina: que lo abra ella.
+      ...(settings.syncDir && !here() ? [{ label: mark(vpnOf(client) === "mv", "Abrir siempre en el Drakode de mi MV"), action: () => learnVpn(client, vpnOf(client) === "mv" ? "" : "mv") }] : []),
       { separator: true, label: "" },
       { label: bridges().length ? "Mi máquina virtual…" : "Preparar mi máquina virtual…", action: () => import("./bridge").then((m) => m.openBridge(client)) },
     ],

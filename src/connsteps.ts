@@ -9,6 +9,7 @@ import { listen } from "@tauri-apps/api/event";
 import { api, Conn } from "./api";
 import { I } from "./icons";
 import { flyToTab, fxOn } from "./effects";
+import { wayOut } from "./mv";
 import { hopConn } from "./route";
 import { clear, errMsg, h, svg } from "./util";
 
@@ -101,7 +102,7 @@ export class ConnSteps {
     }
     if (code === "auth_failed" || code === "need_secret" || code === "locked") at = "auth";
     else if (code === "via_dest" || code === "timeout" || code === "connect" || code === "unreachable") at = "host";
-    else if (code === "need_jump") at = "route";
+    else if (code === "need_jump" || code === "hop_down") at = "route";
     if (!at) at = (["route", "host", "auth", "ready"] as StepId[]).find((k) => this.steps.get(k)?.state === "run") || "host";
     this.why = code;
     const s = this.steps.get(at)!;
@@ -153,7 +154,7 @@ export class ConnSteps {
 
   private why = "";
   private hint(id: StepId): string {
-    if (this.why === "via_dest" || (id === "route" && this.why === "need_jump")) return "";
+    if (this.why === "via_dest" || (id === "route" && (this.why === "need_jump" || this.why === "hop_down"))) return "";
     if (id === "host") return "¿Está conectada la VPN del cliente? ¿Es correcta la IP? «Ver detalles» comprueba la red paso a paso.";
     if (id === "auth") return this.conn.secretSource === "bitwarden" ? "Revisa la entrada de Bitwarden de esta conexión (usuario y contraseña) o escríbela a mano al reintentar." : "Revisa el usuario y la contraseña o la clave.";
     if (id === "route") return "El equipo intermedio (bastión o SSH del cliente) no está disponible.";
@@ -194,6 +195,7 @@ export class ConnSteps {
     if (failed) {
       this.actions.append(...[
         h("button.btn.primary.small", { onclick: () => this.opts.onRetry() }, svg(I.retry), "Reintentar"),
+        ...(this.steps.get("host")?.state === "fail" || this.steps.get("route")?.state === "fail" ? wayOut(this.conn, this.opts.onRetry) : []),
         // 2.4: apagado o reiniciando: esperar y entrar en cuanto conteste.
         this.steps.get("host")?.state === "fail" || this.steps.get("route")?.state === "fail"
           ? h("button.btn.small", { onclick: () => this.wait() }, "Conectar cuando responda") : null,

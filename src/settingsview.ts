@@ -349,6 +349,13 @@ class SettingsTab extends CustomTab {
           settings.syncDir ? h("button.btn.small", { onclick: () => import("./foldersync").then((m) => m.check("manual")) }, "Sincronizar ahora") : null,
           settings.syncDir ? h("button.btn.small", { onclick: () => set("") }, "Quitar") : null));
     }
+    // 2.5: «Abrir en mi MV» desde el otro Drakode.
+    if (settings.syncDir) {
+      const mv = this.toggle(false, (v) => import("./mv").then((m) => m.setHere(v)));
+      mv.setAttribute("aria-label", "Este equipo es mi máquina virtual");
+      import("./route").then((r) => (mv.checked = r.here() === true));
+      this.row("Este equipo es mi máquina virtual", "Márcalo solo en la máquina: abrirá las conexiones que le pidas desde el PC con «Abrir en mi MV». La petición va por esa carpeta, así que funciona aunque la VPN corte la red. Solo puede pedir conexiones ya guardadas.", mv);
+    }
     this.body.append(h("h3.sh3", null, "Informe de errores"));
     this.row("Informe de errores", "Junta versión, Windows, el registro de diagnóstico y los últimos errores, sin contraseñas ni datos de Bitwarden. Se guarda en un .txt y se copia al portapapeles para mandarlo.", h("button.btn.small", { onclick: () => import("./report").then((m) => m.bugReport()) }, "Crear informe"));
   }

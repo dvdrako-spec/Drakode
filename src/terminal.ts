@@ -1308,8 +1308,8 @@ export class TerminalTab extends CustomTab {
   async saveOutput() {
     const lines = bufferLines(this.term.buffer.active).map((l) => l.text);
     const safe = (this.mode === "local" ? "PowerShell" : this.conn.name).replace(/[\\/:*?"<>|]+/g, "_");
-    const dir = joinLocal(await api.documentsDir(), "Drakode");
-    await api.createDir(dir).catch(() => {});
+    // 2.5: en la carpeta de su cliente, para verla en su página.
+    const dir = await (await import("./material")).clientDir("salidas", this.mode === "local" ? "Este equipo" : (this.conn.group || "").split("/")[0].trim() || this.conn.name);
     const path = await saveDialog({ title: "Guardar la salida", defaultPath: joinLocal(dir, `${safe}_${stamp()}.txt`) });
     if (!path) return;
     try {

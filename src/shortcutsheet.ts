@@ -15,6 +15,7 @@ const SHEET: [string, [string, string][]][] = [
     ["Ctrl+ + / − / 0", "Letra más grande, más pequeña o normal (en la terminal, la de la terminal)"],
   ]],
   ["Pestañas", [
+    ["Ctrl+Mayús+A", "Ver todas las sesiones abiertas a la vez, por cliente"],
     ["Ctrl+Tab", "Siguiente pestaña (Mayús: anterior)"],
     ["Ctrl+RePág / AvPág", "Pestaña anterior o siguiente del mismo cliente"],
     ["Ctrl+W", "Cerrar la pestaña (en la terminal: Ctrl+Mayús+W)"],

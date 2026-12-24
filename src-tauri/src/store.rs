@@ -236,6 +236,7 @@ const ALLOWED: &[&str] = &[
     "sincronizar",
     "historial-comandos",
     "bw-access",
+    "colores",
 ];
 
 fn store_path(name: &str) -> CmdResult<PathBuf> {
