@@ -14,7 +14,7 @@ import { displayName } from "./names";
 import { endTask, setTask } from "./tasks";
 import { markFailed, markOk } from "./connstate";
 import { askAccess, offerSave, syncOnce } from "./access";
-import { findRoute, hopOf, loadRoutes, retireMachine, whyNot } from "./route";
+import { findRoute, hopOf, loadRoutes, retireMachine, whyNot, otherClient } from "./route";
 import { basename, clear, dirname, errCode, errMsg, fmtDate, fmtSize, h, joinLocal, joinRemote, remoteParent, svg } from "./util";
 
 interface PaneState {
@@ -320,8 +320,8 @@ export class RemoteView {
       }
       if (code === "hostkey_unknown" || code === "hostkey_changed") {
         if (this.quiet.has(id)) return false;
-        const [fp, old] = msg.split("|");
-        const ok = await this.askHostKey(c, fp, code === "hostkey_changed" ? old : undefined);
+        const [fp, old, other] = msg.split("|");
+        const ok = await this.askHostKey(c, fp, old, other);
         if (ok && depth < 12) return this.connectNow(id, secret, fp, depth + 1);
         return false;
       }
@@ -393,7 +393,7 @@ export class RemoteView {
     return false;
   }
 
-  askHostKey(c: Conn, fp: string, old?: string): Promise<boolean> {
+  askHostKey(c: Conn, fp: string, old = "", other = ""): Promise<boolean> {
     const title = old ? "⚠ La huella del servidor ha cambiado" : "Servidor nuevo";
     const text = old
       ? `${c.name} (${c.host}:${c.port}) se presenta con una huella distinta de la que Drakode guardó la última vez.`
@@ -413,10 +413,11 @@ export class RemoteView {
       const d = h("div.dialog", null,
         h("h2", null, title),
         h("p", null, text),
+        other ? h("div.hk-warn", null, h("b", null, otherClient(other))) : null,
         old ? h("div.hk-warn", null,
           h("b", null, "Puede ser normal o puede ser un ataque:"),
           h("ul", null,
-            h("li", null, "Normal: el equipo se reinstaló, se cambió su IP a otro equipo o se regeneraron sus claves."),
+            h("li", null, "Normal: el equipo se reinstaló, se cambió su IP a otro equipo, es de otro cliente que usa la misma IP o se regeneraron sus claves."),
             h("li", null, "Peligroso: alguien se pone en medio para leer lo que escribes (contraseñas incluidas)."),
             h("li", null, "Si no sabes por qué ha cambiado, cancela y pregunta al responsable del equipo."))) : null,
         old ? h("div", null, h("div.field-label", null, "Huella guardada (la de antes)"), h("div.fp", null, old)) : null,

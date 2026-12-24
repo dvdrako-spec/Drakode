@@ -2,6 +2,7 @@
 // - SSH: usa la misma sesión que los archivos (Ctrl+Tab cambia y sigue viva).
 // - Local: PowerShell de este equipo.
 // - En directo: «tail -F» de un log del servidor, sin descargarlo.
+import { adminLabel } from "./adminshell";
 import { writeClip, readClip } from "./clip";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
@@ -139,7 +140,7 @@ export class TerminalTab extends CustomTab {
   private setCount: (text: string) => void = () => {};
   private gl: { dispose(): void } | null = null;
 
-  constructor(public conn: Conn, public mode: TermMode = "ssh", public tailPath = "", private cwd = "") {
+  constructor(public conn: Conn, public mode: TermMode = "ssh", public tailPath = "", private cwd = "", readonly admin = false) {
     super();
     this.n = ++TerminalTab.count;
     this.term = new Terminal({
@@ -628,7 +629,7 @@ export class TerminalTab extends CustomTab {
     if (this.disposed) return;
     this.state = "connecting";
     this.decoder = new TextDecoder("utf-8");
-    if (!this.quiet) this.setBanner(this.mode === "local" ? "Abriendo PowerShell…" : "");
+    if (!this.quiet) this.setBanner(this.admin ? "Confirma el aviso de Windows…" : this.mode === "local" ? "Abriendo PowerShell…" : "");
     if (this.mode !== "local") {
       // 2.0: pasos visibles mientras conecta (túnel → equipo → autenticación → listo).
       if (this.quiet) {
@@ -664,7 +665,7 @@ export class TerminalTab extends CustomTab {
       opening++;
       counted = true;
       let r: { id: number; log: string };
-      if (this.mode === "local") r = await api.termOpenLocal(this.term.cols, this.term.rows, this.cwd || app.sidebar.localRoot(), log);
+      if (this.mode === "local") r = await api.termOpenLocal(this.term.cols, this.term.rows, this.cwd || app.sidebar.localRoot(), log, this.admin);
       else if (this.mode === "tail") r = await api.termOpen(this.conn.id, this.term.cols, this.term.rows, `tail -n 500 -F '${this.tailPath.replace(/'/g, "'\\''")}'`, null);
       else r = await api.termOpen(this.conn.id, this.term.cols, this.term.rows, undefined, log);
       if (this.disposed) {
@@ -681,7 +682,7 @@ export class TerminalTab extends CustomTab {
       if (this.mode === "ssh") markOk(this.conn.id);
       if (this.backTo) this.goBack();
       this.pollTunnels();
-      const msg = this.mode === "local" ? "PowerShell de este equipo" : this.mode === "tail" ? `Siguiendo ${this.tailPath} en directo (no se descarga). Ctrl+C lo para.` : `${back ? "Conexión recuperada" : "Conectado"} a ${this.conn.host}:${this.conn.port}`.replace("recuperada a", "recuperada con");
+      const msg = this.admin ? "PowerShell como administrador" : this.mode === "local" ? "PowerShell de este equipo" : this.mode === "tail" ? `Siguiendo ${this.tailPath} en directo (no se descarga). Ctrl+C lo para.` : `${back ? "Conexión recuperada" : "Conectado"} a ${this.conn.host}:${this.conn.port}`.replace("recuperada a", "recuperada con");
       if (this.guarded()) {
         // En producción el aviso se queda visible.
         this.setBanner(`${msg} · EQUIPO EN PRODUCCIÓN: se pide confirmación antes de reboot, rm, kill…${this.logFile ? " · se registra la sesión" : ""}`, "error");
@@ -1303,12 +1304,12 @@ export class TerminalTab extends CustomTab {
   tabMenuExtra(): MenuItem[] {
     if (this.mode !== "local") return [];
     const dir = this.cwd || app.sidebar.localRoot() || "";
-    return [{ label: "Abrir PowerShell como administrador", action: () => import("./sidebar").then((m) => m.powershellAdmin(dir)) }];
+    return [{ label: `Abrir ${adminLabel()}`, action: () => import("./adminshell").then((m) => m.powershellAdmin(dir)) }];
   }
 
   /** Otra pestaña con la misma conexión (otro canal de la misma sesión SSH). */
   duplicate() {
-    if (this.mode === "local") return openLocalTerminal(this.cwd);
+    if (this.mode === "local") return openLocalTerminal(this.cwd, this.admin);
     if (this.mode === "tail") return;
     openTerminal(this.conn.id);
   }
@@ -1552,7 +1553,7 @@ export async function openTerminal(connId?: string, group?: import("./workspace"
     contextMenu(r ? r.left : 200, r ? r.bottom + 4 : 120, [
       { title: true, label: "Abrir terminal en…" },
       { label: "PowerShell (este equipo)", key: "Ctrl+Alt+T", action: () => openLocalTerminal() },
-      { label: "PowerShell como administrador (ventana aparte)", action: () => import("./sidebar").then((m) => m.powershellAdmin(app.sidebar.localRoot() || "")) },
+      { label: adminLabel(), action: () => import("./adminshell").then((m) => m.powershellAdmin(app.sidebar.localRoot() || "")) },
       ...(conns.length ? [{ separator: true, label: "" }] : []),
       ...conns.map((c) => ({ label: `${c.name}  ·  ${c.host}`, action: () => openTerminal(c.id) })),
       { separator: true, label: "" },
@@ -1572,8 +1573,8 @@ export async function openTerminal(connId?: string, group?: import("./workspace"
   return t;
 }
 
-export async function openLocalTerminal(cwd = "") {
-  const t = new TerminalTab({ ...LOCAL_CONN }, "local", "", cwd);
+export async function openLocalTerminal(cwd = "", admin = false) {
+  const t = new TerminalTab({ ...LOCAL_CONN, ...(admin ? { name: "PowerShell (admin)" } : {}) }, "local", "", cwd, admin);
   app.ws.addTab(t);
   await t.start();
   return t;

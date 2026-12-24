@@ -209,8 +209,9 @@ export const api = {
   runInput: (id: number, text: string, close = false) => invoke<void>("run_input", { id, text, close }),
   termOpen: (connId: string, cols: number, rows: number, command?: string, log?: LogSpec | null) =>
     invoke<{ id: number; log: string }>("term_open", { connId, cols, rows, command: command || null, log: log || null }),
-  termOpenLocal: (cols: number, rows: number, cwd?: string | null, log?: LogSpec | null) =>
-    invoke<{ id: number; log: string }>("term_open_local", { cols, rows, cwd: cwd || null, log: log || null }),
+  termOpenLocal: (cols: number, rows: number, cwd?: string | null, log?: LogSpec | null, admin = false) =>
+    invoke<{ id: number; log: string }>("term_open_local", { cols, rows, cwd: cwd || null, log: log || null, admin }),
+  sudoInline: () => invoke<boolean>("sudo_inline"),
   appPaths: () => invoke<{ data: string; cache: string; backups: string; portable: boolean; migrated: boolean }>("app_paths"),
   portableCreate: (dir: string, copyData: boolean) => invoke<string>("portable_create", { dir, copyData }),
   tunnelLocal: (connId: string, host: string, port: number) => invoke<number>("tunnel_local", { connId, host, port }),
@@ -356,7 +357,7 @@ export const api = {
   sftpPerms: (id: string, path: string) => invoke<Perms>("sftp_perms", { id, path }),
   sftpChmod: (id: string, paths: string[], mode: number, recursive: boolean) => invoke<number>("sftp_chmod", { id, paths, mode, recursive }),
   knownHostsList: () => invoke<KnownHost[]>("known_hosts_list"),
-  knownHostsRemove: (host: string) => invoke<void>("known_hosts_remove", { host }),
+  knownHostsRemove: (host: string, client: string) => invoke<void>("known_hosts_remove", { host, client }),
   // IDE (1.5)
   ideTools: () => invoke<ToolStatus[]>("ide_tools"),
   ideToolInstall: (tool: string) => invoke<string>("ide_tool_install", { tool }),
@@ -393,6 +394,7 @@ export const api = {
   powershellAdmin: (cwd: string) => invoke<void>("powershell_admin", { cwd }),
   fileAssocStatus: () => invoke<boolean>("file_assoc_status"),
   fileAssocSet: (enable: boolean) => invoke<void>("file_assoc_set", { enable }),
+  openDevSettings: () => invoke<void>("open_dev_settings"),
   openDefaultApps: () => invoke<void>("open_default_apps"),
 
   // Bitwarden (1.5.4, preparación: solo estado y lectura de nombres/notas)

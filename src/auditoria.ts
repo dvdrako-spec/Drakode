@@ -21,7 +21,9 @@ import { api } from "./api";
 import { app } from "./app";
 import { readClip, writeClip } from "./clip";
 import { byId, LANGS } from "./languages";
-import { settings, update } from "./settings";
+import { clearAllColors } from "./linemarks";
+import { stylesOf } from "./npp";
+import { defaults, recents, removeRecent, settings, update } from "./settings";
 import { closeMenu, MenuItem, modal, toast } from "./ui";
 import { errMsg, h, joinLocal } from "./util";
 import { CustomTab, TextTab } from "./workspace";
@@ -497,8 +499,15 @@ function editorChecks(): [string, Check][] {
     add({ area: "Buscar", nombre: "Resaltar todas las apariciones de lo seleccionado", peso: 1, estado: n >= 2 ? "ok" : "falta", detalle: n ? `${n} marcadas` : "", drakode: "Automático al seleccionar", npp: "Automático / «Marcar»" });
   });
   c("Marcar con colores", async (add) => {
-    const lbl = menuPrincipal().some((x) => /marcar con|resaltar con color|estilo \d/i.test(x.label));
-    add({ area: "Buscar", nombre: "Marcar texto con colores (estilos 1-5)", peso: 1, estado: lbl ? "ok" : "falta", detalle: lbl ? "" : "No hay forma de marcar palabras con color", npp: "Buscar › Marcar con estilo" });
+    const v = await preparar("mxone otro mxone", [0, 5]);
+    const op = menuPrincipal().find((x) => /marcar este texto con color/i.test(x.label));
+    op?.item.items?.[0]?.action?.();
+    await tick();
+    let marcadas = 0;
+    stylesOf(vista().state).between(0, vista().state.doc.length, () => { marcadas++; });
+    clearAllColors(v);
+    const lbl = marcadas === 2;
+    add({ area: "Buscar", nombre: "Marcar texto con colores (estilos 1-5)", peso: 1, estado: lbl ? "ok" : "falta", detalle: lbl ? "Marca todas las veces que sale" : op ? `Se han marcado ${marcadas} de 2` : "No hay forma de marcar palabras con color", drakode: "Clic derecho o menú Buscar › Marcar este texto con color", npp: "Buscar › Marcar con estilo" });
   });
   c("Buscar en pestañas abiertas", async (add) => {
     const v = await preparar("aguja_drakode", [0, 0]);
@@ -653,7 +662,7 @@ function editorChecks(): [string, Check][] {
     const rueda = settings.fontSize > antes;
     pulsar(vista().contentDOM, "Ctrl+0");
     await tick();
-    const reset = settings.fontSize === 13;
+    const reset = settings.fontSize === defaults.fontSize;
     update({ fontSize: antes });
     app.ws.applySettings();
     add({ area: "Ver", nombre: "Zoom (Ctrl + rueda, Ctrl+0)", peso: 1, estado: rueda && reset ? "ok" : rueda || reset ? "medias" : "falla", detalle: `Rueda ${rueda ? "✓" : "✗"} · Ctrl+0 ${reset ? "✓" : "✗"}`, drakode: "Ctrl + rueda / Ctrl+0", npp: "Ctrl + rueda / Ctrl+0 (numérico)" });
@@ -701,9 +710,26 @@ function editorChecks(): [string, Check][] {
     }
     const want = [/UTF-8$|^UTF-8(?! con)/i, /BOM/i, /1252|ANSI/i, /UTF-16/i];
     const n = want.filter((re) => ops.some((o) => re.test(o))).length;
-    const reabrir = ops.some((o) => /reabrir|volver a abrir|abrir con/i.test(o));
     add({ area: "Codificación", nombre: "Ver y cambiar la codificación (UTF-8, BOM, ANSI, UTF-16)", peso: 2, estado: n >= 4 ? "ok" : n >= 2 ? "medias" : btn ? "falla" : "falta", detalle: ops.length ? `Opciones: ${ops.join(" · ")}` : "", drakode: "Clic en la barra de estado", npp: "Menú Codificación" });
-    add({ area: "Codificación", nombre: "Volver a abrir con otra codificación (arreglar tildes rotas)", peso: 1, estado: reabrir ? "ok" : "falta", detalle: reabrir ? "" : "Solo cambia cómo se guarda", npp: "Codificación › Codificar en…" });
+  });
+  c("Volver a abrir con otra codificación", async (add) => {
+    const bien = "canción, año y señal";
+    const ruta = `${(await api.appPaths()).cache}\\auditoria-tildes.txt`;
+    await api.writeText(ruta, bien, "windows-1252", "CRLF");
+    const t = await app.ws.openLocal(ruta);
+    let rota = false, sana = false;
+    if (t instanceof TextTab) {
+      const texto = () => app.ws.focused.view?.state.doc.toString() || "";
+      await app.ws.reopenWith(t, "utf-8");
+      rota = texto() !== bien;
+      await app.ws.reopenWith(t, "windows-1252");
+      sana = texto() === bien;
+      await app.ws.closeTab(t, true);
+    }
+    const reciente = recents.find((r) => r.path === ruta);
+    if (reciente) removeRecent(reciente);
+    const ok = rota && sana;
+    add({ area: "Codificación", nombre: "Volver a abrir con otra codificación (arreglar tildes rotas)", peso: 1, estado: ok ? "ok" : "falla", detalle: ok ? "Un archivo antiguo con las tildes rotas se arregla al elegir Windows-1252" : `Con UTF-8 ${rota ? "salen rotas" : "no cambia"} · con Windows-1252 ${sana ? "bien" : "siguen mal"}`, drakode: "Clic en la codificación, abajo", npp: "Codificación › Codificar en…" });
   });
   c("Fin de línea", async (add) => {
     await preparar("x");
@@ -863,8 +889,10 @@ function medirPestanas() {
       const y = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
       if (x > 2 && y > 2) solapes++;
     }
-  let ocultas = 0, cortadas = 0, estrechas = 0;
+  let ocultas = 0, cortadas = 0, estrechas = 0, invisibles = 0;
   tabs.forEach((t, i) => {
+    // Sin tamaño no se ve: ni se pisa ni se corta, pero tampoco está bien.
+    if (!visible(t)) return void invisibles++;
     const bar = t.closest(".tabbar")!.getBoundingClientRect();
     const r = rects[i];
     if (r.right > bar.right + 1 || r.left < bar.left - 1 || r.right > window.innerWidth) ocultas++;
@@ -882,7 +910,7 @@ function medirPestanas() {
   // ¿Se distinguen? Pestañas con el mismo texto visible.
   const textos = tabs.map((t) => (t.textContent || "").replace(/\s+/g, " ").trim());
   const iguales = textos.filter((x, i) => textos.indexOf(x) !== i).length;
-  return { total: tabs.length, solapes, ocultas, cortadas, estrechas, iguales, lista: !!lista && visible(lista) };
+  return { total: tabs.length, solapes, ocultas, cortadas, estrechas, invisibles, iguales, lista: !!lista && visible(lista) };
 }
 
 function interfazChecks(opts: Opciones, win: Ventana): [string, Check][] {
@@ -892,7 +920,7 @@ function interfazChecks(opts: Opciones, win: Ventana): [string, Check][] {
   c("Pestañas actuales", async (add) => {
     cerrarTodo();
     const m = medirPestanas();
-    const bien = m.solapes === 0 && (m.ocultas === 0 || m.lista);
+    const bien = !m.invisibles && m.solapes === 0 && (m.ocultas === 0 || m.lista);
     add({ area: "Pestañas", nombre: `Las pestañas que tienes ahora (${m.total})`, peso: 2, estado: m.total < 2 ? "no" : bien && m.cortadas === 0 && m.iguales === 0 ? "ok" : bien ? "medias" : "falla", detalle: m.total < 2 ? "Abre tus conexiones de siempre antes de la auditoría para medirlas" : describirPestanas(m) });
   });
   c("Muchas pestañas", async (add) => {
@@ -906,7 +934,7 @@ function interfazChecks(opts: Opciones, win: Ventana): [string, Check][] {
     for (const t of TAMANOS.slice(0, 3)) {
       await win.aplicar(t);
       const m = medirPestanas();
-      const bien = m.solapes === 0 && (m.ocultas === 0 || m.lista);
+      const bien = !m.invisibles && m.solapes === 0 && (m.ocultas === 0 || m.lista);
       add({ area: "Pestañas", nombre: `30 pestañas más · ${t.nombre}`, peso: 3, estado: bien && m.cortadas <= m.total / 2 ? "ok" : bien ? "medias" : "falla", detalle: describirPestanas(m) });
     }
     await win.restaurar();
@@ -931,6 +959,7 @@ function interfazChecks(opts: Opciones, win: Ventana): [string, Check][] {
 function describirPestanas(m: ReturnType<typeof medirPestanas>) {
   const p: string[] = [`${m.total} pestañas`];
   p.push(m.solapes ? `${m.solapes} se pisan unas a otras` : "ninguna se pisa");
+  if (m.invisibles) p.push(`${m.invisibles} no se ven`);
   if (m.cortadas) p.push(`${m.cortadas} con el nombre cortado`);
   if (m.estrechas) p.push(`${m.estrechas} con menos de 70 px de ancho`);
   if (m.iguales) p.push(`${m.iguales} con el mismo nombre que otra (no se distinguen)`);
@@ -1338,9 +1367,9 @@ function powershellChecks(): [string, Check][] {
     const todo = [...m.map((x) => x.label), ...labels];
     const normal = todo.some((l) => /^Terminal PowerShell/.test(l));
     const admin = todo.filter((l) => /administrador/i.test(l));
-    const enPestana = admin.some((l) => !/ventana aparte/i.test(l));
+    const enPestana = await api.sudoInline().catch(() => false);
     add({ area: "PowerShell", nombre: "PowerShell en una pestaña", peso: 1, estado: normal ? "ok" : "falta", detalle: "", drakode: "Ctrl+Alt+T" });
-    add({ area: "PowerShell", nombre: "PowerShell como administrador DENTRO de una pestaña", peso: 3, estado: enPestana ? "ok" : admin.length ? "falta" : "falta", detalle: admin.length ? `Hoy: «${admin[0]}»: Windows la abre en otra ventana, fuera de Drakode` : "No existe" });
+    add({ area: "PowerShell", nombre: "PowerShell como administrador DENTRO de una pestaña", peso: 3, estado: enPestana ? "ok" : admin.length ? "no" : "falta", detalle: enPestana ? "Con el sudo de Windows en línea" : admin.length ? "Va en una ventana aparte. Para tenerlo en una pestaña, activa el sudo de Windows 11 «En línea» (Ajustes › General)" : "No existe" });
   }]];
 }
 

@@ -19,7 +19,7 @@ import { CustomTab, StatusItem } from "./workspace";
 import type { SessionRef } from "./tabs";
 import { keepWindowMode } from "./winrescue";
 import { accessHost, askAccess, offerSave } from "./access";
-import { destOf, direct, findRoute, hopOf, openHop } from "./route";
+import { destOf, direct, findRoute, hopOf, openHop, otherClient } from "./route";
 
 interface WebEvent {
   label: string;
@@ -355,7 +355,7 @@ export class WebTab extends CustomTab {
         this.group?.renderTabs();
         break;
       case "cert":
-        this.askCert(e.text, ...(e.extra.split("|") as [string, string, string, string]));
+        this.askCert(e.text, ...(e.extra.split("|") as [string, string, string, string, string]));
         break;
       case "external":
         toast(`La web abre un programa de Windows (${e.text.split(":")[0]}): se ha pasado a Windows.`, "info", 6000);
@@ -387,13 +387,14 @@ export class WebTab extends CustomTab {
     toast(days < 0 ? `El certificado de ${name} caducó hace ${-days} días.` : days === 0 ? `El certificado de ${name} caduca hoy.` : `El certificado de ${name} caduca en ${days} días.`, "info", 7000);
   }
 
-  private async askCert(host: string, fp: string, old: string, uri = "", target = "") {
+  private async askCert(host: string, fp: string, old: string, uri = "", target = "", other = "") {
+    const hint = other ? `${otherClient(other)}\n\n` : "";
     const ok = old
       ? await ask(`¡El certificado de ${host} ha cambiado!`,
-        `La web presenta un certificado distinto del que se aceptó la otra vez.\n\nAntes: ${old}\nAhora: ${fp}\n\nPuede ser normal (se renovó o se reinstaló el equipo) o alguien intentando suplantarlo. Acéptalo solo si sabes por qué ha cambiado.`,
+        `${hint}La web presenta un certificado distinto del que se aceptó la otra vez.\n\nAntes: ${old}\nAhora: ${fp}\n\nPuede ser normal (se renovó o se reinstaló el equipo) o alguien intentando suplantarlo. Acéptalo solo si sabes por qué ha cambiado.`,
         [{ label: "Cancelar", value: false, primary: true }, { label: "Aceptar el nuevo", value: true, danger: true }], false)
       : await ask(`Certificado de ${host}`,
-        `La web usa un certificado propio (autofirmado), lo normal en equipos como el SBC o la consola de MX-ONE.\n\nHuella SHA-256:\n${fp}\n\nSi lo aceptas, Drakode lo recordará para este equipo y avisará si cambia.`,
+        `${hint}La web usa un certificado propio (autofirmado), lo normal en equipos como el SBC o la consola de MX-ONE.\n\nHuella SHA-256:\n${fp}\n\nSi lo aceptas, Drakode lo recordará para este equipo y avisará si cambia.`,
         [{ label: "Cancelar", value: false }, { label: "Aceptar y recordar", value: true, primary: true }], false);
     // 2.0: sigue a la página que se cortó (no recarga el login) y en la ventanita donde ocurrió.
     if (ok && this.label) await api.webCertAccept(this.label, host, fp, uri || null, target || null).catch((e) => toast(errMsg(e), "error"));

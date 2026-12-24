@@ -5,7 +5,6 @@ use crate::error::{CmdResult, E};
 use crate::sftp::{Client, Sftp};
 use russh::client;
 use serde::Serialize;
-use std::collections::HashMap;
 
 // ---------- agente SSH ----------
 
@@ -208,33 +207,37 @@ pub fn dir_mode(mode: u32) -> u32 {
 pub struct KnownHost {
     /// «equipo:puerto»
     pub host: String,
+    /// Cliente al que pertenece (en minúsculas; vacío si no se sabe).
+    pub client: String,
     pub fingerprint: String,
     /// Conexiones guardadas que usan este equipo.
     pub conns: Vec<String>,
 }
 
+/// Las huellas SSH, una por equipo y cliente. La general (de antes de la 2.5)
+/// solo sale si no es la de ningún cliente apuntado.
 #[tauri::command]
 pub async fn known_hosts_list() -> CmdResult<Vec<KnownHost>> {
-    let m: HashMap<String, String> = crate::store::read_json("known_hosts.json").unwrap_or_default();
+    let m: crate::known::Map = crate::store::read_json(crate::known::SSH).unwrap_or_default();
     let conns = crate::sftp::load_conns();
-    let mut v: Vec<KnownHost> = m
-        .into_iter()
-        .map(|(host, fingerprint)| KnownHost {
-            conns: conns.iter().filter(|c| format!("{}:{}", c.host, c.port) == host).map(|c| c.name.clone()).collect(),
-            host,
-            fingerprint,
-        })
-        .collect();
-    v.sort_by(|a, b| a.host.cmp(&b.host));
+    let mut v = Vec::new();
+    for (k, fp) in &m {
+        let (host, client) = k.split_once('|').unwrap_or((k, ""));
+        let prefix = format!("{host}|");
+        if client.is_empty() && m.iter().any(|(k2, f2)| k2.starts_with(&prefix) && f2 == fp) {
+            continue;
+        }
+        let mine = conns.iter().filter(|c| format!("{}:{}", c.host, c.port) == host && (client.is_empty() || crate::known::client_of(&c.group) == client));
+        v.push(KnownHost { conns: mine.map(|c| c.name.clone()).collect(), host: host.into(), client: client.into(), fingerprint: fp.clone() });
+    }
+    v.sort_by(|a, b| (&a.host, &a.client).cmp(&(&b.host, &b.client)));
     Ok(v)
 }
 
 /// Olvida la huella de un equipo: la próxima vez se vuelve a preguntar.
 #[tauri::command]
-pub async fn known_hosts_remove(host: String) -> CmdResult<()> {
-    crate::store::update_json("known_hosts.json", |m: &mut HashMap<String, String>| {
-        m.remove(&host);
-    })
+pub async fn known_hosts_remove(host: String, client: String) -> CmdResult<()> {
+    crate::store::update_json(crate::known::SSH, |m: &mut crate::known::Map| crate::known::drop_one(m, &host, &client))
 }
 
 #[cfg(test)]

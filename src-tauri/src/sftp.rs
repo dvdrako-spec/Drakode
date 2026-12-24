@@ -95,6 +95,10 @@ pub struct Conn {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(optional, as = "Option<bool>")]
     pub temporary: bool,
+    /// 2.5: la misma conexión con los archivos como administrador (admin.rs). No se guarda.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub elevated: bool,
     /// 1.6: del árbol común del equipo (solo lectura; no se guarda en connections.json).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(optional, as = "Option<bool>")]
@@ -190,6 +194,8 @@ pub struct Live {
     /// None si el equipo no ofrece SFTP (algunos switches): solo terminal.
     pub sftp_session: Option<SftpSession>,
     pub conn: Conn,
+    /// 2.5: con qué pide permiso `sudo` si la conexión es de administrador.
+    pub sudo: crate::admin::Sudo,
     /// 2.4: servidor SSH de Windows: dice que ha llegado al destino antes de saberlo.
     pub windows: bool,
 }
@@ -221,6 +227,9 @@ pub struct Sftp {
     /// 2.4: con qué usuario o entrada de Bitwarden se entra ahora, si no es lo
     /// guardado en la conexión (se eligió en la pestaña). Solo en memoria.
     logins: Mutex<HashMap<String, Login>>,
+    /// 2.5: conexiones abiertas también como administrador, y sus contraseñas de sudo.
+    pub(crate) admins: Mutex<std::collections::BTreeSet<String>>,
+    pub(crate) sudo: Mutex<HashMap<String, Secret>>,
 }
 
 #[derive(Clone, Default)]
@@ -259,26 +268,18 @@ impl Sftp {
 
 // ---------- huellas de servidor ----------
 
-fn known_hosts() -> HashMap<String, String> {
-    store::read_json("known_hosts.json").unwrap_or_default()
-}
-
-fn remember_host(key: &str, fp: &str) {
-    let _ = store::update_json("known_hosts.json", |m: &mut HashMap<String, String>| {
-        m.insert(key.to_string(), fp.to_string());
-    });
-}
-
 #[derive(Default, Clone)]
 struct HostCheck {
     seen: Option<String>,
-    known: Option<String>,
+    known: Option<crate::known::Seen>,
     /// El servidor SSH es el de Windows (`OpenSSH_for_Windows`).
     windows: bool,
 }
 
 pub struct Client {
     host_key: String,
+    /// 2.5: la huella se recuerda por cliente (known.rs).
+    client: String,
     accept: Option<String>,
     check: Arc<Mutex<HostCheck>>,
     forwards: Forwards,
@@ -300,17 +301,17 @@ impl client::Handler for Client {
             PublicKeyOrCertificate::Certificate(c) => c.public_key().clone().into(),
         };
         let fp = pk.fingerprint(HashAlg::Sha256).to_string();
-        let known = known_hosts().get(&self.host_key).cloned();
+        let known = crate::known::check(crate::known::SSH, &self.host_key, &self.client, &fp);
         {
             let mut c = lock(&self.check);
             c.seen = Some(fp.clone());
-            c.known = known.clone();
+            c.known = Some(known.clone());
         }
-        if known.as_deref() == Some(fp.as_str()) {
+        if known.ok() {
             return Ok(true);
         }
         if self.accept.as_deref() == Some(fp.as_str()) {
-            remember_host(&self.host_key, &fp);
+            let _ = crate::known::remember(crate::known::SSH, &self.host_key, &self.client, &fp);
             return Ok(true);
         }
         Ok(false)
@@ -439,7 +440,14 @@ pub async fn open_with(conn: &Conn, secret: Option<Secret>, accept: Option<Strin
     let host_key = format!("{}:{}", conn.host, conn.port);
     let check = Arc::new(Mutex::new(HostCheck::default()));
     let forwards: Forwards = Arc::default();
-    let handler = Client { host_key, accept, check: check.clone(), forwards: forwards.clone(), agent_forward: conn.agent_forward };
+    let handler = Client {
+        host_key,
+        client: crate::known::client_of(&conn.group),
+        accept,
+        check: check.clone(),
+        forwards: forwards.clone(),
+        agent_forward: conn.agent_forward,
+    };
     let keepalive = conn.keep_alive.map(u64::from).unwrap_or(opts.keepalive);
     let config = Arc::new(ssh_config(keepalive, conn.legacy()));
     let step = |st: &str, state: &str, text: &str| {
@@ -475,13 +483,8 @@ pub async fn open_with(conn: &Conn, secret: Option<Secret>, accept: Option<Strin
         Err(e) => {
             step("host", "fail", &e.to_string());
             let c = lock(&check).clone();
-            if let Some(seen) = c.seen {
-                if c.known.as_deref() != Some(seen.as_str()) {
-                    return Err(match c.known {
-                        None => E::code("hostkey_unknown", seen),
-                        Some(old) => E::code("hostkey_changed", format!("{seen}|{old}")),
-                    });
-                }
+            if let Some(e) = c.seen.and_then(|fp| c.known?.error("hostkey", &fp)) {
+                return Err(e);
             }
             if matches!(e, russh::Error::NoCommonAlgo { .. }) && !conn.legacy() {
                 return Err(E::code(
@@ -566,12 +569,12 @@ pub async fn open_with(conn: &Conn, secret: Option<Secret>, accept: Option<Strin
     }
     step("auth", "ok", &conn.user);
 
-    let sftp = open_sftp(&handle).await;
+    let sftp = if conn.elevated { None } else { open_sftp(&handle).await };
     if sftp.is_none() && need_sftp {
         return Err(E::msg("El servidor no ofrece SFTP"));
     }
     let windows = lock(&check).windows;
-    Ok(Live { handle, forwards, sftp_session: sftp, conn: conn.clone(), windows })
+    Ok(Live { handle, forwards, sftp_session: sftp, conn: conn.clone(), sudo: None, windows })
 }
 
 const AUTH_TIMEOUT: Duration = Duration::from_secs(60);
@@ -684,6 +687,9 @@ pub fn find_conn_pub(state: &Sftp, id: &str) -> Option<Conn> {
 }
 
 fn find_conn(state: &Sftp, id: &str) -> Option<Conn> {
+    if let Some(base) = id.strip_prefix(crate::admin::PREFIX) {
+        return find_conn(state, base).map(as_admin);
+    }
     let saved = load_conns();
     let get = |id: &str| {
         saved
@@ -705,6 +711,35 @@ fn find_conn(state: &Sftp, id: &str) -> Option<Conn> {
         }
     }
     Some(c)
+}
+
+/// La misma conexión con los archivos como administrador: ni terminal propia ni túneles.
+fn as_admin(c: Conn) -> Conn {
+    let id = format!("{}{}", crate::admin::PREFIX, c.id);
+    Conn {
+        id,
+        name: format!("{} (administrador)", c.name),
+        elevated: true,
+        temporary: true,
+        shared: false,
+        tunnels: Vec::new(),
+        remote_dir: String::new(),
+        ..c
+    }
+}
+
+/// Con qué contraseña probar `sudo`: la que se escribió para eso o la de la conexión.
+pub(crate) async fn sudo_pass(state: &Sftp, conn: &Conn) -> Option<Secret> {
+    let base = conn.id.trim_start_matches(crate::admin::PREFIX);
+    let known = lock(&state.sudo).get(base).cloned();
+    if known.is_some() || conn.auth != "password" {
+        return known;
+    }
+    let typed = lock(&state.secrets).get(base).cloned();
+    match typed {
+        Some(s) => Some(s),
+        None => secrets::lookup_async(conn).await,
+    }
 }
 
 /// 2.4: entrar en esta conexión con otro usuario u otra entrada de Bitwarden sin
@@ -740,9 +775,20 @@ pub async fn conn_list(state: tauri::State<'_, Sftp>) -> CmdResult<Vec<Conn>> {
     all.extend(temp);
     all.extend(lock(&state.team).iter().cloned());
     all.extend(with_vault_tree(&state, <[Conn]>::to_vec));
+    let admins: Vec<Conn> = lock(&state.admins)
+        .iter()
+        .filter_map(|id| all.iter().find(|c| Some(c.id.as_str()) == id.strip_prefix(crate::admin::PREFIX)).cloned())
+        .map(as_admin)
+        .collect();
+    all.extend(admins);
     let routes = crate::routes::load();
     let ids: std::collections::HashSet<String> = all.iter().map(|c| c.id.clone()).collect();
     for c in &mut all {
+        if c.elevated {
+            let base = Conn { id: c.id.trim_start_matches(crate::admin::PREFIX).into(), ..c.clone() };
+            c.route = routes.of(&base, &|id| ids.contains(id));
+            continue;
+        }
         c.route = routes.of(c, &|id| ids.contains(id));
     }
     Ok(all)
@@ -754,6 +800,18 @@ pub(crate) const TEAM_PREFIX: &str = "equipo-";
 fn is_team_id(id: &str) -> bool {
     id.starts_with(TEAM_PREFIX)
 }
+
+/// Todas las conexiones apuntadas en este equipo: las tuyas, las de la bóveda
+/// de la empresa y la última copia del árbol común.
+pub(crate) fn all_saved() -> Vec<Conn> {
+    let dir = store::app_dir();
+    let mut v = load_conns();
+    v.extend(store::read_json::<Vec<Conn>>(VAULT_TREE).unwrap_or_default());
+    v.extend(std::fs::read_to_string(dir.join(TEAM_COPY)).ok().and_then(|t| parse_team(&t).ok()).unwrap_or_default());
+    v
+}
+
+const TEAM_COPY: &str = "arbol-comun-copia.json";
 
 /// Lee el archivo del árbol común: el que exporta Drakode («Exportar
 /// conexiones», `{ conexiones: [...] }`) o una lista de conexiones tal cual.
@@ -860,7 +918,7 @@ pub async fn team_load(state: tauri::State<'_, Sftp>, path: String) -> CmdResult
         Ok(Err(e)) => Err(E::msg(e.to_string())),
         Err(_) => Err(E::msg("la carpeta compartida no responde (4 s)")),
     };
-    let cache = crate::store::app_dir().join("arbol-comun-copia.json");
+    let cache = crate::store::app_dir().join(TEAM_COPY);
     match fresh {
         Ok((list, text)) => {
             let _ = std::fs::write(&cache, text.as_bytes());
@@ -1093,7 +1151,8 @@ pub async fn connect_id(app: &tauri::AppHandle, id: &str, secret: Option<Secret>
     }
     let conn = find_conn(&state, &id).ok_or_else(|| E::msg("Conexión no encontrada"))?;
     let typed = secret.filter(|s| !s.is_empty());
-    let remembered = lock(&state.secrets).get(&id).cloned();
+    let base = id.trim_start_matches(crate::admin::PREFIX).to_string();
+    let remembered = lock(&state.secrets).get(&base).cloned();
     let mut secret = typed.clone().or(remembered);
     if secret.is_none() {
         secret = secrets::lookup_async(&conn).await;
@@ -1115,13 +1174,33 @@ pub async fn connect_id(app: &tauri::AppHandle, id: &str, secret: Option<Secret>
                 step("auth", "fail", &e.message);
             }
             if e.code == "auth_failed" || e.code == "need_secret" {
-                lock(&state.secrets).remove(&id);
+                lock(&state.secrets).remove(&base);
             }
             return Err(e);
         }
     };
     if let Some(s) = typed {
-        lock(&state.secrets).insert(id.clone(), s);
+        lock(&state.secrets).insert(base.clone(), s);
+    }
+    let mut live = live;
+    if conn.elevated {
+        let known = sudo_pass(&state, &conn).await;
+        let up = async {
+            let pass = crate::admin::unlock(&live.handle, known).await?;
+            let s = crate::admin::sftp(&live.handle, &pass).await?;
+            Ok::<_, E>((pass, s))
+        };
+        match up.await {
+            Ok((pass, s)) => (live.sudo, live.sftp_session) = (pass, Some(s)),
+            Err(e) => {
+                if e.code == "sudo_secret" {
+                    lock(&state.sudo).remove(&base);
+                }
+                let _ = live.handle.disconnect(russh::Disconnect::ByApplication, "", "es").await;
+                step("auth", "fail", &e.message);
+                return Err(e);
+            }
+        }
     }
     let live = Arc::new(live);
     let home = start_dir(&live).await;
@@ -1144,6 +1223,7 @@ async fn start_dir(l: &Live) -> String {
 #[tauri::command]
 pub async fn sftp_disconnect(app: tauri::AppHandle, state: tauri::State<'_, Sftp>, id: String) -> CmdResult<()> {
     lock(&state.secrets).remove(&id);
+    lock(&state.sudo).remove(id.trim_start_matches(crate::admin::PREFIX));
     crate::tunnels::stop_for(&app, &id).await;
     // Fuera del `if let`: el candado se suelta antes de despedirse. Con un
     // equipo caído la despedida tarda y dejaba esperando a las demás sesiones.
@@ -1484,8 +1564,16 @@ pub async fn ssh_exec(state: tauri::State<'_, Sftp>, id: String, command: String
 
 /// Ejecuta un comando sin terminal y recoge la salida (con límite de tiempo).
 pub async fn exec(l: &Live, command: &str, limit: Duration) -> CmdResult<ExecOut> {
+    if l.conn.elevated {
+        return crate::admin::exec(&l.handle, &l.sudo, command, limit).await;
+    }
     let mut ch = l.handle.channel_open_session().await.map_err(|e| E::msg(format!("No se pudo abrir un canal: {e}")))?;
     ch.exec(true, command.as_bytes()).await.map_err(|e| E::msg(format!("El servidor no aceptó el comando: {e}")))?;
+    collect(&mut ch, limit).await
+}
+
+/// Recoge la salida de un comando hasta que acaba (o hasta `limit`).
+pub(crate) async fn collect(ch: &mut russh::Channel<client::Msg>, limit: Duration) -> CmdResult<ExecOut> {
     let mut out = Vec::new();
     let mut code = None;
     let fut = async {

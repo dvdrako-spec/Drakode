@@ -492,8 +492,8 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
         } catch (e) {
           const code = errCode(e);
           if (code === "hostkey_unknown" || code === "hostkey_changed") {
-            const [fp, old] = errMsg(e).split("|");
-            if (!(await rv.askHostKey(conn, fp, code === "hostkey_changed" ? old : undefined))) return say("err", "No se aceptó la huella del servidor.");
+            const [fp, old, other] = errMsg(e).split("|");
+            if (!(await rv.askHostKey(conn, fp, old, other))) return say("err", "No se aceptó la huella del servidor.");
             accept = fp;
           } else if (code === "need_secret") {
             const v = await prompt("Probar la conexión", conn.auth === "key" ? "Frase de paso de la clave (no se guarda)" : `Contraseña de ${conn.user ? conn.user + "@" : ""}${conn.host} (no se guarda)`, "", { password: true, okLabel: "Probar" });

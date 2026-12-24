@@ -1,4 +1,5 @@
 // Ajustes (Ctrl+,) y editor de perfiles de logs (maqueta 13).
+import { clientLabel } from "./route";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { DEFAULT_DANGEROUS } from "./danger";
 import { backupCfg } from "./backupcfg";
@@ -205,6 +206,10 @@ class SettingsTab extends CustomTab {
     this.row("Tema", "Claro, oscuro o el de Windows.", this.select(settings.theme, [["system", "Automático (como Windows)"], ["light", "Claro"], ["dark", "Oscuro"]], (v) => update({ theme: v })));
     this.row("Efecto Mica", "Fondo translúcido de Windows 11 en el marco de la ventana. En Windows 10, en máquinas virtuales o sin tarjeta gráfica se queda el color sólido.", this.toggle(settings.mica, (v) => update({ mica: v })));
     this.row("Efectos animados", "El logo al arrancar, al conectar y si se corta la sesión, la llave de Bitwarden y el ✓ de las subidas. «Automático» los quita solo en máquinas virtuales, en PCs justos y si Windows tiene las animaciones desactivadas.", this.select(settings.effects || "auto", [["auto", "Automático"], ["on", "Siempre"], ["off", "Nunca"]], (v) => update({ effects: v })));
+    const sudo = h("span.meta", null, "…");
+    api.sudoInline().then((on) => (sudo.textContent = on ? "En una pestaña" : "En una ventana aparte")).catch(() => (sudo.textContent = "En una ventana aparte"));
+    this.row("PowerShell como administrador", "Se abre en una pestaña si activas el sudo de Windows 11 en modo «En línea» (versión 24H2 o posterior; está en la configuración de Windows, buscando «sudo»). Windows sigue pidiendo confirmación cada vez. Si no, va en una ventana aparte.",
+      h("div", { style: { display: "flex", gap: "8px", alignItems: "center" } }, sudo, h("button.btn.small", { onclick: () => api.openDevSettings().catch((e) => toast(errMsg(e), "error")) }, "Abrir en Windows")));
     this.row("Letra de la terminal", "También con Ctrl + y Ctrl − dentro de la terminal; Ctrl 0 vuelve a la normal.", this.select(settings.termFontSize, [...new Set([12, 13, 14, 15, 16, 17, 18, 20, 22, 24, settings.termFontSize])].sort((a, b) => a - b).map((n) => [n, n === 15 ? "15 px (normal)" : `${n} px`] as [number, string]), (v) => update({ termFontSize: v })));
     this.row("Destacar comandos con un clic", "Un clic en un comando de la terminal lo destaca con su salida y apaga el resto; Esc vuelve.", this.toggle(settings.termBlocks, (v) => update({ termBlocks: v })));
     this.row("Terminal acelerado por la tarjeta gráfica", "Dibuja la terminal con la GPU (más fluido con mucha salida). «Automático» lo quita solo en máquinas virtuales y PCs sin tarjeta. Se aplica a las terminales nuevas.", this.select(settings.termGpu || "auto", [["auto", "Automático"], ["on", "Siempre"], ["off", "Nunca"]], (v) => update({ termGpu: v })));
@@ -298,18 +303,18 @@ class SettingsTab extends CustomTab {
       if (!list.length) kh.appendChild(h("div.side-note", { style: { padding: "0" } }, "Aún no hay huellas guardadas."));
       for (const k of list) {
         kh.appendChild(h("div.kh-row", null,
-          h("div", null, h("b", null, k.host), k.conns.length ? h("div.meta", null, k.conns.join(", ")) : null),
+          h("div", null, h("b", null, k.host), k.client ? h("span.meta", null, ` · ${clientLabel(k.client)}`) : null, k.conns.length ? h("div.meta", null, k.conns.join(", ")) : null),
           h("div.fp.mono", null, k.fingerprint),
           h("button.btn.small", { "data-tip": "La próxima vez que conectes se volverá a preguntar", onclick: async () => {
             if (!(await confirm(`¿Olvidar la huella de ${k.host}?`, "La próxima conexión pedirá confirmar la huella otra vez.", "Olvidar"))) return;
-            await api.knownHostsRemove(k.host).catch((e) => toast(errMsg(e), "error"));
+            await api.knownHostsRemove(k.host, k.client).catch((e) => toast(errMsg(e), "error"));
             fillKh();
           } }, "Olvidar")));
       }
     }).catch((e) => (kh.textContent = errMsg(e)));
     fillKh();
     this.body.append(h("h3.sh3", null, "Huellas de los servidores (known_hosts)"),
-      h("p.desc", null, "La huella identifica a cada servidor. Si cambia, Drakode avisa antes de conectar. Olvida aquí la de un equipo reinstalado."), kh);
+      h("p.desc", null, "La huella identifica a cada servidor. Si cambia, Drakode avisa antes de conectar. Olvida aquí la de un equipo reinstalado. Cada cliente tiene la suya, aunque dos usen la misma IP."), kh);
   }
 
   /** 1.6: funciones que no se ven salvo que se activen aquí (la pantalla principal queda limpia). */

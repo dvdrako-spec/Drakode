@@ -45,9 +45,27 @@ fn admin_inner(cwd: &str) -> String {
     format!("Set-Location -LiteralPath '{}'", cwd.replace('\'', "''"))
 }
 
+/// 2.5: ¿puede ir PowerShell como administrador dentro de una pestaña? Solo si
+/// el técnico tiene activado el `sudo` de Windows 11 en modo «En línea».
+/// Drakode no monta su propio puente con un proceso elevado: cualquier programa
+/// sin permisos podría escribir por él en una consola de administrador.
+#[tauri::command]
+pub async fn sudo_inline() -> bool {
+    #[cfg(windows)]
+    {
+        use winreg::{enums::HKEY_LOCAL_MACHINE, RegKey};
+        let read = |k: &str| RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey(k).and_then(|k| k.get_value::<u32, _>("Enabled")).ok();
+        // 0 apagado, 1 ventana nueva, 2 sin teclado, 3 en línea. La directiva de la empresa solo puede rebajarlo.
+        let on = read(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Sudo") == Some(3) && read(r"SOFTWARE\Policies\Microsoft\Windows\Sudo").is_none_or(|p| p == 3);
+        let exe = std::env::var_os("SystemRoot").map(|r| std::path::Path::new(&r).join("System32").join("sudo.exe"));
+        on && exe.is_some_and(|p| p.is_file())
+    }
+    #[cfg(not(windows))]
+    false
+}
+
 /// Abre PowerShell como administrador en una ventana aparte (Windows pide
-/// confirmación con su aviso de UAC). No puede ir dentro de una pestaña:
-/// Drakode no corre como administrador y Windows no deja mezclar las dos.
+/// confirmación con su aviso de UAC), si no hay `sudo` en línea.
 #[tauri::command]
 pub async fn powershell_admin(cwd: String) -> CmdResult<()> {
     let dir = if std::path::Path::new(&cwd).is_dir() { cwd } else { String::new() };
@@ -267,6 +285,12 @@ pub async fn file_assoc_set(enable: bool) -> CmdResult<()> {
 #[tauri::command]
 pub async fn open_default_apps() -> CmdResult<()> {
     tauri_plugin_opener::open_url("ms-settings:defaultapps", None::<&str>).map_err(|e| E::msg(e.to_string()))
+}
+
+/// 2.5: donde se activa el `sudo` de Windows 11.
+#[tauri::command]
+pub async fn open_dev_settings() -> CmdResult<()> {
+    tauri_plugin_opener::open_url("ms-settings:developers", None::<&str>).map_err(|e| E::msg(e.to_string()))
 }
 
 #[cfg(test)]

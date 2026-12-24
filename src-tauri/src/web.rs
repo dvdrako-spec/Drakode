@@ -97,9 +97,10 @@ fn blocked_scheme(s: &str) -> bool {
         .contains(&s.to_ascii_lowercase().as_str())
 }
 
-#[cfg(windows)]
-fn known() -> HashMap<String, String> {
-    crate::store::read_json("known_web.json").unwrap_or_default()
+/// El cliente de la conexión de una pestaña (para recordar sus certificados).
+fn tab_client(app: &AppHandle, label: &str) -> String {
+    let id = lock(&app.state::<Webs>().conns).get(label).cloned().unwrap_or_default();
+    crate::sftp::conn_by_id(app, &id).map(|c| crate::known::client_of(&c.group)).unwrap_or_default()
 }
 
 #[cfg(windows)]
@@ -378,9 +379,7 @@ pub async fn web_devtools(app: AppHandle, label: String) -> CmdResult<()> {
 /// que se cortó, en la pestaña o en la ventanita donde ocurrió.
 #[tauri::command]
 pub async fn web_cert_accept(app: AppHandle, label: String, host: String, fingerprint: String, uri: Option<String>, target: Option<String>) -> CmdResult<()> {
-    crate::store::update_json("known_web.json", |m: &mut HashMap<String, String>| {
-        m.insert(host, fingerprint);
-    })?;
+    crate::known::remember(crate::known::WEB, &host, &tab_client(&app, &label), &fingerprint)?;
     let w = match target.as_deref().filter(|t| !t.is_empty()).and_then(|t| app.get_webview(t)) {
         Some(w) => w,
         None => webview(&app, &label)?,
@@ -648,12 +647,22 @@ mod win {
                 cert.ToPemEncoding(&mut pem)?;
                 let fp = pem_fingerprint(&webview2_com::take_pwstr(pem));
                 let host = Url::parse(&uri).map(|u| host_port(&u)).unwrap_or_default();
-                let saved = known().get(&host).cloned();
-                if saved.as_deref() == Some(fp.as_str()) {
+                let seen = crate::known::check(crate::known::WEB, &host, &tab_client(&app2, &label2), &fp);
+                if seen.ok() {
                     args.SetAction(COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_ALWAYS_ALLOW)?;
                 } else {
                     args.SetAction(COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_CANCEL)?;
-                    emit(&app2, &label2, "cert", host, format!("{fp}|{}|{uri}|{target2}", saved.unwrap_or_default()), false);
+                    emit(
+                        &app2,
+                        &label2,
+                        "cert",
+                        host,
+                        {
+                            let (old, other) = seen.parts();
+                            format!("{fp}|{old}|{uri}|{target2}|{other}")
+                        },
+                        false,
+                    );
                 }
                 Ok(())
             }));

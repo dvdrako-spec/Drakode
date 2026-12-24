@@ -208,7 +208,7 @@ async function sshConnect(c: Conn, pass: string, autoAccept?: string) {
       if (code !== "hostkey_unknown" && code !== "hostkey_changed") throw e;
       const [fp, old] = errMsg(e).split("|");
       if (autoAccept && fp === autoAccept && code === "hostkey_unknown") accept = fp;
-      else if (await app.remote.askHostKey(c, fp, code === "hostkey_changed" ? old : undefined)) accept = fp;
+      else if (await app.remote.askHostKey(c, fp, old)) accept = fp;
       else throw { code: "cancel", message: "Huella no aceptada" };
     }
   }

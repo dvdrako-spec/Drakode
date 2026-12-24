@@ -36,6 +36,13 @@ const isSsh = (c: Conn) => (c.protocol || "ssh") === "ssh";
 /** La conexión como está ahora: la que tiene una pestaña puede ser de hace rato. */
 const now = (c: Conn) => app.remote.conns.find((x) => x.id === c.id) || c;
 export const clientName = (c: Conn) => (c.group || "").split("/")[0].trim();
+/** El otro cliente (en minúsculas, como lo guarda la huella) tal como sale en el árbol. */
+export const clientLabel = (key: string) => {
+  const c = app.remote.conns.find((x) => clientKey(clientName(x)) === key);
+  return displayName(c ? clientName(c) : key);
+};
+/** 2.5: aviso si la huella es la del equipo de otro cliente con la misma IP. */
+export const otherClient = (key: string) => (key ? `Esta huella es la del equipo de ${clientLabel(key)} con la misma IP. ¿Tienes puesta la VPN de otro cliente?` : "");
 export const clientKey = (name: string) => name.trim().toLowerCase();
 export const shortName = (c: Conn) => stripClient(displayName(c.name), displayName(clientName(c)));
 

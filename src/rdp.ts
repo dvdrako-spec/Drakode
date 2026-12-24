@@ -20,7 +20,7 @@ let bwMod: typeof import("./bwkey") | null = null;
 import("./bwkey").then((m) => (bwMod = m));
 import { markFailed, markOk } from "./connstate";
 import { accessHost, askAccess, offerSave, syncOnce } from "./access";
-import { findRoute, hopConn, hopOf, openHop } from "./route";
+import { findRoute, hopConn, hopOf, openHop, otherClient } from "./route";
 
 interface RdpEvent {
   id: number;
@@ -316,8 +316,8 @@ export class RdpTab extends CustomTab {
         return this.closedOverlay("Sin contraseña no se puede abrir el escritorio remoto.");
       }
       if (code === "cert_unknown" || code === "cert_changed") {
-        const [fp, old] = errMsg(e).split("|");
-        const ok = await askCert(this.conn, fp, old);
+        const [fp, old, other] = errMsg(e).split("|");
+        const ok = await askCert(this.conn, fp, old, other);
         if (stale()) return;
         if (ok) return this.connect(password, fp);
         return this.closedOverlay("Conexión cancelada: no se aceptó el certificado del equipo.");
@@ -695,14 +695,15 @@ export class RdpTab extends CustomTab {
 
 // ---------- certificado ----------
 
-export async function askCert(c: Conn, fp: string, old?: string): Promise<boolean> {
+export async function askCert(c: Conn, fp: string, old = "", other = ""): Promise<boolean> {
+  const hint = other ? `${otherClient(other)}\n\n` : "";
   if (old) {
     return ask(`¡El certificado de «${c.name}» ha cambiado!`,
-      `El equipo ${c.host} presenta un certificado distinto del que se aceptó la otra vez.\n\nAntes: ${old}\nAhora: ${fp}\n\nPuede ser normal (se renovó o se reinstaló el equipo) o alguien intentando suplantarlo. Acéptalo solo si sabes por qué ha cambiado.`,
+      `${hint}El equipo ${c.host} presenta un certificado distinto del que se aceptó la otra vez.\n\nAntes: ${old}\nAhora: ${fp}\n\nPuede ser normal (se renovó o se reinstaló el equipo) o alguien intentando suplantarlo. Acéptalo solo si sabes por qué ha cambiado.`,
       [{ label: "Cancelar", value: false, primary: true }, { label: "Aceptar el nuevo", value: true, danger: true }], false);
   }
   return ask(`Certificado de «${c.name}»`,
-    `Es la primera vez que te conectas a ${c.host} por escritorio remoto. Su certificado no está firmado por una autoridad conocida (lo normal en Windows).\n\nHuella SHA-256:\n${fp}\n\nSi lo aceptas, Drakode lo recordará y avisará si cambia.`,
+    `${hint}Es la primera vez que te conectas a ${c.host} por escritorio remoto. Su certificado no está firmado por una autoridad conocida (lo normal en Windows).\n\nHuella SHA-256:\n${fp}\n\nSi lo aceptas, Drakode lo recordará y avisará si cambia.`,
     [{ label: "Cancelar", value: false }, { label: "Aceptar y recordar", value: true, primary: true }], false);
 }
 

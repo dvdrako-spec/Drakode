@@ -380,13 +380,28 @@ pub async fn term_open(
 
 /// Terminal local (PowerShell en Windows; la consola del sistema en otros).
 #[tauri::command]
-pub async fn term_open_local(app: AppHandle, terms: State<'_, Terms>, cols: u32, rows: u32, cwd: Option<String>, log: Option<LogSpec>) -> CmdResult<Opened> {
+pub async fn term_open_local(
+    app: AppHandle,
+    terms: State<'_, Terms>,
+    cols: u32,
+    rows: u32,
+    cwd: Option<String>,
+    log: Option<LogSpec>,
+    admin: Option<bool>,
+) -> CmdResult<Opened> {
     use portable_pty::{native_pty_system, CommandBuilder, PtySize};
     let pty = native_pty_system();
     let size = PtySize { rows: rows.max(5) as u16, cols: cols.max(20) as u16, pixel_width: 0, pixel_height: 0 };
     let pair = pty.openpty(size).map_err(|e| E::msg(format!("No se pudo crear la consola: {e}")))?;
     let mut cmd = if cfg!(windows) {
-        let mut c = CommandBuilder::new("powershell.exe");
+        // 2.5: como administrador, con el sudo de Windows 11 (él pide la confirmación).
+        let mut c = if admin == Some(true) {
+            let mut c = CommandBuilder::new("sudo.exe");
+            c.arg("powershell.exe");
+            c
+        } else {
+            CommandBuilder::new("powershell.exe")
+        };
         c.arg("-NoLogo");
         c
     } else {
@@ -406,7 +421,10 @@ pub async fn term_open_local(app: AppHandle, terms: State<'_, Terms>, cols: u32,
     let (tx, mut rx) = unbounded_channel::<Cmd>();
     let gone = tx.clone();
     terms.map.lock().await.insert(id, tx);
-    let slog = std::sync::Arc::new(std::sync::Mutex::new(open_log(&log, "PowerShell (este equipo)")));
+    let slog = std::sync::Arc::new(std::sync::Mutex::new(open_log(
+        &log,
+        if admin == Some(true) { "PowerShell como administrador (este equipo)" } else { "PowerShell (este equipo)" },
+    )));
     let log_file = lock(&slog).as_ref().map(|l| l.path.to_string_lossy().to_string()).unwrap_or_default();
     let mut killer = child.clone_killer();
     // Espera al programa aparte: en Windows la consola no avisa de que acabó

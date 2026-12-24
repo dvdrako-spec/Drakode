@@ -109,16 +109,6 @@ fn emit(app: &AppHandle, ev: RdpEvent) {
 
 // ---------- certificados ----------
 
-fn known() -> HashMap<String, String> {
-    crate::store::read_json("known_rdp.json").unwrap_or_default()
-}
-
-fn remember(host: &str, fp: &str) {
-    let _ = crate::store::update_json("known_rdp.json", |m: &mut HashMap<String, String>| {
-        m.insert(host.to_string(), fp.to_string());
-    });
-}
-
 pub fn cert_fingerprint(der: &[u8]) -> String {
     let h = Sha256::digest(der);
     h.iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(":")
@@ -392,14 +382,11 @@ async fn begin(
 /// El certificado con el TLS de Windows: se acepta solo si su huella es la
 /// recordada o la que el usuario acaba de aceptar (como con rustls cuando el
 /// certificado no es de confianza, lo normal en estos equipos).
-fn check_fp(fp: &str, saved: &Option<String>, accept: &Option<String>) -> CmdResult<()> {
-    if saved.as_deref() == Some(fp) || accept.as_deref() == Some(fp) {
-        return Ok(());
+fn check_fp(fp: &str, seen: &crate::known::Seen, accept: &Option<String>) -> CmdResult<()> {
+    match seen.error("cert", fp) {
+        Some(e) if accept.as_deref() != Some(fp) => Err(e),
+        _ => Ok(()),
     }
-    Err(match saved {
-        None => E::code("cert_unknown", fp.to_string()),
-        Some(old) => E::code("cert_changed", format!("{fp}|{old}")),
-    })
 }
 
 /// TLS con SChannel (Windows): admite TLS 1.0/1.1 y los cifrados de los
@@ -437,7 +424,13 @@ async fn establish_inner(
 ) -> CmdResult<(ironrdp_tokio::TokioFramed<Tls>, ironrdp_connector::ConnectionResult)> {
     let port = rdp_port(conn);
     let host_key = format!("{}:{port}", conn.host);
-    let saved = known().get(&host_key).cloned();
+    // 2.5: la huella se recuerda por cliente (known.rs).
+    let client = crate::known::client_of(&conn.group);
+    let known = {
+        let (k, c) = (host_key.clone(), client.clone());
+        move |fp: &str| crate::known::check(crate::known::RDP, &k, &c, fp)
+    };
+    let remember = |fp: &str| drop(crate::known::remember(crate::known::RDP, &host_key, &client, fp));
 
     // 1) rustls (salvo que este equipo ya necesitara el TLS de Windows).
     let mut first_err: Option<String> = None;
@@ -447,12 +440,12 @@ async fn establish_inner(
         // Certificado: se acepta si es válido o si su huella es la recordada.
         let seen: Arc<Mutex<Option<String>>> = Arc::default();
         let cb_seen = seen.clone();
-        let cb_saved = saved.clone();
+        let cb_known = known.clone();
         let cb_accept = accept.clone();
         let callback: ironrdp_tls::CertificateValidationCallback = Arc::new(move |der: &[u8], _endpoint: &str, _err: &str| {
             let fp = cert_fingerprint(der);
             *lock(&cb_seen) = Some(fp.clone());
-            cb_saved.as_deref() == Some(fp.as_str()) || cb_accept.as_deref() == Some(fp.as_str())
+            cb_known(&fp).ok() || cb_accept.as_deref() == Some(fp.as_str())
         });
         match ironrdp_tls::upgrade_with_certificate_validation_callback(tcp, &conn.host, callback).await {
             Ok((tls, cert)) => {
@@ -460,7 +453,7 @@ async fn establish_inner(
                 let der = cert.to_der().map_err(|e| E::msg(e.to_string()))?;
                 if let Some(fp) = lock(&seen).clone() {
                     if accept.as_deref() == Some(fp.as_str()) {
-                        remember(&host_key, &fp);
+                        remember(&fp);
                     }
                 }
                 done = Some((Tls::Rustls(Box::new(tls)), der, connector, should_upgrade));
@@ -468,7 +461,7 @@ async fn establish_inner(
             Err(e) => {
                 if let Some(fp) = lock(&seen).clone() {
                     // Certificado no aceptado: se pregunta al usuario.
-                    check_fp(&fp, &saved, &accept)?;
+                    check_fp(&fp, &known(&fp), &accept)?;
                 }
                 first_err = Some(e.to_string());
             }
@@ -485,9 +478,9 @@ async fn establish_inner(
                 match native_tls(tcp, &conn.host).await {
                     Ok((tls, der)) => {
                         let fp = cert_fingerprint(&der);
-                        check_fp(&fp, &saved, &accept)?;
+                        check_fp(&fp, &known(&fp), &accept)?;
                         if accept.as_deref() == Some(fp.as_str()) {
-                            remember(&host_key, &fp);
+                            remember(&fp);
                         }
                         mark_legacy(&host_key);
                         (tls, der, connector, should_upgrade)
@@ -500,7 +493,7 @@ async fn establish_inner(
             }
             #[cfg(not(windows))]
             {
-                let _ = (&tx, &saved);
+                let _ = &tx;
                 return Err(E::code("connect", format!("TLS con {}: {}", conn.host, first_err.unwrap_or_default())));
             }
         }

@@ -1,5 +1,6 @@
 //! Drakode: editor ligero con archivos remotos SFTP y visor de registros.
 
+mod admin;
 mod backup;
 mod bitwarden;
 mod bwparse;
@@ -12,6 +13,7 @@ mod error;
 mod fsops;
 mod history;
 mod ide;
+mod known;
 mod localfiles;
 mod logs;
 mod material;
@@ -417,6 +419,14 @@ pub fn run() {
             web::session_capture,
             web::capture_save,
             sftp::ssh_exec,
+            admin::conn_admin,
+            admin::sudo_secret,
+            admin::ssh_reboot,
+            admin::ssh_drop,
+            admin::ssh_who,
+            admin::disk_volumes,
+            admin::disk_usage,
+            admin::disk_biggest,
             term::term_open_local,
             term::term_open,
             term::term_write,
@@ -540,9 +550,11 @@ pub fn run() {
             localfiles::open_with_system,
             localfiles::read_binary_file,
             localfiles::powershell_admin,
+            localfiles::sudo_inline,
             localfiles::file_assoc_status,
             localfiles::file_assoc_set,
             localfiles::open_default_apps,
+            localfiles::open_dev_settings,
             bitwarden::bw_status,
             bitwarden::bw_parse_note,
             bitwarden::bw_parse_name,

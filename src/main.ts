@@ -286,6 +286,7 @@ async function main() {
     if (p.migrated) toast("Drakode es el nuevo nombre de Nodo. Se han copiado tus conexiones, ajustes, fragmentos y registros; las carpetas de Nodo siguen intactas.", "info", 9000);
   }).catch(() => {});
 
+  import("./adminshell").then((m) => m.checkSudo()).catch(() => {});
   if (!isMain) return;
   // 1.7: tamaño, posición y monitor de la última vez.
   import("./winstate").then((m) => m.trackWindow()).catch(() => {});
