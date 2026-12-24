@@ -45,7 +45,12 @@ pub async fn exec(handle: &client::Handle<crate::sftp::Client>, pass: &Sudo, com
     feed(&ch, pass).await?;
     // Sin más entrada: si la contraseña está mal, sudo no se queda esperando otra.
     let _ = ch.eof().await;
-    crate::sftp::collect(&mut ch, limit).await
+    let mut out = crate::sftp::collect(&mut ch, limit).await?;
+    // Algunos sudo saltan de línea tras leer la contraseña: no es del comando.
+    if pass.is_some() && out.output.starts_with('\n') {
+        out.output.remove(0);
+    }
+    Ok(out)
 }
 
 /// Por qué no ha querido `sudo`, en cristiano.
