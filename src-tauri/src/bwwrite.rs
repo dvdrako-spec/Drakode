@@ -70,18 +70,21 @@ fn account_of(status: &Value) -> BwAccount {
 #[tauri::command]
 pub async fn bw_account(cli: String) -> CmdResult<BwAccount> {
     let Some(path) = bw::find_bw(&cli) else { return Ok(BwAccount::default()) };
-    let out = bw::run_bw(&path, &["status"]).await?;
+    let out = bw::run_bw(false, &path, &["status"]).await?;
     Ok(account_of(&bw::last_json(&out).unwrap_or_default()))
 }
 
 /// Cierra la sesión de la cuenta para poder abrir otra. Se olvida lo que
 /// hubiera pendiente de guardar: era para esta cuenta.
 #[tauri::command]
-pub async fn bw_logout(cli: String) -> CmdResult<()> {
+pub async fn bw_logout(cli: String, team: Option<bool>) -> CmdResult<()> {
+    let team = team.unwrap_or(false);
     let path = bw::find_bw(&cli).ok_or_else(|| E::msg("No encuentro la CLI de Bitwarden (bw)"))?;
-    bw::forget_session();
-    *lock(&PENDING) = None;
-    match bw::run_bw(&path, &["logout"]).await {
+    bw::forget_session(team);
+    if !team {
+        *lock(&PENDING) = None;
+    }
+    match bw::run_bw(team, &path, &["logout"]).await {
         Ok(_) => Ok(()),
         Err(e) if e.message.to_lowercase().contains("not logged in") => Ok(()),
         Err(e) => Err(e),
@@ -208,7 +211,7 @@ struct RealBw {
 
 impl Cli for RealBw {
     fn run(&self, args: &[&str], input: Option<&[u8]>) -> CmdResult<Secret> {
-        let out = bw::bw_input(&self.key, &self.path, args, input, WAIT).map_err(|m| E::code(&m.code, m.message))?;
+        let out = bw::bw_input(false, &self.key, &self.path, args, input, WAIT).map_err(|m| E::code(&m.code, m.message))?;
         let text = Secret::new(String::from_utf8_lossy(&zeroize::Zeroizing::new(out.stdout.clone())).into_owned());
         if out.status.success() {
             return Ok(text);
@@ -289,7 +292,7 @@ fn write(cli: &dyn Cli, ch: &Change) -> CmdResult<String> {
 }
 
 fn save_now(ch: &Change) -> CmdResult<BwSaved> {
-    let Some((key, path)) = bw::session() else {
+    let Some((key, path)) = bw::session(false) else {
         return Err(E::code("locked", "Bitwarden está bloqueado"));
     };
     match write(&RealBw { key, path }, ch) {
@@ -339,6 +342,10 @@ pub fn flush() {
 #[tauri::command]
 pub async fn bw_save(app: tauri::AppHandle, conn_id: String, with_password: bool, password: Option<Secret>) -> CmdResult<BwSaved> {
     let conn = crate::sftp::conn_by_id(&app, &conn_id).ok_or_else(|| E::msg("La conexión ya no existe"))?;
+    // La bóveda de la empresa no se toca, tampoco desde una copia en tu árbol.
+    if conn.vault == bw::TEAM_VAULT {
+        return Err(E::code("read_only", "La contraseña de esta conexión es de la bóveda de la empresa, que Drakode solo lee"));
+    }
     if conn.shared || conn.temporary {
         return Err(E::code("read_only", "Esta conexión no es tuya: no se guarda en Bitwarden"));
     }

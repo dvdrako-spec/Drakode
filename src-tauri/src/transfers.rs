@@ -419,7 +419,7 @@ async fn mkdir_p(s: &SftpSession, dir: &str) -> CmdResult<()> {
 
 pub async fn run_transfer(l: &Live, req: &JobReq, p: &mut Progress, hooks: &Hooks<'_>) -> CmdResult<()> {
     if req.direction == "up" {
-        upload(l.sftp()?, &l.conn.name, req, p, hooks).await
+        upload(l.sftp()?, &l.conn, req, p, hooks).await
     } else {
         download(l, req, p, hooks).await
     }
@@ -452,10 +452,27 @@ impl Meter {
 }
 
 /// Dónde va un archivo que se sube.
+/// Un archivo de texto del servidor que se va a sustituir: al historial de este
+/// equipo. Si no se puede (grande, binario, sin permiso), se sigue igual.
+async fn keep_version(s: &SftpSession, id: &str, conn: &str, dst: &str, real: &str) {
+    const MAX: u64 = 1024 * 1024;
+    if !s.metadata(real).await.is_ok_and(|m| m.size.is_some_and(|n| n > 0 && n <= MAX)) {
+        return;
+    }
+    let Ok(old) = safesave::read(s, real).await else { return };
+    if old.contains(&0) {
+        return;
+    }
+    let text = String::from_utf8(old).unwrap_or_else(|e| encoding_rs::WINDOWS_1252.decode(e.as_bytes()).0.into_owned());
+    let key = format!("{}:{dst}", id.trim_start_matches(crate::admin::PREFIX));
+    let _ = crate::history::add_in(&crate::history::base(), &key, &format!("{conn}:{dst}"), &text, "before", "Antes de subir otro encima");
+}
+
 struct Dest<'a> {
     s: &'a SftpSession,
     /// Nombre de la conexión (para la carpeta de las copias).
     conn: &'a str,
+    id: &'a str,
     dst: &'a str,
 }
 
@@ -473,7 +490,7 @@ async fn put<R: AsyncRead + AsyncSeek + Unpin>(
     meter: &mut Meter,
     hooks: &Hooks<'_>,
 ) -> CmdResult<u64> {
-    let Dest { s, conn, dst } = to;
+    let Dest { s, conn, id, dst } = to;
     let far = |e: &dyn std::fmt::Display| E::msg(format!("«{dst}»: {e}"));
     let near = |e: std::io::Error| E::msg(format!("«{src}»: {e}"));
     let (real, orig) = safesave::resolve(s, dst).await?;
@@ -488,6 +505,10 @@ async fn put<R: AsyncRead + AsyncSeek + Unpin>(
         if let Ok(m) = s.metadata(part.clone()).await {
             offset = resume_at(m.size.unwrap_or(0), size);
         }
+    }
+    // 2.5: lo que había también queda en «Versiones anteriores».
+    if offset == 0 && orig.is_some() {
+        keep_version(s, id, conn, dst, &real).await;
     }
     lock(&req.progress).partial = Some((dst.to_string(), size));
     let sent = async {
@@ -534,7 +555,7 @@ async fn put<R: AsyncRead + AsyncSeek + Unpin>(
     r
 }
 
-async fn upload(s: &SftpSession, conn: &str, req: &JobReq, p: &mut Progress, hooks: &Hooks<'_>) -> CmdResult<()> {
+async fn upload(s: &SftpSession, c: &crate::sftp::Conn, req: &JobReq, p: &mut Progress, hooks: &Hooks<'_>) -> CmdResult<()> {
     let local = Path::new(&req.local);
     let meta = std::fs::metadata(local).map_err(|e| E::io(&req.local, e))?;
     let (dirs, files) = if req.exact {
@@ -565,7 +586,7 @@ async fn upload(s: &SftpSession, conn: &str, req: &JobReq, p: &mut Progress, hoo
             continue;
         }
         let fin = tokio::fs::File::open(&src).await.map_err(|e| E::io(&src.to_string_lossy(), e))?;
-        put(fin, &src.to_string_lossy(), Dest { s, conn, dst: &dst }, size, req, p, &mut meter, hooks).await?;
+        put(fin, &src.to_string_lossy(), Dest { s, conn: &c.name, id: &c.id, dst: &dst }, size, req, p, &mut meter, hooks).await?;
         lock(&req.progress).finish(dst);
         p.files_done += 1;
     }
@@ -618,7 +639,7 @@ async fn server_to_server(from: &Live, to: &Live, req: &JobReq, p: &mut Progress
             continue;
         }
         let fin = from.sftp()?.open(src.clone()).await.map_err(|e| E::msg(format!("«{src}»: {e}")))?;
-        let to = Dest { s: to.sftp()?, conn: &to.conn.name, dst: &dst };
+        let to = Dest { s: to.sftp()?, conn: &to.conn.name, id: &to.conn.id, dst: &dst };
         let sent = put(fin, &src, to, size, req, p, &mut meter, hooks).await?;
         sftp::check_whole(from.sftp()?, &src, sent, size).await?;
         lock(&req.progress).finish(dst);
@@ -776,7 +797,7 @@ mod tests {
                 JobReq { direction: "up".into(), local: f.to_string_lossy().to_string(), remote: "/r/a.conf".into(), exact: true, ..Default::default() };
             // La carpeta existe: el servidor simulado solo sabe de archivos.
             lock(&d).files.insert("/r".into(), crate::safesave::fake::Node { data: vec![], mode: 0o755, uid: 1000 });
-            let e = upload(&connect(&d).await, "x", &req, &mut Progress::for_test(), &hooks).await.unwrap_err();
+            let e = upload(&connect(&d).await, &crate::sftp::tests::test_conn(), &req, &mut Progress::for_test(), &hooks).await.unwrap_err();
             assert_eq!(e.code, code, "{fault:?}: {e}");
             let see = || {
                 let g = lock(&d);
@@ -787,7 +808,7 @@ mod tests {
             // Al reintentar llega entero y no queda nada provisional.
             lock(&d).fault = Fault::None;
             req.resume = true;
-            upload(&connect(&d).await, "x", &req, &mut Progress::for_test(), &hooks).await.unwrap();
+            upload(&connect(&d).await, &crate::sftp::tests::test_conn(), &req, &mut Progress::for_test(), &hooks).await.unwrap();
             assert_eq!(see(), (b"contenido nuevo".to_vec(), 0), "{fault:?}");
             assert_eq!(lock(&d).files["/r/a.conf"].mode, 0o640);
         }

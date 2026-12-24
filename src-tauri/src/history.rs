@@ -29,7 +29,7 @@ struct Index {
     versions: Vec<Version>,
 }
 
-fn base() -> PathBuf {
+pub fn base() -> PathBuf {
     crate::store::app_dir().join("history")
 }
 

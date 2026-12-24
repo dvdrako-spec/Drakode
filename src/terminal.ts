@@ -2,6 +2,7 @@
 // - SSH: usa la misma sesión que los archivos (Ctrl+Tab cambia y sigue viva).
 // - Local: PowerShell de este equipo.
 // - En directo: «tail -F» de un log del servidor, sin descargarlo.
+import { adminLabel } from "./adminshell";
 import { writeClip, readClip } from "./clip";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
@@ -26,7 +27,10 @@ import { colorCommand, MORE_RE, OutputHighlighter, palette, splitPrompt } from "
 import { markFailed, markOk } from "./connstate";
 import { accessHost } from "./access";
 import { hopConn } from "./route";
-import { endTask, setTask } from "./tasks";
+import { lasted, plain, tell, TextWatch, Watch } from "./notify";
+import { EXPIRED_RE } from "./passchange";
+import { CutStrip, cutTitle } from "./cutstrip";
+import { stripClient } from "./group";
 import { displayName } from "./names";
 import { Blocks } from "./termblocks";
 import { findRegex, loosePattern } from "./termfind";
@@ -138,7 +142,7 @@ export class TerminalTab extends CustomTab {
   private setCount: (text: string) => void = () => {};
   private gl: { dispose(): void } | null = null;
 
-  constructor(public conn: Conn, public mode: TermMode = "ssh", public tailPath = "", private cwd = "") {
+  constructor(public conn: Conn, public mode: TermMode = "ssh", public tailPath = "", private cwd = "", readonly admin = false) {
     super();
     this.n = ++TerminalTab.count;
     this.term = new Terminal({
@@ -329,8 +333,18 @@ export class TerminalTab extends CustomTab {
     return this.state === "connecting";
   }
   private cut = false;
+  private cutAt = 0;
   isCut() {
     return this.cut;
+  }
+  downAt() {
+    return this.cut ? this.cutAt : 0;
+  }
+  private setCut(on: boolean) {
+    if (on && !this.cut) this.cutAt = Date.now();
+    this.cut = on;
+    this.el.classList.toggle("is-cut", on);
+    if (!on) this.strip = null;
   }
   quick(): QuickAction[] {
     const out: QuickAction[] = [];
@@ -341,6 +355,85 @@ export class TerminalTab extends CustomTab {
     out.push({ icon: I.focus, label: "Pantalla completa", key: "F11", pressed: isFull(), run: () => setFull(!isFull()) });
     return out;
   }
+  // ----- 2.5: «Avísame» y cambio de contraseña -----
+  /** Quien quiera leer la salida según llega (cambio de contraseña). */
+  onText: ((text: string) => void) | null = null;
+  private watch: Watch | null = null;
+  private textWatch: TextWatch | null = null;
+  private endTimer = 0;
+  atPrompt = () => this.blocks.atPrompt();
+  focus = () => this.term.focus();
+  /** Escribe en el equipo sin pasar por avisos ni historial. */
+  raw(text: string) {
+    if (this.state === "open") api.termWrite(this.termId, text).catch(() => {});
+  }
+  private setWatch(w: Watch | null) {
+    this.watch = w;
+    this.textWatch = w?.kind === "text" ? new TextWatch(w.text) : null;
+    clearTimeout(this.endTimer);
+    this.group?.renderTabs();
+  }
+  private watchItems(): MenuItem[] {
+    if (this.watch) return [{ label: this.watch.kind === "end" ? "Ya no avisar al terminar" : `Ya no avisar cuando salga «${this.watch.text}»`, action: () => this.setWatch(null) }];
+    if (this.state !== "open") return [];
+    return [
+      ...(this.mode === "tail" ? [] : [{ label: "Avísame cuando termine", action: () => {
+        const busy = !this.atPrompt();
+        this.setWatch({ kind: "end", busy, t0: Date.now() });
+        toast(busy ? "Te aviso en cuanto termine" : "Te aviso cuando termine el próximo comando");
+        this.term.focus();
+      } }]),
+      { label: "Avísame cuando salga un texto…", action: async () => {
+        const text = await prompt("Avísame cuando salga", "Texto (da igual mayúsculas y tildes)", this.term.getSelection().trim().split("\n")[0].slice(0, 80), { okLabel: "Avisar" });
+        if (text?.trim()) this.setWatch({ kind: "text", text: text.trim() });
+        this.term.focus();
+      } },
+    ];
+  }
+  private watchOutput(text: string) {
+    this.onText?.(plain(text));
+    const w = this.watch;
+    if (!w) return;
+    if (w.kind === "text") {
+      const line = this.textWatch!.feed(text);
+      if (!line) return;
+      this.setWatch(null);
+      tell(this, `Ha salido «${w.text}» en ${displayName(this.conn.name)}`, line.slice(0, 200));
+      return;
+    }
+    // Ha terminado cuando el prompt vuelve y se queda quieto un momento.
+    clearTimeout(this.endTimer);
+    this.endTimer = window.setTimeout(() => {
+      if (this.watch !== w || !w.busy || !this.atPrompt()) return;
+      this.setWatch(null);
+      tell(this, `Ha terminado en ${displayName(this.conn.name)}`, `Ha tardado ${lasted(Date.now() - w.t0)}`);
+    }, 700);
+  }
+
+  // Contraseña caducada: el equipo lo dice al entrar.
+  private openedAt = 0;
+  private sawExpired = false;
+  private checkExpired(text: string) {
+    if (this.sawExpired || this.mode !== "ssh" || Date.now() - this.openedAt > 20_000 || !EXPIRED_RE.test(plain(text))) return;
+    this.sawExpired = true;
+    window.setTimeout(() => this.setBanner("La contraseña ha caducado y el equipo pide otra.", "error", ["Cambiarla y guardarla…", () => { this.setBanner("", ""); this.newPassword(true); }]), 300);
+  }
+  private newPassword(expired: boolean) {
+    import("./passchange").then((m) => m.changePassword(this, expired));
+  }
+
+  /** Quién más está dentro del equipo, en el mismo aviso de «Conectado». */
+  private async showInside(msg: string) {
+    if (this.mode !== "ssh" || settings.whoInside === false) return;
+    const id = this.termId;
+    const all = await api.sshWho(this.conn.id).catch(() => []);
+    if (!all.length || this.state !== "open" || this.termId !== id || this.sawExpired) return;
+    const m = await import("./admin");
+    const who = all.length === 1 ? `También está dentro ${m.whoText(all[0])}` : `También hay ${all.length} sesiones más: ${all.slice(0, 3).map(m.whoText).join(", ")}${all.length > 3 ? "…" : ""}`;
+    this.setBanner(`${msg} · ${who}`, this.guarded() ? "error" : "info");
+    if (!this.guarded()) this.bannerTimer = window.setTimeout(() => { if (this.state === "open") this.setBanner("", ""); }, 12_000);
+  }
+
   sessionMenu(): MenuItem[] {
     const items: MenuItem[] = [
       { label: app.ws.groups.length > 1 ? "Quitar la división" : "Dividir sesión", key: "Ctrl+\\", action: () => this.splitView() },
@@ -355,6 +448,11 @@ export class TerminalTab extends CustomTab {
       items.push({ label: "Escribir la contraseña (Bitwarden)", key: "Ctrl+Mayús+P", action: () => this.typeSecret() });
       items.push({ label: "Abrir SFTP de esta conexión", key: "Ctrl+E", action: () => import("./filestab").then((m) => m.openFiles(this.conn.id)) });
       items.push({ label: "Túneles…", action: () => import("./tunnelspanel").then((m) => m.openTunnels(this.conn)) });
+    }
+    items.push(...this.watchItems());
+    if (this.mode === "ssh") {
+      if (this.state === "open") items.push({ label: "Cambiar la contraseña…", action: () => (this.atPrompt() || this.sawExpired ? this.newPassword(this.sawExpired && !this.atPrompt()) : toast("Termina antes lo que está corriendo en la terminal")) });
+      items.push({ label: "Reiniciar y volver a entrar…", action: () => import("./admin").then((m) => m.rebootAndBack(this.conn)) });
     }
     if (this.mode !== "tail") items.push({ label: "Duplicar la sesión", key: "Ctrl+Mayús+D", action: () => this.duplicate() });
     items.push(this.editorItem());
@@ -393,6 +491,7 @@ export class TerminalTab extends CustomTab {
   badge() {
     if (this.rec) return { text: "● GRAB", tip: "Grabando la sesión para reproducirla (menú ⋯ › Parar la grabación)" };
     const rec = this.state === "open" && !!this.logFile;
+    if (this.watch && !this.guarded()) return { text: "AVISO", tip: this.watch.kind === "end" ? "Te avisa cuando termine (menú ⋯)" : `Te avisa cuando salga «${this.watch.text}» (menú ⋯)` };
     if (this.guarded()) return { text: rec ? "PROD · REC" : "PROD", tip: `Equipo en producción: se pide confirmación antes de comandos peligrosos${rec ? `. Grabando la sesión en ${this.logFile}` : ""}` };
     return rec ? { text: "REC", tip: `Grabando la sesión en ${this.logFile}` } : null;
   }
@@ -506,7 +605,7 @@ export class TerminalTab extends CustomTab {
       const { errCode } = await import("./util");
       if (errCode(e) === "locked") {
         const bw = await import("./bwkey");
-        if (await bw.unlock()) return this.typeSecret();
+        if (await bw.unlock(bw.ofTeam(this.conn))) return this.typeSecret();
       } else toast(errMsg(e), "error", 7000);
     }
     this.term.focus();
@@ -617,13 +716,17 @@ export class TerminalTab extends CustomTab {
     if (this.disposed) return;
     this.state = "connecting";
     this.decoder = new TextDecoder("utf-8");
-    this.setBanner(this.mode === "local" ? "Abriendo PowerShell…" : "");
+    if (!this.quiet) this.setBanner(this.admin ? "Confirma el aviso de Windows…" : this.mode === "local" ? "Abriendo PowerShell…" : "");
     if (this.mode !== "local") {
       // 2.0: pasos visibles mientras conecta (túnel → equipo → autenticación → listo).
-      if (this.mode === "ssh" && !app.remote.connected.has(this.conn.id)) {
+      if (this.quiet) {
+        // Volviendo de un corte: lo dice la franja, sin tapar la sesión.
+        this.steps?.dispose();
+        this.steps = null;
+      } else if (this.mode === "ssh" && !app.remote.connected.has(this.conn.id)) {
         const { ConnSteps } = await import("./connsteps");
         this.steps?.dispose();
-        this.steps = new ConnSteps(this.conn, { onRetry: () => this.start(), tab: this.id, again: this.cut });
+        this.steps = new ConnSteps(this.conn, { onRetry: () => this.start(), onCancel: () => app.ws.closeTab(this), tab: this.id, again: this.cut });
         this.el.appendChild(this.steps.el);
         this.steps.start();
       } else this.setBanner(`Conectando con ${this.conn.host}:${this.conn.port}…`);
@@ -635,7 +738,7 @@ export class TerminalTab extends CustomTab {
         markFailed(this.conn.id, "No se ha conectado");
         const err = app.remote.lastError.get(this.conn.id);
         if (this.steps) this.steps.fail(err?.msg || "Cancelado o sin respuesta", err?.code || "");
-        else this.setBanner("No se ha conectado. Pulsa Intro aquí o «Reintentar».", "error", ["Reintentar", () => this.start()]);
+        else if (!this.quiet) this.setBanner("No se ha conectado. Pulsa Intro aquí o «Reintentar».", "error", ["Reintentar", () => this.start()]);
         this.group?.renderTabs();
         return;
       }
@@ -649,7 +752,7 @@ export class TerminalTab extends CustomTab {
       opening++;
       counted = true;
       let r: { id: number; log: string };
-      if (this.mode === "local") r = await api.termOpenLocal(this.term.cols, this.term.rows, this.cwd || app.sidebar.localRoot(), log);
+      if (this.mode === "local") r = await api.termOpenLocal(this.term.cols, this.term.rows, this.cwd || app.sidebar.localRoot(), log, this.admin);
       else if (this.mode === "tail") r = await api.termOpen(this.conn.id, this.term.cols, this.term.rows, `tail -n 500 -F '${this.tailPath.replace(/'/g, "'\\''")}'`, null);
       else r = await api.termOpen(this.conn.id, this.term.cols, this.term.rows, undefined, log);
       if (this.disposed) {
@@ -661,12 +764,12 @@ export class TerminalTab extends CustomTab {
       this.logFile = r.log;
       live.set(this.termId, this);
       this.state = "open";
-      this.cut = false;
-      endTask(`reconnect-${this.n}`);
+      const back = this.cut;
+      this.setCut(false);
       if (this.mode === "ssh") markOk(this.conn.id);
       if (this.backTo) this.goBack();
       this.pollTunnels();
-      const msg = this.mode === "local" ? "PowerShell de este equipo" : this.mode === "tail" ? `Siguiendo ${this.tailPath} en directo (no se descarga). Ctrl+C lo para.` : `Conectado a ${this.conn.host}:${this.conn.port}`;
+      const msg = this.admin ? "PowerShell como administrador" : this.mode === "local" ? "PowerShell de este equipo" : this.mode === "tail" ? `Siguiendo ${this.tailPath} en directo (no se descarga). Ctrl+C lo para.` : `${back ? "Conexión recuperada" : "Conectado"} a ${this.conn.host}:${this.conn.port}`.replace("recuperada a", "recuperada con");
       if (this.guarded()) {
         // En producción el aviso se queda visible.
         this.setBanner(`${msg} · EQUIPO EN PRODUCCIÓN: se pide confirmación antes de reboot, rm, kill…${this.logFile ? " · se registra la sesión" : ""}`, "error");
@@ -676,6 +779,9 @@ export class TerminalTab extends CustomTab {
           if (this.state === "open") this.setBanner("", "");
         }, 4000);
       }
+      this.openedAt = Date.now();
+      this.sawExpired = false;
+      this.showInside(msg + (this.guarded() ? " · EQUIPO EN PRODUCCIÓN" : ""));
       if (this.group?.active === this) this.term.focus();
       const first = early.get(this.termId);
       early.delete(this.termId);
@@ -721,6 +827,8 @@ export class TerminalTab extends CustomTab {
         }
         text = demo.demoText(text);
       }
+      this.watchOutput(text);
+      this.checkExpired(text);
       this.rec?.output(text);
       const alt = this.term.buffer.active.type === "alternate";
       if (settings.termHighlight && !alt) {
@@ -737,9 +845,13 @@ export class TerminalTab extends CustomTab {
       this.term.write(this.hl.flush());
       live.delete(ev.id);
       this.state = "closed";
+      if (this.watch) {
+        this.setWatch(null);
+        tell(this, `Se ha cerrado la sesión de ${displayName(this.conn.name)}`, "Estaba pendiente de avisarte.");
+      }
       this.checkAsk();
       if (ev.dropped && this.mode !== "local") {
-        this.cut = true;
+        this.setCut(true);
         this.backTo = this.promptDir();
         if (this.group?.active === this) dropScene(this.el, settings.autoReconnect);
       }
@@ -748,7 +860,7 @@ export class TerminalTab extends CustomTab {
         this.autoReconnect(0);
       } else if (ev.dropped) {
         this.term.write("\r\n\x1b[33m[se cortó la conexión · pulsa Intro para reconectar]\x1b[0m\r\n");
-        this.setBanner("Se cortó la conexión con el servidor.", "error", ["Reconectar (Intro)", () => this.restart()]);
+        this.showCut("Pulsa Intro o «Reconectar» para volver.");
       } else if (this.mode === "tail") {
         this.term.write("\r\n\x1b[90m[seguimiento terminado · Intro para volver a empezar]\x1b[0m\r\n");
         this.setBanner("El seguimiento terminó.", "info", ["Volver a empezar", () => this.restart()]);
@@ -813,50 +925,75 @@ export class TerminalTab extends CustomTab {
   }
 
   private reconnectTimer: number | undefined;
+  /** 2.5: la franja del corte, encima de la sesión. */
+  private strip: CutStrip | null = null;
+  /** Se está volviendo de un corte: sin la pantalla de los pasos. */
+  private quiet = false;
+  /** «Probar ahora» durante la cuenta atrás. */
+  private tryNow: (() => void) | null = null;
+
+  /** Pone la franja en el sitio del aviso y dice en qué está. */
+  private showCut(note: string, part: number | null = null, label = "Reconectar") {
+    if (!this.strip) {
+      const name = stripClient(displayName(this.conn.name), displayName((this.conn.group || "").split("/")[0].trim()));
+      this.strip = new CutStrip(cutTitle(name, this.cutAt || Date.now()), { onNow: () => this.restart(), onClose: () => app.ws.closeTab(this) });
+    }
+    if (!this.strip.el.isConnected) {
+      this.setBanner("", "");
+      this.banner.className = "term-banner has-strip";
+      this.banner.append(this.strip.el);
+    }
+    this.strip.say(note, part, label);
+  }
 
   /**
    * 1.5: reconexión automática en la misma pestaña (se conserva todo lo que
    * había en pantalla). Reintenta con esperas crecientes; Intro o el botón
-   * reintentan ya, y «Dejarlo» para.
+   * reintentan ya.
    */
   private autoReconnect(attempt: number) {
     const waits = [2, 5, 10, 20, 30, 60, 60, 60];
     clearInterval(this.reconnectTimer);
+    this.tryNow = null;
     if (attempt >= waits.length) {
-      endTask(`reconnect-${this.n}`);
       markFailed(this.conn.id, "No se pudo reconectar");
-      this.setBanner("No se pudo reconectar. Pulsa Intro para intentarlo otra vez.", "error", ["Reconectar (Intro)", () => this.restart()]);
+      this.showCut("Se ha probado varias veces y no contesta. Pulsa Intro para volver a intentarlo.");
       return;
     }
-    let left = waits[attempt];
-    setTask({ id: `reconnect-${this.n}`, label: `Reconectando ${displayName(this.conn.name)}`, detail: `intento ${attempt + 1} de ${waits.length}`, progress: null, cancel: () => {
+    const end = Date.now() + waits[attempt] * 1000;
+    const where = this.backTo ? ", en la misma carpeta" : "";
+    const show = () => {
+      const ms = Math.max(0, end - Date.now());
+      this.showCut(`Se vuelve a probar en ${Math.ceil(ms / 1000)} s${where}.`, ms / (waits[attempt] * 1000), "Probar ahora");
+      return ms;
+    };
+    const run = async () => {
       clearInterval(this.reconnectTimer);
-      endTask(`reconnect-${this.n}`);
-      if (this.state === "closed") this.setBanner("Se cortó la conexión con el servidor.", "error", ["Reconectar (Intro)", () => this.restart()]);
-    } });
-    const show = () => this.setBanner(`Se cortó la conexión. Reconectando en ${left} s (intento ${attempt + 1} de ${waits.length})…`, "error", ["Reconectar ya", () => this.restart()]);
-    show();
-    this.reconnectTimer = window.setInterval(async () => {
-      if (this.state !== "closed") return clearInterval(this.reconnectTimer);
-      left--;
-      if (left > 0) return show();
-      clearInterval(this.reconnectTimer);
+      this.tryNow = null;
+      if (this.state !== "closed" || this.disposed) return;
+      this.showCut(`Volviendo a conectar${where}…`, -1, "Probar ahora");
       this.term.write("\r\n");
-      await this.start();
+      this.quiet = true;
+      await this.start().finally(() => (this.quiet = false));
       if (this.disposed) return;
       // Si lo que falta es la contraseña o aceptar la huella, reintentar solo
       // volvería a preguntar una y otra vez: se espera a que lo pida la persona.
       const why = app.remote.lastError.get(this.conn.id)?.code || "";
-      if ((this.state as string) !== "open" && /secret|auth|hostkey|locked/.test(why)) {
-        endTask(`reconnect-${this.n}`);
-        this.setBanner("Para reconectar hace falta la contraseña o aceptar la huella.", "error", ["Reconectar (Intro)", () => this.restart()]);
-      } else if ((this.state as string) !== "open") this.autoReconnect(attempt + 1);
-      else this.term.write("\x1b[32m[reconectado]\x1b[0m\r\n");
-    }, 1000);
+      if ((this.state as string) === "open") this.term.write("\x1b[32m[reconectado]\x1b[0m\r\n");
+      else if (/secret|auth|hostkey|locked/.test(why)) this.showCut("Para volver hace falta la contraseña o aceptar la huella.");
+      else this.autoReconnect(attempt + 1);
+    };
+    this.tryNow = run;
+    show();
+    this.reconnectTimer = window.setInterval(() => {
+      if (this.state !== "closed") return clearInterval(this.reconnectTimer);
+      if (show() <= 0) run();
+    }, 250);
   }
 
   /** Vuelve a abrir en la misma pestaña (reconecta si la sesión SSH se cayó). */
   private restart() {
+    if (this.tryNow) return this.tryNow();
     clearInterval(this.reconnectTimer);
     if (this.state === "connecting") return;
     this.term.write("\r\n");
@@ -920,7 +1057,10 @@ export class TerminalTab extends CustomTab {
       if (d.includes("\r")) this.restart();
       return;
     }
-    if (d.includes("\r")) this.blocks.mark();
+    if (d.includes("\r")) {
+      this.blocks.mark();
+      if (this.watch?.kind === "end" && !this.watch.busy) Object.assign(this.watch, { busy: true, t0: Date.now() });
+    }
     if (d === "\r") this.paintCommand();
     // 1.8: historial por cliente (lo escrito en la línea, al pulsar Intro).
     if (this.mode === "ssh" && d.includes("\r")) {
@@ -1263,12 +1403,12 @@ export class TerminalTab extends CustomTab {
   tabMenuExtra(): MenuItem[] {
     if (this.mode !== "local") return [];
     const dir = this.cwd || app.sidebar.localRoot() || "";
-    return [{ label: "Abrir PowerShell como administrador", action: () => import("./sidebar").then((m) => m.powershellAdmin(dir)) }];
+    return [{ label: `Abrir ${adminLabel()}`, action: () => import("./adminshell").then((m) => m.powershellAdmin(dir)) }];
   }
 
   /** Otra pestaña con la misma conexión (otro canal de la misma sesión SSH). */
   duplicate() {
-    if (this.mode === "local") return openLocalTerminal(this.cwd);
+    if (this.mode === "local") return openLocalTerminal(this.cwd, this.admin);
     if (this.mode === "tail") return;
     openTerminal(this.conn.id);
   }
@@ -1308,8 +1448,8 @@ export class TerminalTab extends CustomTab {
   async saveOutput() {
     const lines = bufferLines(this.term.buffer.active).map((l) => l.text);
     const safe = (this.mode === "local" ? "PowerShell" : this.conn.name).replace(/[\\/:*?"<>|]+/g, "_");
-    const dir = joinLocal(await api.documentsDir(), "Drakode");
-    await api.createDir(dir).catch(() => {});
+    // 2.5: en la carpeta de su cliente, para verla en su página.
+    const dir = await (await import("./material")).clientDir("salidas", this.mode === "local" ? "Este equipo" : (this.conn.group || "").split("/")[0].trim() || this.conn.name);
     const path = await saveDialog({ title: "Guardar la salida", defaultPath: joinLocal(dir, `${safe}_${stamp()}.txt`) });
     if (!path) return;
     try {
@@ -1418,13 +1558,13 @@ export class TerminalTab extends CustomTab {
     this.disposed = true;
     this.unhost();
     clearTimeout(this.askTimer);
+    clearTimeout(this.endTimer);
     this.offSettings();
     clearInterval(this.reconnectTimer);
     clearInterval(this.tunTimer);
     clearTimeout(this.flushTimer);
     clearTimeout(this.bannerTimer);
     clearTimeout(this.liveTimer);
-    endTask(`reconnect-${this.n}`);
     this.repeats.dispose();
     this.filter.dispose();
     this.steps?.dispose();
@@ -1513,7 +1653,7 @@ export async function openTerminal(connId?: string, group?: import("./workspace"
     contextMenu(r ? r.left : 200, r ? r.bottom + 4 : 120, [
       { title: true, label: "Abrir terminal en…" },
       { label: "PowerShell (este equipo)", key: "Ctrl+Alt+T", action: () => openLocalTerminal() },
-      { label: "PowerShell como administrador (ventana aparte)", action: () => import("./sidebar").then((m) => m.powershellAdmin(app.sidebar.localRoot() || "")) },
+      { label: adminLabel(), action: () => import("./adminshell").then((m) => m.powershellAdmin(app.sidebar.localRoot() || "")) },
       ...(conns.length ? [{ separator: true, label: "" }] : []),
       ...conns.map((c) => ({ label: `${c.name}  ·  ${c.host}`, action: () => openTerminal(c.id) })),
       { separator: true, label: "" },
@@ -1533,8 +1673,8 @@ export async function openTerminal(connId?: string, group?: import("./workspace"
   return t;
 }
 
-export async function openLocalTerminal(cwd = "") {
-  const t = new TerminalTab({ ...LOCAL_CONN }, "local", "", cwd);
+export async function openLocalTerminal(cwd = "", admin = false) {
+  const t = new TerminalTab({ ...LOCAL_CONN, ...(admin ? { name: "PowerShell (admin)" } : {}) }, "local", "", cwd, admin);
   app.ws.addTab(t);
   await t.start();
   return t;

@@ -9,6 +9,7 @@ import { contextMenu, iconButton, MenuItem, modal, prompt, toast } from "./ui";
 import { basename, clear, errMsg, fmtNum, fmtSize, h, svg } from "./util";
 import { renderMarkdown } from "./markdown";
 import { CustomTab, StatusItem, TabRef } from "./workspace";
+import { colorKey, keepColors, lineHash, savedColors, SavedLine } from "./colorstore";
 import { Bookmark, detectProfile, follow, levelOf, loadBookmarks, loadProfiles, storeBookmarks } from "./logshared";
 import { followNumber } from "./logfollow";
 import { foldPattern } from "./foldtext";
@@ -179,6 +180,33 @@ export class LogTab extends CustomTab {
     const store = await loadBookmarks();
     this.bookmarks = store[this.bmKey()] || [];
     if (this.bookmarks.length) this.toggleBookmarks(true);
+    await this.restoreMarks().catch(() => {});
+  }
+
+  /** 2.5: las líneas marcadas la última vez. Si el registro ha empezado de nuevo, no coinciden y no se pintan. */
+  private async restoreMarks() {
+    const s = await savedColors(this.colorKey());
+    if (!s?.lines.length || this.marks.size) return;
+    const list = s.lines.filter((l) => l[0] >= 1 && MARK_COLORS[l[1]]).sort((a, b) => a[0] - b[0]);
+    for (let i = 0; i < list.length && !this.closed; ) {
+      // Las que caen cerca se piden juntas.
+      const first = list[i][0];
+      let k = i;
+      while (k + 1 < list.length && list[k + 1][0] < first + 500) k++;
+      const got = new Map((await api.logLines(this.info!.id, first - 1, list[k][0] - first + 1, false)).map((l) => [l.n, l.text]));
+      for (; i <= k; i++) {
+        const text = got.get(list[i][0]);
+        if (text !== undefined && lineHash(text) === list[i][2]) this.marks.set(list[i][0], { c: list[i][1], text });
+      }
+    }
+    if (!this.marks.size || this.closed) return;
+    this.renderStats();
+    this.paint();
+  }
+
+  private colorKey = () => colorKey(this.source.path, this.source.kind === "remote" ? this.source.connId : "");
+  private keepMarks() {
+    keepColors(this.colorKey(), () => ({ lines: [...this.marks].map(([n, m]): SavedLine => [n, m.c, lineHash(m.text)]), words: [] }));
   }
 
   private bmKey() {
@@ -634,6 +662,7 @@ export class LogTab extends CustomTab {
     if (!lines.length) return void toast("Haz clic en una línea primero (Mayús+clic: hasta otra)");
     const off = c < 0 || lines.every((l) => this.marks.get(l.n)?.c === c);
     for (const l of lines) off ? this.marks.delete(l.n) : this.marks.set(l.n, { c, text: l.text });
+    this.keepMarks();
     if (this.colorView !== null) return this.showColor(this.colorView);
     this.renderStats();
     this.paint();
@@ -694,6 +723,7 @@ export class LogTab extends CustomTab {
       ] },
       { label: "Quitar todos los colores", disabled: !this.marks.size, action: () => {
         this.marks.clear();
+        this.keepMarks();
         if (this.colorView !== null) this.showColor(null);
         this.renderStats();
         this.paint();

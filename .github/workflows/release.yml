@@ -51,6 +51,9 @@ jobs:
 
       - name: Pruebas
         working-directory: src-tauri
+        # Ver build.rs. Solo en este paso: lo que se publica se compila sin ella.
+        env:
+          DRAKODE_TEST_MANIFEST: "1"
         run: cargo test --release
 
       # 1.8: la CLI de Bitwarden va dentro del instalador (bw.exe en

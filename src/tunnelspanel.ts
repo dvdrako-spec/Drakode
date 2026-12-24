@@ -7,7 +7,7 @@ import { app } from "./app";
 import { listen } from "@tauri-apps/api/event";
 import { writeClip } from "./clip";
 import { displayName } from "./names";
-import { clientName, isBridge, shortName } from "./route";
+import { clientName, shortName } from "./route";
 import { contextMenu, modal, toast } from "./ui";
 import { clear, errMsg, h } from "./util";
 import { CustomTab, StatusItem } from "./workspace";
@@ -15,7 +15,7 @@ import { I } from "./icons";
 
 const LOCAL = "127.0.0.1";
 const keyOf = (t: Tunnel) => `${t.kind}|${t.bindPort}|${t.host}|${t.port}`;
-const isSsh = (c: Conn) => (c.protocol || "ssh") === "ssh" && !isBridge(c.id);
+const isSsh = (c: Conn) => (c.protocol || "ssh") === "ssh";
 const now = (id: string) => app.remote.conns.find((c) => c.id === id);
 
 /** Los de cada conexión, leídos la última vez (para el texto de arriba). */

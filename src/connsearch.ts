@@ -6,7 +6,7 @@ import type { Conn } from "./bindings/Conn";
 
 const STOP = new Set(["de", "del", "la", "las", "el", "los", "y", "e", "en", "a", "al", "para", "por", "con", "conexion", "conexiones"]);
 const KIND: Record<string, string[]> = { mxone: ["mxone", "centralita"], micollab: ["micollab"], micc: ["micc"], generic: [] };
-const PROTO: Record<string, string[]> = { ssh: ["ssh", "terminal"], rdp: ["rdp", "escritorio"], web: ["web", "portal"], cred: ["credencial", "vpn"] };
+const PROTO: Record<string, string[]> = { ssh: ["ssh", "terminal"], rdp: ["rdp", "escritorio"], sql: ["sql", "base"], web: ["web", "portal"], cred: ["credencial", "vpn"] };
 
 /** Minúsculas, sin tildes, y «MX-ONE», «mx one» y «MXONE» iguales. */
 export function norm(s: string): string {
@@ -88,7 +88,7 @@ export function searchConns(conns: Conn[], query: string): ConnSearch {
   const none: ConnSearch = { hits: [], client: "", rest: [], missing: [] };
   const qs = words(query);
   if (!qs.length) return none;
-  const docs = index(conns.filter((c) => !c.temporary));
+  const docs = index(conns.filter((c) => !c.temporary && !c.elevated));
   const hits: { d: Doc; score: number; byClient: boolean }[] = [];
   for (const d of docs) {
     let score = 0;

@@ -10,6 +10,6 @@ clients: { [key in string]: string },
  */
 learned: { [key in string]: string }, 
 /**
- * Conexiones que son un puente (la máquina virtual con la VPN): van siempre directas.
+ * 2.5: ya se ha quitado lo de la máquina virtual de la 2.4.
  */
-bridges: Array<string>, };
+retired: boolean, };

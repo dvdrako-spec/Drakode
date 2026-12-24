@@ -138,6 +138,16 @@ for (const theme of ["dark", "light"]) {
   assert.ok(css.z < 0, "la selección va debajo del texto");
   assert.ok(css.v >= 14 && css.x >= 14, `barras: ${JSON.stringify(css)}`);
 
+  // 2.5: al cerrar y volver a abrir, los colores siguen.
+  await p.waitForTimeout(700);
+  await p.keyboard.press("Control+w");
+  await p.waitForTimeout(300);
+  await open("C:\\d\\correo.txt");
+  await p.locator(".cm-content").focus();
+  await p.keyboard.press("Control+9");
+  assert.deepEqual(await visibleNums(), ["4", "5", "10", "300"], "los colores siguen al volver a abrir");
+  await p.keyboard.press("Control+9");
+
   // ----- registro grande -----
   await open("C:\\d\\correo.log");
   await p.waitForSelector(".lrow .lt");
@@ -166,6 +176,15 @@ for (const theme of ["dark", "light"]) {
   await p.keyboard.press("Escape");
   await p.locator(".log-stats .chip", { hasText: "Ver todo" }).click();
   assert.ok((await rows()).length > 10);
+  await p.waitForTimeout(700);
+  await p.keyboard.press("Control+w");
+  await p.waitForTimeout(300);
+  await open("C:\\d\\correo.log");
+  await p.waitForSelector(".lrow .lt");
+  await p.waitForTimeout(300);
+  await p.locator(".lrow").first().click();
+  await p.keyboard.press("Control+9");
+  assert.deepEqual(await rows(), ["390", "391", "392", "395"], "y los del registro");
   await ctx.close();
 }
 await browser.close();

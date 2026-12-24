@@ -4,7 +4,7 @@ import { Encoding, Eol } from "./api";
 import { byId, Lang } from "./languages";
 import type { Group } from "./group";
 import type { MenuItem } from "./ui";
-import { basename, isWin } from "./util";
+import { baseId, basename, isWin } from "./util";
 
 export type Source =
   | { kind: "local"; path: string }
@@ -111,6 +111,10 @@ export abstract class Tab {
   /** 2.3.1: se ha cortado y aún no ha vuelto (el marco y el icono pierden el color). */
   isCut(): boolean {
     return false;
+  }
+  /** 2.5: cuándo se cortó (0 si no lo está). */
+  downAt(): number {
+    return 0;
   }
   /** 2.1: marca actividad si la pestaña no se está viendo; repinta solo al cambiar. */
   noteActivity(error: boolean) {
@@ -220,7 +224,7 @@ export class TextTab extends Tab {
   /** Clave del historial local. */
   historyKey(): string {
     const s = this.source;
-    if (s.kind === "remote") return `${s.connId}:${s.path}`;
+    if (s.kind === "remote") return `${baseId(s.connId)}:${s.path}`;
     if (s.kind === "local") return `local:${isWin ? s.path.toLowerCase() : s.path}`;
     return "";
   }
@@ -234,7 +238,7 @@ export class TextTab extends Tab {
     const s = this.source;
     if (this.isTwin) return null;
     if (s.kind === "local") return { kind: "local", path: s.path, title: this.title() };
-    if (s.kind === "remote") return { kind: "remote", path: s.path, connId: s.connId, connName: s.connName, title: this.title() };
+    if (s.kind === "remote") return { kind: "remote", path: s.path, connId: baseId(s.connId), connName: s.connName, title: this.title() };
     return null;
   }
 }
@@ -243,7 +247,7 @@ export class TextTab extends Tab {
 export abstract class CustomTab extends Tab {
   kind = "custom" as const;
   abstract el: HTMLElement;
-  abstract type: "log" | "compare" | "settings" | "terminal" | "files" | "follow" | "hex" | "dircompare" | "rdp" | "web" | "panel" | "pdf";
+  abstract type: "log" | "compare" | "settings" | "terminal" | "files" | "follow" | "hex" | "dircompare" | "rdp" | "web" | "sql" | "panel" | "pdf";
   onShow() {}
   onHide() {}
   /** Devuelve false para cancelar el cierre. */

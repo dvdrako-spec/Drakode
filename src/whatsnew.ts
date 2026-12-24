@@ -11,8 +11,12 @@ import { h } from "./util";
 
 /** Tres líneas por versión: lo que más se nota. */
 const NOTES: Record<string, string[]> = {
+  "2.5.0": [
+    "Escritorio remoto: copia y pega archivos e imágenes, oye el sonido, copia texto de la pantalla y escribe como teclado donde no se puede pegar. Y consultas SQL de solo lectura con clic derecho en un servidor Windows.",
+    "Servidores: abre archivos como administrador, mira qué llena el disco, reinicia y vuelve a entrar solo, y cambia una contraseña caducada guardándola en tu Bitwarden. En el menú ⋯ de la terminal, «Avísame».",
+    "La bóveda de la empresa sale en «Equipo» (Ajustes › Bitwarden). Ctrl+Tab enseña miniaturas, Ctrl+Mayús+A todas las sesiones y Ctrl+Alt+K trae Drakode desde cualquier programa.",
+  ],
   "2.4.0": [
-    "Tu máquina virtual como puente: conectas la VPN en ella y trabajas desde aquí. Prepárala con «Pasar por…» en la página del cliente.",
     "Usuario y contraseña se piden en la propia pestaña, y se pueden guardar en tu Bitwarden personal. Si no llega directo, Drakode busca otro camino o espera a que el equipo responda.",
     "Diseño más sobrio: el árbol se aparta al conectar y vuelve por el borde izquierdo. Los túneles tienen página propia (menú ⋯) y dicen si de verdad llegan.",
   ],

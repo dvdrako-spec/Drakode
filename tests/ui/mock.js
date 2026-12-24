@@ -20,7 +20,12 @@
   ];
   const store = { settings: { theme: "dark", welcomeDone: true, restoreTabs: "never", lastVersion: "9.9.9", autoUpdate: false, effects: "off", treeAuto: false, ...(window.__DRAKODE_SETTINGS__ || {}) } };
   // window.__DRAKODE_UNLOCKED__: bóveda abierta, para la ficha y la ventana de añadir.
-  const routes = { clients: {}, learned: {}, bridges: [] };
+  const routes = { clients: {}, learned: {}, retired: true, ...(window.__DRAKODE_ROUTES__ || {}) };
+  // Archivos escritos por la interfaz (p. ej. la carpeta compartida).
+  const files = {};
+  // 2.5: la bóveda de la empresa: otra sesión, y sus conexiones en «Equipo».
+  let teamOpen = false;
+  let team = [];
   const tunnels = {};
   let freePort = 27431;
   let account = window.__DRAKODE_ACCOUNT__ || { email: "prueba@example.com", server: "https://vault.bitwarden.com", writable: true };
@@ -31,7 +36,7 @@
   ];
   const cred = (id, name, kind, note) => ({ id, name: `Cliente Ejemplo > ${name}`, kind, note });
   store["bw-access"] = [{
-    client: "Cliente Ejemplo", text: "",
+    client: "Cliente Ejemplo", text: "VPN FortiClient\n  https://vpn.cliente.example:10443\n  Acepta el aviso de FortiToken en el móvil.\n  Abre MX-ONE. El resto de equipos pasa por él.",
     entries: [cred("v1", "FORTICLIENT - ANA - VPN", "VPN", true)],
     creds: [cred("k1", "MICC CONSOLA - ADMIN - .EXE", ".EXE", true), cred("k2", "MICC DATOS - SA - SQL", "SQL", false), cred("k3", "CENTRALITA - ADMIN - WEB", "WEB", true)],
   }];
@@ -41,16 +46,16 @@
   const listeners = {};
   window.__DRAKODE_MOCK_TERM__ = true;
   window.__DRAKODE_DND__ = true;
-  window.__DRAKODE_MOCK__ = { conns, emit: (event, payload) => (listeners[event] || []).forEach((id) => callbacks.get(id)?.({ event, payload, id: 0 })) };
+  window.__DRAKODE_MOCK__ = { conns, files, routes, emit: (event, payload) => (listeners[event] || []).forEach((id) => callbacks.get(id)?.({ event, payload, id: 0 })) };
   const handlers = {
     load_store: ({ name }) => store[name] ?? null,
     save_store: ({ name, value }) => { store[name] = value; return null; },
     save_settings: ({ patch, base }) => ({ rev: 1, value: (store.settings = { ...(store.settings || base), ...patch }) }),
     conn_list: () => conns.map((c) => {
       const own = c.protocol === "ssh" ? c.jump : c.via;
-      const route = own || routes.bridges.includes(c.id) ? "" : routes.learned[c.id] ?? routes.clients[c.group.split("/")[0].trim().toLowerCase()] ?? "";
+      const route = own ? "" : routes.learned[c.id] ?? routes.clients[c.group.split("/")[0].trim().toLowerCase()] ?? "";
       return { ...c, route: route === c.id ? "" : route };
-    }),
+    }).concat(team),
     test_probe: ({ host }) => (host.endsWith(".50") ? { ok: false, ms: 0, error: "Sin respuesta" } : { ok: true, ms: 12, error: "" }),
     file_peek: ({ path }) => (/\.(png|jpe?g)$/i.test(path) ? "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAKElEQVR42mNgGAWjYBSMglEwCkbBKBgFo2AUjIJRMApGwSgYBaNgFAAA6wABx1bHjQAAAABJRU5ErkJggg==" : btoa("texto de prueba")),
     team_load: () => [],
@@ -64,21 +69,49 @@
     set_mica: () => false,
     gpu_info: () => ({ basic: false, name: "Simulada" }),
     bw_status: () => ({ installed: true, path: "bw.exe", version: "2026.1", status: "locked", serverUrl: "", userEmail: "", serverChanged: false, warning: "", unlocked, minutesLeft: unlocked ? 30 : 0 }),
-    bw_state: () => ({ unlocked, minutesLeft: unlocked ? 30 : 0, lastOk: "10:00", offline: false, error: "", pending: 0 }),
-    bw_sync: () => ({ unlocked, minutesLeft: unlocked ? 30 : 0, lastOk: "10:00", offline: false, error: "", pending: 0 }),
+    bw_state: ({ team: t }) => t ? { unlocked: teamOpen, minutesLeft: teamOpen ? 30 : 0, lastOk: "10:00", offline: false, error: "", pending: 0 } : ({ unlocked, minutesLeft: unlocked ? 30 : 0, lastOk: "10:00", offline: false, error: "", pending: 0 }),
+    bw_sync: ({ team: t }) => t ? handlers.bw_state({ team: t }) : ({ unlocked, minutesLeft: unlocked ? 30 : 0, lastOk: "10:00", offline: false, error: "", pending: 0 }),
     bw_entries: () => entries,
     bw_copy: ({ reveal }) => (reveal ? "contraseña-de-ejemplo" : null),
     conn_save: ({ conn: given }) => { const conn = { ...given, id: given.id || `n${conns.length}` }; const i = conns.findIndex((c) => c.id === conn.id); i < 0 ? conns.push(conn) : (conns[i] = conn); return conn; },
     sftp_list: () => [],
     sftp_connected: () => [],
-    // 2.4: rutas, puente, túneles y cuenta de Bitwarden.
+    // 2.4: rutas, túneles y cuenta de Bitwarden.
     routes_get: () => structuredClone(routes),
+    routes_old: () => (routes.retired ? null : routes.bridges || []),
+    routes_retire: ({ ids }) => { for (const id of ids) { conns.splice(conns.findIndex((c) => c.id === id), 1); for (const k in routes.clients) if (routes.clients[k] === id) delete routes.clients[k]; } conns.forEach((c) => { if (ids.includes(c.jump)) c.jump = ""; if (ids.includes(c.via)) c.via = ""; }); routes.retired = true; return null; },
     route_client: ({ client, via, conns: ids }) => { const k = client.toLowerCase(); via ? (routes.clients[k] = via) : delete routes.clients[k]; ids.forEach((i) => delete routes.learned[i]); return null; },
     route_learn: ({ id, via }) => { via === null ? delete routes.learned[id] : (routes.learned[id] = via); return null; },
-    route_bridge: ({ id, on }) => { routes.bridges = routes.bridges.filter((x) => x !== id); if (on) routes.bridges.push(id); return null; },
     route_check: () => 12,
-    bridge_script: () => "# Texto de prueba\nWrite-Host 'Listo'",
+    stat_path: ({ path }) => ({ exists: path in files, dir: false, size: (files[path] || "").length, modified: 1 }),
+    read_text_file: ({ path }) => { if (!(path in files)) throw { code: "io", message: "no existe" }; return { path, text: files[path], encoding: "utf-8", eol: "LF", binary: false, size: files[path].length }; },
+    write_text_file: ({ path, text }) => { files[path] = text; return 1; },
+    bw_unlock: ({ team: t }) => { if (t) teamOpen = true; return { installed: true, unlocked: true, minutesLeft: 30, status: "unlocked" }; },
+    bw_lock: ({ team: t }) => { if (t !== false) teamOpen = false; return null; },
+    bw_team_load: () => {
+      const item = (itemId, name, host, group, protocol) => ({ itemId, itemName: `${group} > ${name}`, name, host, group, protocol, port: protocol === "rdp" ? 3389 : 22, user: "admin", kind: "generic", url: "", notes: "" });
+      const list = [item("e1", "MX-ONE", "10.129.10.10", "Cliente Ejemplo", "ssh"), item("t2", "OAS2", "10.50.0.12", "Clínica Prueba/Sede", "ssh"), item("t3", "MiCC", "10.50.0.20", "Clínica Prueba/Sede", "rdp")];
+      team = list.map((p) => ({ ...C(`equipo-bw-${p.itemId}`, p.name, p.host, p.group, p.protocol), secretSource: "bitwarden", secretRef: p.itemId, vault: "team", shared: true }));
+      return { conns: list, skipped: [{ id: "s1", name: "CLÍNICA PRUEBA > SIN IP - SSH", reason: "No tiene IP", fix: true }], guides: [], access: [{ client: "Clínica Prueba", text: "VPN de prueba", entries: [{ id: "v9", name: "Clínica Prueba > FORTI - ANA - VPN", kind: "VPN", vault: "team" }], creds: [] }], merged: [], collection: "CLIENTES", ignored: 0 };
+    },
+    bw_team_clear: () => { team = []; return null; },
+    conn_delete_many: ({ ids }) => { let n = 0; for (const id of ids) { const i = conns.findIndex((c) => c.id === id); if (i >= 0) { conns.splice(i, 1); n++; } } return n; },
+    client_material: ({ client }) => client !== "Cliente Ejemplo" ? [] : [["captura", "MX-ONE 2026-12-20.png"], ["grabacion", "Incidencia 4512.cast"], ["salida", "MX-ONE - version.txt"], ["informe", "Intervención 20-12.md"], ["registro", "MX-ONE_10.129.10.10.log"], ["captura", "MiCC 2026-12-18.png"]].map(([kind, name], i) => ({ kind, name, path: `C:\\Users\\prueba\\Documents\\Drakode\\${name}`, size: 2048 * (i + 1), at: 1766200000 - i * 86400 })),
+    material_peek: ({ path }) => {
+      if (/\.png$/.test(path)) {
+        const c = document.createElement("canvas");
+        c.width = 1280; c.height = 720;
+        const g = c.getContext("2d");
+        g.fillStyle = "#23405c"; g.fillRect(0, 0, 1280, 60); g.fillStyle = "#fafafa"; g.fillRect(0, 60, 1280, 660);
+        g.fillStyle = "#333"; g.font = "28px sans-serif"; for (let i = 0; i < 9; i++) g.fillText(`Usuario ${2101 + i}     Activo`, 40, 130 + i * 62);
+        return { image: c.toDataURL().split(",")[1], text: "", secs: 0 };
+      }
+      return { image: "", text: "admin@mxone:~$ systemctl --failed\n  UNIT           LOAD   ACTIVE SUB\n  snmpd.service  loaded failed failed\nadmin@mxone:~$ sudo systemctl restart snmpd", secs: /\.cast$/.test(path) ? 245 : 0 };
+    },
     conn_login: () => null,
+    ssh_who: () => [],
+    conn_temp: ({ conn }) => { const c = { ...conn, temporary: true }; conns.push(c); return c; },
+    previous_version: () => ({ version: "", copy: "" }),
     bw_account: () => account,
     bw_logout: () => { account = { email: "", server: "", writable: false }; return null; },
     bw_save: () => ({ state: "saved", itemId: "n1" }),

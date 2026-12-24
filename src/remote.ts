@@ -14,7 +14,8 @@ import { displayName } from "./names";
 import { endTask, setTask } from "./tasks";
 import { markFailed, markOk } from "./connstate";
 import { askAccess, offerSave, syncOnce } from "./access";
-import { findRoute, hopOf, isBridge, loadRoutes, whyNot } from "./route";
+import { findRoute, hopOf, loadRoutes, retireMachine, whyNot, otherClient } from "./route";
+import { askSudo, baseId, canAdmin, denied, isAdmin, openFileAdmin, openFolderAdmin } from "./admin";
 import { basename, clear, dirname, errCode, errMsg, fmtDate, fmtSize, h, joinLocal, joinRemote, remoteParent, svg } from "./util";
 
 interface PaneState {
@@ -152,6 +153,7 @@ export class RemoteView {
   }
 
   async init() {
+    await retireMachine().catch(() => {});
     await loadRoutes();
     if (settings.teamFile) await this.loadTeam();
     else await this.reloadConns();
@@ -177,7 +179,7 @@ export class RemoteView {
 
   /** Solo las conexiones SSH tienen archivos y terminal. */
   sshConns(): Conn[] {
-    return this.conns.filter((c) => (c.protocol || "ssh") === "ssh");
+    return this.conns.filter((c) => (c.protocol || "ssh") === "ssh" && (!c.elevated || c.id === this.current?.id));
   }
 
   activeConnLabel(): string {
@@ -275,12 +277,6 @@ export class RemoteView {
       const bad = r.tunnels.filter((t) => !t.ok);
       if (bad.length) toast(bad.map((t) => `${t.label}: ${t.error}`).join("\n"), "error", 9000);
       offerSave(c);
-      // El puente no tiene archivos: solo sirve para pasar.
-      if (isBridge(id)) {
-        this.setStatus("");
-        app.toolbar.render();
-        return true;
-      }
       this.homes.set(id, r.home);
       if (!this.current || this.current.id === id || !this.connected.has(this.current.id)) {
         this.current = c;
@@ -310,7 +306,11 @@ export class RemoteView {
         this.setStatus(`Conectando primero con el bastión ${j.name}…`);
         const quiet = this.quiet.has(id);
         if (quiet) this.quiet.add(j.id);
-        const ok = await this.connect(j.id).finally(() => quiet && this.quiet.delete(j.id));
+        this.asHop.add(j.id);
+        const ok = await this.connect(j.id).finally(() => {
+          this.asHop.delete(j.id);
+          if (quiet) this.quiet.delete(j.id);
+        });
         if (!ok) {
           if (await this.reroute(c)) return this.connectNow(id, secret, accept, depth + 1);
           const why = this.lastError.get(j.id);
@@ -321,8 +321,8 @@ export class RemoteView {
       }
       if (code === "hostkey_unknown" || code === "hostkey_changed") {
         if (this.quiet.has(id)) return false;
-        const [fp, old] = msg.split("|");
-        const ok = await this.askHostKey(c, fp, code === "hostkey_changed" ? old : undefined);
+        const [fp, old, other] = msg.split("|");
+        const ok = await this.askHostKey(c, fp, old, other);
         if (ok && depth < 12) return this.connectNow(id, secret, fp, depth + 1);
         return false;
       }
@@ -335,6 +335,17 @@ export class RemoteView {
         if (!a) return false;
         return this.connectNow(id, a === "retry" ? undefined : a.password, accept, depth);
       }
+      // 2.5: archivos como administrador: sudo pide su contraseña.
+      if (code === "sudo_secret" && c.elevated && !this.quiet.has(id)) {
+        if (depth < 12 && (await askSudo(c, depth > 0))) return this.connectNow(id, secret, accept, depth + 1);
+        return false;
+      }
+      if (code === "hop_down") {
+        // 2.5: la sesión del equipo por el que pasa estaba muda: se abre otra, si se puede.
+        const hop = hopOf(c);
+        this.connected.delete(hop);
+        if (hop && depth < 2) return this.connectNow(id, secret, accept, depth + 1);
+      }
       if (unreachable(code, msg) || code === "via_dest") {
         if (this.quiet.has(id)) return false;
         if (await this.reroute(c)) return this.connectNow(id, secret, accept, depth + 1);
@@ -342,7 +353,7 @@ export class RemoteView {
         if (why !== msg) this.lastError.set(id, { code, msg: why });
         markFailed(id, why !== msg ? why : "No llega al equipo (¿VPN o IP?)");
         // Si hay una pestaña que ya lo cuenta, el aviso sobra.
-        if (!this.told(id)) toast(why !== msg ? why : `No llega a ${c.name} (${c.host}:${c.port}). ¿Está conectada la VPN del cliente? ¿Es correcta la IP?\n${msg}`, "error", 9000);
+        if (!this.told(id) && !this.asHop.has(id)) toast(why !== msg ? why : `No llega a ${c.name} (${c.host}:${c.port}). ¿Está conectada la VPN del cliente? ¿Es correcta la IP?\n${msg}`, "error", 9000);
         return false;
       }
       if (this.quiet.has(id)) return false;
@@ -364,6 +375,8 @@ export class RemoteView {
     }
   }
 
+  /** Se abren para pasar por ellas: si no responden, lo cuenta quien las necesita. */
+  asHop = new Set<string>();
   private rerouted = new Set<string>();
   /** Otro camino para llegar, una vez por intento. */
   private async reroute(c: Conn): Promise<boolean> {
@@ -386,7 +399,7 @@ export class RemoteView {
     return false;
   }
 
-  askHostKey(c: Conn, fp: string, old?: string): Promise<boolean> {
+  askHostKey(c: Conn, fp: string, old = "", other = ""): Promise<boolean> {
     const title = old ? "⚠ La huella del servidor ha cambiado" : "Servidor nuevo";
     const text = old
       ? `${c.name} (${c.host}:${c.port}) se presenta con una huella distinta de la que Drakode guardó la última vez.`
@@ -406,10 +419,11 @@ export class RemoteView {
       const d = h("div.dialog", null,
         h("h2", null, title),
         h("p", null, text),
+        other ? h("div.hk-warn", null, h("b", null, otherClient(other))) : null,
         old ? h("div.hk-warn", null,
           h("b", null, "Puede ser normal o puede ser un ataque:"),
           h("ul", null,
-            h("li", null, "Normal: el equipo se reinstaló, se cambió su IP a otro equipo o se regeneraron sus claves."),
+            h("li", null, "Normal: el equipo se reinstaló, se cambió su IP a otro equipo, es de otro cliente que usa la misma IP o se regeneraron sus claves."),
             h("li", null, "Peligroso: alguien se pone en medio para leer lo que escribes (contraseñas incluidas)."),
             h("li", null, "Si no sabes por qué ha cambiado, cancela y pregunta al responsable del equipo."))) : null,
         old ? h("div", null, h("div.field-label", null, "Huella guardada (la de antes)"), h("div.fp", null, old)) : null,
@@ -543,9 +557,13 @@ export class RemoteView {
   }
 
   /** 1.9: lleva el panel del servidor a una carpeta (Ctrl+clic en una ruta de la terminal). */
-  async goRemote(dir: string) {
+  async goRemote(dir: string, file = "") {
     this.followSeen.set(this.current?.id || "", dir);
-    this.go(this.remote, dir);
+    await this.go(this.remote, dir);
+    if (!file || this.remote.path !== dir) return;
+    this.remote.sel.clear();
+    this.remote.sel.add(file);
+    this.renderPane(this.remote);
   }
 
   private other(p: PaneState): PaneState {
@@ -596,7 +614,11 @@ export class RemoteView {
       } else p.sel.clear();
     } catch (e) {
       if (quiet || stale()) return;
-      toast(errMsg(e), "error");
+      // 2.5: sin permiso: se ofrece entrar como administrador.
+      const id = p.side === "remote" ? this.current?.id || "" : "";
+      const to = p.path;
+      if (id && denied(e) && canAdmin(id)) toast(`No tienes permiso para ver «${to}»`, "error", 9000, ["Abrir como administrador", () => openFolderAdmin(id, to)]);
+      else toast(errMsg(e), "error");
       // La ruta que se enseña es siempre la de los archivos que se ven.
       if (p.okConn === conn && p.okPath) p.path = p.okPath;
       else {
@@ -1287,6 +1309,17 @@ export class RemoteView {
       items.push(p.side === "local"
         ? { label: s2s ? "Copiar al servidor de la derecha" : "Subir al servidor", key: "F5", action: () => this.upload() }
         : { label: s2s ? "Copiar al servidor de la izquierda" : "Bajar al equipo", key: "F6", action: () => this.download() });
+    }
+    if (p.side === "remote" && this.current) {
+      const c = this.current;
+      const dir = e?.dir ? e.path : p.path;
+      if (e && !e.dir) items.push({ label: "Versiones anteriores…", action: async () => {
+        const t = await app.ws.openRemote(c.id, c.name, e.path, { asText: true });
+        if (t) app.ws.showHistory(t);
+      } });
+      if (canAdmin(c.id)) items.push({ label: "Abrir como administrador", action: () => (e && !e.dir ? openFileAdmin(c.id, e.path) : openFolderAdmin(c.id, dir)) });
+      if (isAdmin(c.id)) items.push({ label: "Volver a mi usuario", action: async () => { await this.selectConn(baseId(c.id)); await this.goRemote(p.path); } });
+      if (!e || e.dir) items.push({ label: "Qué llena el disco", action: async () => (await import("./diskview")).openDisk(c, dir) });
     }
     const view: MenuItem[] = [];
     if (e && p.side === "remote" && !e.dir && this.current) {

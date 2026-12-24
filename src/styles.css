@@ -1755,9 +1755,9 @@ body.term-full.has-client .main, :root.has-client body.term-full .main { border:
 .splitter.snapped::after { left: 2px; width: 5px; background: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent); }
 /* 2.2: progreso SFTP en la pestaña */
 .tab { position: relative; }
-.tab .tprog { position: absolute; left: 6px; right: 6px; bottom: 1px; height: 2px; border-radius: 1px; background: color-mix(in srgb, var(--accent) 22%, transparent); overflow: hidden; pointer-events: none; }
-.tab .tprog::after { content: ""; position: absolute; inset: 0; width: calc(var(--prog, 0) * 100%); background: var(--accent); transition: width .15s linear; }
-.tab .tprog[hidden] { display: none; }
+[data-tab] .tprog { position: absolute; left: 6px; right: 6px; bottom: 1px; height: 2px; border-radius: 1px; background: color-mix(in srgb, var(--accent) 22%, transparent); overflow: hidden; pointer-events: none; }
+[data-tab] .tprog::after { content: ""; position: absolute; inset: 0; width: calc(var(--prog, 0) * 100%); background: var(--accent); transition: width .15s linear; }
+[data-tab] .tprog[hidden] { display: none; }
 /* 2.2: miniatura de pestaña de fondo */
 .tpeek { position: fixed; z-index: 900; width: 300px; max-height: 220px; overflow: hidden; padding: 8px; border-radius: 10px;
   background: var(--bg-chrome); border: 1px solid var(--border); box-shadow: var(--shadow);

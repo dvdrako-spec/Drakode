@@ -694,7 +694,7 @@ export class Sidebar {
     if (this.root.kind === "local") {
       const dir = n ? n.entry.path : this.root.path;
       items.push({ label: "Abrir PowerShell aquí", action: async () => (await import("./terminal")).openLocalTerminal(dir) });
-      items.push({ label: "Abrir PowerShell aquí como administrador", action: () => powershellAdmin(dir) });
+      items.push({ label: "Abrir PowerShell aquí como administrador", action: () => import("./adminshell").then((m) => m.powershellAdmin(dir)) });
       items.push({ label: "Mostrar en el Explorador de Windows", action: () => reveal(dir) });
     }
     items.push({ separator: true, label: "" });
@@ -712,13 +712,6 @@ export async function openWithSystem(path: string) {
     if (!ok) return;
   }
   api.openWithSystem(path).catch((e) => toast(errMsg(e), "error"));
-}
-
-/** PowerShell como administrador, en una ventana aparte (Windows pide confirmación). */
-export function powershellAdmin(dir: string) {
-  api.powershellAdmin(dir).catch((e) => {
-    if (!String(errMsg(e)).startsWith("Cancelado")) toast(errMsg(e), "error");
-  });
 }
 
 function reveal(path: string) {

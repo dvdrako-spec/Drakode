@@ -206,7 +206,7 @@ async fn prepare(s: &SftpSession, path: &str, tmp: &str, len: u64, orig: Option<
     Ok(())
 }
 
-async fn read(s: &SftpSession, path: &str) -> Result<Vec<u8>, String> {
+pub async fn read(s: &SftpSession, path: &str) -> Result<Vec<u8>, String> {
     let mut f = s.open(path).await.map_err(|e| e.to_string())?;
     let mut v = Vec::new();
     f.read_to_end(&mut v).await.map_err(|e| e.to_string())?;

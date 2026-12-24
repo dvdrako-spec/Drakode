@@ -1,4 +1,5 @@
 // Pestañas, grupos (editor dividido), edición y guardado.
+import { step as stepTab } from "./switcher";
 import { keepShot } from "./inicio";
 import { writeClip } from "./clip";
 import { Annotation, ChangeSet, EditorState } from "@codemirror/state";
@@ -14,13 +15,15 @@ import { Lang, langFor, LANGS } from "./languages";
 import { wordCount } from "./markdown";
 import { addRecent, extra, settings } from "./settings";
 import { ask, contextMenu, MenuItem, toast } from "./ui";
-import { basename, clear, debounce, errCode, errMsg, fmtNum, h, isWin } from "./util";
+import { asAdmin, canAdmin, denied, openFileAdmin } from "./admin";
+import { baseId, basename, clear, debounce, errCode, errMsg, fmtNum, h, isWin } from "./util";
 import { foldAll, Group, isFolded, toggleFold } from "./group";
 import { CustomTab, SessionRef, StatusItem, Tab, TAB_COLORS, TabRef, TextTab } from "./tabs";
 import { baseExtensions, langC, langExt, roC, tabC, tabExt, wrapC, wsC } from "./editorext";
 import { whitespaceExt } from "./editmenu";
 import { nppC, nppExt } from "./npp";
-import { colorMenus, lineMarksExt, markedCount } from "./linemarks";
+import { colorKey, savedColors } from "./colorstore";
+import { colorEffects, colorMenus, lineMarksExt, markedCount } from "./linemarks";
 import { foldPattern } from "./foldtext";
 import { formatForSave, hasLsp, ideC, ideClose, ideExt } from "./ide";
 import { renderBreadcrumbs, updateBreadcrumbs } from "./breadcrumbs";
@@ -447,12 +450,24 @@ export class Workspace {
     document.dispatchEvent(new Event("drakode-view-change"));
   }
 
+  private colorKeyOf(t: TextTab): string {
+    const s = t.source;
+    return s.kind === "untitled" ? "" : colorKey(s.path, s.kind === "remote" ? s.connId : "");
+  }
+
+  /** 2.5: las líneas que se marcaron la última vez que estuvo abierto. */
+  private async restoreColors(t: TextTab) {
+    const s = await savedColors(this.colorKeyOf(t));
+    const effects = s && colorEffects(t.state, s);
+    if (effects?.length) this.reconfigure(t, effects);
+  }
+
   makeState(doc: string, t: TextTab): EditorState {
     return EditorState.create({
       doc,
       extensions: [
         baseExtensions(this.onUpdate),
-        lineMarksExt(),
+        lineMarksExt(() => this.colorKeyOf(t)),
         langC.of(langExt(t.lang)),
         wrapC.of(settings.wrap ? EditorView.lineWrapping : []),
         roC.of([EditorState.readOnly.of(t.readonly), EditorView.editable.of(!t.readonly)]),
@@ -618,7 +633,8 @@ export class Workspace {
         const { openLogRemote } = await import("./logview");
         return openLogRemote(connId, connName, path);
       }
-      toast(errMsg(e), "error");
+      if (denied(e) && canAdmin(connId)) toast(`No tienes permiso para abrir «${basename(path)}»`, "error", 9000, ["Abrir como administrador", () => openFileAdmin(connId, path)]);
+      else toast(errMsg(e), "error");
       return null;
     }
     if (doc.binary) {
@@ -637,7 +653,7 @@ export class Workspace {
     this.fillFromDoc(t, doc);
     t.mtime = doc.modified || 0;
     this.addTab(t);
-    addRecent({ path, kind: "remote", connId, connName });
+    addRecent({ path, kind: "remote", connId: baseId(connId), connName });
     api.historyAdd(t.historyKey(), t.displayPath(), doc.text, "descargado", "").catch(() => {});
     return t;
   }
@@ -651,6 +667,7 @@ export class Workspace {
     if (t.lang.id === "markdown") t.mdMode = "split";
     t.state = this.makeState(doc.text, t);
     t.saved = t.state.doc;
+    this.restoreColors(t).catch(() => {});
   }
 
   newFile(g: Group = this.focused) {
@@ -955,11 +972,22 @@ export class Workspace {
         return m;
       }
       if (errCode(e) !== "unsafe_replace") throw e;
+      const admin = canAdmin(s.connId);
       const r = await ask("Este archivo no se puede cambiar de forma segura", `${errMsg(e)}\n\nSi escribes encima y se corta la conexión, puede quedar a medias. Antes se guarda en este equipo una copia de lo que hay ahora. En esta pestaña no se volverá a preguntar.`, [
         { label: "Cancelar", value: "no" },
         { label: "Escribir encima", value: "over", danger: true },
-        { label: "Guardar aquí…", value: "here", primary: true },
+        { label: "Guardar aquí…", value: "here", primary: !admin },
+        ...(admin ? [{ label: "Guardar como administrador", value: "sudo", primary: true }] : []),
       ], "no");
+      if (r === "sudo") {
+        // Se queda abierta como administrador: las siguientes ya no preguntan.
+        const a = await asAdmin(s.connId);
+        if (!a) return null;
+        s.connId = a;
+        s.connName = app.remote.conns.find((c) => c.id === a)?.name || s.connName;
+        t.group?.renderTabs();
+        return await api.sftpWriteText(a, path, text, t.encoding, t.eol);
+      }
       if (r === "over") return overwrite();
       if (r === "here") {
         const local = await saveDialog({ defaultPath: basename(path), title: "Guardar una copia en este equipo" });
@@ -1352,16 +1380,8 @@ export class Workspace {
    * Ctrl+AvPág / Ctrl+RePág recorren todas.
    */
   cycleTab(dir: 1 | -1, all = false) {
-    const cur = this.active;
-    const client = cur && !all && settings.tabCycleClient !== false ? this.clientOf(cur) : "";
-    if (cur && client) {
-      const mine = this.allTabs().filter((t) => this.clientOf(t) === client);
-      if (mine.length > 1) {
-        const i = mine.indexOf(cur);
-        this.activate(mine[(i + dir + mine.length) % mine.length]);
-        return;
-      }
-    }
+    // 2.5: con miniaturas mientras se mantiene Ctrl; se entra al soltar.
+    if (!all) return stepTab(dir);
     const g = this.focused;
     if (!g.active || g.tabs.length < 2) return;
     const i = g.tabs.indexOf(g.active);
@@ -1500,6 +1520,10 @@ export class Workspace {
     this.changed();
   }
 
+  /** 2.5: el historial de un archivo, si no está ya abierto. */
+  showHistory(t: Tab) {
+    if (t instanceof TextTab && !t.historyOpen) this.toggleHistory(t);
+  }
   toggleHistory(t: Tab | null = this.active) {
     if (!(t instanceof TextTab) || !t.historyKey()) return;
     t.historyOpen = !t.historyOpen;

@@ -1,5 +1,6 @@
 //! Drakode: editor ligero con archivos remotos SFTP y visor de registros.
 
+mod admin;
 mod backup;
 mod bitwarden;
 mod bwparse;
@@ -12,22 +13,29 @@ mod error;
 mod fsops;
 mod history;
 mod ide;
+mod known;
 mod localfiles;
 mod logs;
+mod material;
+mod ocr;
 mod profiles;
 mod pruebas;
 mod rdm;
 mod rdp;
+mod rdpclip;
+mod rdpsound;
 mod routes;
 mod run;
 mod safesave;
 mod search;
 mod secrets;
 mod sftp;
+mod sql;
 mod sshconfig;
 mod sshx;
 mod store;
 mod sync;
+mod system;
 mod term;
 mod tools;
 mod transfers;
@@ -318,6 +326,7 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .manage(sftp::Sftp::default())
         .manage(logs::Logs::default())
         .manage(Arc::new(transfers::Transfers::default()))
@@ -327,11 +336,12 @@ pub fn run() {
         .manage(tunnels::Tunnels::default())
         .manage(ide::Lsp::default())
         .manage(rdp::Rdps::default())
+        .manage(sql::Sqls::default())
         .manage(web::Webs::default())
         .setup(|app| {
             mark("rust");
             // Antes de nada: traer los datos de Nodo (nombre hasta la 1.3.0) si es la primera vez.
-            let _ = store::app_dir();
+            system::note_version(&store::app_dir(), env!("CARGO_PKG_VERSION"));
             if let Ok(dir) = app.path().resource_dir() {
                 bitwarden::set_resource_dir(dir);
             }
@@ -369,6 +379,10 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             set_mica,
+            system::notify,
+            system::global_key_set,
+            system::previous_version,
+            system::install_previous,
             diag::conn_diagnose,
             gpu_info,
             clip::clip_seq,
@@ -398,9 +412,11 @@ pub fn run() {
             routes::routes_get,
             routes::route_client,
             routes::route_learn,
-            routes::bridge_script,
-            routes::route_bridge,
+            routes::routes_old,
+            routes::routes_retire,
             routes::route_check,
+            material::client_material,
+            material::material_peek,
             sftp::conn_login,
             bwwrite::bw_account,
             bwwrite::bw_logout,
@@ -414,6 +430,18 @@ pub fn run() {
             web::session_capture,
             web::capture_save,
             sftp::ssh_exec,
+            sql::sql_open,
+            sql::sql_query,
+            sql::sql_tables,
+            sql::sql_close,
+            admin::conn_admin,
+            admin::sudo_secret,
+            admin::ssh_reboot,
+            admin::ssh_drop,
+            admin::ssh_who,
+            admin::disk_volumes,
+            admin::disk_usage,
+            admin::disk_biggest,
             term::term_open_local,
             term::term_open,
             term::term_write,
@@ -491,6 +519,8 @@ pub fn run() {
             rdp::rdp_input,
             rdp::rdp_resize,
             rdp::rdp_clipboard,
+            rdp::rdp_fetch,
+            ocr::ocr_read,
             clip::clip_write,
             clip::clip_read,
             rdp::rdp_redraw,
@@ -537,9 +567,11 @@ pub fn run() {
             localfiles::open_with_system,
             localfiles::read_binary_file,
             localfiles::powershell_admin,
+            localfiles::sudo_inline,
             localfiles::file_assoc_status,
             localfiles::file_assoc_set,
             localfiles::open_default_apps,
+            localfiles::open_dev_settings,
             bitwarden::bw_status,
             bitwarden::bw_parse_note,
             bitwarden::bw_parse_name,
@@ -549,6 +581,9 @@ pub fn run() {
             bitwarden::bw_lock,
             bitwarden::bw_import_plan,
             bitwarden::bw_import_apply,
+            bitwarden::bw_team_load,
+            bitwarden::bw_team_clear,
+            sftp::conn_delete_many,
             bitwarden::bw_why,
             bitwarden::bw_sync,
             bitwarden::bw_state,

@@ -4,7 +4,7 @@ import { invoke as rawInvoke } from "@tauri-apps/api/core";
 /** Llamadas que tardan más de esto se anotan en el registro de diagnóstico. */
 const SLOW_MS = 1500;
 const SLOW_SKIP = new Set(["log_open_local", "log_open_remote", "log_filter", "log_find_faults", "log_refresh", "log_timeline", "log_only_new",
-  "log_open_merged", "log_search", "sftp_connect", "test_probe", "test_web_check", "rdp_check", "test_sha256", "test_write_csv", "test_drop", "sftp_test", "folder_search", "folder_replace", "walk_files", "term_open", "transfer_enqueue", "diag_log", "sync_plan", "sync_apply", "config_backup", "import_rdm"]);
+  "log_open_merged", "log_search", "sftp_connect", "test_probe", "test_web_check", "rdp_check", "test_sha256", "test_write_csv", "test_drop", "sftp_test", "folder_search", "folder_replace", "walk_files", "term_open", "transfer_enqueue", "diag_log", "sync_plan", "sync_apply", "config_backup", "import_rdm", "rdp_connect", "sql_open", "sql_query", "disk_usage", "disk_biggest", "ssh_who"]);
 export const slowCalls: string[] = [];
 
 async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
@@ -27,6 +27,8 @@ import type { Conn } from "./bindings/Conn";
 import type { Entry } from "./bindings/Entry";
 import type { Tunnel } from "./bindings/Tunnel";
 import type { TunnelState } from "./bindings/TunnelState";
+import type { Material } from "./bindings/Material";
+import type { MaterialPeek } from "./bindings/MaterialPeek";
 import type { Routes } from "./bindings/Routes";
 import type { BwAccount } from "./bindings/BwAccount";
 import type { BwSaved } from "./bindings/BwSaved";
@@ -47,11 +49,19 @@ import type { Side } from "./bindings/Side";
 import type { CmpItem } from "./bindings/CmpItem";
 import type { CmpResult } from "./bindings/CmpResult";
 import type { HexChunk } from "./bindings/HexChunk";
+import type { SqlOpened } from "./bindings/SqlOpened";
+import type { SqlRows } from "./bindings/SqlRows";
+import type { SqlTable } from "./bindings/SqlTable";
+import type { Inside } from "./bindings/Inside";
+import type { Volume } from "./bindings/Volume";
+import type { DiskUse } from "./bindings/DiskUse";
+import type { Heavy } from "./bindings/Heavy";
+export type { SqlOpened, SqlRows, SqlTable, Inside, Volume, DiskUse, Heavy };
 import type { Perms } from "./bindings/Perms";
 import type { KnownHost } from "./bindings/KnownHost";
 export type { Perms, KnownHost };
 export type { ToolStatus, ScDiag, Side, CmpItem, CmpResult, HexChunk };
-export type { Conn, Entry, Tunnel, TunnelState, Routes, BwAccount, BwSaved, ExecOut, Progress, TransferReq, Connected, SyncPlan, SyncAction, SyncProgress, RdmImport, BackupReq, BackupReport };
+export type { Conn, Entry, Tunnel, TunnelState, Material, MaterialPeek, Routes, BwAccount, BwSaved, ExecOut, Progress, TransferReq, Connected, SyncPlan, SyncAction, SyncProgress, RdmImport, BackupReq, BackupReport };
 export type Protocol = Conn["protocol"];
 /** Evento de ratón/teclado para el escritorio remoto (rdp.rs: InputEv). */
 export type RdpInput =
@@ -78,7 +88,7 @@ export interface BwStatus {
   minutesLeft: number;
 }
 export interface BwPlannedConn { itemId: string; itemName: string; name: string; group: string; host: string; port: number; user: string; protocol: "ssh" | "rdp" | "web"; kind: string; url: string; notes: string }
-export interface BwEntryRef { name: string; id: string; kind?: string; note?: boolean }
+export interface BwEntryRef { name: string; id: string; kind?: string; note?: boolean; vault?: string }
 /** Acceso de un cliente. `entries`: VPN y 【ACCESO】. `creds` (2.3): lo que no es una conexión (programas, SQL, webs de dentro). */
 export interface BwAccess { client: string; text: string; entries: BwEntryRef[]; creds?: BwEntryRef[] }
 export interface BwImportPlan { conns: BwPlannedConn[]; skipped: BwSkipped[]; guides: string[]; access: BwAccess[]; merged: { folder: string; variants: string[] }[]; collection: string; ignored: number }
@@ -207,8 +217,9 @@ export const api = {
   runInput: (id: number, text: string, close = false) => invoke<void>("run_input", { id, text, close }),
   termOpen: (connId: string, cols: number, rows: number, command?: string, log?: LogSpec | null) =>
     invoke<{ id: number; log: string }>("term_open", { connId, cols, rows, command: command || null, log: log || null }),
-  termOpenLocal: (cols: number, rows: number, cwd?: string | null, log?: LogSpec | null) =>
-    invoke<{ id: number; log: string }>("term_open_local", { cols, rows, cwd: cwd || null, log: log || null }),
+  termOpenLocal: (cols: number, rows: number, cwd?: string | null, log?: LogSpec | null, admin = false) =>
+    invoke<{ id: number; log: string }>("term_open_local", { cols, rows, cwd: cwd || null, log: log || null, admin }),
+  sudoInline: () => invoke<boolean>("sudo_inline"),
   appPaths: () => invoke<{ data: string; cache: string; backups: string; portable: boolean; migrated: boolean }>("app_paths"),
   portableCreate: (dir: string, copyData: boolean) => invoke<string>("portable_create", { dir, copyData }),
   tunnelLocal: (connId: string, host: string, port: number) => invoke<number>("tunnel_local", { connId, host, port }),
@@ -218,14 +229,24 @@ export const api = {
   tunnelCheck: (connId: string, key: string) => invoke<TunnelState>("tunnel_check", { connId, key }),
   tunnelFreePort: () => invoke<number>("tunnel_free_port"),
   // Por dónde se llega a cada equipo (2.4).
+  routesOld: () => invoke<string[] | null>("routes_old"),
+  routesRetire: (ids: string[]) => invoke<void>("routes_retire", { ids }),
   routesGet: () => invoke<Routes>("routes_get"),
   routeClient: (client: string, via: string, conns: string[]) => invoke<void>("route_client", { client, via, conns }),
   /** "" = directo; null = olvidarlo. */
   routeLearn: (id: string, via: string | null) => invoke<void>("route_learn", { id, via }),
-  routeBridge: (id: string, on: boolean) => invoke<void>("route_bridge", { id, on }),
+  /** 2.5: lo guardado de un cliente, lo más nuevo primero. */
+  clientMaterial: (client: string, names: string[], logs: string) => invoke<Material[]>("client_material", { client, names, logs }),
+  /** 2.5: lo que se ve de uno en su miniatura. */
+  materialPeek: (path: string) => invoke<MaterialPeek>("material_peek", { path }),
+  /** 2.5: cómo es la VPN de un cliente: «ok», «corta», «mv» o "" (olvidarlo). */
+  /** 2.5: esta vez por otra SSH, sin guardar nada ("" = como siempre). */
   routeCheck: (hop: string, host: string, port: number) => invoke<number>("route_check", { hop, host, port }),
-  bridgeScript: () => invoke<string>("bridge_script"),
   /** 2.4: entrar ahora con otro usuario o entrada de Bitwarden (null: como está guardada). */
+  notify: (title: string, body: string, key: string) => invoke<void>("notify", { title, body, key }),
+  globalKeySet: (key: string) => invoke<void>("global_key_set", { key }),
+  previousVersion: () => invoke<{ version: string; copy: string }>("previous_version"),
+  installPrevious: () => invoke<void>("install_previous"),
   connLogin: (connId: string, user: string | null, item = "", keep = false) => invoke<void>("conn_login", { connId, user, item, keep }),
   tunnelStop: (connId: string, key: string) => invoke<void>("tunnel_stop", { connId, key }),
   sshKeygen: (path: string, passphrase: string, comment: string) =>
@@ -237,11 +258,29 @@ export const api = {
   startupMarks: () => invoke<string>("startup_marks"),
   rdpOpen: (host: string, port: number, user: string, name: string, monitor: { x: number; y: number; width: number; height: number } | null = null, full = true) =>
     invoke<void>("rdp_open", { host, port, user, name, monitor, full }),
-  rdpConnect: (connId: string, password: string | null, accept: string | null, opts: { width: number; height: number; scale: number; lowBandwidth?: boolean }, frames: import("@tauri-apps/api/core").Channel<ArrayBuffer>) =>
-    invoke<number>("rdp_connect", { connId, password, accept, opts, frames }),
+  rdpConnect: (connId: string, password: string | null, accept: string | null, opts: { width: number; height: number; scale: number; lowBandwidth?: boolean; sound?: boolean }, frames: import("@tauri-apps/api/core").Channel<ArrayBuffer>, sound: import("@tauri-apps/api/core").Channel<ArrayBuffer>) =>
+    invoke<number>("rdp_connect", { connId, password, accept, opts, frames, sound }),
   rdpInput: (id: number, events: RdpInput[]) => rawInvoke<void>("rdp_input", { id, events }),
   rdpResize: (id: number, width: number, height: number, scale: number) => invoke<void>("rdp_resize", { id, width, height, scale }),
   rdpClipboard: (id: number, force = false) => invoke<void>("rdp_clipboard", { id, force }),
+  /** 2.5: traer los archivos copiados en el servidor (o parar). */
+  rdpFetch: (id: number, connId: string, downloads: string, stop = false) => invoke<void>("rdp_fetch", { id, connId, downloads, stop }),
+  /** 2.5: el texto de una imagen (lo lee Windows en este equipo). */
+  ocrRead: (img: ImageData) => rawInvoke<string>("ocr_read", new Uint8Array(img.data.buffer), { headers: { w: String(img.width), h: String(img.height) } }),
+  /** 2.5: consultas de solo lectura a SQL Server. */
+  sqlOpen: (connId: string, password: string | null) => invoke<SqlOpened>("sql_open", { connId, password }),
+  sqlQuery: (id: number, db: string, sql: string) => invoke<SqlRows>("sql_query", { id, db, sql }),
+  sqlTables: (id: number, db: string) => invoke<SqlTable[]>("sql_tables", { id, db }),
+  sqlClose: (id: number) => invoke<void>("sql_close", { id }),
+  /** 2.5: la misma conexión, con sudo (id «admin-…»). */
+  connAdmin: (id: string) => invoke<Conn>("conn_admin", { id }).then(normConn),
+  sudoSecret: (id: string, secret: string | null) => invoke<void>("sudo_secret", { id, secret }),
+  sshReboot: (id: string) => invoke<void>("ssh_reboot", { id }),
+  sshDrop: (id: string) => invoke<void>("ssh_drop", { id }),
+  sshWho: (id: string) => invoke<Inside[]>("ssh_who", { id }),
+  diskVolumes: (id: string) => invoke<Volume[]>("disk_volumes", { id }),
+  diskUsage: (id: string, path: string) => invoke<DiskUse>("disk_usage", { id, path }),
+  diskBiggest: (id: string, path: string) => invoke<Heavy[]>("disk_biggest", { id, path }),
   clipSeq: () => invoke<number>("clip_seq"),
   rdpRedraw: (id: number) => invoke<void>("rdp_redraw", { id }),
   rdpClose: (id: number, connId: string, forget: boolean) => invoke<void>("rdp_close", { id, connId, forget }),
@@ -348,7 +387,7 @@ export const api = {
   sftpPerms: (id: string, path: string) => invoke<Perms>("sftp_perms", { id, path }),
   sftpChmod: (id: string, paths: string[], mode: number, recursive: boolean) => invoke<number>("sftp_chmod", { id, paths, mode, recursive }),
   knownHostsList: () => invoke<KnownHost[]>("known_hosts_list"),
-  knownHostsRemove: (host: string) => invoke<void>("known_hosts_remove", { host }),
+  knownHostsRemove: (host: string, client: string) => invoke<void>("known_hosts_remove", { host, client }),
   // IDE (1.5)
   ideTools: () => invoke<ToolStatus[]>("ide_tools"),
   ideToolInstall: (tool: string) => invoke<string>("ide_tool_install", { tool }),
@@ -385,35 +424,41 @@ export const api = {
   powershellAdmin: (cwd: string) => invoke<void>("powershell_admin", { cwd }),
   fileAssocStatus: () => invoke<boolean>("file_assoc_status"),
   fileAssocSet: (enable: boolean) => invoke<void>("file_assoc_set", { enable }),
+  openDevSettings: () => invoke<void>("open_dev_settings"),
   openDefaultApps: () => invoke<void>("open_default_apps"),
 
   // Bitwarden (1.5.4, preparación: solo estado y lectura de nombres/notas)
-  bwStatus: (server: string, cli: string) => invoke<BwStatus>("bw_status", { server, cli }),
+  bwStatus: (server: string, cli: string, team = false) => invoke<BwStatus>("bw_status", { server, cli, team }),
   bwParseNote: (text: string) => invoke<BwNoteSection[]>("bw_parse_note", { text }),
   bwParseName: (name: string) => invoke<{ item: BwItemName | null; connections: string | null }>("bw_parse_name", { name }),
-  bwUnlock: (server: string, cli: string, email: string, password: string) => invoke<BwStatus>("bw_unlock", { server, cli, email, password }),
-  bwLoginCode: (code: string) => invoke<BwStatus>("bw_login_code", { code }),
-  bwLoginCancel: () => invoke<void>("bw_login_cancel"),
+  bwUnlock: (server: string, cli: string, email: string, password: string, team = false) => invoke<BwStatus>("bw_unlock", { server, cli, email, password, team }),
+  bwLoginCode: (code: string, team = false) => invoke<BwStatus>("bw_login_code", { code, team }),
+  bwLoginCancel: (team = false) => invoke<void>("bw_login_cancel", { team }),
   /** 2.4: qué cuenta está abierta y si Drakode puede guardar en ella. */
   bwAccount: (cli: string) => invoke<BwAccount>("bw_account", { cli }),
-  bwLogout: (cli: string) => invoke<void>("bw_logout", { cli }),
+  bwLogout: (cli: string, team = false) => invoke<void>("bw_logout", { cli, team }),
   /** Sin `password`: la que ha funcionado al conectar (está en memoria, no pasa por aquí). */
   bwSave: (connId: string, withPassword: boolean, password?: string) => invoke<BwSaved>("bw_save", { connId, withPassword, password: password || null }),
-  bwLock: () => invoke<void>("bw_lock"),
+  /** Sin decir cuál, bloquea las dos bóvedas. */
+  bwLock: (team?: boolean) => invoke<void>("bw_lock", { team: team ?? null }),
+  /** 2.5: carga la bóveda de la empresa en el árbol «Equipo» (solo lectura), o la quita. */
+  bwTeamLoad: () => invoke<BwImportPlan>("bw_team_load"),
+  bwTeamClear: () => invoke<void>("bw_team_clear"),
+  connDeleteMany: (ids: string[]) => invoke<number>("conn_delete_many", { ids }),
   bwImportPlan: () => invoke<BwImportPlan>("bw_import_plan"),
   bwImportApply: (conns: BwPlannedConn[], replace: boolean) => invoke<number>("bw_import_apply", { conns, replace }),
   /** 1.7: por qué no se pudo dar la contraseña de esta conexión la última vez. */
   bwWhy: (connId: string) => invoke<BwMiss | null>("bw_why", { connId }),
-  bwSync: () => invoke<BwSync>("bw_sync"),
-  bwState: () => invoke<BwSync>("bw_state"),
+  bwSync: (team = false) => invoke<BwSync>("bw_sync", { team }),
+  bwState: (team = false) => invoke<BwSync>("bw_state", { team }),
   /** Copia usuario o contraseña al portapapeles (la contraseña se borra a los 30 s). */
   bwCopy: (connId: string, field: "username" | "password", reveal = false) => invoke<string>("bw_copy", { connId, field, reveal }),
-  bwNote: (itemId: string) => invoke<string>("bw_note", { itemId }),
-  bwCopyItem: (itemId: string, field: "username" | "password", reveal = false) => invoke<string>("bw_copy_item", { itemId, field, reveal }),
+  bwNote: (itemId: string, vault = "") => invoke<string>("bw_note", { itemId, vault }),
+  bwCopyItem: (itemId: string, field: "username" | "password", vault = "") => invoke<string>("bw_copy_item", { itemId, field, vault }),
   /** 1.7: abre otra ventana de Drakode que abrirá `handoff`. */
   windowDetach: (handoff: string, title: string) => invoke<string>("window_detach", { handoff, title }),
   windowHandoff: () => invoke<string | null>("window_handoff"),
-  bwEntries: () => invoke<BwEntry[]>("bw_entries"),
+  bwEntries: (team = false) => invoke<BwEntry[]>("bw_entries", { team }),
   /** 2.3.1: permiso para leer la bóveda entera si no hay colección CLIENTES (hasta cerrar Drakode). */
   bwAllowWholeVault: () => invoke<void>("bw_allow_whole_vault"),
   bwCheck: (ids: string[]) => invoke<BwCheck[]>("bw_check", { ids }),

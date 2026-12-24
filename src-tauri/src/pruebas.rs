@@ -17,7 +17,6 @@ use crate::error::{lock, CmdResult, E};
 use crate::secrets::Secret;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -117,10 +116,6 @@ fn has_password_field(html: &str) -> bool {
     low.contains("type=password")
 }
 
-fn known_web() -> HashMap<String, String> {
-    crate::store::read_json("known_web.json").unwrap_or_default()
-}
-
 async fn request<S: AsyncRead + AsyncWrite + Unpin>(s: &mut S, host: &str, path: &str, auth: Option<&str>) -> CmdResult<Resp> {
     let mut req = format!("GET {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: Drakode (prueba de conexion)\r\nAccept: text/html,*/*\r\nConnection: close\r\n");
     if let Some(a) = auth {
@@ -155,23 +150,21 @@ async fn get(url: &tauri::Url, accept: Option<&str>, auth: Option<&str>) -> CmdR
         return request(&mut tcp, &host_hdr, &path, auth).await;
     }
     let key = format!("{host}:{port}");
-    let saved = known_web().get(&key).cloned();
     let seen: Arc<Mutex<Option<String>>> = Arc::default();
-    let (cb_seen, cb_saved, cb_accept) = (seen.clone(), saved.clone(), accept.map(str::to_string));
+    let (cb_seen, cb_key, cb_accept) = (seen.clone(), key.clone(), accept.map(str::to_string));
     let callback: ironrdp_tls::CertificateValidationCallback = Arc::new(move |der: &[u8], _endpoint: &str, _err: &str| {
         let fp = crate::rdp::cert_fingerprint(der);
         *lock(&cb_seen) = Some(fp.clone());
-        cb_saved.as_deref() == Some(fp.as_str()) || cb_accept.as_deref() == Some(fp.as_str())
+        crate::known::check(crate::known::WEB, &cb_key, "", &fp).ok() || cb_accept.as_deref() == Some(fp.as_str())
     });
     let mut tls = match ironrdp_tls::upgrade_with_certificate_validation_callback(tcp, &host, callback).await {
         Ok((t, _)) => t,
         Err(e) => {
             if let Some(fp) = lock(&seen).clone() {
-                if saved.as_deref() != Some(fp.as_str()) && accept != Some(fp.as_str()) {
-                    return Err(match saved {
-                        None => E::code("cert_unknown", format!("{key}|{fp}")),
-                        Some(old) => E::code("cert_changed", format!("{key}|{fp}|{old}")),
-                    });
+                if accept != Some(fp.as_str()) {
+                    if let Some(e) = crate::known::check(crate::known::WEB, &key, "", &fp).error("cert", &fp) {
+                        return Err(E::code(&e.code, format!("{key}|{}", e.message)));
+                    }
                 }
             }
             return Err(E::code("connect", format!("TLS con {host}: {e}")));
@@ -180,9 +173,7 @@ async fn get(url: &tauri::Url, accept: Option<&str>, auth: Option<&str>) -> CmdR
     if let (Some(fp), Some(a)) = (lock(&seen).clone(), accept) {
         if a == fp {
             // Aceptado: la pestaña web tampoco volverá a preguntar.
-            let _ = crate::store::update_json("known_web.json", |m: &mut HashMap<String, String>| {
-                m.insert(key, fp);
-            });
+            let _ = crate::known::remember(crate::known::WEB, &key, "", &fp);
         }
     }
     request(&mut tls, &host_hdr, &path, auth).await

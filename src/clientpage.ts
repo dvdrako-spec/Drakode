@@ -5,7 +5,8 @@
 import { api, Conn } from "./api";
 import { app } from "./app";
 import { accessCached } from "./bwkey";
-import { credRow, credsBox } from "./clientcreds";
+import { credsBox } from "./clientcreds";
+import { vpnPass } from "./vpnpass";
 import { secretCell } from "./conncard";
 import { addressOf, editable, editInPlace, saveAddress, saveUser } from "./connedit";
 import { connKind, connTile, KIND_LABEL } from "./conntype";
@@ -13,6 +14,7 @@ import { lastUsed, onConnState, whenText } from "./connstate";
 import { realConn } from "./anon";
 import { autoColor, clientColor, inkOn, stripClient } from "./group";
 import { logoSvg } from "./logo";
+import { materialOf, materialSection } from "./material";
 import { clientHop, clientHopMenu, hopConn } from "./route";
 import { I } from "./icons";
 import { displayName } from "./names";
@@ -20,7 +22,6 @@ import { settings, update } from "./settings";
 import { CustomTab, StatusItem } from "./workspace";
 import { contextMenu, toast } from "./ui";
 import { clear, errCode, errMsg, h, svg } from "./util";
-import { writeClip } from "./clip";
 
 type Check = { state: "busy" | "ok" | "warn" | "fail"; text: string };
 
@@ -34,8 +35,8 @@ function missing(c: Conn): ("host" | "user" | "secret")[] {
   const k = c.protocol || "ssh";
   const out: ("host" | "user" | "secret")[] = [];
   if (k !== "cred" && !(k === "web" ? c.url || c.host : c.host)) out.push("host");
-  if ((k === "ssh" || k === "rdp") && !c.user) out.push("user");
-  const byPassword = k === "rdp" || k === "cred" || (k === "ssh" && (c.auth || "password") === "password");
+  if ((k === "ssh" || k === "rdp" || k === "sql") && !c.user) out.push("user");
+  const byPassword = k === "rdp" || k === "sql" || k === "cred" || (k === "ssh" && (c.auth || "password") === "password");
   if (byPassword && (c.secretSource !== "bitwarden" || !c.secretRef)) out.push("secret");
   return out;
 }
@@ -68,6 +69,7 @@ export class ClientTab extends CustomTab {
   }
   onShow() {
     this.render();
+    this.loadMaterial();
   }
 
   private ccolor(): string {
@@ -110,7 +112,6 @@ export class ClientTab extends CustomTab {
         const b = (e.currentTarget as HTMLElement).getBoundingClientRect();
         contextMenu(b.left, b.bottom + 4, clientHopMenu(this.client).items!);
       }),
-      acc?.text ? btn("Copiar datos VPN", I.copy, () => copyText(acc.text, "Datos de la VPN")) : null,
       btn("Abrir varios…", I.bolt, () => import("./connections").then((m) => m.chooseAndOpen(this.client, conns)), ".primary"));
 
     const stateOf = (c: Conn) => {
@@ -170,20 +171,24 @@ export class ClientTab extends CustomTab {
       h("div.cp-sec", null, "Equipos"),
       conns.length ? (listed ? table() : h("div.cp-grid", null, ...conns.map(card))) : h("div.side-note", null, "Este cliente aún no tiene equipos."),
       recent.length ? h("div.cp-sec", null, "Actividad reciente") : null,
-      recent.length ? h("div.cp-activity", null, ...recent.map((c) => h("div.cp-act", null, h("span.when", null, whenText(lastUsed(c.id))), h("span", null, `${stripClient(displayName(c.name), this.client)} · ${KIND_LABEL[connKind(c)].split(" · ")[0]}`)))) : null);
+      recent.length ? h("div.cp-activity", null, ...recent.map((c) => h("div.cp-act", null, h("span.when", null, whenText(lastUsed(c.id))), h("span", null, `${stripClient(displayName(c.name), this.client)} · ${KIND_LABEL[connKind(c)].split(" · ")[0]}`)))) : null,
+      this.mats);
 
     const side = h("aside.cp-side", null,
-      acc && (acc.text || acc.entries.length) ? h("section.cp-box", null,
-        h("div.cp-box-head", null, svg(I.key), h("b", null, "Acceso VPN"), h("span.muted", null, "de 【ACCESO】")),
-        acc.text ? h("pre.cp-acc", null, settings.demoMode && demoMod ? demoMod.demoText(acc.text) : acc.text) : null,
-        ...acc.entries.map(credRow)) : null,
       credsBox(acc?.creds),
       h("section.cp-box", null,
         h("div.cp-box-head", null, svg(I.openFile), h("b", null, "Guía CONEXIONES")),
         ...guide(conns, this.client)));
 
     clear(this.el);
-    this.el.append(head, h(`div.cp-body${listed ? ".listed" : ""}`, null, left, side));
+    this.el.append(head, vpnPass(this.client, acc, (s) => (settings.demoMode && demoMod ? demoMod.demoText(s) : s)) || "", h(`div.cp-body${listed ? ".listed" : ""}`, null, left, side));
+  }
+
+  /** 2.5: capturas, grabaciones, salidas, informes y registros del cliente. */
+  private mats = h("div.cp-material");
+  private async loadMaterial() {
+    const list = await materialOf(this.client);
+    this.mats.replaceChildren(...materialSection(this.client, list));
   }
 
   /** Puerto y, si hay contraseña en el gestor, el usuario. Las que van por túnel se dejan. */
@@ -213,7 +218,7 @@ async function checkOne(c: Conn): Promise<Check> {
   const k = connKind(c);
   if (k === "vpn") return { state: "warn", text: "Credencial" };
   let host = c.host;
-  let port = Number(c.port) || (k === "rdp" ? 3389 : k === "web" ? 443 : 22);
+  let port = Number(c.port) || (k === "rdp" ? 3389 : k === "sql" ? 1433 : k === "web" ? 443 : 22);
   if (k === "web") {
     try {
       const u = new URL(/^https?:/i.test(c.url) ? c.url : `https://${c.url || c.host}`);
@@ -255,10 +260,6 @@ function guide(conns: Conn[], client: string): HTMLElement[] {
     if (settings.demoMode && demoMod) text = demoMod.demoText(text);
     return h("div.cp-guide", null, connTile(c), h("div", null, h("b", null, stripClient(displayName(c.name), client)), h("pre", null, text)));
   });
-}
-
-function copyText(text: string, what: string) {
-  writeClip(text).then((ok) => toast(ok ? `${what} copiados` : "No se pudo copiar", ok ? "info" : "error")).catch(() => {});
 }
 
 let demoMod: typeof import("./anon") | null = null;

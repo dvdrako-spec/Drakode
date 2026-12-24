@@ -6,9 +6,13 @@ import { listen } from "@tauri-apps/api/event";
 import { availableMonitors, getCurrentWindow, PhysicalPosition, PhysicalSize } from "@tauri-apps/api/window";
 import { api, Conn, RdpInput } from "./api";
 import { app } from "./app";
-import { flyToTab, fxOn, logoMark } from "./effects";
+import { dropScene, flyToTab, fxOn, logoMark } from "./effects";
+import { CutStrip, cutTitle } from "./cutstrip";
+import { stripClient } from "./group";
+import { displayName } from "./names";
 import { extra, settings } from "./settings";
 import { I } from "./icons";
+import { readClip } from "./clip";
 import { ask, MenuItem, modal, toast } from "./ui";
 import { clear, errCode, errMsg, h } from "./util";
 import { CustomTab, QuickAction, StatusItem } from "./workspace";
@@ -17,11 +21,12 @@ let bwMod: typeof import("./bwkey") | null = null;
 import("./bwkey").then((m) => (bwMod = m));
 import { markFailed, markOk } from "./connstate";
 import { accessHost, askAccess, offerSave, syncOnce } from "./access";
-import { findRoute, hopConn, hopOf, openHop } from "./route";
+import { FilesBar, pickText, RdpSound } from "./rdpextra";
+import { findRoute, hopConn, hopOf, openHop, otherClient } from "./route";
 
 interface RdpEvent {
   id: number;
-  kind: "connected" | "size" | "closed" | "clipboard" | "cursor";
+  kind: "connected" | "size" | "closed" | "clipboard" | "cursor" | "files" | "fetch";
   width: number;
   height: number;
   text: string;
@@ -88,6 +93,10 @@ export class RdpTab extends CustomTab {
   /** 2.4: ya se ha buscado otro camino en este intento. */
   private rerouted = false;
   private unhost: () => void;
+  private sound = new RdpSound();
+  private files: FilesBar;
+  /** Esta conexión se abrió con sonido. */
+  private hears = false;
   private pending: RdpInput[] = [];
   private flushQueued = false;
   private lastSize = "";
@@ -108,6 +117,7 @@ export class RdpTab extends CustomTab {
     // 1.6: sin barra de arriba: el escritorio ocupa todo. Los botones van flotando
     // abajo a la derecha (se ven al acercar el ratón) y en el menú ⋯.
     this.el = h("div.rdp-tab", null, this.host);
+    this.files = new FilesBar(this.host, (stop) => api.rdpFetch(this.rdpId, this.conn.id, settings.webDownloads || "", stop));
     this.unhost = accessHost(conn.id, { el: this.host, toggle: (on) => { if (on) this.overlay.hidden = true; } });
     this.bindInput();
     this.ro = new ResizeObserver(() => this.onResize());
@@ -176,6 +186,14 @@ export class RdpTab extends CustomTab {
         this.lowBw = !this.lowBw;
         this.reconnectNow();
       } },
+      // 2.5
+      { label: "Escribir lo copiado como teclado", disabled: this.phase !== "open", items: [
+        { label: "En Windows (cualquier teclado)", action: () => this.typeClip() },
+        { label: "En una consola, teclado español", action: () => this.typeClip("es") },
+        { label: "En una consola, teclado inglés", action: () => this.typeClip("us") },
+      ] },
+      { label: "Copiar texto de la pantalla…", disabled: this.phase !== "open", action: () => pickText(this.host, this.canvas, () => this.canvas.focus()) },
+      { label: `${this.hears && !this.sound.muted ? "✓ " : ""}Oír el equipo remoto${this.hears || this.phase !== "open" ? "" : " (reconecta)"}`, disabled: this.lowBw, action: () => this.toggleSound() },
       // 2.0: si copiar/pegar se queda pillado, se vuelve a ofrecer el portapapeles al servidor.
       { label: "Reiniciar el portapapeles", action: () => {
         if (this.phase !== "open") return;
@@ -187,6 +205,35 @@ export class RdpTab extends CustomTab {
     if (extra("thumbs")) items.push({ label: "Miniaturas de las sesiones", action: () => showThumbnails() });
     items.push({ label: `Detalles: ${this.dw ? `${this.dw} × ${this.dh} · ` : ""}${this.phase === "open" ? "Conectado" : this.phase === "connecting" ? "Conectando…" : "Desconectado"}`, disabled: true, action: () => {} });
     return items;
+  }
+  /** 2.5: suena o no en esta sesión (por defecto, lo de Ajustes). */
+  private wantSound = settings.rdpSound !== false;
+  private toggleSound() {
+    if (this.hears) return this.sound.mute(!this.sound.muted);
+    this.wantSound = true;
+    this.sound.mute(false);
+    if (this.phase === "open") this.reconnectNow();
+  }
+  /** 2.5: teclea lo copiado, para donde no se puede pegar (la entrada de Windows, una consola). */
+  private async typeClip(kb?: "es" | "us") {
+    const text = ((await readClip()) || "").replace(/[\r\n]+$/, "");
+    if (!text) return toast("No hay texto copiado");
+    const { typed } = await import("./rdptype");
+    const { keys, lost } = typed(text, kb);
+    if (keys.length > 500 && !(await ask("Escribir como teclado", `Son ${keys.length} letras: tarda unos ${Math.ceil(keys.length / 250)} s. Mientras tanto no pulses nada en el equipo remoto.`, [{ label: "Cancelar", value: false }, { label: "Escribir", value: true, primary: true }], false))) return;
+    const id = this.rdpId;
+    this.canvas.focus();
+    this.releaseAll();
+    for (let i = 0; i < keys.length; i += 8) {
+      if (this.rdpId !== id || this.phase !== "open") return;
+      try {
+        await api.rdpInput(id, keys.slice(i, i + 8).flat());
+      } catch {
+        return;
+      }
+      await new Promise((ok) => setTimeout(ok, 30));
+    }
+    if (lost) toast(`Ese teclado no puede escribir: ${[...new Set(lost)].join(" ")}`, "error", 7000);
   }
   color() {
     return this.phase === "open" ? "#7b4bc4" : "#9a9aa0";
@@ -230,10 +277,11 @@ export class RdpTab extends CustomTab {
     if (fullTab === this) exitFull();
     clearInterval(this.clipTimer);
     this.userClosed = true;
+    this.sound.stop();
     this.unhost();
     clearTimeout(this.stableTimer);
     clearTimeout(this.resizeTimer);
-    clearTimeout(this.reconnectTimer);
+    this.dropTimers();
     this.ro.disconnect();
     rdpTabs.delete(this);
     if (this.rdpId) {
@@ -247,33 +295,34 @@ export class RdpTab extends CustomTab {
   /** Tamaño que se pide al servidor: el del hueco de la pestaña, en píxeles reales. */
   /** 2.0: poco ancho de banda en esta sesión (por defecto, lo de Ajustes). */
   lowBw = !!settings.rdpLowBandwidth;
-  private wanted(): { width: number; height: number; scale: number; lowBandwidth: boolean } {
+  private wanted(): { width: number; height: number; scale: number; lowBandwidth: boolean; sound: boolean } {
     const dpr = settings.rdpHiDpi === false ? 1 : window.devicePixelRatio || 1;
     const r = this.host.getBoundingClientRect();
     const width = Math.max(640, Math.round(r.width * dpr)) & ~1;
     const height = Math.max(480, Math.round(r.height * dpr));
     // Con poco ancho de banda tampoco se pide la resolución HiDPI (4 veces menos píxeles a 200 %).
-    if (this.lowBw) return { width: Math.round(width / dpr) & ~1, height: Math.round(height / dpr), scale: 100, lowBandwidth: true };
-    return { width, height, scale: settings.rdpHiDpi === false ? 100 : winScale(), lowBandwidth: false };
+    if (this.lowBw) return { width: Math.round(width / dpr) & ~1, height: Math.round(height / dpr), scale: 100, lowBandwidth: true, sound: false };
+    return { width, height, scale: settings.rdpHiDpi === false ? 100 : winScale(), lowBandwidth: false, sound: this.wantSound };
   }
 
   async connect(password?: string, accept?: string): Promise<void> {
-    clearTimeout(this.reconnectTimer);
+    this.dropTimers();
     clearTimeout(this.stableTimer);
     const seq = ++this.seq;
     const stale = () => seq !== this.seq || this.userClosed;
     this.lastSize = "";
     this.phase = "connecting";
     this.paint();
-    this.showOverlay(this.attempt ? `Reconectando con ${this.conn.name}… (intento ${this.attempt})` : `Conectando con ${this.conn.name}…`);
-    // 2.4: por dónde se llega (directo, por el SSH del cliente o por la máquina virtual).
+    if (this.strip) this.strip.say("Volviendo a conectar…", -1);
+    else this.showOverlay(this.attempt ? `Reconectando con ${this.conn.name}… (intento ${this.attempt})` : `Conectando con ${this.conn.name}…`);
+    // 2.4: por dónde se llega (directo o por el SSH del cliente).
     const way = await openHop(this.conn);
     if (stale()) return;
     if (way.why) {
       // Reconectando solo: el SSH del cliente también puede tardar en volver.
       if (this.attempt && !/secret|auth|hostkey|locked/.test(way.code)) return this.scheduleReconnect(way.why);
       markFailed(this.conn.id, way.why);
-      this.closedOverlay(way.why, this.waitBtn());
+      this.closedOverlay(way.why, ...this.waysOut());
       return;
     }
     // La pestaña recién creada aún no tiene tamaño: se espera a que se pinte.
@@ -283,8 +332,14 @@ export class RdpTab extends CustomTab {
     ch.onmessage = (buf) => {
       if (!stale()) this.draw(buf);
     };
+    const snd = new Channel<ArrayBuffer>();
+    snd.onmessage = (buf) => {
+      if (!stale()) this.sound.play(buf);
+    };
     try {
-      const id = await api.rdpConnect(this.conn.id, password ?? null, accept ?? null, this.wanted(), ch);
+      const want = this.wanted();
+      const id = await api.rdpConnect(this.conn.id, password ?? null, accept ?? null, want, ch, snd);
+      if (!stale()) this.hears = want.sound;
       if (stale()) {
         api.rdpClose(id, this.conn.id, this.userClosed).catch(() => {});
         early.delete(id);
@@ -312,8 +367,8 @@ export class RdpTab extends CustomTab {
         return this.closedOverlay("Sin contraseña no se puede abrir el escritorio remoto.");
       }
       if (code === "cert_unknown" || code === "cert_changed") {
-        const [fp, old] = errMsg(e).split("|");
-        const ok = await askCert(this.conn, fp, old);
+        const [fp, old, other] = errMsg(e).split("|");
+        const ok = await askCert(this.conn, fp, old, other);
         if (stale()) return;
         if (ok) return this.connect(password, fp);
         return this.closedOverlay("Conexión cancelada: no se aceptó el certificado del equipo.");
@@ -327,12 +382,13 @@ export class RdpTab extends CustomTab {
           if (stale()) return;
           if (other) return this.connect(password, accept);
         }
-        return this.closedOverlay(`No llega al equipo ${this.conn.host}:${this.conn.port || 3389}. ¿Está conectada la VPN del cliente? ¿Es correcta la IP? (${errMsg(e)})`, this.waitBtn());
+        return this.closedOverlay(`No llega al equipo ${this.conn.host}:${this.conn.port || 3389}. ¿Está conectada la VPN del cliente? ¿Es correcta la IP? (${errMsg(e)})`, ...this.waysOut());
       }
       this.fallbackMstsc(errMsg(e));
     }
   }
 
+  private waysOut = () => [this.waitBtn()];
   /** 2.4: esperar a que el equipo responda y entonces entrar. */
   private waitBtn(): HTMLElement {
     return h("button.btn.small", { onclick: async () => {
@@ -347,6 +403,7 @@ export class RdpTab extends CustomTab {
   }
 
   reconnectNow() {
+    this.dropStrip();
     this.attempt = 0;
     this.rerouted = false;
     if (this.rdpId) {
@@ -370,8 +427,46 @@ export class RdpTab extends CustomTab {
     this.attempt++;
     this.phase = "closed";
     this.paint();
-    this.showOverlay(`Se cortó la conexión (${why}). Reconectando en ${s} s…`, true, first);
+    if (first || this.strip) {
+      this.showCut(s, why, first);
+      return;
+    }
+    this.showOverlay(`No responde (${why}). Se vuelve a probar en ${s} s…`, true);
     this.reconnectTimer = window.setTimeout(() => this.connect(), s * 1000);
+  }
+
+  /** 2.5: la franja del corte: lo último que se veía sigue detrás, apagado. */
+  private strip: CutStrip | null = null;
+  private stripTimer = 0;
+  private showCut(secs: number, why: string, first: boolean) {
+    if (!this.strip) {
+      const name = stripClient(displayName(this.conn.name), displayName((this.conn.group || "").split("/")[0].trim()));
+      this.strip = new CutStrip(cutTitle(name, this.cutAt), { onNow: () => { this.dropTimers(); this.connect(); }, onClose: () => app.ws.closeTab(this) });
+      this.strip.el.title = why;
+      this.host.append(this.strip.el);
+      this.host.classList.add("is-cut");
+    }
+    this.overlay.hidden = true;
+    if (first && this.group?.active === this) dropScene(this.host, true);
+    const end = Date.now() + secs * 1000;
+    const show = () => {
+      const ms = Math.max(0, end - Date.now());
+      this.strip?.say(`Se vuelve a probar en ${Math.ceil(ms / 1000)} s.`, ms / (secs * 1000));
+    };
+    show();
+    this.dropTimers();
+    this.stripTimer = window.setInterval(show, 250);
+    this.reconnectTimer = window.setTimeout(() => { this.dropTimers(); this.connect(); }, secs * 1000);
+  }
+  private dropTimers() {
+    clearInterval(this.stripTimer);
+    clearTimeout(this.reconnectTimer);
+  }
+  private dropStrip() {
+    this.dropTimers();
+    this.strip?.el.remove();
+    this.strip = null;
+    this.host.classList.remove("is-cut");
   }
 
   onEvent(e: RdpEvent) {
@@ -397,15 +492,24 @@ export class RdpTab extends CustomTab {
         live.delete(e.id);
         clearTimeout(this.stableTimer);
         this.rdpId = 0;
+        this.files.hide();
+        this.sound.stop();
         this.phase = "closed";
         this.cut = this.justCut = !!e.dropped && !this.userClosed;
+        if (this.cut) this.cutAt = Date.now();
         this.paint();
         if (this.userClosed) return;
         if (e.dropped) this.scheduleReconnect(e.text || "sin respuesta");
         else this.closedOverlay(e.text || "La sesión de escritorio remoto se cerró.");
         break;
       case "clipboard":
-        toast("Copiado en el equipo remoto: ya puedes pegarlo aquí", "info", 1800);
+        toast(e.text === "image" ? "Imagen copiada en el equipo remoto: ya puedes pegarla aquí" : "Copiado en el equipo remoto: ya puedes pegarlo aquí", "info", 1800);
+        break;
+      case "files":
+        this.files.offered(JSON.parse(e.text));
+        break;
+      case "fetch":
+        this.files.progress(JSON.parse(e.text));
         break;
       case "cursor":
         this.setCursor(e);
@@ -428,6 +532,10 @@ export class RdpTab extends CustomTab {
   }
 
   private cut = false;
+  private cutAt = 0;
+  downAt() {
+    return this.cut ? this.cutAt : 0;
+  }
   /** Se acaba de cortar: el logo se deshace una vez, no en cada reintento. */
   private justCut = false;
   isCut() {
@@ -440,20 +548,22 @@ export class RdpTab extends CustomTab {
     app.ws.changed();
   }
 
-  private showOverlay(text: string, withCancel = false, cutNow = false) {
+  private showOverlay(text: string, withCancel = false) {
+    this.dropStrip();
     clear(this.overlay);
-    this.overlay.append(h("div.rdp-msg", null, fxOn() ? logoMark(cutNow ? "undo" : "draw") : h("div.spinner"), h("div", null, text),
+    this.overlay.append(h("div.rdp-msg", null, fxOn() ? logoMark("draw") : h("div.spinner"), h("div", null, text),
       withCancel ? h("button.btn.small", { onclick: () => { clearTimeout(this.reconnectTimer); this.closedOverlay("Reconexión cancelada."); } }, "Cancelar") : null));
     this.overlay.hidden = false;
   }
 
-  private closedOverlay(text: string, extraBtn?: HTMLElement) {
+  private closedOverlay(text: string, ...extra: HTMLElement[]) {
     this.phase = "closed";
+    this.dropStrip();
     this.paint();
     clear(this.overlay);
     this.overlay.append(h("div.rdp-msg", null, h("div", null, text),
-      h("div", { style: { display: "flex", gap: "8px", justifyContent: "center" } },
-        h("button.btn.primary.small", { onclick: () => this.reconnectNow() }, "Volver a conectar"), extraBtn || null)));
+      h("div", { style: { display: "flex", gap: "8px", justifyContent: "center", flexWrap: "wrap" } },
+        h(`button.btn.small${extra.some((x) => x.classList.contains("primary")) ? "" : ".primary"}`, { onclick: () => this.reconnectNow() }, "Volver a conectar"), ...extra)));
     this.overlay.hidden = false;
   }
 
@@ -485,6 +595,7 @@ export class RdpTab extends CustomTab {
   }
 
   private hideOverlay() {
+    this.dropStrip();
     this.overlay.hidden = true;
   }
 
@@ -643,14 +754,15 @@ export class RdpTab extends CustomTab {
 
 // ---------- certificado ----------
 
-export async function askCert(c: Conn, fp: string, old?: string): Promise<boolean> {
+export async function askCert(c: Conn, fp: string, old = "", other = ""): Promise<boolean> {
+  const hint = other ? `${otherClient(other)}\n\n` : "";
   if (old) {
     return ask(`¡El certificado de «${c.name}» ha cambiado!`,
-      `El equipo ${c.host} presenta un certificado distinto del que se aceptó la otra vez.\n\nAntes: ${old}\nAhora: ${fp}\n\nPuede ser normal (se renovó o se reinstaló el equipo) o alguien intentando suplantarlo. Acéptalo solo si sabes por qué ha cambiado.`,
+      `${hint}El equipo ${c.host} presenta un certificado distinto del que se aceptó la otra vez.\n\nAntes: ${old}\nAhora: ${fp}\n\nPuede ser normal (se renovó o se reinstaló el equipo) o alguien intentando suplantarlo. Acéptalo solo si sabes por qué ha cambiado.`,
       [{ label: "Cancelar", value: false, primary: true }, { label: "Aceptar el nuevo", value: true, danger: true }], false);
   }
   return ask(`Certificado de «${c.name}»`,
-    `Es la primera vez que te conectas a ${c.host} por escritorio remoto. Su certificado no está firmado por una autoridad conocida (lo normal en Windows).\n\nHuella SHA-256:\n${fp}\n\nSi lo aceptas, Drakode lo recordará y avisará si cambia.`,
+    `${hint}Es la primera vez que te conectas a ${c.host} por escritorio remoto. Su certificado no está firmado por una autoridad conocida (lo normal en Windows).\n\nHuella SHA-256:\n${fp}\n\nSi lo aceptas, Drakode lo recordará y avisará si cambia.`,
     [{ label: "Cancelar", value: false }, { label: "Aceptar y recordar", value: true, primary: true }], false);
 }
 

@@ -15,8 +15,8 @@ import { displayName } from "./names";
 import { folderIcon } from "./fileicon";
 import { failReason, lastUsed, markUsed, onConnState } from "./connstate";
 import { writeClip } from "./clip";
-import { connTile } from "./conntype";
-import { bridges, clientHopMenu, connHopMenu, hopConn, hopOf, isBridge, openHop, shortName } from "./route";
+import { connTile, kindSvg } from "./conntype";
+import { clientHopMenu, connHopMenu, hopConn, hopOf, openHop, shortName } from "./route";
 import { clientTunnels, hasTunnels, openTunnels } from "./tunnelspanel";
 import { hideCard, justOpened, leaveSoon, pinSoon, scheduleCard } from "./conncard";
 
@@ -40,6 +40,7 @@ export function connIconFor(c: Conn): string {
   if (p === "rdp") return I.rdp;
   if (p === "web") return I.web;
   if (p === "cred") return I.cred;
+  if (p === "sql") return kindSvg("sql");
   return c.tunnels?.length ? I.tunnel : I.ssh;
 }
 
@@ -48,6 +49,7 @@ function typeLabel(c: Conn): string {
   if (p === "rdp") return hopOf(c) ? "Escritorio remoto por túnel SSH" : "Escritorio remoto";
   if (p === "web") return hopOf(c) ? "Web por túnel SSH" : "Web";
   if (p === "cred") return "Credencial";
+  if (p === "sql") return "Consultas SQL (solo lectura)";
   return c.tunnels?.length ? `SSH con ${c.tunnels.length} ${c.tunnels.length === 1 ? "túnel" : "túneles"}` : "SSH";
 }
 
@@ -91,8 +93,6 @@ export async function openMstsc(c: Conn): Promise<void> {
 /** Doble clic: SSH → terminal; RDP y web → pestaña (o mstsc / navegador, `external`); web → navegador; credencial → copia el usuario. */
 export async function openConn(c: Conn, external = false) {
   const p = proto(c);
-  // El puente no tiene terminal: se abre su ventana.
-  if (isBridge(c.id)) return (await import("./bridge")).openBridge();
   markUsed(c.id);
   try {
     if (p === "ssh") {
@@ -101,6 +101,8 @@ export async function openConn(c: Conn, external = false) {
       (await import("./rdp")).openRdp(c);
     } else if (p === "rdp") {
       await openMstsc(c);
+    } else if (p === "sql") {
+      (await import("./sqltab")).openSql(c);
     } else if (p === "web" && settings.webMode !== "browser" && !external) {
       (await import("./webtab")).openWebTab(c);
     } else if (p === "web") {
@@ -396,7 +398,7 @@ export class ConnPanel implements SidePanel {
   /** Conexiones que pasan el filtro. */
   private visible(): Conn[] {
     const q = this.filter.value.trim().toLowerCase();
-    return app.remote.conns.filter((c) => this.passOnly(c) && (!q || `${c.name} ${c.host} ${c.group} ${c.user} ${c.url} ${c.notes}`.toLowerCase().includes(q)));
+    return app.remote.conns.filter((c) => !c.elevated && !(c.temporary && c.id.startsWith("sql-")) && this.passOnly(c) && (!q || `${c.name} ${c.host} ${c.group} ${c.user} ${c.url} ${c.notes}`.toLowerCase().includes(q)));
   }
 
   onShow() {
@@ -484,8 +486,9 @@ export class ConnPanel implements SidePanel {
   /** Menú del árbol común (clic derecho en «Equipo»). */
   private teamMenu(x: number, y: number) {
     contextMenu(x, y, [
-      { title: true, label: settings.teamFile || "Árbol común" },
-      { label: "Volver a leer el árbol común", action: () => app.remote.loadTeam(false).then(() => this.render()) },
+      { title: true, label: settings.teamFile || (settings.bitwardenTeam ? "Bóveda de la empresa" : "Árbol común") },
+      ...(settings.bitwardenTeam ? [{ label: "Actualizar desde la bóveda de la empresa", action: () => updateTeam() }] : []),
+      ...(settings.teamFile || !settings.bitwardenTeam ? [{ label: "Volver a leer el árbol común", action: () => app.remote.loadTeam(false).then(() => this.render()) }] : []),
       { label: "Cambiar el archivo del árbol común…", action: () => import("./settingsview").then((m) => m.openSettings("conexiones")) },
     ]);
   }
@@ -593,13 +596,6 @@ export class ConnPanel implements SidePanel {
     const items: MenuItem[] = [{ title: true, label: `${typeLabel(c)} · ${c.user ? c.user + "@" : ""}${p === "web" ? c.url : c.host}` }];
     const openMore: MenuItem[] = [];
     const more: MenuItem[] = [];
-    if (isBridge(c.id)) {
-      items.push({ label: "Clientes que pasan por ella…", key: "Intro", action: () => openConn(c) },
-        on ? { label: "Desconectar", action: () => app.remote.disconnect(c.id) } : { label: "Conectar", action: () => app.remote.connect(c.id).then((ok) => { if (ok) toast(`${displayName(c.name)} responde`); }) },
-        { label: "Editar…", key: "F4", action: () => app.remote.editConnection(c) });
-      contextMenu(x, y, items);
-      return;
-    }
     if (p === "ssh") {
       items.push(
         { label: "Abrir terminal", key: "Intro", action: () => import("./terminal").then((m) => m.openTerminal(c.id)) },
@@ -619,12 +615,15 @@ export class ConnPanel implements SidePanel {
         } },
       );
       openMore.push({ label: "Una web por esta conexión…", action: () => openWebVia(c) });
+      openMore.push({ label: "Qué llena el disco", action: () => import("./diskview").then((m) => m.openDisk(c)) });
+      more.push({ label: "Reiniciar y volver a entrar…", action: () => import("./admin").then((m) => m.rebootAndBack(c)) });
       more.push({ label: "Copia de configuración", action: () => import("./backupcfg").then((m) => m.configBackup(c)) });
       more.push({ label: "Túneles…", action: () => openTunnels(c) });
       more.push({ label: "Instalar mi clave pública en el servidor…", action: () => import("./conndialog").then((m) => m.installPublicKey(c)) });
     } else {
-      items.push({ label: p === "rdp" ? "Abrir Escritorio remoto" : p === "web" ? "Abrir la web" : "Copiar usuario", key: "Intro", action: () => openConn(c) });
+      items.push({ label: p === "rdp" ? "Abrir Escritorio remoto" : p === "web" ? "Abrir la web" : p === "sql" ? "Consultar" : "Copiar usuario", key: "Intro", action: () => openConn(c) });
       if (p === "web") openMore.push({ label: settings.webMode === "browser" ? "En una pestaña de Drakode" : "En el navegador de Windows", action: () => (settings.webMode === "browser" ? import("./webtab").then((m) => m.openWebTab(c)) : openConn(c, true)) });
+      if (p === "rdp") openMore.push({ label: "Consultas SQL de este servidor (solo lectura)", action: () => import("./sqltab").then((m) => m.openSqlOf(c)).catch((e) => toast(errMsg(e), "error")) });
       if (p === "rdp") openMore.push({ label: settings.rdpMode === "mstsc" ? "En una pestaña de Drakode" : "Con mstsc (Windows)", action: () => (settings.rdpMode === "mstsc" ? import("./rdp").then((m) => m.openRdp(c)) : openConn(c, true)) });
     }
     // 2.4: apagado o reiniciando: esperar y entrar en cuanto conteste.
@@ -657,8 +656,8 @@ export class ConnPanel implements SidePanel {
       for (const e of acc.entries) {
         const short = e.name.split(">").pop()?.trim() || e.name;
         accItems.push({ title: true, label: short });
-        accItems.push({ label: "Copiar usuario", action: () => import("./bwkey").then((m) => m.copyItem(e.id, "username", short)) });
-        accItems.push({ label: "Copiar contraseña (se borra a los 30 s)", action: () => import("./bwkey").then((m) => m.copyItem(e.id, "password", short)) });
+        accItems.push({ label: "Copiar usuario", action: () => import("./bwkey").then((m) => m.copyItem(e.id, "username", short, e.vault)) });
+        accItems.push({ label: "Copiar contraseña (se borra a los 30 s)", action: () => import("./bwkey").then((m) => m.copyItem(e.id, "password", short, e.vault)) });
       }
       if (accItems.length) items.push({ label: `Acceso de ${displayName(client)}`, items: accItems });
     }
@@ -734,7 +733,8 @@ export class ConnPanel implements SidePanel {
       items.push({ separator: true, label: "" });
       if (shared) {
         items.push({ label: `Copiar la carpeta a mi árbol personal (${all.length})`, action: async () => { for (const c of all) await this.copyToMine(c, true); toast(`Copiadas ${all.length} conexiones a tu árbol`); } });
-        items.push({ label: "Volver a leer el árbol común", action: () => app.remote.loadTeam(false).then(() => this.render()) });
+        if (all.some((c) => c.vault === "team")) items.push({ label: "Actualizar desde la bóveda de la empresa", action: () => updateTeam() });
+        if (settings.teamFile) items.push({ label: "Volver a leer el árbol común", action: () => app.remote.loadTeam(false).then(() => this.render()) });
         contextMenu(x, y, items);
         return;
       }
@@ -886,7 +886,6 @@ export class ConnPanel implements SidePanel {
       { separator: true, label: "" },
       { label: "Túneles…", action: () => openTunnels() },
       { label: "Filas del árbol", items: ([["comfy", "Cómoda"], ["compact", "Compacta"]] as const).map(([k, l]) => ({ label: `${(settings.rowHeight || "comfy") === k ? "✓ " : ""}${l}`, action: () => { update({ rowHeight: k }); app.sidebar.setVisible(settings.sidebar); } })) },
-      { label: bridges().length ? "Mi máquina virtual…" : "Preparar mi máquina virtual…", action: () => import("./bridge").then((m) => m.openBridge()) },
       { label: "Árbol común del equipo…", action: () => import("./settingsview").then((m) => m.openSettings("conexiones")) },
       { label: "Generar una clave SSH…", action: () => import("./conndialog").then((m) => m.generateKey("drakode")) },
       { label: "Usuario por tipo de equipo…", action: () => import("./settingsview").then((m) => m.openSettings("conexiones")) },
@@ -1036,7 +1035,7 @@ export async function proposeToTeam(list: Conn[]) {
   const data = {
     app: "Drakode", tipo: "conexiones", version: 2, propuesta: true,
     de: settings.userName || machine, nota: note.trim(), exportado: new Date().toISOString(),
-    conexiones: conns.map((c) => ({ ...c, id: "", shared: undefined, secretRef: c.secretSource === "bitwarden" ? c.secretRef : "", commands: c.commands || [] })),
+    conexiones: conns.map((c) => ({ ...c, id: "", shared: undefined, secretRef: c.secretSource === "bitwarden" && !c.vault ? c.secretRef : "", vault: undefined, commands: c.commands || [] })),
   };
   const sep = settings.teamFile.includes("\\") ? "\\" : "/";
   const dir = settings.teamFile.split(/[\\/]/).slice(0, -1).join(sep);
@@ -1114,6 +1113,13 @@ export function connState(c: Conn): ConnStateKind {
   if (failReason(c.id) !== null) return "fail";
   if (!lastUsed(c.id)) return "never";
   return "idle";
+}
+
+/** Pone al día «Equipo» con la bóveda de la empresa (al desbloquearla ya se hace solo). */
+async function updateTeam() {
+  const bw = await import("./bwkey");
+  if (!bw.bwState(true).unlocked) return void bw.unlock(true);
+  bw.loadTeamVault().then((p) => toast(`Árbol «Equipo» al día: ${p.conns.length} conexiones`)).catch((e) => toast(errMsg(e), "error", 9000));
 }
 
 let accessMod: typeof import("./bwkey") | null = null;

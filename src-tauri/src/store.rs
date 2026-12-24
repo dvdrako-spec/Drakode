@@ -236,6 +236,8 @@ const ALLOWED: &[&str] = &[
     "sincronizar",
     "historial-comandos",
     "bw-access",
+    "bw-access-equipo",
+    "colores",
 ];
 
 fn store_path(name: &str) -> CmdResult<PathBuf> {
@@ -322,7 +324,7 @@ pub async fn save_store(window: tauri::Window, name: String, value: serde_json::
     let s = serde_json::to_string_pretty(&value)?;
     let _g = files_lock();
     crate::fsops::write_atomic(&p, s.as_bytes()).map_err(|e| E::io(&p.to_string_lossy(), e))?;
-    if name == "bw-access" {
+    if name.starts_with("bw-access") {
         let _ = window.emit("access-changed", window.label());
     }
     Ok(())

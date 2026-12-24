@@ -43,54 +43,23 @@ jobs:
 
       - name: Pruebas
         working-directory: src-tauri
+        # Ver build.rs: sin esto el programa de pruebas no arranca en Windows.
+        env:
+          DRAKODE_TEST_MANIFEST: "1"
         run: cargo test
-
-  # 2.4: la máquina virtual como puente. Prepara un Windows con el mismo texto
-  # que Drakode da a copiar, pasa conexiones por él y lo deja como estaba.
-  puente-windows:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
-      - name: Preparar el puente (Windows PowerShell 5.1)
-        shell: powershell
-        run: |
-          $pw = 'Pu3nte-' + [guid]::NewGuid().ToString('N')
-          Write-Host "::add-mask::$pw"
-          $DrakodeOnlyLoad = $true
-          . ./src-tauri/recursos/puente-windows.ps1
-          Get-Content "$env:ProgramData\ssh\sshd_config" -ErrorAction SilentlyContinue | Where-Object { $_ -match '^\s*[A-Za-z]' }
-          $sec = ConvertTo-SecureString $pw -AsPlainText -Force
-          Prepare-Bridge -Password $sec
-          Prepare-Bridge -Password $sec
-          if ((Get-Service sshd).Status -ne 'Running') { throw 'sshd no arranca' }
-          if ((Get-Service sshd).StartType -ne 'Automatic') { throw 'sshd no arranca solo' }
-          $admins = Get-LocalGroupMember -SID 'S-1-5-32-544' -ErrorAction SilentlyContinue | Where-Object { $_.Name -like '*\drakode' }
-          if ($admins) { throw 'el usuario es administrador' }
-          $r = Get-NetFirewallRule -DisplayName 'Drakode puente SSH' | Get-NetFirewallAddressFilter
-          if ($r.RemoteAddress -ne 'LocalSubnet') { throw "cortafuegos: $($r.RemoteAddress)" }
-          "DRAKODE_TEST_BRIDGE_PORT=22" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
-          "DRAKODE_TEST_BRIDGE_PASS=$pw" | Out-File $env:GITHUB_ENV -Append -Encoding utf8
-      - name: Interfaz (la app la necesita para compilar)
-        run: npm ci && npm run build
-      - name: Pasar conexiones por el puente
-        working-directory: src-tauri
-        run: cargo test --lib -- --ignored --nocapture bridge_real
-      - name: Quitar el puente
-        shell: powershell
-        run: |
-          $DrakodeOnlyLoad = $true
-          . ./src-tauri/recursos/puente-windows.ps1
-          Prepare-Bridge -Remove
-          if (Get-LocalUser drakode -ErrorAction SilentlyContinue) { throw 'sigue el usuario' }
 
   # Prueba SFTP de verdad (antes solo a mano con #[ignore]): se levanta un
   # servidor OpenSSH en Linux con contraseña y con clave ed25519 protegida.
   sftp-real:
     runs-on: ubuntu-latest
+    # 2.5: las consultas SQL se prueban contra un SQL Server de verdad.
+    services:
+      sql:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: "Y"
+          MSSQL_SA_PASSWORD: Prueba-2026x
+        ports: ["1433:1433"]
     steps:
       - uses: actions/checkout@v4
 
@@ -108,8 +77,10 @@ jobs:
       - name: Servidor SSH de prueba
         run: bash .github/scripts/sshd-prueba.sh
 
-      - name: Pruebas contra el servidor (sftp_real, transfers_real)
+      - name: Pruebas contra el servidor (sftp_real, transfers_real, sql_real…)
         working-directory: src-tauri
+        env:
+          DRAKODE_TEST_SQL_PASS: Prueba-2026x
         run: xvfb-run -a cargo test --lib -- --ignored --nocapture --test-threads=1 _real
 
       # Los tipos de src/bindings salen de Rust (ts-rs): si alguien cambia una
@@ -156,8 +127,10 @@ jobs:
         run: node tests/ui/ajustes.mjs
       - name: Efectos animados (salen, se limpian y se apagan en PCs flojos)
         run: node tests/ui/efectos.mjs capturas
-      - name: Conexiones (rutas, puente, acceso, túneles y Bitwarden)
+      - name: Conexiones (rutas, acceso, túneles y Bitwarden)
         run: node tests/ui/conexiones.mjs capturas
+      - name: Funciones de la 2.5 (administrador, disco, avisos, contraseña, SQL…)
+        run: node tests/ui/funciones.mjs capturas
       - uses: actions/upload-artifact@v4
         if: always()
         with:

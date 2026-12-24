@@ -5,6 +5,7 @@
 // con el cliente, la fecha, la hora de inicio y fin, los equipos y los
 // comandos escritos en las terminales (del historial por cliente). Se puede
 // retocar, copiar o guardar en .txt. No se guarda nada por su cuenta.
+import { clientDir } from "./material";
 import { save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { api, Conn } from "./api";
 import { clientKey, since } from "./cmdhistory";
@@ -98,8 +99,7 @@ export async function openReport(v: Visit) {
             const safe = v.client.replace(/[\\/:*?"<>|]+/g, "_");
             const d = new Date(v.start);
             const stamp = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-            const dir = joinLocal(await api.documentsDir(), "Drakode");
-            await api.createDir(dir).catch(() => {});
+            const dir = await clientDir("informes", v.client);
             const path = await saveDialog({ title: "Guardar el informe", defaultPath: joinLocal(dir, `Informe_${safe}_${stamp}.txt`) });
             if (!path) return;
             try {

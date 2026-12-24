@@ -4,7 +4,11 @@ export type KnownHost = {
 /**
  * «equipo:puerto»
  */
-host: string, fingerprint: string, 
+host: string, 
+/**
+ * Cliente al que pertenece (en minúsculas; vacío si no se sabe).
+ */
+client: string, fingerprint: string, 
 /**
  * Conexiones guardadas que usan este equipo.
  */

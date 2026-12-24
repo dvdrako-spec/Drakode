@@ -28,9 +28,9 @@ secretRef?: string,
  */
 commands: Array<string>, 
 /**
- * "ssh" | "rdp" | "web" | "cred" (credenciales: solo usuario y nota).
+ * "ssh" | "rdp" | "web" | "sql" (2.5) | "cred" (credenciales: solo usuario y nota).
  */
-protocol: "ssh" | "rdp" | "web" | "cred", 
+protocol: "ssh" | "rdp" | "web" | "sql" | "cred", 
 /**
  * Túneles que se abren al conectar y se cierran al desconectar.
  */
@@ -71,6 +71,10 @@ agentForward?: boolean,
  */
 temporary?: boolean, 
 /**
+ * 2.5: la misma conexión con los archivos como administrador (admin.rs). No se guarda.
+ */
+elevated?: boolean, 
+/**
  * 1.6: del árbol común del equipo (solo lectura; no se guarda en connections.json).
  */
 shared?: boolean, 
@@ -100,6 +104,10 @@ keepAlive?: number,
  * cargar el árbol se respetan mientras la bóveda siga diciendo lo mismo.
  */
 edited?: { [key in string]: string }, 
+/**
+ * 2.5: de qué bóveda es `secret_ref`: "" la tuya, `team` la de la empresa.
+ */
+vault?: string, 
 /**
  * 2.4: por dónde pasa de verdad (la suya, la aprendida o la del cliente).
  * Solo la rellena `conn_list` para la interfaz: no se guarda.

@@ -208,7 +208,7 @@ async function sshConnect(c: Conn, pass: string, autoAccept?: string) {
       if (code !== "hostkey_unknown" && code !== "hostkey_changed") throw e;
       const [fp, old] = errMsg(e).split("|");
       if (autoAccept && fp === autoAccept && code === "hostkey_unknown") accept = fp;
-      else if (await app.remote.askHostKey(c, fp, code === "hostkey_changed" ? old : undefined)) accept = fp;
+      else if (await app.remote.askHostKey(c, fp, old)) accept = fp;
       else throw { code: "cancel", message: "Huella no aceptada" };
     }
   }
@@ -704,7 +704,7 @@ export async function bitwardenTest(out: HTMLElement) {
   const ok = await bw.sync(true);
   const s = bw.bwState();
   line(ok, "Sincronización", ok ? `a las ${s.lastOk}` : `sin conexión con el servidor: se usa la copia local${s.lastOk ? ` (última ${s.lastOk})` : ""}`);
-  const linked = app.remote.conns.filter((c) => c.secretSource === "bitwarden");
+  const linked = app.remote.conns.filter((c) => c.secretSource === "bitwarden" && bw.bwState(bw.ofTeam(c)).unlocked);
   const unlinked = app.remote.conns.filter((c) => c.secretSource !== "bitwarden" && (c.protocol || "ssh") !== "cred" && c.auth !== "key" && c.auth !== "agent");
   if (!linked.length) {
     line(null, "Conexiones enlazadas", "ninguna. Ajustes › Bitwarden › Cargar conexiones");

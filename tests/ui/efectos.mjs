@@ -131,7 +131,7 @@ await Promise.all([
     await p.waitForSelector(".fx-drop", { state: "detached" });
     // El aviso se repinta cada segundo con la cuenta atrás: se mira y se pulsa de una vez.
     const free = await p.waitForFunction(() => {
-      const b = [...document.querySelectorAll(".term-banner button")].find((x) => /Reconectar/.test(x.textContent));
+      const b = [...document.querySelectorAll(".term-banner button")].find((x) => /Probar ahora|Reconectar/.test(x.textContent));
       if (!b) return null;
       const r = b.getBoundingClientRect();
       const top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);

@@ -5,6 +5,7 @@ import { h } from "./util";
 const SHEET: [string, [string, string][]][] = [
   ["General", [
     ["Ctrl+K", "Buscar conexión, pestaña o IP (o escribir usuario@ip para conectar)"],
+    ["Ctrl+Alt+K", "Desde cualquier programa: traer Drakode y buscar (se cambia en Ajustes › General)"],
     ["Ctrl+B", "Esconder o enseñar el árbol de Conexiones"],
     ["Ctrl+E", "Cambiar entre Archivos (SFTP) y el editor"],
     ["Ctrl+,", "Ajustes"],
@@ -15,7 +16,8 @@ const SHEET: [string, [string, string][]][] = [
     ["Ctrl+ + / − / 0", "Letra más grande, más pequeña o normal (en la terminal, la de la terminal)"],
   ]],
   ["Pestañas", [
-    ["Ctrl+Tab", "Siguiente pestaña (Mayús: anterior)"],
+    ["Ctrl+Mayús+A", "Ver todas las sesiones abiertas a la vez, por cliente"],
+    ["Ctrl+Tab", "Siguiente pestaña (Mayús: anterior). Con Ctrl mantenido, en miniatura; ↓ pasa a otro cliente"],
     ["Ctrl+RePág / AvPág", "Pestaña anterior o siguiente del mismo cliente"],
     ["Ctrl+W", "Cerrar la pestaña (en la terminal: Ctrl+Mayús+W)"],
     ["Ctrl+Mayús+T", "Volver a abrir la última pestaña cerrada"],

@@ -103,6 +103,15 @@ export class Blocks {
     return this.prompts.has(t) || this.prompts.has(`${t} `);
   }
 
+  /** 2.5: ¿el equipo espera otro comando? (el cursor, justo detrás de un prompt). */
+  atPrompt(): boolean {
+    const y = this.buf.baseY + this.buf.cursorY;
+    if (this.buf.type !== "normal") return false;
+    if (this.isIdle(y)) return true;
+    const t = (this.buf.getLine(y)?.translateToString(false, 0, this.buf.cursorX) || "") + "x";
+    return splitPrompt(t)?.command === "x";
+  }
+
   private rowAt(e: MouseEvent): number {
     const scr = this.host.querySelector(".xterm-screen");
     if (!scr) return -1;

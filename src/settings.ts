@@ -88,6 +88,12 @@ export interface Settings {
   rdpFallback?: boolean;
   /** 2.0: escritorio remoto con poco ancho de banda (sin fondo, temas ni animaciones). */
   rdpLowBandwidth?: boolean;
+  /** 2.5: el sonido del equipo remoto se oye aquí (por defecto, sí). */
+  rdpSound?: boolean;
+  /** 2.5: atajo de Windows que trae Drakode y abre el buscador ("" = ninguno). */
+  globalKey?: string;
+  /** 2.5: al entrar por SSH, decir quién más está dentro (por defecto, sí). */
+  whoInside?: boolean;
   /** 2.0: minutos sin tocar Drakode tras los que se bloquea Bitwarden y se cierran las sesiones (0 = nunca). */
   idleMinutes?: number;
   /** 2.1: modo demo: clientes, IP, equipos y usuarios ficticios (para vídeos). */
@@ -110,6 +116,8 @@ export interface Settings {
   testEnv: TestEnv;
   /** 1.5.4: Bitwarden (preparación): servidor y ruta de la CLI `bw` (vacía = buscarla). */
   bitwarden: { server: string; cli: string; email?: string };
+  /** 2.5: la bóveda de la empresa que llena el árbol «Equipo». null: no se usa. */
+  bitwardenTeam: { server: string; email: string } | null;
   /** 1.6: funciones avanzadas escondidas por defecto (Ajustes › Avanzado). */
   extras: Record<ExtraKey, boolean>;
   /** 1.6: último panel lateral (conexiones, archivos…); se recuerda al reiniciar. */
@@ -240,6 +248,7 @@ export const defaults: Settings = {
   rdpHiDpi: true,
   testEnv: { linux: { host: "", port: 22, user: "" }, rdp: { host: "", port: 3389, user: "" }, web: { host: "", port: 443, user: "" } },
   bitwarden: { server: "https://vault.bitwarden.com", cli: "" },
+  bitwardenTeam: null,
   extras: { hex: false, f12: false, lsp: false, dirCompare: false, thumbs: false, capture: false },
   sideView: "conns",
   teamFile: "",

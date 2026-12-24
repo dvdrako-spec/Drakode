@@ -17,7 +17,7 @@ import { confirm, iconButton, modal, prompt, toast } from "./ui";
 import { basename, clear, errCode, errMsg, h, joinLocal, svg } from "./util";
 
 export const KIND_LABEL: Record<Conn["kind"], string> = { generic: "Servidor genérico", mxone: "Mitel MX-ONE", micollab: "Mitel MiCollab", micc: "Mitel MiContact Center" };
-export const PROTO_LABEL: Record<Protocol, string> = { ssh: "SSH", rdp: "Escritorio remoto", web: "Web", cred: "Credencial" };
+export const PROTO_LABEL: Record<Protocol, string> = { ssh: "SSH", rdp: "Escritorio remoto", web: "Web", sql: "SQL", cred: "Credencial" };
 
 /** Carpetas existentes del árbol («CLIENTE», «CLIENTE/MX-ONE»…). */
 export function folderPaths(conns: Conn[]): string[] {
@@ -90,7 +90,7 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
     const prodRow = h("label", { style: { display: "flex", gap: "8px", alignItems: "center", cursor: "pointer" }, "data-tip": "La terminal pide confirmación antes de reboot, rm, kill… (la lista está en Ajustes › Conexiones) y la pestaña se ve en rojo." },
       prod, h("span", null, "Equipo en producción (confirmar antes de comandos peligrosos)"));
 
-    const sshConns = rv.conns.filter((x) => x.protocol === "ssh" && x.id !== c.id);
+    const sshConns = rv.conns.filter((x) => x.protocol === "ssh" && !x.elevated && x.id !== c.id);
     const connSelect = (value: string, none: string) =>
       h("select.input", null, h("option", { value: "" }, none), ...sshConns.map((x) => h("option", { value: x.id, selected: x.id === value }, `${x.name} · ${x.host}`))) as HTMLSelectElement;
     const jump = connSelect(c.jump, "Directo");
@@ -194,10 +194,13 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
 
     // ----- 2.3: contraseña desde Bitwarden -----
     let ref = c.secretSource === "bitwarden" ? c.secretRef || "" : "";
+    // Una copia de «Equipo» sigue usando la bóveda de la empresa hasta que se elija otra entrada.
+    let vault = ref ? c.vault || "" : "";
     let refName = "";
     const link = h("div.bw-link");
     const setLink = (e: BwEntry | null) => {
       ref = e?.id || "";
+      vault = "";
       refName = e?.name || "";
       if (e) {
         if (!user.value.trim() || user.dataset.auto) {
@@ -223,10 +226,10 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
       secretField.hidden = !!ref || proto !== "ssh" || auth === "agent";
       if (proto === "cred" || (proto === "ssh" && auth !== "password")) return;
       const small = (label: string, fn: () => void) => h("button.btn.small", { type: "button", onclick: fn }, label);
-      if (ref) link.append(h("span.fstate.ok", null, "Contraseña de Bitwarden"), h("span.bw-name", { title: refName }, refName), small("Cambiar…", choose), small("Quitar", () => setLink(null)));
+      if (ref) link.append(h("span.fstate.ok", null, vault ? "Contraseña de la empresa" : "Contraseña de Bitwarden"), h("span.bw-name", { title: refName }, refName), small("Cambiar…", choose), small("Quitar", () => setLink(null)));
       else link.append(h("span.muted", null, proto === "ssh" ? "O que la ponga Bitwarden:" : "La contraseña se pide al conectar, o la pone Bitwarden:"), small("Elegir entrada…", choose));
     };
-    if (ref && bwState().unlocked) vaultEntries().then((l) => {
+    if (ref && bwState(!!vault).unlocked) vaultEntries(!!vault).then((l) => {
       const e = l.find((x) => x.id === ref);
       if (e && existing) {
         refName = e.name;
@@ -410,23 +413,25 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
     const syncProto = () => {
       protoBtns.forEach((b, i) => b.setAttribute("aria-checked", String((Object.keys(PROTO_LABEL) as Protocol[])[i] === proto)));
       sshOnly.style.display = proto === "ssh" ? "" : "none";
-      hostRow.style.display = proto === "ssh" || proto === "rdp" ? "" : "none";
+      hostRow.style.display = proto === "ssh" || proto === "rdp" || proto === "sql" ? "" : "none";
       urlRow.style.display = proto === "web" || proto === "ssh" ? "" : "none";
       urlLabel.textContent = proto === "ssh" ? "Web del equipo (opcional: se abre por el túnel de esta conexión)" : "Dirección";
       url.placeholder = proto === "ssh" ? "https://127.0.0.1:443 o la del SBC, p. ej. https://10.0.0.5" : "https://10.0.0.5:8443";
       if (proto === "ssh") moreUrl.append(urlRow);
       else userRow.before(urlRow);
       syncVault();
-      viaRow.style.display = proto === "rdp" || proto === "web" ? "" : "none";
+      viaRow.style.display = proto === "rdp" || proto === "web" || proto === "sql" ? "" : "none";
       renderLink();
       connectBtn.style.display = existing || proto === "cred" ? "none" : "";
       testBtn.style.display = proto === "ssh" ? "" : "none";
-      if (proto === "rdp" && (port.value === "22" || !port.value)) port.value = "3389";
-      if (proto === "ssh" && port.value === "3389") port.value = "22";
+      // El puerto de siempre de cada tipo, si no se ha escrito otro.
+      const usual: Partial<Record<Protocol, string>> = { ssh: "22", rdp: "3389", sql: "1433" };
+      if (usual[proto] && (!port.value || Object.values(usual).includes(port.value))) port.value = usual[proto]!;
       note.textContent = proto === "ssh"
         ? "La contraseña nunca se guarda en Drakode."
         : proto === "rdp" ? "Se abre en una pestaña de Drakode (o con mstsc, según los ajustes). La contraseña nunca se guarda en Drakode."
         : proto === "web" ? `Se abre en ${settings.webMode === "browser" ? "tu navegador" : "una pestaña de Drakode"}. Si pasa por el SSH del cliente, Drakode abre el túnel y cambia la dirección.`
+        : proto === "sql" ? "Consultas de solo lectura a SQL Server: desde aquí no se puede cambiar nada. Usuario de SQL (sa) o de Windows (DOMINIO\\usuario)."
         : "Guarda un usuario y una nota para tenerlos a mano (copiar con clic derecho). Nunca la contraseña.";
       submitBtn.classList.toggle("primary", !!existing || proto === "cred");
     };
@@ -436,7 +441,7 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
       protocol: proto,
       name: name.value.trim() || host.value.trim() || url.value.trim(),
       host: host.value.trim(),
-      port: parseInt(port.value, 10) || (proto === "rdp" ? 3389 : 22),
+      port: parseInt(port.value, 10) || (proto === "rdp" ? 3389 : proto === "sql" ? 1433 : 22),
       user: user.value.trim(),
       auth,
       keyPath: keyPath.value.trim(),
@@ -446,7 +451,7 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
       commands: cmds.value.split("\n").map((x) => x.trim()).filter(Boolean),
       tunnels: tunnels.map((t) => ({ ...t })),
       jump: proto === "ssh" ? jump.value : "",
-      via: proto === "rdp" || proto === "web" ? via.value : "",
+      via: proto === "rdp" || proto === "web" || proto === "sql" ? via.value : "",
       url: url.value.trim(),
       notes: notes.value,
       legacyAlgorithms: legacy.checked,
@@ -455,6 +460,7 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
       keepAlive: ka.value === "" ? undefined : Number(ka.value),
       secretSource: ref ? "bitwarden" : c.secretSource === "bitwarden" ? "" : c.secretSource,
       secretRef: ref,
+      vault,
       // Enlazada (o desenlazada) a mano: no se pierde al volver a cargar el árbol.
       personal: c.personal || ref !== (c.secretSource === "bitwarden" ? c.secretRef || "" : "") || undefined,
     });
@@ -462,7 +468,7 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
     const msg = h("div");
     /** Fallo en lo escrito, o "" si se puede usar. */
     const badPort = (conn: Conn): string => {
-      if (proto !== "ssh" && proto !== "rdp") return "";
+      if (proto !== "ssh" && proto !== "rdp" && proto !== "sql") return "";
       return conn.port >= 1 && conn.port <= 65535 ? "" : "El puerto va de 1 a 65535";
     };
     const say = (cls: "ok" | "err", text: string) => msg.replaceChildren(h(`div.${cls}`, null, text));
@@ -488,8 +494,8 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
         } catch (e) {
           const code = errCode(e);
           if (code === "hostkey_unknown" || code === "hostkey_changed") {
-            const [fp, old] = errMsg(e).split("|");
-            if (!(await rv.askHostKey(conn, fp, code === "hostkey_changed" ? old : undefined))) return say("err", "No se aceptó la huella del servidor.");
+            const [fp, old, other] = errMsg(e).split("|");
+            if (!(await rv.askHostKey(conn, fp, old, other))) return say("err", "No se aceptó la huella del servidor.");
             accept = fp;
           } else if (code === "need_secret") {
             const v = await prompt("Probar la conexión", conn.auth === "key" ? "Frase de paso de la clave (no se guarda)" : `Contraseña de ${conn.user ? conn.user + "@" : ""}${conn.host} (no se guarda)`, "", { password: true, okLabel: "Probar" });
@@ -503,7 +509,7 @@ export function editConnectionDialog(existing?: Conn, preset?: Partial<Conn>): P
 
     const submit = async (andConnect = false) => {
       const conn = collect();
-      const needHost = proto === "ssh" || proto === "rdp";
+      const needHost = proto === "ssh" || proto === "rdp" || proto === "sql";
       if ((needHost && !conn.host) || (proto === "web" && !conn.url) || !conn.name) {
         clear(msg);
         msg.appendChild(h("div.err", null, proto === "web" ? "Falta la dirección" : needHost ? "Falta el servidor" : "Falta el nombre"));

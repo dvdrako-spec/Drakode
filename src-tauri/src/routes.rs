@@ -1,7 +1,6 @@
 //! 2.4: por dónde se llega a cada equipo sin tener que decirlo en cada conexión.
 //!
-//! - Por cliente: todo lo de un cliente pasa por una conexión SSH, p. ej. la
-//!   máquina virtual donde está puesta la VPN («Mi MV»).
+//! - Por cliente: todo lo de un cliente pasa por una de sus conexiones SSH.
 //! - Aprendida: la vía que funcionó la última vez cuando en directo no llegaba.
 //!
 //! Va en `routes.json`, aparte de las conexiones: volver a cargar el árbol
@@ -23,8 +22,16 @@ pub struct Routes {
     pub clients: BTreeMap<String, String>,
     /// Id de conexión → id de la conexión SSH por la que se llegó ("" = directo).
     pub learned: BTreeMap<String, String>,
-    /// Conexiones que son un puente (la máquina virtual con la VPN): van siempre directas.
-    pub bridges: Vec<String>,
+    /// 2.5: ya se ha quitado lo de la máquina virtual de la 2.4.
+    pub retired: bool,
+}
+
+/// Lo que la 2.4 apuntaba en el mismo archivo de la máquina virtual con la VPN
+/// («Mi MV»). La 2.5 ya no pasa por ella: solo se lee para retirarla.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Old {
+    bridges: Vec<String>,
 }
 
 /// El cliente de una conexión: la primera carpeta, sin contar mayúsculas.
@@ -44,8 +51,8 @@ impl Routes {
         if !own.trim().is_empty() {
             return own.trim().to_string();
         }
-        // El propio puente no pasa por sí mismo ni por otro puente.
-        if self.bridges.contains(&c.id) || self.clients.values().any(|v| *v == c.id) || c.protocol == "cred" {
+        // La conexión por la que pasa un cliente no pasa por sí misma.
+        if self.clients.values().any(|v| *v == c.id) || c.protocol == "cred" {
             return String::new();
         }
         let client = client_key(&c.group);
@@ -102,18 +109,52 @@ pub async fn route_learn(id: String, via: Option<String>) -> CmdResult<()> {
     })
 }
 
-/// Marca (o desmarca) una conexión como puente.
-#[tauri::command]
-pub async fn route_bridge(id: String, on: bool) -> CmdResult<()> {
-    crate::store::update_json(FILE, |r: &mut Routes| {
-        r.bridges.retain(|x| *x != id);
-        if on {
-            r.bridges.push(id);
-        } else {
-            r.clients.retain(|_, v| *v != id);
-            r.learned.retain(|_, v| *v != id);
+/// ¿Es la conexión de la máquina virtual que creaba la 2.4? En otro equipo llega
+/// con la configuración, sin la marca: se reconoce por el nombre y el usuario.
+fn is_machine(c: &Conn, old: &[String]) -> bool {
+    old.contains(&c.id) || ((c.protocol == "ssh" || c.protocol.is_empty()) && c.name == "Mi MV" && c.user == "drakode")
+}
+
+/// Quita del árbol la máquina virtual y deja en directo lo que pasaba por ella.
+fn retire_conns(all: &mut Vec<Conn>, ids: &[String]) {
+    all.retain(|c| !ids.contains(&c.id));
+    for c in all {
+        for way in [&mut c.jump, &mut c.via] {
+            if ids.contains(way) {
+                way.clear();
+            }
         }
-    })
+    }
+}
+
+impl Routes {
+    fn retire(&mut self, ids: &[String]) {
+        self.clients.retain(|_, v| !ids.contains(v));
+        self.learned.retain(|id, v| !ids.contains(id) && !ids.contains(v));
+        self.retired = true;
+    }
+}
+
+/// 2.5: conexiones a la máquina virtual de la 2.4 que hay que retirar. None: ya está hecho.
+#[tauri::command]
+pub async fn routes_old() -> CmdResult<Option<Vec<String>>> {
+    if load().retired {
+        return Ok(None);
+    }
+    let old: Old = crate::store::read_json(FILE).unwrap_or_default();
+    Ok(Some(crate::sftp::load_conns().iter().filter(|c| is_machine(c, &old.bridges)).map(|c| c.id.clone()).chain(old.bridges.iter().cloned()).collect()))
+}
+
+/// Las retira (la interfaz ya las ha guardado en la papelera). Sus clientes y
+/// equipos vuelven a «Automático».
+#[tauri::command]
+pub async fn routes_retire(ids: Vec<String>) -> CmdResult<()> {
+    if !ids.is_empty() {
+        let (_files, mut all) = crate::sftp::conns_for_write()?;
+        retire_conns(&mut all, &ids);
+        crate::sftp::save_conns(&all)?;
+    }
+    crate::store::update_json(FILE, |r: &mut Routes| r.retire(&ids))
 }
 
 /// ¿Se llega a `host:port` desde esa sesión SSH ya abierta? Devuelve los milisegundos.
@@ -121,19 +162,15 @@ pub async fn route_bridge(id: String, on: bool) -> CmdResult<()> {
 pub async fn route_check(state: tauri::State<'_, crate::sftp::Sftp>, hop: String, host: String, port: u16) -> CmdResult<u64> {
     let live = state.get(&hop).await?;
     let t0 = std::time::Instant::now();
-    tokio::time::timeout(std::time::Duration::from_secs(7), crate::tunnels::reaches(&live, &host, port))
-        .await
-        .map_err(|_| crate::error::E::code("via_dest", format!("{} no llega a {host}:{port}", live.conn.name)))?
-        .map_err(|e| crate::error::E::code("via_dest", e))?;
+    let why = match tokio::time::timeout(std::time::Duration::from_secs(7), crate::tunnels::reaches(&live, &host, port)).await {
+        Ok(Ok(_)) => None,
+        Ok(Err(e)) => Some(e),
+        Err(_) => Some(format!("{} no llega a {host}:{port}", live.conn.name)),
+    };
+    if let Some(why) = why {
+        return Err(state.hop_error(&hop, &live, why).await);
+    }
     Ok(t0.elapsed().as_millis() as u64)
-}
-
-/// Lo que se pega en la máquina virtual (PowerShell como administrador).
-const SETUP: &str = include_str!("../recursos/puente-windows.ps1");
-
-#[tauri::command]
-pub async fn bridge_script() -> CmdResult<String> {
-    Ok(SETUP.to_string())
 }
 
 #[cfg(test)]
@@ -154,7 +191,7 @@ mod tests {
         // Otro cliente, o sin carpeta: directo.
         assert_eq!(r.of(&conn("x", "ssh", "Otro"), &yes), "");
         assert_eq!(r.of(&conn("x", "ssh", ""), &yes), "");
-        // El puente no pasa por sí mismo aunque esté en la carpeta del cliente.
+        // Por la que se pasa no pasa por sí misma aunque esté en la carpeta del cliente.
         assert_eq!(r.of(&conn("mv", "ssh", "Hospital Norte"), &yes), "");
         // Lo aprendido gana al cliente, y lo de la conexión a los dos.
         r.learned.insert("micc".into(), "mxone".into());
@@ -163,9 +200,39 @@ mod tests {
         // Si lo aprendido ya no existe, lo del cliente; y si tampoco, directo.
         assert_eq!(r.of(&rdp, &|id| id == "mv"), "mv");
         assert_eq!(r.of(&rdp, &|_| false), "");
-        // «Directo» aprendido no se salta el puente del cliente.
+        // «Directo» aprendido no se salta la vía del cliente.
         r.learned.insert("micc".into(), String::new());
         assert_eq!(r.of(&rdp, &yes), "mv");
+    }
+
+    #[test]
+    fn the_machine_is_retired() {
+        // Un routes.json de la 2.4 (o de la 2.5 de prueba) se sigue leyendo.
+        let json = r#"{"clients":{"a":"mv","b":"mxone"},"learned":{"x":"mv","y":"mxone","z":""},"bridges":["mv"],"vpn":{"a":"corta"},"here":false}"#;
+        let mut r: Routes = serde_json::from_str(json).unwrap();
+        let old: Old = serde_json::from_str(json).unwrap();
+        assert!(!r.retired);
+        assert_eq!(old.bridges, ["mv"]);
+        r.retire(&old.bridges);
+        assert!(r.retired);
+        assert_eq!(r.clients.into_iter().collect::<Vec<_>>(), [("b".to_string(), "mxone".to_string())]);
+        assert_eq!(r.learned.keys().collect::<Vec<_>>(), ["y", "z"]);
+        // Las conexiones que pasaban por ella se quedan, en directo.
+        let mut all = vec![
+            conn("mv", "ssh", ""),
+            Conn { jump: "mv".into(), ..conn("x", "ssh", "A") },
+            Conn { via: "mv".into(), ..conn("w", "rdp", "A") },
+            Conn { via: "mxone".into(), ..conn("y", "web", "B") },
+        ];
+        retire_conns(&mut all, &old.bridges);
+        assert_eq!(
+            all.iter().map(|c| (c.id.as_str(), c.jump.as_str(), c.via.as_str())).collect::<Vec<_>>(),
+            [("x", "", ""), ("w", "", ""), ("y", "", "mxone")]
+        );
+        // Sin la marca, solo la que creaba Drakode; no otra con ese usuario.
+        let made = Conn { name: "Mi MV".into(), user: "drakode".into(), ..conn("k", "ssh", "") };
+        assert!(is_machine(&made, &[]));
+        assert!(!is_machine(&Conn { name: "Servidor".into(), ..made }, &[]));
     }
 
     #[test]
@@ -177,11 +244,5 @@ mod tests {
         r.apply(&mut b, &|_| true);
         assert_eq!((a.jump.as_str(), a.via.as_str()), ("mv", ""));
         assert_eq!((b.jump.as_str(), b.via.as_str()), ("", "mv"));
-    }
-
-    #[test]
-    fn the_script_can_be_pasted() {
-        // Pegado en PowerShell 5, lo que no es ASCII puede llegar roto.
-        assert!(SETUP.is_ascii());
     }
 }

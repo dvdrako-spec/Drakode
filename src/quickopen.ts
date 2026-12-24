@@ -106,7 +106,7 @@ export async function quickOpen(global = false) {
       name: displayName(c.name),
       // El cliente y la sede también cuentan al buscar (se buscan en «meta» abajo).
       meta: `${c.group ? c.group.replace(/\//g, " › ") + " · " : ""}${c.user ? c.user + "@" : ""}${p === "web" ? c.url || c.host : c.host}`,
-      right: `${c.shared ? "Equipo · " : ""}${p === "ssh" ? "Terminal" : p === "rdp" ? "Escritorio" : p === "web" ? "Web" : "Credencial"}`,
+      right: `${c.shared ? "Equipo · " : ""}${p === "ssh" ? "Terminal" : p === "rdp" ? "Escritorio" : p === "web" ? "Web" : p === "sql" ? "SQL" : "Credencial"}`,
       dot: p === "ssh" ? (on ? "on" : "off") : undefined,
       host: c.host,
       tile: connKind(c),
@@ -118,7 +118,7 @@ export async function quickOpen(global = false) {
       },
     };
   };
-  for (const c of app.remote.conns) base.push(connItem(c));
+  for (const c of app.remote.conns) if (!c.elevated) base.push(connItem(c));
 
   /**
    * 2.3: «mxone de cliente ejemplo»: la conexión, lo demás de ese cliente y su página.

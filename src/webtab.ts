@@ -9,13 +9,17 @@ import { app } from "./app";
 import { I } from "./icons";
 import { extra, settings } from "./settings";
 import { P } from "./presentstate";
+import { hhmm } from "./connstate";
+import { displayName } from "./names";
+import { CutStrip } from "./cutstrip";
+import { shootWeb } from "./shots";
 import { ask, isDialogOpen, toast } from "./ui";
 import { errCode, errMsg, h, svg } from "./util";
 import { CustomTab, StatusItem } from "./workspace";
 import type { SessionRef } from "./tabs";
 import { keepWindowMode } from "./winrescue";
 import { accessHost, askAccess, offerSave } from "./access";
-import { destOf, direct, findRoute, hopOf, openHop } from "./route";
+import { destOf, direct, findRoute, hopOf, openHop, otherClient } from "./route";
 
 interface WebEvent {
   label: string;
@@ -168,6 +172,9 @@ export class WebTab extends CustomTab {
   live() {
     return !!this.label && !this.downSince;
   }
+  downAt() {
+    return this.downSince;
+  }
   where() {
     try {
       return new URL(this.addr.value || this.url).host;
@@ -196,9 +203,14 @@ export class WebTab extends CustomTab {
     this.shown = true;
     this.syncVisible();
     this.place();
+    // Un retrato cuando ya ha cargado, para la vista general y Ctrl+Tab.
+    clearTimeout(this.shotTimer);
+    this.shotTimer = window.setTimeout(() => { if (this.shown && this.visibleNow) shootWeb(this); }, 5000);
   }
+  private shotTimer = 0;
   onHide() {
     this.shown = false;
+    clearTimeout(this.shotTimer);
     this.syncVisible();
   }
   dispose() {
@@ -207,6 +219,7 @@ export class WebTab extends CustomTab {
     this.ro.disconnect();
     window.removeEventListener("resize", this.onWinResize);
     clearInterval(this.pingTimer);
+    clearTimeout(this.shotTimer);
     if (this.label) {
       live.delete(this.label);
       api.webClose(this.label).catch(() => {});
@@ -247,7 +260,7 @@ export class WebTab extends CustomTab {
 
   private async openNow() {
     this.slot.replaceChildren(h("div.side-note", null, "Abriendo…"));
-    // 2.4: por dónde se llega (directo, por el SSH del cliente o por la máquina virtual).
+    // 2.4: por dónde se llega (directo o por el SSH del cliente).
     const dest = destUrl(this.url);
     let way = await openHop(this.conn, this.via || "", dest || undefined);
     if (this.closed) return;
@@ -342,7 +355,7 @@ export class WebTab extends CustomTab {
         this.group?.renderTabs();
         break;
       case "cert":
-        this.askCert(e.text, ...(e.extra.split("|") as [string, string, string, string]));
+        this.askCert(e.text, ...(e.extra.split("|") as [string, string, string, string, string]));
         break;
       case "external":
         toast(`La web abre un programa de Windows (${e.text.split(":")[0]}): se ha pasado a Windows.`, "info", 6000);
@@ -374,13 +387,14 @@ export class WebTab extends CustomTab {
     toast(days < 0 ? `El certificado de ${name} caducó hace ${-days} días.` : days === 0 ? `El certificado de ${name} caduca hoy.` : `El certificado de ${name} caduca en ${days} días.`, "info", 7000);
   }
 
-  private async askCert(host: string, fp: string, old: string, uri = "", target = "") {
+  private async askCert(host: string, fp: string, old: string, uri = "", target = "", other = "") {
+    const hint = other ? `${otherClient(other)}\n\n` : "";
     const ok = old
       ? await ask(`¡El certificado de ${host} ha cambiado!`,
-        `La web presenta un certificado distinto del que se aceptó la otra vez.\n\nAntes: ${old}\nAhora: ${fp}\n\nPuede ser normal (se renovó o se reinstaló el equipo) o alguien intentando suplantarlo. Acéptalo solo si sabes por qué ha cambiado.`,
+        `${hint}La web presenta un certificado distinto del que se aceptó la otra vez.\n\nAntes: ${old}\nAhora: ${fp}\n\nPuede ser normal (se renovó o se reinstaló el equipo) o alguien intentando suplantarlo. Acéptalo solo si sabes por qué ha cambiado.`,
         [{ label: "Cancelar", value: false, primary: true }, { label: "Aceptar el nuevo", value: true, danger: true }], false)
       : await ask(`Certificado de ${host}`,
-        `La web usa un certificado propio (autofirmado), lo normal en equipos como el SBC o la consola de MX-ONE.\n\nHuella SHA-256:\n${fp}\n\nSi lo aceptas, Drakode lo recordará para este equipo y avisará si cambia.`,
+        `${hint}La web usa un certificado propio (autofirmado), lo normal en equipos como el SBC o la consola de MX-ONE.\n\nHuella SHA-256:\n${fp}\n\nSi lo aceptas, Drakode lo recordará para este equipo y avisará si cambia.`,
         [{ label: "Cancelar", value: false }, { label: "Aceptar y recordar", value: true, primary: true }], false);
     // 2.0: sigue a la página que se cortó (no recarga el login) y en la ventanita donde ocurrió.
     if (ok && this.label) await api.webCertAccept(this.label, host, fp, uri || null, target || null).catch((e) => toast(errMsg(e), "error"));
@@ -435,10 +449,20 @@ export class WebTab extends CustomTab {
       this.banner.hidden = true;
     } else if (++this.fails === 2) {
       this.downSince = Date.now();
-      const t = new Date().toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" });
-      this.banner.textContent = `La web de ${this.conn.name} no responde desde las ${t}. Se sigue comprobando cada 30 s.`;
+      const strip = new CutStrip(`${displayName(this.conn.name)} no responde desde las ${hhmm(this.downSince)}`, {
+        onNow: async () => {
+          strip.say("Probando…", -1);
+          await this.ping();
+          if (this.downSince) strip.say(`Sigue sin responder. Se comprueba cada ${PING_EVERY / 1000} s.`);
+        },
+        onClose: () => app.ws.closeTab(this),
+      });
+      strip.say(`Se comprueba cada ${PING_EVERY / 1000} s.`);
+      this.banner.className = "term-banner web-banner has-strip";
+      this.banner.replaceChildren(strip.el);
       this.banner.hidden = false;
-      toast(`La web de ${this.conn.name} no responde`, "error", 6000);
+      // La franja ya lo dice si se está viendo.
+      if (this.group?.active !== this) toast(`La web de ${this.conn.name} no responde`, "error", 6000);
       this.place();
     }
     this.group?.renderTabs();

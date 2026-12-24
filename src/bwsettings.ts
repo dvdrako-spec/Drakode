@@ -1,15 +1,16 @@
 // Ajustes › Bitwarden: la cuenta abierta, la CLI `bw`, la carga de conexiones
 // y una prueba del lector de nombres y de la nota «CLIENTE\CONEXIONES».
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { api, BwImportPlan, BwNoteSection, BwPlannedConn, BwSkipped, BwStatus } from "./api";
+import { api, BwImportPlan, BwNoteSection, BwPlannedConn, BwSkipped, BwStatus, Conn } from "./api";
 import { app } from "./app";
 import * as bwkey from "./bwkey";
 import { writeClip } from "./clip";
 import { settings, update } from "./settings";
 import { confirm, toast } from "./ui";
 import { I } from "./icons";
-import { clear, errMsg, h, svg } from "./util";
+import { clear, errCode, errMsg, h, svg } from "./util";
 import { vaultProblem } from "./connedit";
+import { hopIds } from "./route";
 
 type Row = (label: string, desc: string, control: HTMLElement) => void;
 
@@ -80,6 +81,8 @@ export function bitwardenSection(body: HTMLElement, row: Row) {
   const repaint: (() => void) | undefined = sessionSection(body, row);
   paintAccount();
 
+  teamSection(body, row);
+
   // ----- prueba del lector -----
   body.append(h("h3", null, "Probar el lector de tus entradas"),
     h("p.desc", null, "Pega el nombre de una entrada o la nota de «CLIENTE\\CONEXIONES» y mira qué entiende Drakode. No se guarda nada y no se conecta a Bitwarden."));
@@ -118,7 +121,7 @@ function sessionSection(body: HTMLElement, row: Row) {
     h("p.desc", null, "Desbloquea Bitwarden una vez y durante 30 minutos Drakode rellena solo las contraseñas al conectar (SSH, escritorio remoto y web) y puede cargar tus carpetas de Conexiones. En cada conexión se guarda únicamente qué entrada usar, nunca la contraseña."));
   const state = h("span.muted");
   const lockBtn = h("button.btn.small", { style: { display: "none" }, onclick: async () => {
-    await api.bwLock().catch(() => {});
+    await api.bwLock(false).catch(() => {});
     paint(false, 0);
     bwkey.refresh();
   } }, "Bloquear");
@@ -147,6 +150,95 @@ function sessionSection(body: HTMLElement, row: Row) {
   const mirar = () => { api.bwState().then((st) => paint(st.unlocked, st.minutesLeft)).catch(() => paint(false, 0)); };
   mirar();
   return mirar;
+}
+
+/** 2.5: la bóveda de la empresa en el árbol «Equipo», aparte de lo tuyo. */
+function teamSection(body: HTMLElement, row: Row) {
+  body.append(h("h3", null, "Bóveda de la empresa en «Equipo»"),
+    h("p.desc", null, "Abre la bóveda de la empresa a la vez que la tuya. Sus conexiones salen en «Equipo», aparte de tu árbol, y se ponen al día cada vez que la desbloqueas. Drakode solo la lee."));
+  const who = h("b.bw-who", { "aria-live": "polite" });
+  const what = h("small.muted");
+  const buttons = h("div");
+  const out = h("div.bw-tree");
+  const small = (label: string, fn: () => Promise<unknown>, cls = "") => {
+    const b = h(`button.btn.small${cls}`, { onclick: async () => {
+      b.setAttribute("disabled", "");
+      try {
+        await fn();
+      } catch (e) {
+        toast(errMsg(e), "error", 9000);
+      }
+      paint();
+    } }, label);
+    return b;
+  };
+  const load = async () => {
+    clear(out);
+    out.append(h("span.muted", null, "Leyendo la bóveda de la empresa…"));
+    try {
+      const plan = await bwkey.loadTeamVault();
+      renderTeam(out, plan);
+    } catch (e) {
+      clear(out);
+      out.append(h("span.err", null, errCode(e) === "bw_no_collection" ? "Esa cuenta no tiene la colección CLIENTES: no se ha leído nada. Pide acceso a la colección." : errMsg(e)));
+    }
+  };
+  const paint = () => {
+    const t = settings.bitwardenTeam;
+    const st = bwkey.bwState(true);
+    const n = app.remote.conns.filter((c) => c.vault === "team" && c.shared).length;
+    who.textContent = t ? bwkey.accountText(t) : "Sin configurar";
+    what.textContent = !t ? "" : `${n} ${n === 1 ? "conexión" : "conexiones"} · ${st.unlocked ? `desbloqueada, quedan ${st.minutesLeft} min` : "bloqueada"}`;
+    clear(buttons);
+    if (!t) buttons.append(small("Conectar…", async () => { if (await bwkey.setupTeam()) await load(); }, ".primary"));
+    else buttons.append(
+      st.unlocked ? small("Actualizar ahora", load, ".primary") : small("Desbloquear…", async () => { if (await bwkey.unlock(true)) await load(); }, ".primary"),
+      small("Cambiar…", async () => { if (await bwkey.setupTeam()) await load(); }),
+      small("Quitar", async () => { if (await bwkey.removeTeam()) clear(out); }));
+  };
+  row("Cuenta de la empresa", "Tiene su propia sesión: la contraseña maestra se pide aparte y no se guarda.", h("div.bw-account", null, h("div", null, who, what), buttons));
+  body.append(out);
+  paint();
+}
+
+function renderTeam(out: HTMLElement, plan: BwImportPlan) {
+  clear(out);
+  const groups = new Set(plan.conns.map((c) => c.group.split("/")[0]));
+  out.append(h("div", null, h("b", null, `${plan.conns.length} ${plan.conns.length === 1 ? "conexión" : "conexiones"} de ${groups.size} ${groups.size === 1 ? "cliente" : "clientes"} en «Equipo»`)));
+  const dup = duplicated();
+  if (dup.length) out.append(h("div", null,
+    h("div.muted", null, `${dup.length} ${dup.length === 1 ? "conexión de tu árbol es la misma" : "conexiones de tu árbol son las mismas"} que ya ${dup.length === 1 ? "sale" : "salen"} en «Equipo».`),
+    h("button.btn.small", { onclick: async (e: Event) => {
+      const box = (e.currentTarget as HTMLElement).parentElement!;
+      const list = duplicated();
+      if (!(await confirm("¿Quitarlas de tu árbol?", `${list.length} ${list.length === 1 ? "conexión va" : "conexiones van"} a la papelera 30 días. Se quedan las que has creado o corregido tú, las que tienen túneles y las que usan otras para pasar.`, "Quitarlas", true))) return;
+      try {
+        await (await import("./trash")).toTrash(list);
+        await api.connDeleteMany(list.map((c) => c.id));
+        await app.remote.reloadConns();
+        app.sidebar.connsChanged();
+        box.replaceWith(h("div.ok", null, "Quitadas de tu árbol. Las tienes en la papelera."));
+      } catch (x) {
+        toast(errMsg(x), "error");
+      }
+    } }, "Quitarlas de mi árbol…")));
+  const fix = plan.skipped.filter((s) => s.fix);
+  if (fix.length) out.append(fold(`No se cargan · ${fix.length} por corregir`, false,
+    h("div.muted", null, "Hay que corregir el nombre o la IP en Bitwarden."),
+    h("div", null, h("button.btn.small", { onclick: async () => {
+      await writeClip(fix.map((s) => `${s.name}\t${s.reason}`).join("\r\n"));
+      toast("Lista copiada");
+    } }, "Copiar la lista")),
+    ...fix.map((s) => skippedRow(s, true, "team"))));
+}
+
+/** Las que se cargaron antes en tu árbol desde esa misma bóveda y no has tocado. */
+function duplicated(): Conn[] {
+  const conns = app.remote.conns;
+  const team = new Set(conns.filter((c) => c.shared && c.vault === "team").map((c) => c.secretRef));
+  const used = new Set([...conns.flatMap((c) => [c.jump, c.via, c.route || ""]), ...hopIds()]);
+  return conns.filter((c) => !c.shared && !c.temporary && !c.personal && c.secretSource === "bitwarden" && team.has(c.secretRef)
+    && !Object.keys(c.edited || {}).length && !c.tunnels?.length && !used.has(c.id) && !app.remote.connected.has(c.id));
 }
 
 async function importPreview(out: HTMLElement) {
@@ -209,10 +301,10 @@ function fold(title: string, open: boolean, ...body: HTMLElement[]) {
   return h("details.bw-sec", { open }, h("summary.bw-sec-title", null, title), ...body);
 }
 
-function skippedRow(s: BwSkipped, link: boolean) {
+function skippedRow(s: BwSkipped, link: boolean, vault = "") {
   return h("div.bw-line.bw-skip", null,
     h("div.grow", null, h("div.mono", null, s.name), h("div.muted", null, s.reason)),
-    link && s.id ? h("button.btn.small", { onclick: () => bwkey.openEntry(s.id) }, "Abrir en Bitwarden") : null);
+    link && s.id ? h("button.btn.small", { onclick: () => bwkey.openEntry(s.id, vault) }, "Abrir en Bitwarden") : null);
 }
 
 async function apply(plan: BwImportPlan, replace: boolean, out: HTMLElement) {

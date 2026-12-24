@@ -4,7 +4,7 @@
 // guardado, después se ofrece guardarlo en la conexión y en Bitwarden.
 import { api, BwEntry, Conn } from "./api";
 import { app } from "./app";
-import { account, bwState, sync, unlock, whyManual } from "./bwkey";
+import { account, bwState, ofTeam, sync, unlock, whyManual } from "./bwkey";
 import { vaultEntries } from "./connedit";
 import { norm } from "./connsearch";
 import { clientName, shortName } from "./route";
@@ -30,8 +30,8 @@ export type Access = { user: string; password: string } | "retry" | null;
 
 /** Otras entradas de la bóveda para ese mismo equipo. */
 async function others(c: Conn): Promise<BwEntry[]> {
-  if (!bwState().unlocked) return [];
-  const list = await vaultEntries().catch(() => [] as BwEntry[]);
+  if (!bwState(ofTeam(c)).unlocked) return [];
+  const list = await vaultEntries(ofTeam(c)).catch(() => [] as BwEntry[]);
   const dev = norm(shortName(c));
   const client = norm(clientName(c));
   const proto = c.protocol || "ssh";
@@ -53,10 +53,10 @@ async function others(c: Conn): Promise<BwEntry[]> {
 /** Primera vez que rechaza la de Bitwarden: puede que la cambiaran allí. */
 const synced = new Map<string, number>();
 export async function syncOnce(c: Conn): Promise<boolean> {
-  if (c.secretSource !== "bitwarden" || !bwState().unlocked || bwState().offline || used.get(c.id)?.item) return false;
+  if (c.secretSource !== "bitwarden" || !bwState(ofTeam(c)).unlocked || bwState(ofTeam(c)).offline || used.get(c.id)?.item) return false;
   if (Date.now() - (synced.get(c.id) || 0) < 60_000) return false;
   synced.set(c.id, Date.now());
-  return sync(true);
+  return sync(true, ofTeam(c));
 }
 
 /** Pide el acceso. `rejected`: el equipo no aceptó lo de antes. */
@@ -66,7 +66,7 @@ export async function askAccess(c: Conn, rejected: boolean, reason = ""): Promis
   const text = reason || (rejected
     ? key ? "La frase de paso no es correcta." : "El equipo ha rechazado el usuario o la contraseña."
     : key ? `Frase de paso de ${basename(c.keyPath)}.`
-    : why?.code === "locked" ? "Bitwarden está bloqueado."
+    : why?.code === "locked" ? `${why.message}.`
     : why ? `Bitwarden no ha dado la contraseña: ${why.message.replace(/\.$/, "")}.`
     : "");
   const host = (hosts.get(c.id) || []).filter((x) => x.el.isConnected).pop();
@@ -100,8 +100,8 @@ export async function askAccess(c: Conn, rejected: boolean, reason = ""): Promis
       fin("retry");
     };
     const alt = why?.code === "locked"
-      ? h("button", { type: "button", onclick: async () => { if (await unlock()) fin("retry"); } }, "Desbloquear Bitwarden")
-      : why && why.code !== "not_linked" ? h("button", { type: "button", onclick: async () => { await sync(false); fin("retry"); } }, "Reintentar con Bitwarden") : null;
+      ? h("button", { type: "button", onclick: async () => { if (await unlock(ofTeam(c))) fin("retry"); } }, ofTeam(c) ? "Desbloquear la de la empresa" : "Desbloquear Bitwarden")
+      : why && why.code !== "not_linked" ? h("button", { type: "button", onclick: async () => { await sync(false, ofTeam(c)); fin("retry"); } }, "Reintentar con Bitwarden") : null;
     const where = [displayName(clientName(c)), c.protocol === "web" ? c.url || c.host : c.host].filter(Boolean).join(", ");
     const form = h("form.acc", { "aria-label": `Acceso a ${displayName(c.name)}`, onsubmit: (e: Event) => { e.preventDefault(); go(); } },
       h("div", null,
@@ -152,7 +152,7 @@ export async function offerSave(c0: Conn, sure = true) {
   const u = used.get(c0.id);
   const c = app.remote.conns.find((x) => x.id === c0.id);
   if (!u || !c || c.shared || c.temporary || settings.demoMode || settings.noSaveAsk?.includes(c.id)) return;
-  const inBw = u.typed && c.secretSource !== "ask" && (await account()).writable;
+  const inBw = u.typed && c.secretSource !== "ask" && !c.vault && (await account()).writable;
   const newUser = u.user !== c.user;
   if (!newUser && !u.item && !inBw) return;
   used.delete(c.id);

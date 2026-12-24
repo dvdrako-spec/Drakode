@@ -115,7 +115,10 @@ function ring(b: Box, color: string) {
   run(el, [{ transform: "scale(.4)", opacity: 1 }, { transform: "scale(1.5)", opacity: 0 }], 450).then(() => el.remove());
 }
 
-const tabOf = (id: number) => document.querySelector<HTMLElement>(`.tab[data-tab="${id}"]`);
+const tabOf = (id: number) => {
+  const all = [...document.querySelectorAll<HTMLElement>(`[data-tab="${id}"]`)];
+  return all.find((e) => e.offsetWidth) || all[0] || null;
+};
 /** El icono de la pestaña o, sin él (2.4), su punto de conectada. */
 const tileOf = (id: number) => [...(tabOf(id)?.querySelectorAll<HTMLElement>(".ktile, .ticon, .tlive, .close") || [])].find((e) => e.offsetWidth) || null;
 /** Su sitio, con un tamaño que se vea aunque sea un punto. */

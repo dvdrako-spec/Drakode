@@ -1,30 +1,48 @@
 // 2.4: por dónde se llega a cada equipo.
-// - Un cliente entero puede pasar por una conexión SSH: la máquina virtual en
-//   la que está puesta su VPN («Mi MV»).
+// - Un cliente entero puede pasar por una de sus conexiones SSH.
 // - Ruta automática: se prueba directo y, si no llega, por un SSH del mismo
 //   cliente. Se recuerda la que funcionó.
 // Lo que se elige a mano en una conexión manda siempre. Lo guarda routes.rs.
 import { realConn } from "./anon";
 import { api, Conn, Routes } from "./api";
 import { app } from "./app";
-import { bwState } from "./bwkey";
+import { bwState, ofTeam } from "./bwkey";
 import { lastUsed } from "./connstate";
 import { stripClient } from "./group";
 import { displayName } from "./names";
 import { settings } from "./settings";
 import type { MenuItem } from "./ui";
-import { errMsg } from "./util";
+import { errCode, errMsg } from "./util";
 
-let routes: Routes = { clients: {}, learned: {}, bridges: [] };
+let routes: Routes = { clients: {}, learned: {}, retired: false };
 
 export async function loadRoutes() {
   routes = await api.routesGet().then((r) => r || routes).catch(() => routes);
+}
+
+/**
+ * 2.5: ya no se pasa por la máquina virtual («Mi MV» de la 2.4). Una vez, al
+ * arrancar: su conexión va a la papelera y lo que pasaba por ella, a «Automático».
+ */
+export async function retireMachine() {
+  const ids = await api.routesOld();
+  if (!ids) return;
+  const gone = ids.length ? (await api.connList()).filter((c) => ids.includes(c.id)) : [];
+  if (gone.length) await (await import("./trash")).toTrash(gone);
+  await api.routesRetire(ids);
 }
 
 const isSsh = (c: Conn) => (c.protocol || "ssh") === "ssh";
 /** La conexión como está ahora: la que tiene una pestaña puede ser de hace rato. */
 const now = (c: Conn) => app.remote.conns.find((x) => x.id === c.id) || c;
 export const clientName = (c: Conn) => (c.group || "").split("/")[0].trim();
+/** El otro cliente (en minúsculas, como lo guarda la huella) tal como sale en el árbol. */
+export const clientLabel = (key: string) => {
+  const c = app.remote.conns.find((x) => clientKey(clientName(x)) === key);
+  return displayName(c ? clientName(c) : key);
+};
+/** 2.5: aviso si la huella es la del equipo de otro cliente con la misma IP. */
+export const otherClient = (key: string) => (key ? `Esta huella es la del equipo de ${clientLabel(key)} con la misma IP. ¿Tienes puesta la VPN de otro cliente?` : "");
 export const clientKey = (name: string) => name.trim().toLowerCase();
 export const shortName = (c: Conn) => stripClient(displayName(c.name), displayName(clientName(c)));
 
@@ -34,10 +52,11 @@ export function hopOf(c0: Conn): string {
   return c.route || (isSsh(c) ? c.jump : c.via) || "";
 }
 export const hopConn = (c: Conn): Conn | undefined => app.remote.conns.find((x) => x.id === hopOf(c));
-export const isBridge = (id: string) => routes.bridges.includes(id);
-export const bridges = (): Conn[] => app.remote.conns.filter((c) => isBridge(c.id));
-/** El puente (u otra SSH) por el que pasa un cliente entero, o "". */
+/** La conexión SSH por la que pasa un cliente entero, o "". */
 export const clientHop = (client: string) => routes.clients[clientKey(client)] || "";
+
+/** Todas las conexiones por las que pasa algún cliente o equipo. */
+export const hopIds = (): string[] => [...Object.values(routes.clients), ...Object.values(routes.learned)].filter((x): x is string => typeof x === "string");
 
 export function destOf(c0: Conn): { host: string; port: number } {
   const c = realConn(c0);
@@ -47,7 +66,7 @@ export function destOf(c0: Conn): { host: string; port: number } {
       return { host: u.hostname.replace(/^\[|\]$/g, ""), port: Number(u.port) || (u.protocol === "http:" ? 80 : 443) };
     } catch {}
   }
-  return { host: c.host, port: c.port || (c.protocol === "rdp" ? 3389 : 22) };
+  return { host: c.host, port: c.port || (c.protocol === "rdp" ? 3389 : c.protocol === "sql" ? 1433 : 22) };
 }
 
 /** Equipos a los que se les está buscando el camino (no se usan unos a otros). */
@@ -82,9 +101,9 @@ function candidates(c: Conn): Conn[] {
   const client = clientKey(clientName(c));
   if (!client) return [];
   const on = (x: Conn) => app.remote.connected.has(x.id);
-  const quiet = (x: Conn) => on(x) || (lastUsed(x.id) > 0 && (x.auth === "agent" || (x.secretSource === "bitwarden" && !!x.secretRef && bwState().unlocked)));
+  const quiet = (x: Conn) => on(x) || (lastUsed(x.id) > 0 && (x.auth === "agent" || (x.secretSource === "bitwarden" && !!x.secretRef && bwState(ofTeam(x)).unlocked)));
   const rank = (x: Conn) => (on(x) ? 0 : 2) + (x.kind === "mxone" ? 0 : 1);
-  return app.remote.conns.filter((x) => isSsh(x) && x.id !== c.id && clientKey(clientName(x)) === client && !searching.has(x.id) && !passes(x, c.id) && quiet(x)).sort((a, b) => rank(a) - rank(b)).slice(0, 4);
+  return app.remote.conns.filter((x) => isSsh(x) && !x.elevated && x.id !== c.id && clientKey(clientName(x)) === client && !searching.has(x.id) && !passes(x, c.id) && quiet(x)).sort((a, b) => rank(a) - rank(b)).slice(0, 4);
 }
 
 /**
@@ -103,14 +122,14 @@ export async function findRoute(c0: Conn, failed = false): Promise<boolean> {
 }
 
 async function search(c: Conn, failed: boolean): Promise<boolean> {
-  if (settings.autoRoute === false || c.temporary || c.protocol === "cred" || (isSsh(c) ? c.jump : c.via) || isBridge(c.id)) return false;
+  if (settings.autoRoute === false || c.temporary || c.protocol === "cred" || (isSsh(c) ? c.jump : c.via)) return false;
   const known = routes.learned[c.id];
   if (!failed && known !== undefined) return false;
   if (known === undefined && clientHop(clientName(c))) return false;
   const list = candidates(c);
   if (known) await learn(c, null);
   else if (!list.length) return false;
-  // El cliente entero pasa por el puente: no se busca otro camino por fuera.
+  // El cliente entero pasa por una conexión: no se busca otro camino por fuera.
   if (clientHop(clientName(c))) return !!known;
   if (known !== "" && (await direct(c))) {
     await learn(c, "");
@@ -132,11 +151,10 @@ async function search(c: Conn, failed: boolean): Promise<boolean> {
 /** Por qué no se llega, dicho con el punto exacto del camino que falla. */
 export function whyNot(c: Conn, code: string, msg: string): string {
   const d = destOf(c);
-  if (isBridge(c.id)) return code === "timeout" || /timed out|refused|unreachable|no route|10060|10061|10065|tiempo de espera/i.test(msg) ? `${displayName(c.name)} no responde. ¿Está encendida?` : msg;
   const hop = hopConn(c);
   if (hop && code === "via_dest") {
     const n = displayName(hop.name);
-    return isBridge(hop.id) ? `${n} responde, pero no llega a ${d.host}. ¿Has conectado la VPN en ella?` : `${n} responde, pero desde él no se llega a ${d.host}:${d.port}.`;
+    return `${n} responde, pero desde él no se llega a ${d.host}:${d.port}.`;
   }
   return msg;
 }
@@ -152,14 +170,21 @@ export async function openHop(c: Conn, override = "", dest = destOf(c)): Promise
     if (!hop) return { hop, why: "", code: "" };
     const h = app.remote.conns.find((x) => x.id === hop);
     const name = h ? displayName(h.name) : "el equipo por el que pasa";
-    if (!(await app.remote.ensureConnected(hop))) {
+    app.remote.asHop.add(hop);
+    if (!(await app.remote.ensureConnected(hop).finally(() => app.remote.asHop.delete(hop)))) {
       const e = app.remote.lastError.get(hop);
-      return { hop, why: h && isBridge(hop) && e ? whyNot(h, e.code, e.msg) : `No se ha podido abrir ${name}, por donde se llega a este equipo.${e ? ` ${e.msg}` : ""}`, code: e?.code || "" };
+      return { hop, why: `No se ha podido abrir ${name}, por donde se llega a este equipo.${e ? ` ${e.msg}` : ""}`, code: e?.code || "" };
     }
     try {
       await api.routeCheck(hop, dest.host, dest.port);
       return { hop, why: "", code: "" };
     } catch (e) {
+      if (errCode(e) === "hop_down") {
+        // La sesión estaba abierta pero muda: si aún se llega a él, se abre otra.
+        app.remote.connected.delete(hop);
+        if (again) continue;
+        return { hop, why: errMsg(e), code: "hop_down" };
+      }
       if (again && !override && (await findRoute(c, true))) continue;
       return { hop, why: whyNot(c, "via_dest", errMsg(e)), code: "via_dest" };
     }
@@ -175,25 +200,16 @@ export async function setClientHop(client: string, via: string) {
   app.sidebar.connsChanged();
 }
 
-/** Marca o quita un puente. */
-export async function setBridge(id: string, on: boolean) {
-  await api.routeBridge(id, on);
-  await loadRoutes();
-  await app.remote.reloadConns();
-}
-
 /** Menú «Pasar por» de un cliente. */
 export function clientHopMenu(client: string): MenuItem {
   const cur = clientHop(client);
   const mark = (on: boolean, label: string) => `${on ? "✓ " : ""}${label}`;
-  const own = app.remote.conns.filter((c) => isSsh(c) && !isBridge(c.id) && clientKey(clientName(c)) === clientKey(client));
+  const own = app.remote.conns.filter((c) => isSsh(c) && !c.elevated && clientKey(clientName(c)) === clientKey(client));
   return {
     label: "Pasar por",
     items: [
       { label: mark(!cur, "Automático (directo o por su SSH)"), action: () => setClientHop(client, "") },
-      ...[...bridges(), ...own].map((c) => ({ label: mark(cur === c.id, shortName(c)), action: () => setClientHop(client, c.id) })),
-      { separator: true, label: "" },
-      { label: bridges().length ? "Mi máquina virtual…" : "Preparar mi máquina virtual…", action: () => import("./bridge").then((m) => m.openBridge(client)) },
+      ...own.map((c) => ({ label: mark(cur === c.id, shortName(c)), action: () => setClientHop(client, c.id) })),
     ],
   };
 }
@@ -201,7 +217,7 @@ export function clientHopMenu(client: string): MenuItem {
 /** Menú «Pasar por» de una conexión. */
 export function connHopMenu(c0: Conn): MenuItem | null {
   const c = now(c0);
-  if (c.protocol === "cred" || c.temporary || isBridge(c.id)) return null;
+  if (c.protocol === "cred" || c.temporary) return null;
   const own = isSsh(c) ? c.jump : c.via;
   const cur = hopOf(c);
   const set = async (id: string) => {
@@ -211,13 +227,12 @@ export function connHopMenu(c0: Conn): MenuItem | null {
     if (!id) await learn(c, null);
     else await app.remote.reloadConns();
   };
-  const list = [...bridges(), ...app.remote.conns.filter((x) => isSsh(x) && !isBridge(x.id) && x.id !== c.id && clientKey(clientName(x)) === clientKey(clientName(c)) && !passes(x, c.id))];
+  const list = app.remote.conns.filter((x) => isSsh(x) && !x.elevated && x.id !== c.id && clientKey(clientName(x)) === clientKey(clientName(c)) && !passes(x, c.id));
   return {
     label: "Pasar por",
     items: [
       { label: `${own ? "" : "✓ "}Automático${!own && cur ? ` (ahora, ${shortName(app.remote.conns.find((x) => x.id === cur) || c)})` : ""}`, action: () => set("") },
       ...list.map((x) => ({ label: `${own === x.id ? "✓ " : ""}${shortName(x)}`, action: () => set(x.id) })),
-      ...(bridges().length ? [] : [{ separator: true, label: "" }, { label: "Preparar mi máquina virtual…", action: () => import("./bridge").then((m) => m.openBridge(clientName(c))) }]),
     ],
   };
 }

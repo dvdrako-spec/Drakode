@@ -1,4 +1,5 @@
 // Barra de título propia y fila de iconos con tooltip y atajo.
+import { adminLabel } from "./adminshell";
 import { fxOn } from "./effects";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { app } from "./app";
@@ -162,7 +163,7 @@ export function newTabMenu(x: number, y: number) {
     { title: true, label: "Nueva pestaña" },
     { label: "Buscar conexión o pestaña…", key: "Ctrl+K", action: () => import("./palette").then((m) => m.openPalette()) },
     { label: "Terminal PowerShell", key: "Ctrl+Alt+T", action: () => import("./terminal").then((m) => m.openLocalTerminal(app.sidebar.localRoot() || "")) },
-    { label: "PowerShell como administrador (ventana aparte)", action: () => import("./sidebar").then((m) => m.powershellAdmin(app.sidebar.localRoot() || "")) },
+    { label: adminLabel(), action: () => import("./adminshell").then((m) => m.powershellAdmin(app.sidebar.localRoot() || "")) },
     ...(conns.length ? [{ separator: true, label: "" }, ...conns.slice(0, 12).map((c) => ({ label: `Terminal · ${displayName(c.name)}`, key: c.host, action: () => import("./terminal").then((m) => m.openTerminal(c.id)) }))] : []),
     { separator: true, label: "" },
     { label: "Nuevo archivo", key: "Ctrl+N", action: () => app.ws.newFile() },
@@ -333,6 +334,7 @@ export class Toolbar {
     // ----- Herramientas
     cur = tools;
     M(I.search, "Buscar conexión o pestaña…", "Ctrl+K", () => import("./palette").then((m) => m.openPalette()));
+    M(I.grid, "Sesiones abiertas", "Ctrl+Mayús+A", () => import("./overview").then((m) => m.openOverview()));
     if (t?.sessionRef()) M(I.split, "Sacar la pestaña a otra ventana", null, () => import("./detach").then((m) => m.detachTab(t)));
     if (text) M(I.format, "Hash del texto (MD5, SHA-1, SHA-256)…", null, () => { const w = app.ws.view; if (w) import("./npp").then((m) => m.hashDialog(w)); });
     M(I.terminal, "Reproducir una grabación…", null, () => import("./recorder").then((m) => m.pickRecording()));

@@ -24,7 +24,7 @@ async function store(c: Conn, change: Partial<Conn>): Promise<boolean> {
     await app.remote.reloadConns();
     app.sidebar.connsChanged();
     forgetAccess(now.id);
-    if (("user" in change || "host" in change || "url" in change) && now.secretSource === "bitwarden" && now.secretRef) toVault(now.id);
+    if (("user" in change || "host" in change || "url" in change) && now.secretSource === "bitwarden" && now.secretRef && !now.vault) toVault(now.id);
     return true;
   } catch (e) {
     toast(errMsg(e), "error");
@@ -119,22 +119,22 @@ export function editInPlace(cell: HTMLElement, value: string, label: string, sav
 
 // ---------- entradas de Bitwarden (nombre, usuario e IP; nunca la contraseña) ----------
 
-let cache: { at: number; list: Promise<BwEntry[]> } | null = null;
+const caches = new Map<boolean, { at: number; list: Promise<BwEntry[]> }>();
 onBwChange(() => {
-  if (!bwState().unlocked) cache = null;
+  for (const team of [false, true]) if (!bwState(team).unlocked) caches.delete(team);
 });
 
 /** Las entradas de la bóveda (se recuerdan 5 min mientras esté desbloqueada). */
-export function vaultEntries(): Promise<BwEntry[]> {
-  if (!bwState().unlocked) return Promise.resolve([]);
-  if (!cache || Date.now() - cache.at > 5 * 60 * 1000) {
-    const mine = { at: Date.now(), list: api.bwEntries() };
-    cache = mine;
-    mine.list.catch(() => {
-      if (cache === mine) cache = null;
-    });
-  }
-  return cache.list;
+export function vaultEntries(team = false): Promise<BwEntry[]> {
+  if (!bwState(team).unlocked) return Promise.resolve([]);
+  const old = caches.get(team);
+  if (old && Date.now() - old.at <= 5 * 60 * 1000) return old.list;
+  const mine = { at: Date.now(), list: api.bwEntries(team) };
+  caches.set(team, mine);
+  mine.list.catch(() => {
+    if (caches.get(team) === mine) caches.delete(team);
+  });
+  return mine.list;
 }
 
 /**
@@ -230,7 +230,7 @@ export async function linkEntry(c: Conn): Promise<boolean> {
   const e = await pickEntry(c.host && c.protocol !== "web" ? c.host : c.name);
   if (!e) return false;
   // Enlazada a mano: es personal, para que no se pierda al volver a cargar el árbol.
-  const ok = await store(c, { secretSource: "bitwarden", secretRef: e.id, user: c.user || e.user, personal: true });
+  const ok = await store(c, { secretSource: "bitwarden", secretRef: e.id, vault: "", user: c.user || e.user, personal: true });
   if (ok) toast(`«${c.name}» usa ahora la entrada «${e.name}»`);
   return ok;
 }

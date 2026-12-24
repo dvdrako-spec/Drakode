@@ -1,4 +1,5 @@
 // Ajustes (Ctrl+,) y editor de perfiles de logs (maqueta 13).
+import { clientLabel } from "./route";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { DEFAULT_DANGEROUS } from "./danger";
 import { backupCfg } from "./backupcfg";
@@ -169,6 +170,41 @@ class SettingsTab extends CustomTab {
     if (!any) this.body.appendChild(h("p.desc", null, `Nada en Ajustes contiene «${q}».`));
   }
 
+  /** 2.5: recuadro que aprende el atajo que se pulsa. */
+  private keyField(): HTMLElement {
+    const show = () => (settings.globalKey ?? "Ctrl+Alt+K") || "Ninguno";
+    const b = h("button.btn.small.mono", { type: "button", "aria-label": "Atajo para traer Drakode" }, show());
+    const set = async (k: string) => {
+      const { setGlobalKey } = await import("./tray");
+      const old = settings.globalKey;
+      try {
+        await setGlobalKey(k);
+        update({ globalKey: k });
+      } catch (e) {
+        toast(errMsg(e), "error", 7000);
+        setGlobalKey(old ?? "Ctrl+Alt+K").catch(() => {});
+      }
+      b.textContent = show();
+      b.blur();
+    };
+    b.addEventListener("focus", () => (b.textContent = "Pulsa las teclas…"));
+    b.addEventListener("blur", () => (b.textContent = show()));
+    b.addEventListener("keydown", (e) => {
+      if (e.key === "Tab") return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === "Escape") return b.blur();
+      if (e.key === "Delete" || e.key === "Backspace") return void set("");
+      const m = /^(?:Key([A-Z])|Digit(\d)|(F\d{1,2})|(Space))$/.exec(e.code);
+      if (!m) return;
+      const mods = [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift"].filter(Boolean);
+      // Sin Ctrl ni Alt dejaría esa tecla sin usar en todo Windows.
+      if (!e.ctrlKey && !e.altKey) return toast("Tiene que llevar Ctrl o Alt");
+      set([...mods, m[1] || m[2] || m[3] || m[4]].join("+"));
+    });
+    return b;
+  }
+
   private row(label: string, desc: string, control: HTMLElement) {
     this.body.appendChild(h("div.srow", null, h("div.sl", null, h("b", null, label), desc ? h("span", null, desc) : null), control));
   }
@@ -202,9 +238,14 @@ class SettingsTab extends CustomTab {
 
   private general() {
     this.body.append(h("h2", null, "General"), h("p.desc", null, "Aspecto de Drakode."));
+    this.row("Atajo para traer Drakode", "Desde cualquier programa de Windows, trae Drakode y abre el buscador de Ctrl K. Pulsa en el recuadro y luego las teclas; Supr lo quita.", this.keyField());
     this.row("Tema", "Claro, oscuro o el de Windows.", this.select(settings.theme, [["system", "Automático (como Windows)"], ["light", "Claro"], ["dark", "Oscuro"]], (v) => update({ theme: v })));
     this.row("Efecto Mica", "Fondo translúcido de Windows 11 en el marco de la ventana. En Windows 10, en máquinas virtuales o sin tarjeta gráfica se queda el color sólido.", this.toggle(settings.mica, (v) => update({ mica: v })));
     this.row("Efectos animados", "El logo al arrancar, al conectar y si se corta la sesión, la llave de Bitwarden y el ✓ de las subidas. «Automático» los quita solo en máquinas virtuales, en PCs justos y si Windows tiene las animaciones desactivadas.", this.select(settings.effects || "auto", [["auto", "Automático"], ["on", "Siempre"], ["off", "Nunca"]], (v) => update({ effects: v })));
+    const sudo = h("span.meta", null, "…");
+    api.sudoInline().then((on) => (sudo.textContent = on ? "En una pestaña" : "En una ventana aparte")).catch(() => (sudo.textContent = "En una ventana aparte"));
+    this.row("PowerShell como administrador", "Se abre en una pestaña si activas el sudo de Windows 11 en modo «En línea» (versión 24H2 o posterior; está en la configuración de Windows, buscando «sudo»). Windows sigue pidiendo confirmación cada vez. Si no, va en una ventana aparte.",
+      h("div", { style: { display: "flex", gap: "8px", alignItems: "center" } }, sudo, h("button.btn.small", { onclick: () => api.openDevSettings().catch((e) => toast(errMsg(e), "error")) }, "Abrir en Windows")));
     this.row("Letra de la terminal", "También con Ctrl + y Ctrl − dentro de la terminal; Ctrl 0 vuelve a la normal.", this.select(settings.termFontSize, [...new Set([12, 13, 14, 15, 16, 17, 18, 20, 22, 24, settings.termFontSize])].sort((a, b) => a - b).map((n) => [n, n === 15 ? "15 px (normal)" : `${n} px`] as [number, string]), (v) => update({ termFontSize: v })));
     this.row("Destacar comandos con un clic", "Un clic en un comando de la terminal lo destaca con su salida y apaga el resto; Esc vuelve.", this.toggle(settings.termBlocks, (v) => update({ termBlocks: v })));
     this.row("Terminal acelerado por la tarjeta gráfica", "Dibuja la terminal con la GPU (más fluido con mucha salida). «Automático» lo quita solo en máquinas virtuales y PCs sin tarjeta. Se aplica a las terminales nuevas.", this.select(settings.termGpu || "auto", [["auto", "Automático"], ["on", "Siempre"], ["off", "Nunca"]], (v) => update({ termGpu: v })));
@@ -214,7 +255,7 @@ class SettingsTab extends CustomTab {
       await app.remote.reloadConns();
     }));
     this.row("Esconder el árbol al conectar", "La sesión ocupa todo el ancho. El árbol vuelve al acercar el ratón al borde izquierdo, y se deja fijo con su chincheta o con Ctrl+B.", this.toggle(settings.treeAuto !== false, (v) => { update({ treeAuto: v }); app.sidebar.sync(); }));
-    this.row("Ruta automática", "Si no se llega directo a un equipo, prueba por los SSH del mismo cliente y por tu máquina virtual, y recuerda la que funciona.", this.toggle(settings.autoRoute !== false, (v) => update({ autoRoute: v })));
+    this.row("Ruta automática", "Si no se llega directo a un equipo, prueba por los SSH del mismo cliente y recuerda la que funciona.", this.toggle(settings.autoRoute !== false, (v) => update({ autoRoute: v })));
     this.row("Filas del árbol", "Compacta enseña más equipos a la vez.", this.select(settings.rowHeight || "comfy", [["comfy", "Cómoda"], ["compact", "Compacta"]], (v) => update({ rowHeight: v })));
     this.row("Barra lateral", "También con Ctrl+B.", this.toggle(settings.sidebar, (v) => { update({ sidebar: v }); app.sidebar.setVisible(v); }));
     this.row("Mostrar archivos ocultos", "Archivos ocultos y de sistema en el explorador.", this.toggle(settings.showHidden, (v) => { update({ showHidden: v }); app.sidebar.refresh(); }));
@@ -298,18 +339,18 @@ class SettingsTab extends CustomTab {
       if (!list.length) kh.appendChild(h("div.side-note", { style: { padding: "0" } }, "Aún no hay huellas guardadas."));
       for (const k of list) {
         kh.appendChild(h("div.kh-row", null,
-          h("div", null, h("b", null, k.host), k.conns.length ? h("div.meta", null, k.conns.join(", ")) : null),
+          h("div", null, h("b", null, k.host), k.client ? h("span.meta", null, ` · ${clientLabel(k.client)}`) : null, k.conns.length ? h("div.meta", null, k.conns.join(", ")) : null),
           h("div.fp.mono", null, k.fingerprint),
           h("button.btn.small", { "data-tip": "La próxima vez que conectes se volverá a preguntar", onclick: async () => {
             if (!(await confirm(`¿Olvidar la huella de ${k.host}?`, "La próxima conexión pedirá confirmar la huella otra vez.", "Olvidar"))) return;
-            await api.knownHostsRemove(k.host).catch((e) => toast(errMsg(e), "error"));
+            await api.knownHostsRemove(k.host, k.client).catch((e) => toast(errMsg(e), "error"));
             fillKh();
           } }, "Olvidar")));
       }
     }).catch((e) => (kh.textContent = errMsg(e)));
     fillKh();
     this.body.append(h("h3.sh3", null, "Huellas de los servidores (known_hosts)"),
-      h("p.desc", null, "La huella identifica a cada servidor. Si cambia, Drakode avisa antes de conectar. Olvida aquí la de un equipo reinstalado."), kh);
+      h("p.desc", null, "La huella identifica a cada servidor. Si cambia, Drakode avisa antes de conectar. Olvida aquí la de un equipo reinstalado. Cada cliente tiene la suya, aunque dos usen la misma IP."), kh);
   }
 
   /** 1.6: funciones que no se ven salvo que se activen aquí (la pantalla principal queda limpia). */
@@ -385,12 +426,14 @@ class SettingsTab extends CustomTab {
     this.row("Ratón como PuTTY", "En la terminal, seleccionar copia y el clic derecho pega. El menú queda en Ctrl+clic derecho y en el botón ⋯.", this.toggle(settings.puttyMouse, (v) => update({ puttyMouse: v })));
     this.row("Avisar antes de pegar varias líneas", "Para no lanzar varios comandos sin querer.", this.toggle(settings.confirmPaste, (v) => update({ confirmPaste: v })));
     this.row("Al abrir Drakode, volver a abrir las sesiones", "Las terminales, escritorios y webs que tenías abiertos al cerrar (reconectando; Bitwarden da las contraseñas).", this.select(settings.restoreTabs || "ask", [["ask", "Preguntar"], ["always", "Siempre"], ["never", "Nunca"]], (v) => update({ restoreTabs: v })));
-    this.row("Ctrl+Tab entre pestañas del mismo cliente", "Salta solo entre las del cliente de la pestaña activa (MX-ONE, MiCC, web… del mismo cliente). Ctrl+AvPág / Ctrl+RePág recorren todas.", this.toggle(settings.tabCycleClient !== false, (v) => update({ tabCycleClient: v })));
+    this.row("Ctrl+Tab entre pestañas del mismo cliente", "Salta solo entre las del cliente de la pestaña activa (MX-ONE, MiCC, web…). Si mantienes Ctrl, las ves en miniatura y entras al soltar. Ctrl+AvPág / Ctrl+RePág recorren todas.", this.toggle(settings.tabCycleClient !== false, (v) => update({ tabCycleClient: v })));
     this.row("Reconectar sola si se corta", "La terminal vuelve a conectar en la misma pestaña (2 s, 5 s, 10 s…) sin perder lo que había en pantalla.", this.toggle(settings.autoReconnect, (v) => update({ autoReconnect: v })));
     this.row("Escritorio remoto", "En una pestaña de Drakode (se adapta al tamaño, portapapeles, Ctrl+Alt+Supr…) o con el Escritorio remoto de Windows (mstsc).", this.select(settings.rdpMode, [["tab", "En una pestaña"], ["mstsc", "Con mstsc"]], (v) => update({ rdpMode: v })));
     this.row("mstsc en grande", "Cómo sale el Escritorio remoto de Windows: en el monitor donde está Drakode, a pantalla completa o maximizado.", this.select(settings.rdpExternal || "full", [["full", "Pantalla completa"], ["max", "Maximizado"]], (v) => update({ rdpExternal: v })));
     this.row("Si falla el escritorio integrado, abrir mstsc", "Avisa del motivo y abre el Escritorio remoto de Windows por el mismo camino (túnel incluido).", this.toggle(settings.rdpFallback !== false, (v) => update({ rdpFallback: v })));
     this.row("Escritorio remoto con poco ancho de banda", "Para VPN lentas: sin fondo de escritorio, temas ni animaciones y sin HiDPI; el equipo remoto manda mucho menos. También se puede activar en cada sesión (menú ⋯).", this.toggle(!!settings.rdpLowBandwidth, (v) => update({ rdpLowBandwidth: v })));
+    this.row("Quién más está dentro", "Al entrar por SSH, dice si hay otra persona conectada a ese equipo y desde dónde.", this.toggle(settings.whoInside !== false, (v) => update({ whoInside: v })));
+    this.row("Sonido del escritorio remoto", "Lo que suena en el equipo remoto se oye aquí. Se puede quitar en cada sesión (menú ⋯). Con poco ancho de banda no se manda.", this.toggle(settings.rdpSound !== false, (v) => update({ rdpSound: v })));
     this.row("Escritorio remoto nítido en pantallas HiDPI", "Pide la resolución real de la pantalla y la escala de Windows (125 %, 150 %…). Desactívalo si la conexión es lenta.", this.toggle(settings.rdpHiDpi, (v) => update({ rdpHiDpi: v })));
     this.row("Webs de los equipos", "En una pestaña de Drakode (por el SSH del cliente, cookies separadas por cliente, certificados recordados) o en el navegador de Windows.", this.select(settings.webMode, [["tab", "En una pestaña"], ["browser", "En el navegador"]], (v) => update({ webMode: v })));
     {
@@ -487,8 +530,7 @@ class SettingsTab extends CustomTab {
       h("button.btn", { onclick: async () => { await app.remote.editConnection(); this.render(); } }, "Nueva conexión"),
       h("button.btn", { onclick: async () => { const m = await import("./connections"); await m.importConns(); this.render(); } }, "Importar…"),
       h("button.btn", { onclick: async () => { const m = await import("./connections"); await m.exportConns(); } }, "Exportar…"),
-      h("button.btn", { onclick: () => import("./tunnelspanel").then((m) => m.openTunnels()) }, "Túneles…"),
-      h("button.btn", { onclick: () => import("./bridge").then((m) => m.openBridge()) }, "Mi máquina virtual…")));
+      h("button.btn", { onclick: () => import("./tunnelspanel").then((m) => m.openTunnels()) }, "Túneles…")));
     const box = h("div.box");
     if (!app.remote.conns.length) box.appendChild(h("div.side-note", null, "Aún no hay conexiones."));
     for (const c of app.remote.conns) {
@@ -553,7 +595,8 @@ class SettingsTab extends CustomTab {
           h("div", { style: { flexGrow: "1", display: "flex", flexDirection: "column" } }, h("b", null, "Actualizaciones"),
             h("span", { style: { fontSize: "12px", color: "var(--muted)" } }, "Al arrancar se mira si hay una versión nueva en GitHub. Antes de instalarla se comprueba su firma.")),
           this.toggle(settings.autoUpdate, (v) => update({ autoUpdate: v })),
-          h("button.btn.small", { onclick: () => import("./updates").then((m) => m.checkForUpdates(true)) }, "Buscar ahora"))),
+          h("button.btn.small", { onclick: () => import("./updates").then((m) => m.checkForUpdates(true)) }, "Buscar ahora"),
+          h("button.btn.small", { onclick: () => import("./updates").then((m) => m.goBackVersion()) }, "Volver a la versión anterior…"))),
       h("div.box", null,
         h("b", null, "Atajos principales"),
         h("div", { style: { display: "grid", gridTemplateColumns: "180px 1fr", gap: "6px 12px", fontSize: "12.5px" } },
