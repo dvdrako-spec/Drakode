@@ -28,6 +28,7 @@ import type { Entry } from "./bindings/Entry";
 import type { Tunnel } from "./bindings/Tunnel";
 import type { TunnelState } from "./bindings/TunnelState";
 import type { Material } from "./bindings/Material";
+import type { MaterialPeek } from "./bindings/MaterialPeek";
 import type { Routes } from "./bindings/Routes";
 import type { BwAccount } from "./bindings/BwAccount";
 import type { BwSaved } from "./bindings/BwSaved";
@@ -52,7 +53,7 @@ import type { Perms } from "./bindings/Perms";
 import type { KnownHost } from "./bindings/KnownHost";
 export type { Perms, KnownHost };
 export type { ToolStatus, ScDiag, Side, CmpItem, CmpResult, HexChunk };
-export type { Conn, Entry, Tunnel, TunnelState, Material, Routes, BwAccount, BwSaved, ExecOut, Progress, TransferReq, Connected, SyncPlan, SyncAction, SyncProgress, RdmImport, BackupReq, BackupReport };
+export type { Conn, Entry, Tunnel, TunnelState, Material, MaterialPeek, Routes, BwAccount, BwSaved, ExecOut, Progress, TransferReq, Connected, SyncPlan, SyncAction, SyncProgress, RdmImport, BackupReq, BackupReport };
 export type Protocol = Conn["protocol"];
 /** Evento de ratón/teclado para el escritorio remoto (rdp.rs: InputEv). */
 export type RdpInput =
@@ -225,6 +226,8 @@ export const api = {
   routeLearn: (id: string, via: string | null) => invoke<void>("route_learn", { id, via }),
   /** 2.5: lo guardado de un cliente, lo más nuevo primero. */
   clientMaterial: (client: string, names: string[], logs: string) => invoke<Material[]>("client_material", { client, names, logs }),
+  /** 2.5: lo que se ve de uno en su miniatura. */
+  materialPeek: (path: string) => invoke<MaterialPeek>("material_peek", { path }),
   /** 2.5: cómo es la VPN de un cliente: «ok», «corta», «mv» o "" (olvidarlo). */
   routeVpn: (client: string, how: string) => invoke<void>("route_vpn", { client, how }),
   routeHere: (on: boolean) => invoke<void>("route_here", { on }),

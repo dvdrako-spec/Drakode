@@ -9,6 +9,10 @@ import { app } from "./app";
 import { I } from "./icons";
 import { extra, settings } from "./settings";
 import { P } from "./presentstate";
+import { hhmm } from "./connstate";
+import { displayName } from "./names";
+import { CutStrip } from "./cutstrip";
+import { shootWeb } from "./shots";
 import { ask, isDialogOpen, toast } from "./ui";
 import { errCode, errMsg, h, svg } from "./util";
 import { CustomTab, StatusItem } from "./workspace";
@@ -169,6 +173,9 @@ export class WebTab extends CustomTab {
   live() {
     return !!this.label && !this.downSince;
   }
+  downAt() {
+    return this.downSince;
+  }
   where() {
     try {
       return new URL(this.addr.value || this.url).host;
@@ -197,9 +204,14 @@ export class WebTab extends CustomTab {
     this.shown = true;
     this.syncVisible();
     this.place();
+    // Un retrato cuando ya ha cargado, para la vista general y Ctrl+Tab.
+    clearTimeout(this.shotTimer);
+    this.shotTimer = window.setTimeout(() => { if (this.shown && this.visibleNow) shootWeb(this); }, 5000);
   }
+  private shotTimer = 0;
   onHide() {
     this.shown = false;
+    clearTimeout(this.shotTimer);
     this.syncVisible();
   }
   dispose() {
@@ -208,6 +220,7 @@ export class WebTab extends CustomTab {
     this.ro.disconnect();
     window.removeEventListener("resize", this.onWinResize);
     clearInterval(this.pingTimer);
+    clearTimeout(this.shotTimer);
     if (this.label) {
       live.delete(this.label);
       api.webClose(this.label).catch(() => {});
@@ -436,10 +449,20 @@ export class WebTab extends CustomTab {
       this.banner.hidden = true;
     } else if (++this.fails === 2) {
       this.downSince = Date.now();
-      const t = new Date().toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" });
-      this.banner.textContent = `La web de ${this.conn.name} no responde desde las ${t}. Se sigue comprobando cada 30 s.`;
+      const strip = new CutStrip(`${displayName(this.conn.name)} no responde desde las ${hhmm(this.downSince)}`, {
+        onNow: async () => {
+          strip.say("Probando…", -1);
+          await this.ping();
+          if (this.downSince) strip.say(`Sigue sin responder. Se comprueba cada ${PING_EVERY / 1000} s.`);
+        },
+        onClose: () => app.ws.closeTab(this),
+      });
+      strip.say(`Se comprueba cada ${PING_EVERY / 1000} s.`);
+      this.banner.className = "term-banner web-banner has-strip";
+      this.banner.replaceChildren(strip.el);
       this.banner.hidden = false;
-      toast(`La web de ${this.conn.name} no responde`, "error", 6000);
+      // La franja ya lo dice si se está viendo.
+      if (this.group?.active !== this) toast(`La web de ${this.conn.name} no responde`, "error", 6000);
       this.place();
     }
     this.group?.renderTabs();

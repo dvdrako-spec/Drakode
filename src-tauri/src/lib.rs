@@ -406,6 +406,7 @@ pub fn run() {
             routes::route_once,
             routes::route_check,
             material::client_material,
+            material::material_peek,
             sftp::conn_login,
             bwwrite::bw_account,
             bwwrite::bw_logout,

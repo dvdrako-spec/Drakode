@@ -1,10 +1,11 @@
-// 2.0: conexión con pasos visibles. Mientras conecta, en lugar de la pantalla
-// negra, una lista centrada «VPN/túnel → equipo → autenticación → listo» con
-// cada paso en curso, correcto o fallido (eventos «conn-step» del backend).
+// 2.0: conexión con pasos visibles (eventos «conn-step» del backend).
+// 2.5: sobre una línea, «red → equipo → usuario → terminal», con lo que tarda
+// cada uno. Si uno falla, la línea se para ahí.
 // Si falla, el paso dice el motivo y qué hacer, con Reintentar y Ver detalles
 // (diagnóstico paso a paso: nombre, red, puerto y servicio).
 import { logoDraw } from "./logo";
 import { displayName } from "./names";
+import { stripClient } from "./group";
 import { listen } from "@tauri-apps/api/event";
 import { api, Conn } from "./api";
 import { I } from "./icons";
@@ -20,21 +21,24 @@ interface StepEv { id: string; step: StepId; state: "run" | "ok" | "fail"; text:
 const views = new Set<ConnSteps>();
 listen<StepEv>("conn-step", (e) => views.forEach((v) => v.onStep(e.payload)));
 
-const LABEL: Record<StepId, string> = { route: "VPN / túnel", host: "Equipo", auth: "Autenticación", ready: "Listo" };
+const ORDER: StepId[] = ["route", "host", "auth", "ready"];
+const LABEL: Record<StepId, string> = { route: "Red", host: "Equipo", auth: "Usuario", ready: "Terminal" };
+const secs = (ms: number) => `${Math.max(0.1, ms / 1000).toFixed(1).replace(".", ",")} s`;
 
 export class ConnSteps {
   el: HTMLElement;
   private list: HTMLElement;
+  private after: HTMLElement;
   private sub: HTMLElement;
   private actions: HTMLElement;
   private diag: HTMLElement;
-  private steps = new Map<StepId, { state: State; text: string }>();
-  private t0 = 0;
+  private steps = new Map<StepId, { state: State; text: string; at: number; ms: number }>();
 
   private draw: HTMLElement;
 
-  constructor(private conn: Conn, private opts: { onRetry: () => void; icon?: string; /** Pestaña a la que vuela el logo al conectar. */ tab?: number; /** Vuelve tras un corte. */ again?: boolean }) {
+  constructor(private conn: Conn, private opts: { onRetry: () => void; onCancel?: () => void; /** Pestaña a la que vuela el logo al conectar. */ tab?: number; /** Vuelve tras un corte. */ again?: boolean }) {
     this.list = h("ol.cs-list");
+    this.after = h("div.cs-after");
     this.sub = h("div.cs-sub");
     this.actions = h("div.cs-actions");
     this.diag = h("div.cs-diag");
@@ -42,40 +46,44 @@ export class ConnSteps {
     this.el = h("div.cs-wrap", { role: "status", "aria-live": "polite" },
       this.draw,
       h("div.cs-card", null,
-        h("div.cs-head", null, h("div.cs-title", null, displayName(conn.name))),
-        this.sub, this.list, this.diag));
+        h("div.cs-title", null, this.name()),
+        this.sub, this.list, this.after, this.diag));
   }
 
   /** Empieza (o vuelve a empezar) a conectar. */
   start() {
     views.add(this);
-    this.t0 = performance.now();
     const via = this.viaName();
-    this.sub.textContent = `${this.conn.user ? this.conn.user + "@" : ""}${this.conn.host}:${this.conn.port}${via ? " · por " + via : ""}`;
+    this.sub.textContent = this.where();
+    const step = (state: State, text: string) => ({ state, text, at: performance.now(), ms: 0 });
     this.steps.clear();
-    this.steps.set("route", { state: via ? "run" : "skip", text: via ? `Abriendo el paso por ${via}…` : "Conexión directa (la VPN del cliente debe estar conectada)" });
-    this.steps.set("host", { state: via ? "wait" : "run", text: `${this.conn.host}:${this.conn.port}` });
-    this.steps.set("auth", { state: "wait", text: "" });
-    this.steps.set("ready", { state: "wait", text: "" });
+    this.steps.set("route", step(via ? "run" : "skip", via ? "Pasa por aquí" : "Directa"));
+    this.steps.set("host", step(via ? "wait" : "run", `Puerto ${this.conn.port}`));
+    this.steps.set("auth", step("wait", this.conn.user ? `${this.conn.user}${this.conn.auth === "key" ? ", con la clave" : this.conn.auth === "agent" ? ", con el agente SSH" : this.conn.secretSource === "bitwarden" ? ", desde Bitwarden" : ""}` : ""));
+    this.steps.set("ready", step("wait", ""));
     clear(this.diag);
     this.render();
   }
 
   private viaName(): string {
-    return hopConn(this.conn)?.name || "";
+    return displayName(hopConn(this.conn)?.name || "");
   }
+  private client = () => displayName((this.conn.group || "").split("/")[0].trim());
+  private name = () => stripClient(displayName(this.conn.name), this.client());
+  private where = () => [this.client(), `${this.conn.host}${this.conn.port === 22 ? "" : `:${this.conn.port}`}`].filter(Boolean).join(", ");
+  /** El primer punto es por lo que se pasa, y el segundo, el equipo. */
+  private label = (id: StepId) => (id === "route" ? this.viaName() : id === "host" ? this.name() : "") || LABEL[id];
 
   onStep(e: StepEv) {
     if (e.id !== this.conn.id || !this.el.isConnected) return;
     const s = this.steps.get(e.step);
     if (!s) return;
-    // 2.4: el camino puede encontrarse sobre la marcha (ruta automática).
-    const via = this.viaName();
-    this.sub.textContent = `${this.conn.user ? this.conn.user + "@" : ""}${this.conn.host}:${this.conn.port}${via ? " · por " + displayName(via) : ""}`;
+    if (e.state === "run" && s.state !== "run") s.at = performance.now();
+    if (e.state === "ok" && s.state !== "ok") s.ms = performance.now() - s.at;
     s.state = e.state;
-    if (e.text) s.text = e.text;
+    if (e.text && e.state === "fail") s.text = e.text;
     // Lo anterior ya pasó.
-    const order: StepId[] = ["route", "host", "auth", "ready"];
+    const order = ORDER;
     const i = order.indexOf(e.step);
     for (const k of order.slice(0, i)) {
       const p = this.steps.get(k)!;
@@ -83,9 +91,12 @@ export class ConnSteps {
     }
     if (e.state === "ok" && i + 1 < order.length) {
       const n = this.steps.get(order[i + 1])!;
-      if (n.state === "wait") n.state = "run";
+      if (n.state === "wait") {
+        n.state = "run";
+        n.at = performance.now();
+      }
     }
-    if (e.step === "host" && e.state === "ok") s.text = `${this.conn.host} responde en el puerto ${this.conn.port} · ${Math.round(performance.now() - this.t0)} ms`;
+    if (e.step === "host" && e.state === "ok") s.text = "Responde";
     this.render();
   }
 
@@ -178,20 +189,20 @@ export class ConnSteps {
     this.paintLogo();
     clear(this.list);
     clear(this.actions);
-    let failed = false;
+    clear(this.after);
+    // Lo que ha pasado antes del fallo, con su tiempo; lo de después, apagado.
     for (const [id, s] of this.steps) {
-      if (s.state === "skip" && id === "route" && !this.steps.get("route")!.text) continue;
-      const mark = s.state === "ok" ? svg(CHECK) : s.state === "fail" ? svg(CROSS) : s.state === "run" ? h("span.cs-spin") : null;
-      const li = h(`li.cs-step.${s.state}`, null,
-        h("span.cs-dot", null, mark),
-        h("div.cs-body", null,
-          h("div.cs-name", null, LABEL[id]),
-          s.text ? h("div.cs-text", null, s.text) : null,
-          s.state === "fail" && this.hint(id) ? h("div.cs-hint", null, this.hint(id)) : null,
-          s.state === "fail" ? this.actions : null));
-      if (s.state === "fail") failed = true;
-      this.list.appendChild(li);
+      const ok = s.state === "ok" || s.state === "skip";
+      this.list.appendChild(h(`li.cs-step.${s.state === "skip" ? "ok" : s.state}`, { "aria-label": `${this.label(id)}: ${ok ? "bien" : s.state === "fail" ? "ha fallado" : s.state === "run" ? "en curso" : "pendiente"}` },
+        h("i"), h("b", null, this.label(id)),
+        s.text && s.state !== "fail" ? h("span", null, s.text) : null,
+        s.state === "fail" ? h("span", null, "Aquí se ha parado") : null,
+        ok && s.ms ? h("small", null, secs(s.ms)) : null));
     }
+    const bad = [...this.steps].find(([, s]) => s.state === "fail");
+    const failed = !!bad;
+    if (bad) this.after.append(h("p.cs-why", { role: "alert" }, bad[1].text), this.hint(bad[0]) ? h("p.cs-hint", null, this.hint(bad[0])) : "", this.actions);
+    else if (this.opts.onCancel) this.after.append(h("button.btn", { type: "button", onclick: () => this.opts.onCancel!() }, "Cancelar"));
     if (failed) {
       this.actions.append(...[
         h("button.btn.primary.small", { onclick: () => this.opts.onRetry() }, svg(I.retry), "Reintentar"),
@@ -234,6 +245,3 @@ export class ConnSteps {
     }
   }
 }
-
-const CHECK = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 5 5 9-10"/></svg>';
-const CROSS = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>';

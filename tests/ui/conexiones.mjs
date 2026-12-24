@@ -27,7 +27,7 @@ const errors = [];
 /** `hook`: código que ve cada orden antes que mock.js (`c` el nombre, `a` los datos). */
 async function open(name, hook = "", { settings = {}, before = "" } = {}) {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: out ? 2 : 1 });
-  await ctx.addInitScript(`${before};window.__DRAKODE_SETTINGS__ = ${JSON.stringify({ theme: "dark", termGpu: "off", ...settings })};\n${mock}
+  await ctx.addInitScript(`${before};window.__DRAKODE_SETTINGS__ = ${JSON.stringify({ theme: process.env.THEME || "dark", termGpu: "off", ...settings })};\n${mock}
 (() => {
   const old = window.__TAURI_INTERNALS__.invoke;
   window.__calls = [];
@@ -376,16 +376,143 @@ const tests = {
     await p.keyboard.press("Control+Shift+A");
     await ov.locator("section", { hasText: "Hospital Norte" }).getByRole("button").first().click();
     await ov.waitFor({ state: "detached" });
-    await p.waitForFunction(() => document.querySelector(".tab.active")?.textContent.includes("MX-ONE"));
+    await p.waitForFunction(() => document.querySelector(".tb-crumbs .here")?.textContent.includes("MX-ONE"));
     await p.locator(".conn-tree .conn-folder", { hasText: "Cliente Ejemplo" }).first().locator(".label").click();
-    await p.locator(".cp-mat").first().waitFor();
-    assert.equal(await p.locator(".cp-mat").count(), 5);
-    await p.locator(".cp-mat").last().scrollIntoViewIfNeeded();
+    // Pase de acceso: los datos de la VPN, con su botón de copiar.
+    const pass = p.locator(".pass");
+    await pass.getByText("vpn.cliente.example").waitFor();
+    assert.match(await pass.textContent(), /10443.*ANA.*FortiToken/s);
+    await pass.getByRole("button", { name: "Copiar puerto" }).click();
+    await p.toast("Puerto en el portapapeles").waitFor();
+    await p.shot("pase");
+    // Material: lo último en la página, y todo por días en su pestaña.
+    await p.locator(".cp-material .mat-item").last().scrollIntoViewIfNeeded();
+    await p.locator(".cp-material .mat-item .th img").first().waitFor();
+    assert.equal(await p.locator(".cp-material .mat-item").count(), 3);
     await p.shot("material");
     await p.getByRole("button", { name: "Ver todo (6)" }).click();
-    await p.locator(".mat-list .cp-mat").nth(5).waitFor();
-    await p.waitForTimeout(400);
+    const mat = p.locator(".mat-page");
+    await mat.getByText("Grabación, 4 min").waitFor();
+    assert.equal(await mat.locator(".mat-item").count(), 6);
+    assert.equal(await mat.locator("h2").count(), 6, "un título por día");
+    await p.waitForTimeout(300);
     await p.shot("material-todo");
+    await mat.getByRole("button", { name: "Capturas" }).click();
+    assert.equal(await mat.locator(".mat-item").count(), 2);
+    await p.context().close();
+  },
+
+  // 2.5: la ruta en el título, Ctrl+Tab con miniaturas y la franja del corte.
+  async ruta() {
+    const p = await open("ruta", `if (c === "rdp_connect") return 7; if (c === "sftp_connect" && window.__slow) await new Promise((r) => setTimeout(r, window.__slow));
+      if (c === "sftp_connect" && window.__off) throw { code: "timeout", message: "sin respuesta" }`);
+    assert.equal(await p.locator(".tb-crumbs button").count(), 0, "sin nada abierto no hay ruta");
+    // Los pasos, sobre una línea.
+    await p.evaluate(() => { window.__slow = 900; });
+    await p.conn("10.40.0.10").dblclick();
+    await has(p, ".cs-step.run b", "MX-ONE");
+    await p.waitForTimeout(250);
+    await p.shot("pasos");
+    const tops = await p.locator(".cs-step").evaluateAll((l) => l.map((e) => e.getBoundingClientRect().top));
+    assert.equal(new Set(tops).size, 1, "todos en la misma línea");
+    await p.waitForSelector(".cs-wrap", { state: "detached" });
+    await p.evaluate(() => { window.__slow = 0; });
+    const here = p.locator(".tb-crumbs .here");
+    assert.match(await p.locator(".tb-crumbs").textContent(), /Hospital Norte.*MX-ONE/);
+    assert.equal(await p.locator(".tb-tabs").isVisible(), false);
+    for (const ip of ["10.129.10.10", "10.129.10.31"]) {
+      await p.conn(ip).dblclick();
+      await p.waitForTimeout(400);
+    }
+    await p.evaluate(() => [1, 2, 3].forEach((id) => window.__DRAKODE_MOCK__.emit("term", { id, kind: "data", data: btoa("admin@equipo:/var/log$ uptime\r\n 10:02 up 41 days, load average: 0.12\r\nadmin@equipo:/var/log$ ") })));
+    await here.click();
+    const far = p.locator(".menu button", { hasText: "Abiertas en otros clientes" });
+    assert.match(await far.textContent(), /1/);
+    assert.equal(await p.locator(".menu button.current").count(), 1);
+    await p.shot("menu");
+    await far.hover();
+    await p.locator(".menu button", { hasText: "MX-ONE · Hospital Norte" }).click();
+    await has(p, ".tb-crumbs", "Hospital Norte");
+    await p.locator(".tb-crumbs button").first().click();
+    await p.shot("clientes");
+    await p.locator(".menu button", { hasText: "Cliente Ejemplo" }).click();
+    await has(p, ".tb-crumbs", "Cliente Ejemplo");
+
+    // Un toque rápido cambia sin enseñar nada; manteniendo Ctrl se ven y se entra al soltar.
+    const now = () => here.textContent();
+    const a = await now();
+    await p.keyboard.press("Control+Tab");
+    const b = await now();
+    assert.notEqual(a, b);
+    assert.equal(await p.locator(".sw").count(), 0);
+    await p.keyboard.down("Control");
+    await p.keyboard.press("Tab");
+    await p.locator(".sw .sw-card.on").waitFor();
+    assert.equal(await now(), b, "no se cambia hasta soltar");
+    await p.waitForTimeout(150);
+    await p.shot("ctrl-tab");
+    await p.keyboard.press("ArrowDown");
+    await has(p, ".sw p", "Hospital Norte");
+    await p.keyboard.up("Control");
+    await p.waitForSelector(".sw", { state: "detached" });
+    await has(p, ".tb-crumbs", "Hospital Norte");
+
+    // Se corta: franja con cuenta atrás, sin tapar la sesión ni avisar en la esquina.
+    const strip = p.locator(".cut-strip");
+    await p.evaluate(() => { window.__off = true; window.__DRAKODE_MOCK__.emit("term", { id: 1, kind: "closed", dropped: true }); });
+    await strip.getByText(/MX-ONE se ha cortado a las \d\d:\d\d/).waitFor();
+    assert.match(await strip.textContent(), /Se vuelve a probar en \d+ s, en la misma carpeta/);
+    await p.waitForTimeout(300);
+    await p.shot("corte");
+    assert.equal(await p.locator(".toast").count(), 0);
+    await strip.getByRole("button", { name: "Probar ahora" }).click();
+    await has(p, ".cut-strip", "en 5 s");
+    assert.equal(await p.locator(".cs-wrap").count(), 0, "al reintentar no se tapa la sesión");
+    await p.keyboard.press("Control+Shift+A");
+    await p.locator(".ov-card.cut", { hasText: "Cortada a las" }).waitFor();
+    await p.shot("vista-cortada");
+    await p.keyboard.press("Escape");
+    await p.evaluate(() => { window.__off = false; });
+    await strip.getByRole("button", { name: "Probar ahora" }).click();
+    await has(p, ".term-banner", "Conexión recuperada");
+    assert.equal(await strip.count(), 0);
+    // Y otra vez: ahora se cierra la pestaña desde la franja.
+    await p.evaluate(() => window.__DRAKODE_MOCK__.emit("term", { id: 4, kind: "closed", dropped: true }));
+    await strip.getByRole("button", { name: "Cerrar" }).click();
+    await strip.waitFor({ state: "detached" });
+    // El que quiera las pestañas las tiene en Ajustes.
+    await p.context().close();
+    const q = await open("pestanas", "", { settings: { tabsBar: "tabs" } });
+    await q.conn("10.129.10.10").dblclick();
+    await q.locator(".tb-tabs .tab.active").waitFor();
+    assert.equal(await q.locator(".tb-crumbs").isVisible(), false);
+    await q.context().close();
+  },
+
+  // 2.5: si no llega, la línea se para en ese paso; y el escritorio remoto cortado, con la misma franja.
+  async parada() {
+    const p = await open("parada", `if (c === "rdp_connect") { window.__rdp = (window.__rdp || 6) + 1; return window.__rdp; }
+      if (c === "sftp_connect") throw { code: "timeout", message: "Sin respuesta de 10.40.0.10:22 (tiempo de espera agotado)" }; if (c === "test_probe") return { ok: false, ms: 0, error: "no" }`);
+    await p.conn("10.40.0.10").dblclick();
+    await has(p, ".cs-step.fail b", "MX-ONE");
+    await has(p, ".cs-why", "Sin respuesta");
+    await p.getByRole("button", { name: "Conectar cuando responda" }).waitFor();
+    await p.waitForTimeout(300);
+    await p.shot("ssh");
+    await p.conn("10.40.0.21").dblclick();
+    await p.waitForFunction(() => window.__rdp === 7);
+    const ev = (e) => p.evaluate((x) => window.__DRAKODE_MOCK__.emit("rdp", x), e);
+    await p.waitForTimeout(200);
+    await ev({ id: 7, kind: "connected", width: 1280, height: 720, text: "" });
+    await p.waitForSelector(".rdp-overlay", { state: "hidden" });
+    await ev({ id: 7, kind: "closed", dropped: true, text: "se perdió la red" });
+    await p.locator(".cut-strip", { hasText: "InAttend se ha cortado a las" }).waitFor();
+    await p.shot("rdp");
+    await p.getByRole("button", { name: "Probar ahora" }).click();
+    await p.waitForFunction(() => window.__rdp === 8);
+    await p.waitForTimeout(200);
+    await ev({ id: 8, kind: "connected", width: 1280, height: 720, text: "" });
+    await p.locator(".cut-strip").waitFor({ state: "detached" });
     await p.context().close();
   },
 

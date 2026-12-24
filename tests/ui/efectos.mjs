@@ -61,7 +61,7 @@ const browser = await chromium.launch();
 const errors = [];
 async function open(cfg, extra = "", ctxOpts = {}) {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 760 }, deviceScaleFactor: out ? 2 : 1, ...ctxOpts });
-  await ctx.addInitScript(`${extra};window.__DRAKODE_SETTINGS__ = ${JSON.stringify({ theme: "dark", termGpu: "off", bitwarden: { server: "https://vault.bitwarden.com", cli: "", email: "a@b.c" }, ...cfg })};\n${mock}`);
+  await ctx.addInitScript(`${extra};window.__DRAKODE_SETTINGS__ = ${JSON.stringify({ theme: "dark", tabsBar: "tabs", termGpu: "off", bitwarden: { server: "https://vault.bitwarden.com", cli: "", email: "a@b.c" }, ...cfg })};\n${mock}`);
   const p = await ctx.newPage();
   p.setDefaultTimeout(15000);
   p.on("pageerror", (e) => errors.push(e.message));
@@ -131,7 +131,7 @@ await Promise.all([
     await p.waitForSelector(".fx-drop", { state: "detached" });
     // El aviso se repinta cada segundo con la cuenta atrás: se mira y se pulsa de una vez.
     const free = await p.waitForFunction(() => {
-      const b = [...document.querySelectorAll(".term-banner button")].find((x) => /Reconectar/.test(x.textContent));
+      const b = [...document.querySelectorAll(".term-banner button")].find((x) => /Probar ahora|Reconectar/.test(x.textContent));
       if (!b) return null;
       const r = b.getBoundingClientRect();
       const top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);

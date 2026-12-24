@@ -37,7 +37,7 @@
   ];
   const cred = (id, name, kind, note) => ({ id, name: `Cliente Ejemplo > ${name}`, kind, note });
   store["bw-access"] = [{
-    client: "Cliente Ejemplo", text: "",
+    client: "Cliente Ejemplo", text: "VPN FortiClient\n  https://vpn.cliente.example:10443\n  Acepta el aviso de FortiToken en el móvil.\n  Abre MX-ONE. El resto de equipos pasa por él.",
     entries: [cred("v1", "FORTICLIENT - ANA - VPN", "VPN", true)],
     creds: [cred("k1", "MICC CONSOLA - ADMIN - .EXE", ".EXE", true), cred("k2", "MICC DATOS - SA - SQL", "SQL", false), cred("k3", "CENTRALITA - ADMIN - WEB", "WEB", true)],
   }];
@@ -100,6 +100,17 @@
     bw_team_clear: () => { team = []; return null; },
     conn_delete_many: ({ ids }) => { let n = 0; for (const id of ids) { const i = conns.findIndex((c) => c.id === id); if (i >= 0) { conns.splice(i, 1); n++; } } return n; },
     client_material: ({ client }) => client !== "Cliente Ejemplo" ? [] : [["captura", "MX-ONE 2026-12-20.png"], ["grabacion", "Incidencia 4512.cast"], ["salida", "MX-ONE - version.txt"], ["informe", "Intervención 20-12.md"], ["registro", "MX-ONE_10.129.10.10.log"], ["captura", "MiCC 2026-12-18.png"]].map(([kind, name], i) => ({ kind, name, path: `C:\\Users\\prueba\\Documents\\Drakode\\${name}`, size: 2048 * (i + 1), at: 1766200000 - i * 86400 })),
+    material_peek: ({ path }) => {
+      if (/\.png$/.test(path)) {
+        const c = document.createElement("canvas");
+        c.width = 1280; c.height = 720;
+        const g = c.getContext("2d");
+        g.fillStyle = "#23405c"; g.fillRect(0, 0, 1280, 60); g.fillStyle = "#fafafa"; g.fillRect(0, 60, 1280, 660);
+        g.fillStyle = "#333"; g.font = "28px sans-serif"; for (let i = 0; i < 9; i++) g.fillText(`Usuario ${2101 + i}     Activo`, 40, 130 + i * 62);
+        return { image: c.toDataURL().split(",")[1], text: "", secs: 0 };
+      }
+      return { image: "", text: "admin@mxone:~$ systemctl --failed\n  UNIT           LOAD   ACTIVE SUB\n  snmpd.service  loaded failed failed\nadmin@mxone:~$ sudo systemctl restart snmpd", secs: /\.cast$/.test(path) ? 245 : 0 };
+    },
     bridge_script: () => "# Texto de prueba\nWrite-Host 'Listo'",
     conn_login: () => null,
     bw_account: () => account,

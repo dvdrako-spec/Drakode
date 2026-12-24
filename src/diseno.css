@@ -34,8 +34,8 @@
 .side-main:focus-within, .main:focus-within { border-color: var(--border-strong); }
 .cc-link, .md-preview a { text-decoration: underline; text-underline-offset: 2px; }
 .cicon.folder { color: var(--c); }
-.bar > i, .tb-tasks .tt-bar i, .tab .tprog::after { background: var(--c); }
-.tab .tprog { background: color-mix(in srgb, var(--c) 24%, transparent); }
+.bar > i, .tb-tasks .tt-bar i, [data-tab] .tprog::after { background: var(--c); }
+[data-tab] .tprog { background: color-mix(in srgb, var(--c) 24%, transparent); }
 
 /* ---------- marco de la ventana: el color del cliente ---------- */
 :root.dark.has-client { --frame: color-mix(in srgb, var(--c) 22%, #232529); }

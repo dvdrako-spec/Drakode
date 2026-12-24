@@ -82,6 +82,8 @@ export interface Settings {
   rdpMode: "tab" | "mstsc";
   /** mstsc (1.8): a pantalla completa o maximizado, en el monitor de Drakode. */
   rdpExternal?: "full" | "max";
+  /** 2.5: en la barra de título, la ruta (cliente / sede / equipo) o las pestañas. */
+  tabsBar?: "ruta" | "tabs";
   /** Ctrl+Tab solo entre pestañas del mismo cliente (1.8). */
   tabCycleClient?: boolean;
   /** Si falla el escritorio remoto integrado, abrir mstsc solo (1.8). */

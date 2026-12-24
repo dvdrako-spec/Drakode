@@ -6,7 +6,10 @@ import { listen } from "@tauri-apps/api/event";
 import { availableMonitors, getCurrentWindow, PhysicalPosition, PhysicalSize } from "@tauri-apps/api/window";
 import { api, Conn, RdpInput } from "./api";
 import { app } from "./app";
-import { flyToTab, fxOn, logoMark } from "./effects";
+import { dropScene, flyToTab, fxOn, logoMark } from "./effects";
+import { CutStrip, cutTitle } from "./cutstrip";
+import { stripClient } from "./group";
+import { displayName } from "./names";
 import { extra, settings } from "./settings";
 import { I } from "./icons";
 import { ask, MenuItem, modal, toast } from "./ui";
@@ -234,7 +237,7 @@ export class RdpTab extends CustomTab {
     this.unhost();
     clearTimeout(this.stableTimer);
     clearTimeout(this.resizeTimer);
-    clearTimeout(this.reconnectTimer);
+    this.dropTimers();
     this.ro.disconnect();
     rdpTabs.delete(this);
     if (this.rdpId) {
@@ -259,14 +262,15 @@ export class RdpTab extends CustomTab {
   }
 
   async connect(password?: string, accept?: string): Promise<void> {
-    clearTimeout(this.reconnectTimer);
+    this.dropTimers();
     clearTimeout(this.stableTimer);
     const seq = ++this.seq;
     const stale = () => seq !== this.seq || this.userClosed;
     this.lastSize = "";
     this.phase = "connecting";
     this.paint();
-    this.showOverlay(this.attempt ? `Reconectando con ${this.conn.name}… (intento ${this.attempt})` : `Conectando con ${this.conn.name}…`);
+    if (this.strip) this.strip.say("Volviendo a conectar…", -1);
+    else this.showOverlay(this.attempt ? `Reconectando con ${this.conn.name}… (intento ${this.attempt})` : `Conectando con ${this.conn.name}…`);
     // 2.4: por dónde se llega (directo, por el SSH del cliente o por la máquina virtual).
     const way = await openHop(this.conn);
     if (stale()) return;
@@ -349,6 +353,7 @@ export class RdpTab extends CustomTab {
   }
 
   reconnectNow() {
+    this.dropStrip();
     this.attempt = 0;
     this.rerouted = false;
     if (this.rdpId) {
@@ -372,8 +377,46 @@ export class RdpTab extends CustomTab {
     this.attempt++;
     this.phase = "closed";
     this.paint();
-    this.showOverlay(`Se cortó la conexión (${why}). Reconectando en ${s} s…`, true, first);
+    if (first || this.strip) {
+      this.showCut(s, why, first);
+      return;
+    }
+    this.showOverlay(`No responde (${why}). Se vuelve a probar en ${s} s…`, true);
     this.reconnectTimer = window.setTimeout(() => this.connect(), s * 1000);
+  }
+
+  /** 2.5: la franja del corte: lo último que se veía sigue detrás, apagado. */
+  private strip: CutStrip | null = null;
+  private stripTimer = 0;
+  private showCut(secs: number, why: string, first: boolean) {
+    if (!this.strip) {
+      const name = stripClient(displayName(this.conn.name), displayName((this.conn.group || "").split("/")[0].trim()));
+      this.strip = new CutStrip(cutTitle(name, this.cutAt), { onNow: () => { this.dropTimers(); this.connect(); }, onClose: () => app.ws.closeTab(this) });
+      this.strip.el.title = why;
+      this.host.append(this.strip.el);
+      this.host.classList.add("is-cut");
+    }
+    this.overlay.hidden = true;
+    if (first && this.group?.active === this) dropScene(this.host, true);
+    const end = Date.now() + secs * 1000;
+    const show = () => {
+      const ms = Math.max(0, end - Date.now());
+      this.strip?.say(`Se vuelve a probar en ${Math.ceil(ms / 1000)} s.`, ms / (secs * 1000));
+    };
+    show();
+    this.dropTimers();
+    this.stripTimer = window.setInterval(show, 250);
+    this.reconnectTimer = window.setTimeout(() => { this.dropTimers(); this.connect(); }, secs * 1000);
+  }
+  private dropTimers() {
+    clearInterval(this.stripTimer);
+    clearTimeout(this.reconnectTimer);
+  }
+  private dropStrip() {
+    this.dropTimers();
+    this.strip?.el.remove();
+    this.strip = null;
+    this.host.classList.remove("is-cut");
   }
 
   onEvent(e: RdpEvent) {
@@ -401,6 +444,7 @@ export class RdpTab extends CustomTab {
         this.rdpId = 0;
         this.phase = "closed";
         this.cut = this.justCut = !!e.dropped && !this.userClosed;
+        if (this.cut) this.cutAt = Date.now();
         this.paint();
         if (this.userClosed) return;
         if (e.dropped) this.scheduleReconnect(e.text || "sin respuesta");
@@ -430,6 +474,10 @@ export class RdpTab extends CustomTab {
   }
 
   private cut = false;
+  private cutAt = 0;
+  downAt() {
+    return this.cut ? this.cutAt : 0;
+  }
   /** Se acaba de cortar: el logo se deshace una vez, no en cada reintento. */
   private justCut = false;
   isCut() {
@@ -442,15 +490,17 @@ export class RdpTab extends CustomTab {
     app.ws.changed();
   }
 
-  private showOverlay(text: string, withCancel = false, cutNow = false) {
+  private showOverlay(text: string, withCancel = false) {
+    this.dropStrip();
     clear(this.overlay);
-    this.overlay.append(h("div.rdp-msg", null, fxOn() ? logoMark(cutNow ? "undo" : "draw") : h("div.spinner"), h("div", null, text),
+    this.overlay.append(h("div.rdp-msg", null, fxOn() ? logoMark("draw") : h("div.spinner"), h("div", null, text),
       withCancel ? h("button.btn.small", { onclick: () => { clearTimeout(this.reconnectTimer); this.closedOverlay("Reconexión cancelada."); } }, "Cancelar") : null));
     this.overlay.hidden = false;
   }
 
   private closedOverlay(text: string, ...extra: HTMLElement[]) {
     this.phase = "closed";
+    this.dropStrip();
     this.paint();
     clear(this.overlay);
     this.overlay.append(h("div.rdp-msg", null, h("div", null, text),
@@ -487,6 +537,7 @@ export class RdpTab extends CustomTab {
   }
 
   private hideOverlay() {
+    this.dropStrip();
     this.overlay.hidden = true;
   }
 

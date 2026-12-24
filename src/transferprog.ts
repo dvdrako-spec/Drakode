@@ -11,9 +11,9 @@ export function setTransferFrac(f: number | null, ok = false) {
   if (changed) {
     import("./app").then(({ app }) => {
       app.ws?.groups.forEach((g) => g.renderTabs());
-      if (f === null && ok) document.querySelectorAll<HTMLElement>(".tab .tprog").forEach((el) => transferDone(Number(el.closest<HTMLElement>(".tab")!.dataset.tab)));
+      if (f === null && ok) new Set([...document.querySelectorAll<HTMLElement>("[data-tab] .tprog")].map((el) => Number(el.closest<HTMLElement>("[data-tab]")!.dataset.tab))).forEach((id) => transferDone(id));
     }).catch(() => {});
     return;
   }
-  document.querySelectorAll<HTMLElement>(".tab .tprog").forEach((el) => el.style.setProperty("--prog", String(f ?? 0)));
+  document.querySelectorAll<HTMLElement>("[data-tab] .tprog").forEach((el) => el.style.setProperty("--prog", String(f ?? 0)));
 }

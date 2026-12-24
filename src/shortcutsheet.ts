@@ -16,7 +16,7 @@ const SHEET: [string, [string, string][]][] = [
   ]],
   ["Pestañas", [
     ["Ctrl+Mayús+A", "Ver todas las sesiones abiertas a la vez, por cliente"],
-    ["Ctrl+Tab", "Siguiente pestaña (Mayús: anterior)"],
+    ["Ctrl+Tab", "Siguiente pestaña (Mayús: anterior). Con Ctrl mantenido, en miniatura; ↓ pasa a otro cliente"],
     ["Ctrl+RePág / AvPág", "Pestaña anterior o siguiente del mismo cliente"],
     ["Ctrl+W", "Cerrar la pestaña (en la terminal: Ctrl+Mayús+W)"],
     ["Ctrl+Mayús+T", "Volver a abrir la última pestaña cerrada"],

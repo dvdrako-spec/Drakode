@@ -112,6 +112,10 @@ export abstract class Tab {
   isCut(): boolean {
     return false;
   }
+  /** 2.5: cuándo se cortó (0 si no lo está). */
+  downAt(): number {
+    return 0;
+  }
   /** 2.1: marca actividad si la pestaña no se está viendo; repinta solo al cambiar. */
   noteActivity(error: boolean) {
     if (this.group?.active === this) return;

@@ -1,4 +1,5 @@
 // Pestañas, grupos (editor dividido), edición y guardado.
+import { step as stepTab } from "./switcher";
 import { keepShot } from "./inicio";
 import { writeClip } from "./clip";
 import { Annotation, ChangeSet, EditorState } from "@codemirror/state";
@@ -1367,16 +1368,8 @@ export class Workspace {
    * Ctrl+AvPág / Ctrl+RePág recorren todas.
    */
   cycleTab(dir: 1 | -1, all = false) {
-    const cur = this.active;
-    const client = cur && !all && settings.tabCycleClient !== false ? this.clientOf(cur) : "";
-    if (cur && client) {
-      const mine = this.allTabs().filter((t) => this.clientOf(t) === client);
-      if (mine.length > 1) {
-        const i = mine.indexOf(cur);
-        this.activate(mine[(i + dir + mine.length) % mine.length]);
-        return;
-      }
-    }
+    // 2.5: con miniaturas mientras se mantiene Ctrl; se entra al soltar.
+    if (!all) return stepTab(dir);
     const g = this.focused;
     if (!g.active || g.tabs.length < 2) return;
     const i = g.tabs.indexOf(g.active);

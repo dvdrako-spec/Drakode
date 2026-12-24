@@ -26,7 +26,8 @@ import { colorCommand, MORE_RE, OutputHighlighter, palette, splitPrompt } from "
 import { markFailed, markOk } from "./connstate";
 import { accessHost } from "./access";
 import { hopConn } from "./route";
-import { endTask, setTask } from "./tasks";
+import { CutStrip, cutTitle } from "./cutstrip";
+import { stripClient } from "./group";
 import { displayName } from "./names";
 import { Blocks } from "./termblocks";
 import { findRegex, loosePattern } from "./termfind";
@@ -329,8 +330,18 @@ export class TerminalTab extends CustomTab {
     return this.state === "connecting";
   }
   private cut = false;
+  private cutAt = 0;
   isCut() {
     return this.cut;
+  }
+  downAt() {
+    return this.cut ? this.cutAt : 0;
+  }
+  private setCut(on: boolean) {
+    if (on && !this.cut) this.cutAt = Date.now();
+    this.cut = on;
+    this.el.classList.toggle("is-cut", on);
+    if (!on) this.strip = null;
   }
   quick(): QuickAction[] {
     const out: QuickAction[] = [];
@@ -617,13 +628,17 @@ export class TerminalTab extends CustomTab {
     if (this.disposed) return;
     this.state = "connecting";
     this.decoder = new TextDecoder("utf-8");
-    this.setBanner(this.mode === "local" ? "Abriendo PowerShell…" : "");
+    if (!this.quiet) this.setBanner(this.mode === "local" ? "Abriendo PowerShell…" : "");
     if (this.mode !== "local") {
       // 2.0: pasos visibles mientras conecta (túnel → equipo → autenticación → listo).
-      if (this.mode === "ssh" && !app.remote.connected.has(this.conn.id)) {
+      if (this.quiet) {
+        // Volviendo de un corte: lo dice la franja, sin tapar la sesión.
+        this.steps?.dispose();
+        this.steps = null;
+      } else if (this.mode === "ssh" && !app.remote.connected.has(this.conn.id)) {
         const { ConnSteps } = await import("./connsteps");
         this.steps?.dispose();
-        this.steps = new ConnSteps(this.conn, { onRetry: () => this.start(), tab: this.id, again: this.cut });
+        this.steps = new ConnSteps(this.conn, { onRetry: () => this.start(), onCancel: () => app.ws.closeTab(this), tab: this.id, again: this.cut });
         this.el.appendChild(this.steps.el);
         this.steps.start();
       } else this.setBanner(`Conectando con ${this.conn.host}:${this.conn.port}…`);
@@ -635,7 +650,7 @@ export class TerminalTab extends CustomTab {
         markFailed(this.conn.id, "No se ha conectado");
         const err = app.remote.lastError.get(this.conn.id);
         if (this.steps) this.steps.fail(err?.msg || "Cancelado o sin respuesta", err?.code || "");
-        else this.setBanner("No se ha conectado. Pulsa Intro aquí o «Reintentar».", "error", ["Reintentar", () => this.start()]);
+        else if (!this.quiet) this.setBanner("No se ha conectado. Pulsa Intro aquí o «Reintentar».", "error", ["Reintentar", () => this.start()]);
         this.group?.renderTabs();
         return;
       }
@@ -661,12 +676,12 @@ export class TerminalTab extends CustomTab {
       this.logFile = r.log;
       live.set(this.termId, this);
       this.state = "open";
-      this.cut = false;
-      endTask(`reconnect-${this.n}`);
+      const back = this.cut;
+      this.setCut(false);
       if (this.mode === "ssh") markOk(this.conn.id);
       if (this.backTo) this.goBack();
       this.pollTunnels();
-      const msg = this.mode === "local" ? "PowerShell de este equipo" : this.mode === "tail" ? `Siguiendo ${this.tailPath} en directo (no se descarga). Ctrl+C lo para.` : `Conectado a ${this.conn.host}:${this.conn.port}`;
+      const msg = this.mode === "local" ? "PowerShell de este equipo" : this.mode === "tail" ? `Siguiendo ${this.tailPath} en directo (no se descarga). Ctrl+C lo para.` : `${back ? "Conexión recuperada" : "Conectado"} a ${this.conn.host}:${this.conn.port}`.replace("recuperada a", "recuperada con");
       if (this.guarded()) {
         // En producción el aviso se queda visible.
         this.setBanner(`${msg} · EQUIPO EN PRODUCCIÓN: se pide confirmación antes de reboot, rm, kill…${this.logFile ? " · se registra la sesión" : ""}`, "error");
@@ -739,7 +754,7 @@ export class TerminalTab extends CustomTab {
       this.state = "closed";
       this.checkAsk();
       if (ev.dropped && this.mode !== "local") {
-        this.cut = true;
+        this.setCut(true);
         this.backTo = this.promptDir();
         if (this.group?.active === this) dropScene(this.el, settings.autoReconnect);
       }
@@ -748,7 +763,7 @@ export class TerminalTab extends CustomTab {
         this.autoReconnect(0);
       } else if (ev.dropped) {
         this.term.write("\r\n\x1b[33m[se cortó la conexión · pulsa Intro para reconectar]\x1b[0m\r\n");
-        this.setBanner("Se cortó la conexión con el servidor.", "error", ["Reconectar (Intro)", () => this.restart()]);
+        this.showCut("Pulsa Intro o «Reconectar» para volver.");
       } else if (this.mode === "tail") {
         this.term.write("\r\n\x1b[90m[seguimiento terminado · Intro para volver a empezar]\x1b[0m\r\n");
         this.setBanner("El seguimiento terminó.", "info", ["Volver a empezar", () => this.restart()]);
@@ -813,50 +828,75 @@ export class TerminalTab extends CustomTab {
   }
 
   private reconnectTimer: number | undefined;
+  /** 2.5: la franja del corte, encima de la sesión. */
+  private strip: CutStrip | null = null;
+  /** Se está volviendo de un corte: sin la pantalla de los pasos. */
+  private quiet = false;
+  /** «Probar ahora» durante la cuenta atrás. */
+  private tryNow: (() => void) | null = null;
+
+  /** Pone la franja en el sitio del aviso y dice en qué está. */
+  private showCut(note: string, part: number | null = null, label = "Reconectar") {
+    if (!this.strip) {
+      const name = stripClient(displayName(this.conn.name), displayName((this.conn.group || "").split("/")[0].trim()));
+      this.strip = new CutStrip(cutTitle(name, this.cutAt || Date.now()), { onNow: () => this.restart(), onClose: () => app.ws.closeTab(this) });
+    }
+    if (!this.strip.el.isConnected) {
+      this.setBanner("", "");
+      this.banner.className = "term-banner has-strip";
+      this.banner.append(this.strip.el);
+    }
+    this.strip.say(note, part, label);
+  }
 
   /**
    * 1.5: reconexión automática en la misma pestaña (se conserva todo lo que
    * había en pantalla). Reintenta con esperas crecientes; Intro o el botón
-   * reintentan ya, y «Dejarlo» para.
+   * reintentan ya.
    */
   private autoReconnect(attempt: number) {
     const waits = [2, 5, 10, 20, 30, 60, 60, 60];
     clearInterval(this.reconnectTimer);
+    this.tryNow = null;
     if (attempt >= waits.length) {
-      endTask(`reconnect-${this.n}`);
       markFailed(this.conn.id, "No se pudo reconectar");
-      this.setBanner("No se pudo reconectar. Pulsa Intro para intentarlo otra vez.", "error", ["Reconectar (Intro)", () => this.restart()]);
+      this.showCut("Se ha probado varias veces y no contesta. Pulsa Intro para volver a intentarlo.");
       return;
     }
-    let left = waits[attempt];
-    setTask({ id: `reconnect-${this.n}`, label: `Reconectando ${displayName(this.conn.name)}`, detail: `intento ${attempt + 1} de ${waits.length}`, progress: null, cancel: () => {
+    const end = Date.now() + waits[attempt] * 1000;
+    const where = this.backTo ? ", en la misma carpeta" : "";
+    const show = () => {
+      const ms = Math.max(0, end - Date.now());
+      this.showCut(`Se vuelve a probar en ${Math.ceil(ms / 1000)} s${where}.`, ms / (waits[attempt] * 1000), "Probar ahora");
+      return ms;
+    };
+    const run = async () => {
       clearInterval(this.reconnectTimer);
-      endTask(`reconnect-${this.n}`);
-      if (this.state === "closed") this.setBanner("Se cortó la conexión con el servidor.", "error", ["Reconectar (Intro)", () => this.restart()]);
-    } });
-    const show = () => this.setBanner(`Se cortó la conexión. Reconectando en ${left} s (intento ${attempt + 1} de ${waits.length})…`, "error", ["Reconectar ya", () => this.restart()]);
-    show();
-    this.reconnectTimer = window.setInterval(async () => {
-      if (this.state !== "closed") return clearInterval(this.reconnectTimer);
-      left--;
-      if (left > 0) return show();
-      clearInterval(this.reconnectTimer);
+      this.tryNow = null;
+      if (this.state !== "closed" || this.disposed) return;
+      this.showCut(`Volviendo a conectar${where}…`, -1, "Probar ahora");
       this.term.write("\r\n");
-      await this.start();
+      this.quiet = true;
+      await this.start().finally(() => (this.quiet = false));
       if (this.disposed) return;
       // Si lo que falta es la contraseña o aceptar la huella, reintentar solo
       // volvería a preguntar una y otra vez: se espera a que lo pida la persona.
       const why = app.remote.lastError.get(this.conn.id)?.code || "";
-      if ((this.state as string) !== "open" && /secret|auth|hostkey|locked/.test(why)) {
-        endTask(`reconnect-${this.n}`);
-        this.setBanner("Para reconectar hace falta la contraseña o aceptar la huella.", "error", ["Reconectar (Intro)", () => this.restart()]);
-      } else if ((this.state as string) !== "open") this.autoReconnect(attempt + 1);
-      else this.term.write("\x1b[32m[reconectado]\x1b[0m\r\n");
-    }, 1000);
+      if ((this.state as string) === "open") this.term.write("\x1b[32m[reconectado]\x1b[0m\r\n");
+      else if (/secret|auth|hostkey|locked/.test(why)) this.showCut("Para volver hace falta la contraseña o aceptar la huella.");
+      else this.autoReconnect(attempt + 1);
+    };
+    this.tryNow = run;
+    show();
+    this.reconnectTimer = window.setInterval(() => {
+      if (this.state !== "closed") return clearInterval(this.reconnectTimer);
+      if (show() <= 0) run();
+    }, 250);
   }
 
   /** Vuelve a abrir en la misma pestaña (reconecta si la sesión SSH se cayó). */
   private restart() {
+    if (this.tryNow) return this.tryNow();
     clearInterval(this.reconnectTimer);
     if (this.state === "connecting") return;
     this.term.write("\r\n");
@@ -1424,7 +1464,6 @@ export class TerminalTab extends CustomTab {
     clearTimeout(this.flushTimer);
     clearTimeout(this.bannerTimer);
     clearTimeout(this.liveTimer);
-    endTask(`reconnect-${this.n}`);
     this.repeats.dispose();
     this.filter.dispose();
     this.steps?.dispose();

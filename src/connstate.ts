@@ -44,6 +44,8 @@ export function lastUsed(id: string): number {
   return settings.connLastUsed?.[id] || 0;
 }
 
+export const hhmm = (ms: number) => new Date(ms).toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" });
+
 /** «hace 3 días», «hoy a las 10:42»… */
 export function whenText(ms: number): string {
   if (!ms) return "Nunca";

@@ -92,6 +92,113 @@ pub async fn client_material(client: String, names: Vec<String>, logs: String) -
     tokio::task::spawn_blocking(move || find(&base, &logs, &client, &names)).await.map_err(|e| crate::error::E::msg(e.to_string()))
 }
 
+/// Lo que se ve de un archivo en su miniatura.
+#[derive(Serialize, Clone, Debug, PartialEq, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct MaterialPeek {
+    /// PNG o JPEG en base64 (vacío si es texto).
+    pub image: String,
+    /// Las líneas que caben (sin colores).
+    pub text: String,
+    /// Lo que dura una grabación, en segundos.
+    #[ts(type = "number")]
+    pub secs: u64,
+}
+
+const LINES: usize = 14;
+
+/// Quita colores y órdenes de la terminal.
+fn plain(s: &str) -> String {
+    let mut out = String::new();
+    let mut it = s.chars().peekable();
+    while let Some(c) = it.next() {
+        match c {
+            '\x1b' => match it.next() {
+                Some('[') => {
+                    for x in it.by_ref() {
+                        if ('@'..='~').contains(&x) {
+                            break;
+                        }
+                    }
+                }
+                // Título de la ventana: hasta BEL o ESC \.
+                Some(']') => {
+                    while let Some(x) = it.next() {
+                        if x == '\x07' || (x == '\x1b' && it.next().is_some()) {
+                            break;
+                        }
+                    }
+                }
+                Some('(' | ')') => {
+                    it.next();
+                }
+                _ => {}
+            },
+            '\x08' => {
+                if !out.ends_with('\n') {
+                    out.pop();
+                }
+            }
+            '\n' | '\t' => out.push(c),
+            c if c.is_control() => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn part(p: &Path, max: u64, tail: bool) -> std::io::Result<Vec<u8>> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(p)?;
+    let len = f.metadata()?.len();
+    if tail && len > max {
+        f.seek(SeekFrom::Start(len - max))?;
+    }
+    let mut v = Vec::new();
+    f.take(max).read_to_end(&mut v)?;
+    Ok(v)
+}
+
+fn peek(p: &Path) -> std::io::Result<MaterialPeek> {
+    use base64::Engine;
+    let ext = p.extension().unwrap_or_default().to_string_lossy().to_lowercase();
+    let mut out = MaterialPeek { image: String::new(), text: String::new(), secs: 0 };
+    match ext.as_str() {
+        "png" | "jpg" | "jpeg" => {
+            if p.metadata()?.len() <= 24 * 1024 * 1024 {
+                out.image = base64::engine::general_purpose::STANDARD.encode(std::fs::read(p)?);
+            }
+        }
+        "cast" => {
+            // Lo último que se vio. La primera línea leída puede estar a medias.
+            let raw = part(p, 64 * 1024, true)?;
+            let mut text = String::new();
+            for l in String::from_utf8_lossy(&raw).lines() {
+                let Ok((at, kind, data)) = serde_json::from_str::<(f64, String, String)>(l) else { continue };
+                out.secs = at.max(0.0) as u64;
+                if kind == "o" {
+                    text.push_str(&data);
+                }
+            }
+            let text = plain(&text);
+            let l: Vec<&str> = text.trim_end().lines().collect();
+            out.text = l[l.len().saturating_sub(LINES)..].join("\n");
+        }
+        _ => {
+            let raw = part(p, 8 * 1024, false)?;
+            out.text = plain(&String::from_utf8_lossy(&raw)).lines().take(LINES).collect::<Vec<_>>().join("\n");
+        }
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+pub async fn material_peek(path: String) -> CmdResult<MaterialPeek> {
+    let e = |e: String| crate::error::E::msg(e);
+    tokio::task::spawn_blocking(move || peek(Path::new(&path))).await.map_err(|x| e(x.to_string()))?.map_err(|x| e(x.to_string()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -126,5 +233,27 @@ mod tests {
         let count = |k: &str| l.iter().filter(|m| m.kind == k).count();
         assert_eq!((count("captura"), count("grabacion"), count("registro"), count("salida"), count("informe")), (1, 1, 1, 2, 2), "{l:#?}");
         assert!(find(b, &b.join("registros"), " ", &[]).is_empty());
+    }
+
+    #[test]
+    fn peeks() {
+        let t = tempfile::tempdir().unwrap();
+        let f = t.path().join("a.cast");
+        std::fs::write(
+            &f,
+            "{\"version\":2}\n[0.5,\"o\",\"\\u001b[32mhola\\u001b[0m\\r\\n\"]\n[1.0,\"r\",\"80x24\"]\n[245.2,\"o\",\"\\u001b]0;x\\u0007fixn\\bn\"]\n",
+        )
+        .unwrap();
+        let p = peek(&f).unwrap();
+        assert_eq!((p.text.as_str(), p.secs, p.image.as_str()), ("hola\nfixn", 245, ""));
+        let f = t.path().join("b.txt");
+        std::fs::write(&f, (1..40).map(|n| format!("l{n}\r\n")).collect::<String>()).unwrap();
+        let p = peek(&f).unwrap();
+        assert_eq!(p.text.lines().count(), LINES);
+        assert!(p.text.starts_with("l1\nl2"));
+        let f = t.path().join("c.PNG");
+        std::fs::write(&f, [1, 2, 3]).unwrap();
+        assert_eq!(peek(&f).unwrap().image, "AQID");
+        assert!(peek(&t.path().join("no")).is_err());
     }
 }

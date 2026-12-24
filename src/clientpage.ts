@@ -5,7 +5,8 @@
 import { api, Conn } from "./api";
 import { app } from "./app";
 import { accessCached } from "./bwkey";
-import { credRow, credsBox } from "./clientcreds";
+import { credsBox } from "./clientcreds";
+import { vpnPass } from "./vpnpass";
 import { secretCell } from "./conncard";
 import { addressOf, editable, editInPlace, saveAddress, saveUser } from "./connedit";
 import { connKind, connTile, KIND_LABEL } from "./conntype";
@@ -21,7 +22,6 @@ import { settings, update } from "./settings";
 import { CustomTab, StatusItem } from "./workspace";
 import { contextMenu, toast } from "./ui";
 import { clear, errCode, errMsg, h, svg } from "./util";
-import { writeClip } from "./clip";
 
 type Check = { state: "busy" | "ok" | "warn" | "fail"; text: string };
 
@@ -112,7 +112,6 @@ export class ClientTab extends CustomTab {
         const b = (e.currentTarget as HTMLElement).getBoundingClientRect();
         contextMenu(b.left, b.bottom + 4, clientHopMenu(this.client).items!);
       }),
-      acc?.text ? btn("Copiar datos VPN", I.copy, () => copyText(acc.text, "Datos de la VPN")) : null,
       btn("Abrir varios…", I.bolt, () => import("./connections").then((m) => m.chooseAndOpen(this.client, conns)), ".primary"));
 
     const stateOf = (c: Conn) => {
@@ -176,17 +175,13 @@ export class ClientTab extends CustomTab {
       this.mats);
 
     const side = h("aside.cp-side", null,
-      acc && (acc.text || acc.entries.length) ? h("section.cp-box", null,
-        h("div.cp-box-head", null, svg(I.key), h("b", null, "Acceso VPN"), h("span.muted", null, "de 【ACCESO】")),
-        acc.text ? h("pre.cp-acc", null, settings.demoMode && demoMod ? demoMod.demoText(acc.text) : acc.text) : null,
-        ...acc.entries.map(credRow)) : null,
       credsBox(acc?.creds),
       h("section.cp-box", null,
         h("div.cp-box-head", null, svg(I.openFile), h("b", null, "Guía CONEXIONES")),
         ...guide(conns, this.client)));
 
     clear(this.el);
-    this.el.append(head, h(`div.cp-body${listed ? ".listed" : ""}`, null, left, side));
+    this.el.append(head, vpnPass(this.client, acc, (s) => (settings.demoMode && demoMod ? demoMod.demoText(s) : s)) || "", h(`div.cp-body${listed ? ".listed" : ""}`, null, left, side));
   }
 
   /** 2.5: capturas, grabaciones, salidas, informes y registros del cliente. */
@@ -265,10 +260,6 @@ function guide(conns: Conn[], client: string): HTMLElement[] {
     if (settings.demoMode && demoMod) text = demoMod.demoText(text);
     return h("div.cp-guide", null, connTile(c), h("div", null, h("b", null, stripClient(displayName(c.name), client)), h("pre", null, text)));
   });
-}
-
-function copyText(text: string, what: string) {
-  writeClip(text).then((ok) => toast(ok ? `${what} copiados` : "No se pudo copiar", ok ? "info" : "error")).catch(() => {});
 }
 
 let demoMod: typeof import("./anon") | null = null;

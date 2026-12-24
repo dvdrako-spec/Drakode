@@ -10,6 +10,7 @@ import { contextMenu, iconButton, MenuItem } from "./ui";
 import { runningButton } from "./running";
 import { displayName } from "./names";
 import type { Conn } from "./api";
+import { crumbs } from "./crumbs";
 import { clear, h, svg } from "./util";
 import { CustomTab, TextTab } from "./workspace";
 import { commands, toggleF11 } from "./commands";
@@ -36,6 +37,7 @@ export function titlebar(): { el: HTMLElement; tabs: HTMLElement; renderWhere: (
     const r = allTabs.getBoundingClientRect();
     tabsMenu(r.left, r.bottom + 4);
   }, "tb-more");
+  const ruta = crumbs();
   const where = h("div.tb-where", { "data-tauri-drag-region": "" });
   // 2.4: un solo texto para lo que está en marcha (subidas, túneles y avisos).
   const running = runningButton();
@@ -77,6 +79,7 @@ export function titlebar(): { el: HTMLElement; tabs: HTMLElement; renderWhere: (
     menubar,
     tabs,
     allTabs,
+    ruta.el,
     h("div.tb-drag", { "data-tauri-drag-region": "" }),
     running,
     where,
@@ -94,6 +97,7 @@ export function titlebar(): { el: HTMLElement; tabs: HTMLElement; renderWhere: (
   });
   const renderWhere = () => {
     renderMenubar();
+    ruta.render();
     app.sidebar?.sync();
     clear(where);
     const t = app.ws.active;

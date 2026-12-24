@@ -14,7 +14,8 @@ const NOTES: Record<string, string[]> = {
   "2.5.0": [
     "Si la VPN corta la red con tu máquina virtual, «Abrir en mi MV» abre allí la conexión por la carpeta compartida. Drakode lo recuerda para cada cliente.",
     "La bóveda de la empresa sale en «Equipo», aparte de tus conexiones y a la vez que tu cuenta personal. Se conecta en Ajustes › Bitwarden.",
-    "Ctrl+Mayús+A enseña todas las sesiones abiertas. La página del cliente junta sus capturas, grabaciones e informes, y las líneas de color siguen ahí al volver a abrir el archivo.",
+    "Arriba ves dónde estás (cliente, sede y equipo): pulsa cada parte para cambiar. Ctrl+Tab enseña miniaturas y Ctrl+Mayús+A, todas las sesiones. Las pestañas siguen en Ajustes › General.",
+    "La página del cliente tiene los datos de su VPN para copiar y sus capturas, grabaciones e informes en miniatura. Las líneas de color siguen ahí al volver a abrir el archivo.",
   ],
   "2.4.0": [
     "Tu máquina virtual como puente: conectas la VPN en ella y trabajas desde aquí. Prepárala con «Pasar por…» en la página del cliente.",

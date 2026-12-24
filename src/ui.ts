@@ -277,6 +277,10 @@ export interface MenuItem {
   disabled?: boolean;
   /** Muestra un cuadradito de color delante (grupos de color). */
   swatch?: string;
+  /** 2.5: icono delante, punto de estado detrás del nombre y si es donde se está. */
+  icon?: string;
+  dot?: "on" | "busy" | "bad";
+  current?: boolean;
   /** 1.9: submenú (se abre a la derecha al pasar el ratón o con →). */
   items?: MenuItem[];
 }
@@ -306,8 +310,11 @@ function buildMenu(items: MenuItem[], level: number): HTMLElement {
     else if (it.title) m.appendChild(h("div.mtitle", null, it.swatch ? h("span.swatch", { style: { background: it.swatch } }) : null, it.label));
     else {
       const sub = it.items?.length ? it.items : null;
-      const b = h("button", {
+      const ic = it.icon ? h("span.mi") : null;
+      if (ic) ic.innerHTML = it.icon!;
+      const b = h(`button${it.current ? ".current" : ""}`, {
         role: "menuitem",
+        "aria-current": it.current ? "true" : undefined,
         disabled: it.disabled,
         "aria-haspopup": sub ? "menu" : undefined,
         onclick: (e: MouseEvent) => {
@@ -326,7 +333,7 @@ function buildMenu(items: MenuItem[], level: number): HTMLElement {
             openSub(b, sub, level);
           } else closeSubs(level);
         },
-      }, it.swatch ? h("span.swatch", { style: { background: it.swatch } }) : null, h("span", null, it.label), it.key ? h("span.k", null, it.key) : null);
+      }, it.swatch ? h("span.swatch", { style: { background: it.swatch } }) : null, ic, h("span", null, it.label), it.dot ? h(`i.md.${it.dot}`, { "aria-label": it.dot === "on" ? "Conectada" : it.dot === "busy" ? "Conectando" : "Con problemas" }) : null, it.key ? h("span.k", null, it.key) : null);
       if (sub) {
         const a = h("span.sub-arrow");
         a.innerHTML = ARROW;
