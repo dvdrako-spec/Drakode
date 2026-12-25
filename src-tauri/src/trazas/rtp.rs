@@ -158,7 +158,7 @@ impl Stream {
     }
 
     pub fn jitter_mean(&self) -> Option<f64> {
-        (self.jitter_n > 0).then(|| self.jitter_sum / self.jitter_n as f64)
+        (self.jitter_n > 0).then_some(self.jitter_sum / self.jitter_n as f64)
     }
 
     pub fn loss(&self) -> f64 {
