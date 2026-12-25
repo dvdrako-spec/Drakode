@@ -119,8 +119,9 @@ const tests = {
     await has(p, ".isla", "45 %");
     await wait(600);
     await p.shot("burbuja");
-    await wait(5000);
-    assert.equal((await box(p)).height, 32);
+    // A los 2 s la otra sesión vuelve y la isla lo dice 4 s; después se recoge sola.
+    await has(p, ".isla", "MX-ONE ha vuelto");
+    await p.waitForFunction(() => document.querySelector(".isla").offsetHeight === 32 && /copia\.tar\.gz.*45 %/.test(document.querySelector(".isla .isl-c:not(.out)")?.textContent || ""));
     await p.shot("recogida");
     await tr(100, "done");
     await has(p, ".isla", "Subido copia.tar.gz");
