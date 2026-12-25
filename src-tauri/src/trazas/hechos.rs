@@ -29,7 +29,6 @@ pub struct Msg {
     pub tcp: bool,
     pub sip: Sip,
     pub raw: Box<[u8]>,
-    pub cut: bool,
 }
 
 /// Todo lo que interesa de la captura, ya sin paquetes.
@@ -96,7 +95,7 @@ impl Builder {
                     return;
                 }
                 for m in self.tcp.push(p.src, p.dst, seq, syn, &p.data, p.frame, p.ts) {
-                    self.sip(m.ts, m.frames, p.src, p.dst, true, &m.data, false);
+                    self.sip(m.ts, m.frames, p.src, p.dst, true, &m.data);
                 }
                 return;
             }
@@ -106,7 +105,7 @@ impl Builder {
             let mut frames = p.others;
             frames.push(p.frame);
             frames.sort_unstable();
-            self.sip(p.ts, frames, p.src, p.dst, false, &p.data, p.cut);
+            self.sip(p.ts, frames, p.src, p.dst, false, &p.data);
             return;
         }
         if NOT_RTP.contains(&p.src.port()) || NOT_RTP.contains(&p.dst.port()) || rtp::is_rtcp(&p.data) {
@@ -151,7 +150,7 @@ impl Builder {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn sip(&mut self, ts: f64, frames: Vec<u32>, src: SocketAddr, dst: SocketAddr, tcp: bool, data: &[u8], cut: bool) {
+    fn sip(&mut self, ts: f64, frames: Vec<u32>, src: SocketAddr, dst: SocketAddr, tcp: bool, data: &[u8]) {
         let Some(sip) = sip::parse(data) else {
             self.cap.corrupt += 1;
             return;
@@ -167,7 +166,7 @@ impl Builder {
         }
         let raw: Box<[u8]> = data.get(..data.len().min(sip::MAX_MESSAGE)).unwrap_or_default().into();
         self.raw += raw.len();
-        self.cap.msgs.push(Msg { ts, frames, src, dst, tcp, sip, raw, cut });
+        self.cap.msgs.push(Msg { ts, frames, src, dst, tcp, sip, raw });
     }
 
     pub fn finish(mut self, rd: &Reader, stats: Stats) -> Capture {
@@ -595,7 +594,7 @@ fn party_name(a: &sip::Addr) -> String {
 
 /// «Contestada», «Rechazada»…
 pub fn state(cap: &Capture, c: &Call) -> &'static str {
-    let finals = |t: &Tx| t.resps.iter().filter_map(|r| c.msg(cap, *r)?.sip.code()).filter(|x| *x >= 200).last();
+    let finals = |t: &Tx| t.resps.iter().filter_map(|r| c.msg(cap, *r)?.sip.code()).rfind(|x| *x >= 200);
     if !c.is_call {
         let last = c.txs.iter().rev().find_map(finals);
         return match last {
@@ -614,7 +613,7 @@ pub fn state(cap: &Capture, c: &Call) -> &'static str {
     if c.cancel.is_some() {
         return "Cancelada";
     }
-    let last = c.txs.iter().filter(|t| t.method == "INVITE" && !t.inside).filter_map(finals).last();
+    let last = c.txs.iter().filter(|t| t.method == "INVITE" && !t.inside).filter_map(finals).next_back();
     match last {
         Some(_) => "No establecida",
         None if c.one_sided => "Vista a medias",

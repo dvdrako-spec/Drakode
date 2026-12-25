@@ -40,7 +40,6 @@ pub struct Packet<'a> {
     pub dst: SocketAddr,
     pub l4: L4,
     pub data: Cow<'a, [u8]>,
-    pub cut: bool,
 }
 
 #[derive(PartialEq, Eq, Hash, Clone)]
@@ -219,7 +218,7 @@ impl Decoder {
             Cow::Borrowed(d) => Cow::Borrowed(d.get(range)?),
             Cow::Owned(d) => Cow::Owned(d.get(range)?.to_vec()),
         };
-        Some(Packet { ts: f.ts, frame: f.n, others, src: SocketAddr::new(ip.src, sp), dst: SocketAddr::new(ip.dst, dp), l4, data, cut })
+        Some(Packet { ts: f.ts, frame: f.n, others, src: SocketAddr::new(ip.src, sp), dst: SocketAddr::new(ip.dst, dp), l4, data })
     }
 
     fn join(&mut self, ip: &Ip, (id, off, more): (u32, usize, bool), f: &Frame) -> Option<(Vec<u8>, Vec<u32>)> {

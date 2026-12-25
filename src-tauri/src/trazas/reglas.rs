@@ -202,7 +202,7 @@ fn no_answer(n: &mut New) {
 
 /// Última respuesta definitiva de una petición: código y mensaje.
 fn last_final(cap: &Capture, c: &Call, t: &Tx) -> Option<(u16, usize)> {
-    t.resps.iter().filter_map(|r| Some((c.msg(cap, *r)?.sip.code()?, *r))).filter(|x| x.0 >= 200).last()
+    t.resps.iter().filter_map(|r| Some((c.msg(cap, *r)?.sip.code()?, *r))).rfind(|x| x.0 >= 200)
 }
 
 fn errors(n: &mut New) {
@@ -242,7 +242,7 @@ fn errors(n: &mut New) {
             level = Level::Info;
         }
         let during = if t.inside && t.method == "INVITE" { " Fue un cambio durante la llamada, que pudo seguir como estaba." } else { "" };
-        if during != "" && level == Level::Problema {
+        if !during.is_empty() && level == Level::Problema {
             level = Level::Aviso;
         }
         let tried = c.txs.iter().flat_map(|o| &o.reqs).filter_map(|r| c.msg(cap, *r)).any(|m| m.sip.credentials);

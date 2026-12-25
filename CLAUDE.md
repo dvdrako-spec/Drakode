@@ -38,5 +38,8 @@ Analizador de capturas SIP/RTP para técnicos N1/N2: dice qué falla, con qué p
 - El contenido SIP se pinta como texto, nunca como HTML, y no se escribe en `diagnostico.log`.
 - No se suben capturas (`.gitignore`): las pruebas las generan por código. Cada regla tiene un caso que salta y otro parecido que no.
 - A la interfaz se le manda la lista de llamadas; el detalle se pide al abrir cada una.
-- Una fase cada vez, y se para al terminarla: 1 motor, 2 pestaña, 3 integración SSH. La 4 (comparar llamadas y escuchar el audio) no se hace todavía.
+- Primero los hechos de cada llamada (`hechos.rs`) y después las reglas que los consultan (`reglas.rs`). Cada regla mira antes qué pudo ver la captura.
+- Un diagnóstico principal por llamada; lo que pueda venir de él va debajo (`parent`).
+- Una entrega cada vez, y se para al terminarla: 1 ocho reglas y pestaña sencilla; 2 Dany la prueba con trazas reales; 3 resto de reglas, MX-ONE, exportar e informe, y captura por SSH; 4 unir tramos de un SBC. Comparar llamadas y escuchar el audio no se hace todavía.
+- `tests/ui/trazas.json` no se edita a mano: lo rehace `cargo test trazas::pruebas::datos_de_la_interfaz -- --ignored`.
 - Pasar con datos sintéticos no valida una regla: hay que decir qué falta por probar con trazas reales.

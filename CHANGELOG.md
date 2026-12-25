@@ -5,6 +5,9 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ## [Sin publicar]
 
+### Añadido
+- Trazas: al abrir una captura `.pcap`, `.pcapng` o `.cap` (también en `.gz`), Drakode enseña sus llamadas SIP, el flujo de mensajes y qué falla en cada una, con los paquetes que lo prueban y qué revisar. También desde Ctrl+K. Todo se analiza en el PC. «Abrir con su programa» sigue abriéndola en Wireshark.
+
 ## [2.6.0] - 2026-12-25
 
 ### Añadido

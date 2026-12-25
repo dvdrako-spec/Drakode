@@ -572,6 +572,7 @@ export class Workspace {
       // 1.7: grabaciones de terminal: se reproducen.
       if (/\.cast$/i.test(path)) return (await import("./recorder")).openRecording(path);
       if (fk.isPdf(path)) return (await import("./pdfview")).openPdf(path, opts.group);
+      if (fk.isTrace(path)) return (await import("./trazas")).openTrace(path, opts.group);
       if (fk.opensWithSystem(path)) {
         (await import("./sidebar")).openWithSystem(path);
         return null;

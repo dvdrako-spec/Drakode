@@ -487,17 +487,23 @@ fn jumps_over_a_broken_record() {
 fn short_packets() {
     let mut c = Cap::new(Link::Eth);
     call(&mut c, T0, &talk("x"));
-    let mut b = c.pcap()[..24].to_vec();
-    for (ts, f) in &c.frames {
-        let us = (ts * 1e6).round() as u64;
-        let cap = f.len().min(96);
-        for v in [(us / 1_000_000) as u32, (us % 1_000_000) as u32, cap as u32, f.len() as u32] {
-            b.extend(v.to_le_bytes());
+    // Se guarde lo que se guarde de cada paquete, no se inventa un problema.
+    for keep in (60..600).step_by(9) {
+        let mut b = c.pcap()[..24].to_vec();
+        for (ts, f) in &c.frames {
+            let us = (ts * 1e6).round() as u64;
+            let cap = f.len().min(keep);
+            for v in [(us / 1_000_000) as u32, (us % 1_000_000) as u32, cap as u32, f.len() as u32] {
+                b.extend(v.to_le_bytes());
+            }
+            b.extend(&f[..cap]);
         }
-        b.extend(&f[..cap]);
+        let t = read(b).unwrap();
+        assert!(keep > 96 || warned(&t, "RECORTADOS"));
+        for r in &t.summary.calls {
+            assert_ne!(r.verdict, Verdict::Problema, "con {keep} bytes: {:?}", t.call(r.index).unwrap().findings);
+        }
     }
-    let t = read(b).unwrap();
-    assert!(warned(&t, "RECORTADOS"));
 }
 
 /// Nada de lo que venga en el archivo puede tumbar el programa.
@@ -576,4 +582,22 @@ fn medir_80mb() {
     let r = std::process::Command::new(me).args(["medir_80mb", "--ignored", "--nocapture"]).env(FILE, &path).status();
     let _ = std::fs::remove_file(&path);
     assert!(r.unwrap().success());
+}
+
+/// Rehace los datos con los que `tests/ui/trazas.mjs` prueba la pestaña:
+/// `cargo test trazas::pruebas::datos_de_la_interfaz -- --ignored`
+#[test]
+#[ignore]
+fn datos_de_la_interfaz() {
+    let mut c = all(Link::Eth);
+    no_ack(&mut c, T0 + 4000.0, "ack-perdido@ejemplo", 7, None, Some(32.0));
+    let t = read(c.pcap()).unwrap();
+    let mut calls = Vec::new();
+    for r in &t.summary.calls {
+        let d = t.call(r.index).unwrap();
+        let texts: Vec<_> = d.messages.iter().map(|m| t.message(r.index, m.n).unwrap()).collect();
+        calls.push(serde_json::json!({ "detail": d, "texts": texts }));
+    }
+    let all = serde_json::json!({ "summary": t.summary, "calls": calls });
+    std::fs::write("../tests/ui/trazas.json", all.to_string() + "\n").unwrap();
 }

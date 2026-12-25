@@ -110,7 +110,7 @@ pub fn sip_error(code: u16) -> Text {
         ),
         603 => t(Aviso, "Llamada rechazada", "El usuario o el sistema rechazó la llamada.", &["Si es raro: no molestar, listas de rechazo y permisos"], false),
         604 => t(Problema, "El número no existe", "Nadie en la red conoce ese número.", &["Número marcado y su enrutado"], false),
-        500..=599 => t(Problema, "Error del servidor", "El equipo que responde no pudo tratar la petición.", &["Registros del equipo que responde"], true),
+        501..=599 => t(Problema, "Error del servidor", "El equipo que responde no pudo tratar la petición.", &["Registros del equipo que responde"], true),
         _ => t(Problema, "Petición rechazada", "Quien responde rechaza la petición.", &["Registros del equipo que responde"], false),
     }
 }

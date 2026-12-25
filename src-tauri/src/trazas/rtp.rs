@@ -26,15 +26,6 @@ pub fn is_rtcp(b: &[u8]) -> bool {
     b.len() >= 8 && b.first().is_some_and(|x| x >> 6 == 2) && b.get(1).is_some_and(|t| (200..=207).contains(t))
 }
 
-/// Un hueco de más de un segundo sin paquetes.
-#[derive(Debug, Clone, Copy)]
-pub struct Gap {
-    pub from: f64,
-    pub to: f64,
-    pub lost: u32,
-}
-
-const MAX_GAPS: usize = 256;
 /// Un salto mayor es que el origen ha empezado a contar de nuevo.
 const JUMP: u16 = 3000;
 /// Jitter (ms) a partir del que se nota y a partir del que se rompe la voz.
@@ -45,7 +36,6 @@ pub const JITTER_BAD: f64 = 50.0;
 pub struct Stream {
     pub src: SocketAddr,
     pub dst: SocketAddr,
-    pub ssrc: u32,
     pub first: f64,
     pub last: f64,
     pub first_frame: u32,
@@ -59,7 +49,6 @@ pub struct Stream {
     /// Tipos de carga vistos y cuántos.
     pub types: Vec<(u8, u64)>,
     pub last_pt: u8,
-    pub gaps: Vec<Gap>,
     pub jitter_max: f64,
     pub jitter_frame: u32,
     pub jitter_warn: u64,
@@ -78,7 +67,6 @@ impl Stream {
         Stream {
             src,
             dst,
-            ssrc: h.ssrc,
             first: ts,
             last: ts,
             first_frame: frame,
@@ -90,7 +78,6 @@ impl Stream {
             burst_frame: 0,
             types: Vec::new(),
             last_pt: h.pt,
-            gaps: Vec::new(),
             jitter_max: 0.0,
             jitter_frame: 0,
             jitter_warn: 0,
@@ -119,11 +106,10 @@ impl Stream {
             self.lost = self.lost.saturating_sub(1);
             self.near += 1;
         } else {
-            let mut lost = 0;
             if ahead > JUMP {
                 self.window = 1;
             } else {
-                lost = u32::from(ahead - 1);
+                let lost = u32::from(ahead - 1);
                 self.window = if ahead > 127 { 1 } else { (self.window << ahead) | 1 };
                 self.near += u64::from(ahead <= 60);
                 self.lost += u64::from(lost);
@@ -131,9 +117,6 @@ impl Stream {
                     self.burst = lost;
                     self.burst_frame = frame;
                 }
-            }
-            if ts - self.last > 1.0 && self.packets > 0 && self.gaps.len() < MAX_GAPS {
-                self.gaps.push(Gap { from: self.last, to: ts, lost });
             }
             self.max_seq = h.seq;
         }

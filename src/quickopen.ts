@@ -119,6 +119,10 @@ export async function quickOpen(global = false) {
     };
   };
   for (const c of app.remote.conns) if (!c.elevated) base.push(connItem(c));
+  if (global) {
+    base.push({ section: "Herramientas", name: "Analizar una traza SIP", meta: "Captura pcap de Wireshark o tcpdump: llamadas, audio y fallos", right: "", icon: I.timeline,
+      run: () => { close(); import("./trazas").then((m) => m.pickTrace()); } });
+  }
 
   /**
    * 2.3: «mxone de cliente ejemplo»: la conexión, lo demás de ese cliente y su página.
@@ -189,7 +193,8 @@ export async function quickOpen(global = false) {
     // Las direcciones y «usuario@ip» siguen su camino de siempre (abajo).
     const found = global && q && !/[@/\\]|^[\d.:]+$/.test(q) ? byClient(q) : null;
     for (const it of base) {
-      if (found && it.conn) continue;
+      // Sin escribir nada, la lista es de equipos y pestañas.
+      if ((found && it.conn) || (!q && it.section === "Herramientas")) continue;
       const f = fuzzy(q, it.name);
       if (f.score >= 0) scored.push({ it, score: f.score, marks: f.marks });
       else if (global && q && it.meta.toLowerCase().includes(q.toLowerCase())) {
@@ -229,7 +234,7 @@ export async function quickOpen(global = false) {
       }
     }
     // Agrupar por sección conservando el orden de secciones
-    const order = found ? [...new Set([...(found.color || found.note ? [] : ["Pestañas abiertas"]), ...found.items.map((i) => i.section), "Conexión rápida", "Pestañas abiertas"])] : global ? ["Equipo con esa IP", "Conexión rápida", "Pestañas abiertas", "Conexiones guardadas"] : ["Archivos recientes", ...(root ? [`En ${basename(root)}`] : []), "Conexiones guardadas", "Carpetas"];
+    const order = found ? [...new Set([...(found.color || found.note ? [] : ["Pestañas abiertas"]), ...found.items.map((i) => i.section), "Conexión rápida", "Pestañas abiertas", "Herramientas"])] : global ? ["Equipo con esa IP", "Conexión rápida", "Pestañas abiertas", "Conexiones guardadas", "Herramientas"] : ["Archivos recientes", ...(root ? [`En ${basename(root)}`] : []), "Conexiones guardadas", "Carpetas"];
     const bySec = new Map<string, typeof scored>();
     for (const s of scored) {
       if (!bySec.has(s.it.section)) bySec.set(s.it.section, []);
