@@ -40,6 +40,8 @@ mod term;
 mod tools;
 mod transfers;
 mod tray;
+mod trazas;
+mod trazas_cmd;
 mod tunnels;
 mod web;
 mod windows;
@@ -337,6 +339,7 @@ pub fn run() {
         .manage(ide::Lsp::default())
         .manage(rdp::Rdps::default())
         .manage(sql::Sqls::default())
+        .manage(trazas_cmd::Traces::default())
         .manage(web::Webs::default())
         .setup(|app| {
             mark("rust");
@@ -434,6 +437,11 @@ pub fn run() {
             sql::sql_query,
             sql::sql_tables,
             sql::sql_close,
+            trazas_cmd::trace_open,
+            trazas_cmd::trace_cancel,
+            trazas_cmd::trace_call,
+            trazas_cmd::trace_message,
+            trazas_cmd::trace_close,
             admin::conn_admin,
             admin::sudo_secret,
             admin::ssh_reboot,

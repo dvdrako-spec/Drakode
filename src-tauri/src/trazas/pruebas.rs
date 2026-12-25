@@ -1,0 +1,579 @@
+use super::generador::*;
+use super::tipos::*;
+use super::{analyze_reader, captura::Reader, Fallo, Trace};
+use std::io::Write;
+use std::sync::atomic::AtomicBool;
+
+fn read(b: Vec<u8>) -> Result<Trace, Fallo> {
+    let size = b.len() as u64;
+    analyze_reader(Reader::new(Box::new(std::io::Cursor::new(b)), size)?, &AtomicBool::new(false), |_| {})
+}
+
+fn run(f: impl FnOnce(&mut Cap)) -> Trace {
+    let mut c = Cap::new(Link::Eth);
+    f(&mut c);
+    read(c.pcap()).unwrap()
+}
+
+fn row<'a>(t: &'a Trace, id: &str) -> &'a CallRow {
+    t.summary.calls.iter().find(|c| c.call_id == id).unwrap_or_else(|| panic!("falta la llamada {id}"))
+}
+
+fn detail(t: &Trace, id: &str) -> CallDetail {
+    t.call(row(t, id).index).unwrap()
+}
+
+/// Códigos de una llamada; con «?» los que no son concluyentes.
+fn codes(t: &Trace, id: &str) -> Vec<String> {
+    detail(t, id).findings.iter().map(|f| format!("{}{}", f.code, if f.conclusive { "" } else { "?" })).collect()
+}
+
+fn warned(t: &Trace, code: &str) -> bool {
+    t.summary.warnings.iter().any(|w| w.code == code)
+}
+
+// ---------- los 21 escenarios del motor previo ----------
+
+fn check_all(t: &Trace, how: &str) {
+    use Verdict::*;
+    let want: [(&str, &[&str], Verdict, &str); 21] = [
+        ("ok-1", &[], Ok, "Contestada"),
+        ("oneway-1", &["AUDIO_UN_SENTIDO"], Problema, "Contestada"),
+        // Silencio, IP privada y códec: sus reglas llegan en la segunda entrega.
+        ("silence-1", &[], Ok, "Contestada"),
+        ("busy-1", &["SIP_486"], Aviso, "No establecida"),
+        ("503-1", &["SIP_503"], Problema, "No establecida"),
+        ("404-1", &["SIP_404"], Problema, "No establecida"),
+        ("noresp-1", &["SIN_RESPUESTA"], Problema, "Sin respuesta"),
+        ("noack-1", &["ACK_PERDIDO", "SIN_AUDIO"], Problema, "Contestada"),
+        ("nat-1", &[], Ok, "Contestada"),
+        ("loss-1", &["PERDIDA"], Problema, "Contestada"),
+        ("jitter-1", &["JITTER"], Aviso, "Contestada"),
+        ("jitter-2", &["JITTER"], Problema, "Contestada"),
+        ("burst-1", &["PERDIDA"], Aviso, "Contestada"),
+        ("codec-1", &[], Ok, "Contestada"),
+        ("stop-1", &["AUDIO_SE_CORTA"], Problema, "Contestada"),
+        ("hold-1", &[], Ok, "Contestada"),
+        ("frag-1", &[], Ok, "Contestada"),
+        ("reg-ok", &[], Ok, "Correcta"),
+        ("reg-403", &["SIP_403"], Problema, "Rechazada"),
+        ("tcp-1", &[], Ok, "Contestada"),
+        ("srtp-1", &[], Ok, "Contestada"),
+    ];
+    assert_eq!(t.summary.calls.len(), want.len(), "{how}");
+    for (id, found, verdict, state) in want {
+        let r = row(t, id);
+        assert_eq!(codes(t, id), found, "{how}: {id}");
+        assert_eq!((r.verdict, r.state.as_str()), (verdict, state), "{how}: {id}");
+    }
+    assert!(warned(t, "SRTP"));
+}
+
+#[test]
+fn scenarios() {
+    for (link, name) in [(Link::Eth, "ethernet"), (Link::Vlan, "vlan"), (Link::Sll, "cooked v1"), (Link::Sll2, "cooked v2"), (Link::Raw, "ip")] {
+        let t = read(all(link).pcap()).unwrap();
+        check_all(&t, name);
+        assert_eq!(t.summary.format, "pcap");
+        assert_eq!(t.summary.warnings.len(), 1, "{name}: {:?}", t.summary.warnings);
+    }
+    let ng = all(Link::Eth).pcapng(0);
+    let t = read(ng.clone()).unwrap();
+    check_all(&t, "pcapng");
+    assert!((t.summary.start - T0).abs() < 1e-3);
+    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    gz.write_all(&ng).unwrap();
+    let t = read(gz.finish().unwrap()).unwrap();
+    check_all(&t, "pcapng.gz");
+    assert_eq!(t.summary.format, "pcapng.gz");
+}
+
+// ---------- cada regla: el caso que salta y el parecido que no ----------
+
+#[test]
+fn no_answer() {
+    let t = run(|c| unanswered(c, T0, "x", 4));
+    assert_eq!(codes(&t, "x"), ["SIN_RESPUESTA"]);
+    let f = &detail(&t, "x").findings[0];
+    assert_eq!((f.frames.as_slice(), f.escalate), ([1, 2, 3, 4].as_slice(), true));
+    // Un solo INVITE: la respuesta pudo ir por otro lado.
+    let t = run(|c| {
+        unanswered(c, T0, "x", 1);
+        failed(c, T0 + 20.0, "y", "486 Busy Here");
+    });
+    assert_eq!(codes(&t, "x"), ["SIN_RESPUESTA?"]);
+    assert_eq!(row(&t, "x").verdict, Verdict::NoConcluyente);
+    // El destino dice que ahí no escucha nadie: basta con uno.
+    let t = run(|c| {
+        unanswered(c, T0, "x", 1);
+        c.refuse(T0 + 0.01, (PBX, 5060), (PHONE, 5060));
+    });
+    assert_eq!(codes(&t, "x"), ["SIN_RESPUESTA"]);
+    assert_eq!(detail(&t, "x").findings[0].frames, [1, 2]);
+}
+
+#[test]
+fn stuck_in_trying() {
+    let trying = |wait: f64, ring: bool| {
+        run(|c| {
+            let inv = req("x", "INVITE", 1, "");
+            c.udp(T0, (PHONE, 5060), (PBX, 5060), &inv.bytes());
+            c.udp(T0 + 0.01, (PBX, 5060), (PHONE, 5060), &resp(&inv, "100 Trying", "").bytes());
+            if ring {
+                c.udp(T0 + 0.3, (PBX, 5060), (PHONE, 5060), &resp(&inv, "180 Ringing", "b1").bytes());
+            }
+            c.udp(T0 + wait, (PHONE, 9), (PBX, 9), b"otra cosa");
+        })
+    };
+    assert_eq!(codes(&trying(40.0, false), "x"), ["SIN_RESPUESTA"]);
+    assert!(codes(&trying(5.0, false), "x").is_empty());
+    // Sonando 40 s: nadie lo coge, que no es un fallo.
+    assert!(codes(&trying(40.0, true), "x").is_empty());
+}
+
+#[test]
+fn duplicated_by_the_capture() {
+    // Con «any» o un puerto espejo, cada paquete sale dos veces.
+    let t = run(|c| {
+        call(c, T0, &talk("x"));
+        let copy: Vec<_> = c.frames.iter().map(|(t, f)| (t + 0.0002, f.clone())).collect();
+        c.frames.extend(copy);
+    });
+    assert!(codes(&t, "x").is_empty(), "{:?}", codes(&t, "x"));
+    let s = &detail(&t, "x").streams;
+    assert_eq!((s.len(), s[0].packets, s[0].loss), (2, 400, 0.0));
+}
+
+#[test]
+fn errors() {
+    let one = |code: &str| codes(&run(|c| failed(c, T0, "x", code)), "x");
+    assert_eq!(one("488 Not Acceptable Here"), ["SIP_488"]);
+    assert_eq!(one("555 Raro"), ["SIP_555"]);
+    // Rechazada primero y aceptada al repetir: no es un fallo.
+    let t = run(|c| {
+        failed(c, T0, "x", "488 Not Acceptable Here");
+        let mut inv = req("x", "INVITE", 2, "");
+        inv.body = sdp(PHONE, PORT_A, &[8], "", false);
+        c.udp(T0 + 1.0, (PHONE, 5060), (PBX, 5060), &inv.bytes());
+        c.udp(T0 + 1.1, (PBX, 5060), (PHONE, 5060), &resp(&inv, "200 OK", "b1").bytes());
+        c.udp(T0 + 1.2, (PHONE, 5060), (PBX, 5060), &req("x", "ACK", 2, "b1").bytes());
+        bye(c, T0 + 2.0, "x", PHONE);
+    });
+    assert!(codes(&t, "x").is_empty(), "{:?}", codes(&t, "x"));
+    // El registro pide más plazo y se repite bien.
+    let t = run(|c| {
+        for (n, code) in [(1, "423 Interval Too Brief"), (2, "200 OK")] {
+            let r = req("x", "REGISTER", n, "");
+            c.udp(T0 + f64::from(n), (PHONE, 5060), (PBX, 5060), &r.bytes());
+            c.udp(T0 + f64::from(n) + 0.1, (PBX, 5060), (PHONE, 5060), &resp(&r, code, "b1").bytes());
+        }
+    });
+    assert!(codes(&t, "x").is_empty(), "{:?}", codes(&t, "x"));
+    // Colgar antes de que contesten.
+    let t = run(|c| {
+        failed(c, T0, "x", "487 Request Terminated");
+        let k = req("x", "CANCEL", 1, "");
+        c.udp(T0 + 0.1, (PHONE, 5060), (PBX, 5060), &k.bytes());
+        c.udp(T0 + 0.11, (PBX, 5060), (PHONE, 5060), &resp(&k, "200 OK", "b1").bytes());
+    });
+    assert_eq!((row(&t, "x").verdict, row(&t, "x").state.as_str()), (Verdict::Ok, "Cancelada"));
+}
+
+#[test]
+fn reason_goes_with_the_error() {
+    let t = run(|c| {
+        let inv = req("x", "INVITE", 1, "");
+        c.udp(T0, (PHONE, 5060), (PBX, 5060), &inv.bytes());
+        let mut e = resp(&inv, "503 Service Unavailable", "b1");
+        e.extra = "Reason: Q.850;cause=34;text=\"<b>sin circuitos</b>\"\r\n".into();
+        c.udp(T0 + 0.1, (PBX, 5060), (PHONE, 5060), &e.bytes());
+    });
+    // Tal cual llegó: la interfaz lo pinta como texto.
+    assert!(detail(&t, "x").findings[0].explanation.contains("cause=34;text=\"<b>sin circuitos</b>\""));
+}
+
+#[test]
+fn login() {
+    let t = run(|c| register(c, T0, "x", "401 Unauthorized"));
+    assert_eq!(codes(&t, "x"), ["AUTENTICACION"]);
+    assert_eq!(row(&t, "x").verdict, Verdict::Problema);
+    let t = run(|c| register(c, T0, "x", "200 OK"));
+    assert!(codes(&t, "x").is_empty());
+    // Pide contraseña y nadie insiste: solo se afirma si se ha esperado.
+    let asked = |wait: f64| {
+        run(|c| {
+            let r = req("x", "REGISTER", 1, "");
+            c.udp(T0, (PHONE, 5060), (PBX, 5060), &r.bytes());
+            c.udp(T0 + 0.1, (PBX, 5060), (PHONE, 5060), &resp(&r, "401 Unauthorized", "b1").bytes());
+            c.udp(T0 + wait, (PHONE, 9), (PBX, 9), b"otra cosa");
+        })
+    };
+    assert_eq!(codes(&asked(10.0), "x"), ["AUTENTICACION"]);
+    assert_eq!(codes(&asked(0.5), "x"), ["AUTENTICACION?"]);
+}
+
+#[test]
+fn stale_nonce_is_not_a_bad_password() {
+    let with = |last: usize| {
+        run(|c| {
+            for (n, code, stale) in [(1u32, "401 Unauthorized", "false"), (2, "401 Unauthorized", "true"), (3, "200 OK", "")].into_iter().take(last) {
+                let mut r = req("x", "REGISTER", n, "");
+                if n > 1 {
+                    r.extra = "Authorization: Digest username=\"101\"\r\n".into();
+                }
+                let t = T0 + f64::from(n);
+                c.udp(t, (PHONE, 5060), (PBX, 5060), &r.bytes());
+                let mut a = resp(&r, code, "b1");
+                a.extra = format!("WWW-Authenticate: Digest realm=\"ejemplo\", stale={stale}\r\n");
+                c.udp(t + 0.1, (PBX, 5060), (PHONE, 5060), &a.bytes());
+            }
+        })
+    };
+    assert!(codes(&with(3), "x").is_empty());
+    assert_eq!(codes(&with(2), "x"), ["AUTENTICACION?"]);
+}
+
+#[test]
+fn lost_ack_explains_the_rest() {
+    let t = run(|c| {
+        call(c, T0, &talk("buena"));
+        no_ack(c, T0 + 60.0, "x", 7, None, Some(33.0));
+    });
+    let d = detail(&t, "x");
+    // Una causa arriba y lo demás colgando de ella.
+    assert_eq!(d.findings[0].code, "ACK_PERDIDO");
+    assert!(d.findings[1..].iter().all(|f| f.parent == "ACK_PERDIDO"), "{:?}", codes(&t, "x"));
+    assert!(codes(&t, "x").contains(&"CORTE_SIN_ACK".to_string()));
+    assert_eq!(row(&t, "x").headline, d.findings[0].title);
+    // El ACK se ve pasar, pero el 200 OK sigue repitiéndose.
+    let t = run(|c| no_ack(c, T0, "x", 6, Some(1.02), None));
+    assert_eq!(codes(&t, "x")[0], "ACK_PERDIDO");
+    // Se repite una vez y para: el ACK llegó tarde.
+    let t = run(|c| no_ack(c, T0, "x", 2, Some(1.6), Some(3.5)));
+    assert_eq!(codes(&t, "x"), ["ACK_TARDE"]);
+    assert_eq!(row(&t, "x").verdict, Verdict::Ok);
+    // Lo mismo, sin que la captura llegue a ver ese ACK.
+    let t = run(|c| no_ack(c, T0, "x", 2, None, Some(3.5)));
+    assert_eq!(codes(&t, "x"), ["ACK_TARDE"]);
+    // No se ve el ACK, pero tampoco se repite nada: fue por otro camino.
+    let t = run(|c| no_ack(c, T0, "x", 1, None, Some(3.5)));
+    assert!(codes(&t, "x").is_empty(), "{:?}", codes(&t, "x"));
+}
+
+#[test]
+fn no_audio() {
+    let mute = Talk { up: None, down: None, ..talk("x") };
+    // Sin nada de audio en la captura no se puede culpar a nadie.
+    let t = run(|c| call(c, T0, &mute));
+    assert_eq!(codes(&t, "x"), ["SIN_AUDIO?"]);
+    assert_eq!(row(&t, "x").verdict, Verdict::NoConcluyente);
+    // El audio de otros equipos tampoco dice nada de estos.
+    let t = run(|c| {
+        call(c, T0, &mute);
+        voice(c, T0, 5.0, ("10.20.7.1", 4000), ("10.20.7.2", 4002), VOICE);
+    });
+    assert_eq!(codes(&t, "x"), ["SIN_AUDIO?"]);
+    // Si se ve el de otra llamada de los mismos equipos, sí.
+    let t = run(|c| {
+        call(c, T0, &talk("otra"));
+        call(c, T0 + 20.0, &mute);
+    });
+    assert_eq!(codes(&t, "x"), ["SIN_AUDIO"]);
+    // O si el equipo rechaza el audio.
+    let t = run(|c| {
+        call(c, T0, &mute);
+        c.refuse(T0 + 2.0, (GW, PORT_B), (PHONE, PORT_A));
+    });
+    assert_eq!(codes(&t, "x"), ["SIN_AUDIO"]);
+    // Colgada al momento: no da tiempo.
+    let t = run(|c| call(c, T0, &Talk { secs: 1.0, ..mute.clone() }));
+    assert!(codes(&t, "x").is_empty());
+}
+
+#[test]
+fn one_way() {
+    // La captura ve la señalización que llega al teléfono: vería su audio.
+    let t = run(|c| call(c, T0, &Talk { down: None, ..talk("x") }));
+    assert_eq!(codes(&t, "x"), ["AUDIO_UN_SENTIDO"]);
+    let f = &detail(&t, "x").findings[0];
+    assert!(f.title.contains("llamado"), "{}", f.title);
+    let c = detail(&t, "x").checks;
+    assert_eq!(c.iter().map(|x| x.state).collect::<Vec<_>>(), [Seen::Ok, Seen::Ok, Seen::Bad, Seen::Ok]);
+    // El audio va a otra IP de la que no se ve nada más: puede ser la captura.
+    let t = run(|c| {
+        call(c, T0, &Talk { says: "10.20.9.9", up: None, down: None, ..talk("x") });
+        voice(c, T0 + 1.05, 8.0, (GW, PORT_B), ("10.20.9.9", PORT_A), VOICE);
+    });
+    assert_eq!(codes(&t, "x"), ["AUDIO_UN_SENTIDO?"]);
+    // Retenida desde el principio: un solo sentido es lo pactado.
+    let t = run(|c| call(c, T0, &Talk { down: None, hold: Some(0.5), ..talk("x") }));
+    assert!(codes(&t, "x").is_empty(), "{:?}", codes(&t, "x"));
+}
+
+#[test]
+fn audio_stops() {
+    let cut = |stop: f64| Talk { secs: 20.0, down: Some(Voice { stop, ..VOICE }), ..talk("x") };
+    let t = run(|c| call(c, T0, &cut(8.0)));
+    assert_eq!(codes(&t, "x"), ["AUDIO_SE_CORTA"]);
+    assert_eq!(row(&t, "x").verdict, Verdict::Problema);
+    // Dos segundos antes de colgar es normal.
+    assert!(codes(&run(|c| call(c, T0, &cut(18.0))), "x").is_empty());
+    // Retenida y recuperada sin que vuelva el audio: ahí sí hay fallo. El motor
+    // previo dejaba de mirar toda la llamada en cuanto veía una retención.
+    let t = run(|c| {
+        call(c, T0, &Talk { hold: Some(4.0), ..cut(4.0) });
+        hold(c, T0 + 7.0, "x", 3, "sendrecv", "sendrecv");
+    });
+    assert_eq!(codes(&t, "x"), ["AUDIO_SE_CORTA"]);
+    let h = detail(&t, "x").holds;
+    assert_eq!(h.len(), 1);
+    assert!((h[0].1 - h[0].0 - 1.95).abs() < 0.01, "{h:?}");
+    // Los dos a la vez: aviso, sin señalar a ninguno.
+    let t = run(|c| call(c, T0, &Talk { up: Some(Voice { stop: 8.0, ..VOICE }), ..cut(8.0) }));
+    assert_eq!((codes(&t, "x"), row(&t, "x").verdict), (vec!["AUDIO_SE_CORTA".to_string()], Verdict::Aviso));
+    // Supresión de silencio: lo último es ruido de confort.
+    let t = run(|c| {
+        call(c, T0, &Talk { down: None, ..cut(8.0) });
+        for i in 0..400u16 {
+            let pt = if i == 399 { 13 } else { 8 };
+            c.udp(T0 + 1.05 + f64::from(i) * 0.02, (GW, PORT_B), (PHONE, PORT_A), &rtp(i, u32::from(i) * 160, 7, pt, &[1; 160]));
+        }
+    });
+    assert!(codes(&t, "x").is_empty(), "{:?}", codes(&t, "x"));
+}
+
+#[test]
+fn loss_and_jitter() {
+    let with = |v: Voice| codes(&run(|c| call(c, T0, &Talk { secs: 20.0, up: Some(v), ..talk("x") })), "x");
+    assert_eq!(with(Voice { loss: 3.0, ..VOICE }), ["PERDIDA"]);
+    assert!(with(Voice { loss: 0.3, ..VOICE }).is_empty());
+    assert_eq!(with(Voice { jitter: 0.12, ..VOICE }), ["JITTER"]);
+    assert!(with(Voice { jitter: 0.03, ..VOICE }).is_empty());
+    // La numeración da la vuelta: no falta nada.
+    assert!(with(Voice { seq: 65_300, ..VOICE }).is_empty());
+    // Si la captura misma perdió paquetes, no se puede culpar a la red.
+    let mut c = Cap::new(Link::Eth);
+    call(&mut c, T0, &Talk { up: Some(Voice { loss: 8.0, ..VOICE }), ..talk("x") });
+    let t = read(c.pcapng(500)).unwrap();
+    assert_eq!(codes(&t, "x"), ["PERDIDA?"]);
+    assert!(warned(&t, "CAPTURA_PIERDE"));
+}
+
+#[test]
+fn one_sided_capture() {
+    let t = run(|c| {
+        call(c, T0, &talk("x"));
+        // Solo lo que sale del teléfono.
+        c.frames.retain(|(_, f)| f[26..30] == [10, 20, 0, 11]);
+    });
+    assert_eq!(codes(&t, "x"), ["SOLO_UN_LADO?"]);
+    assert_eq!(row(&t, "x").verdict, Verdict::NoConcluyente);
+    assert!(warned(&t, "SOLO_UN_LADO"));
+}
+
+#[test]
+fn both_legs_share_direct_audio() {
+    // La central anuncia a cada lado la dirección del otro: un flujo, dos llamadas.
+    let t = run(|c| {
+        call(c, T0, &talk("a"));
+        call(c, T0 + 0.1, &Talk { up: None, down: None, ..talk("b") });
+    });
+    assert!(codes(&t, "a").is_empty() && codes(&t, "b").is_empty(), "{:?}", codes(&t, "b"));
+    assert_eq!(detail(&t, "b").streams.len(), 2);
+}
+
+#[test]
+fn same_port_in_the_next_call() {
+    // Sin BYE a la vista, el audio de la siguiente no es de la anterior.
+    let t = run(|c| {
+        call(c, T0, &Talk { bye: false, ..talk("a") });
+        call(c, T0 + 30.0, &talk("b"));
+    });
+    assert_eq!((detail(&t, "a").streams.len(), detail(&t, "b").streams.len()), (2, 2));
+    assert!(codes(&t, "a").is_empty(), "{:?}", codes(&t, "a"));
+}
+
+#[test]
+fn detail_on_demand() {
+    let t = run(|c| call(c, T0, &talk("x")));
+    let d = detail(&t, "x");
+    assert_eq!(d.messages.iter().map(|m| m.label.as_str()).collect::<Vec<_>>(), ["INVITE", "100 Trying", "180 Ringing", "200 OK", "ACK", "BYE", "200 OK"]);
+    assert_eq!(d.messages[0].sdp, format!("{PHONE}:{PORT_A} PCMA"));
+    assert_eq!(d.parties.iter().map(|p| p.role.as_str()).collect::<Vec<_>>(), ["Origen", "Destino"]);
+    assert_eq!((d.streams.len(), d.streams[0].codec.as_str()), (2, "PCMA"));
+    assert!(t.message(0, 1).unwrap().starts_with("INVITE sip:202@"));
+    assert!(t.message(0, 0).is_none() && t.message(0, 99).is_none() && t.message(9, 1).is_none() && t.call(9).is_none());
+}
+
+#[test]
+fn ipv6() {
+    let v6 = |src: u8, dst: u8, u: &[u8]| {
+        let mut b = vec![0x60, 0, 0, 0];
+        b.extend((u.len() as u16).to_be_bytes());
+        b.extend([17, 64]);
+        for x in [src, dst] {
+            b.extend([0x20, 1, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, x]);
+        }
+        b.extend(u);
+        b
+    };
+    let t = run(|c| {
+        let inv = M { body: sdp("2001:db8::1", PORT_A, &[8], "", false).replace("IP4", "IP6"), ..req("x", "INVITE", 1, "") };
+        c.ip(T0, v6(1, 2, &udp(5060, 5060, &inv.bytes())));
+        let ok = M { body: sdp("2001:db8::2", PORT_B, &[8], "", false).replace("IP4", "IP6"), ..resp(&inv, "200 OK", "b1") };
+        c.ip(T0 + 1.0, v6(2, 1, &udp(5060, 5060, &ok.bytes())));
+        for i in 0..300u16 {
+            let r = rtp(i, u32::from(i) * 160, 1, 8, &[1; 160]);
+            c.ip(T0 + 1.1 + f64::from(i) * 0.02, v6(1, 2, &udp(PORT_A, PORT_B, &r)));
+            c.ip(T0 + 1.1 + f64::from(i) * 0.02, v6(2, 1, &udp(PORT_B, PORT_A, &r)));
+        }
+        c.ip(T0 + 7.2, v6(1, 2, &udp(5060, 5060, &req("x", "BYE", 2, "b1").bytes())));
+    });
+    assert_eq!(codes(&t, "x"), ["SIN_RESPUESTA?"], "el BYE queda sin respuesta");
+    assert_eq!(detail(&t, "x").streams.len(), 2);
+    assert_eq!(row(&t, "x").ips, ["2001:db8::1", "2001:db8::2"]);
+}
+
+// ---------- archivos rotos ----------
+
+#[test]
+fn not_a_capture() {
+    for b in [vec![], vec![0; 10], b"esto es un texto normal, no una captura de red".to_vec(), vec![0x1f, 0x8b, 8, 0, 0]] {
+        assert!(matches!(read(b), Err(Fallo::NoEsCaptura)));
+    }
+}
+
+#[test]
+fn cut_file() {
+    for full in [all(Link::Eth).pcap(), all(Link::Eth).pcapng(0)] {
+        // El primer escenario cabe de sobra en 300 KB.
+        for at in [300_000, 300_001, 300_007, 300_013] {
+            let t = read(full[..at].to_vec()).unwrap();
+            assert!(warned(&t, "ARCHIVO_CORTADO"), "{at}");
+            assert_eq!(row(&t, "ok-1").verdict, Verdict::Ok);
+        }
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        gz.write_all(&full).unwrap();
+        let gz = gz.finish().unwrap();
+        let t = read(gz[..gz.len() / 2].to_vec()).unwrap();
+        assert!(warned(&t, "ARCHIVO_CORTADO"));
+        assert_eq!(row(&t, "ok-1").verdict, Verdict::Ok);
+    }
+}
+
+#[test]
+fn jumps_over_a_broken_record() {
+    let mut c = Cap::new(Link::Eth);
+    call(&mut c, T0, &talk("x"));
+    let good = c.pcap();
+    let first = 24 + 16 + c.frames[0].1.len();
+    // Largo imposible en el segundo registro: se busca el siguiente bueno.
+    let mut bad = good.clone();
+    bad[first + 8..first + 12].copy_from_slice(&[0xff; 4]);
+    let t = read(bad).unwrap();
+    assert!(warned(&t, "CORRUPTOS") && !warned(&t, "ARCHIVO_CORTADO"));
+    assert_eq!(t.summary.packets as usize, c.frames.len() - 1);
+    // Lo mismo en pcapng: el segundo paquete no dice bien su largo.
+    let mut bad = c.pcapng(0);
+    let head = 28 + 32;
+    let second = head + 32 + c.frames[0].1.len().div_ceil(4) * 4;
+    bad[second + 4..second + 8].copy_from_slice(&[0xff; 4]);
+    let t = read(bad).unwrap();
+    assert!(warned(&t, "CORRUPTOS") && !warned(&t, "ARCHIVO_CORTADO"));
+    assert_eq!(t.summary.packets as usize, c.frames.len() - 1);
+}
+
+#[test]
+fn short_packets() {
+    let mut c = Cap::new(Link::Eth);
+    call(&mut c, T0, &talk("x"));
+    let mut b = c.pcap()[..24].to_vec();
+    for (ts, f) in &c.frames {
+        let us = (ts * 1e6).round() as u64;
+        let cap = f.len().min(96);
+        for v in [(us / 1_000_000) as u32, (us % 1_000_000) as u32, cap as u32, f.len() as u32] {
+            b.extend(v.to_le_bytes());
+        }
+        b.extend(&f[..cap]);
+    }
+    let t = read(b).unwrap();
+    assert!(warned(&t, "RECORTADOS"));
+}
+
+/// Nada de lo que venga en el archivo puede tumbar el programa.
+#[test]
+fn random_damage() {
+    let mut c = Cap::new(Link::Eth);
+    call(&mut c, T0, &Talk { secs: 1.5, split: true, hold: Some(0.5), ..talk("a") });
+    over_tcp(&mut c, T0 + 5.0, "b");
+    register(&mut c, T0 + 9.0, "c", "401 Unauthorized");
+    c.refuse(T0 + 9.5, (GW, PORT_B), (PHONE, PORT_A));
+    let files = [c.pcap(), c.pcapng(3)];
+    let mut rng = Rng(7);
+    for round in 0..400 {
+        let mut b = files[round % 2].clone();
+        // Unas veces pocos golpes; otras, un archivo casi irreconocible.
+        for _ in 0..[4, 60, 2000][round % 3] {
+            let at = rng.below(b.len());
+            b[at] = rng.next() as u8;
+        }
+        if round % 5 == 0 {
+            b.truncate(rng.below(b.len()));
+        }
+        if let Ok(t) = read(b) {
+            for i in 0..t.summary.calls.len() as u32 {
+                let d = t.call(i).unwrap();
+                d.messages.iter().for_each(|m| assert!(t.message(i, m.n).is_some()));
+            }
+            serde_json::to_string(&t.summary).unwrap();
+        }
+    }
+    // Y SIP roto a propósito, que el azar tarda en dar.
+    for text in ["INVITE sip:", "SIP/2.0 ", "SIP/2.0 999999999999 x\r\n\r\n", "INVITE sip:x SIP/2.0\r\nCall-ID: a\r\nCSeq: 99999999999999\r\nContent-Length: 18446744073709551615\r\n\r\nv=0\r\nm=audio 99999 X 999 -1\r\nc=IN IP4 zz\r\na=rtpmap:\r\n", "ACK sip:x SIP/2.0\r\ni: a\r\nf: <<>;tag=\r\nt: \"\u{fffd}\"<sip:@@>\r\nv: ;branch\r\n\r\n"] {
+        let t = run(|c| {
+            c.udp(T0, (PHONE, 5060), (PBX, 5060), text.as_bytes());
+            c.tcp(T0 + 1.0, (PHONE, 5060), (PBX, 5060), u32::MAX - 3, text.as_bytes());
+        });
+        (0..t.summary.calls.len() as u32).for_each(|i| assert!(t.call(i).is_some()));
+    }
+}
+
+#[test]
+fn cancel() {
+    let b = all(Link::Eth).pcap();
+    let r = analyze_reader(Reader::new(Box::new(std::io::Cursor::new(b)), 0).unwrap(), &AtomicBool::new(true), |_| {});
+    assert!(matches!(r, Err(Fallo::Cancelado)));
+}
+
+/// Tiempo y memoria con unos 80 MB. A mano, en release:
+/// `cargo test --release trazas::pruebas::medir_80mb -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn medir_80mb() {
+    // Se mide en otro proceso: en este queda la memoria de generarla.
+    const FILE: &str = "DRAKODE_TEST_TRAZA";
+    if let Ok(path) = std::env::var(FILE) {
+        let t0 = std::time::Instant::now();
+        let t = super::analyze(std::path::Path::new(&path), &AtomicBool::new(false), |_| {}).unwrap();
+        let took = t0.elapsed();
+        let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+        let peak = status.lines().find(|l| l.starts_with("VmHWM")).unwrap_or("memoria: solo se mide en Linux");
+        println!("{} paquetes, {} llamadas: {took:?}; {peak}", t.summary.packets, t.summary.calls.len());
+        assert_eq!(t.summary.calls.len(), 160);
+        assert!(t.summary.calls.iter().all(|c| c.verdict == Verdict::Ok));
+        return;
+    }
+    let path = std::env::temp_dir().join(format!("drakode-80mb-{}.pcap", std::process::id()));
+    let mut c = Cap::new(Link::Eth);
+    let ids: Vec<String> = (0..160).map(|i| format!("llamada-{i}")).collect();
+    for (i, id) in ids.iter().enumerate() {
+        call(&mut c, T0 + i as f64 * 25.0, &Talk { secs: 23.0, ..talk(id) });
+    }
+    let b = c.pcap();
+    println!("{} MB", b.len() / 1_000_000);
+    std::fs::write(&path, b).unwrap();
+    let me = std::env::current_exe().unwrap();
+    let r = std::process::Command::new(me).args(["medir_80mb", "--ignored", "--nocapture"]).env(FILE, &path).status();
+    let _ = std::fs::remove_file(&path);
+    assert!(r.unwrap().success());
+}
