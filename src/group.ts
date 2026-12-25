@@ -17,6 +17,7 @@ import type { Conn } from "./api";
 import { settings, update } from "./settings";
 import { fileIcon } from "./fileicon";
 import { displayName } from "./names";
+import { fitTabs, shortNames } from "./tabfit";
 
 // ---------- grupo (columna de pestañas) ----------
 
@@ -29,6 +30,7 @@ export class Group {
   view: EditorView | null = null;
   find: FindPanel | null = null;
   private previewEl: HTMLElement | null = null;
+  private short = new Map<Tab, string>();
   structureEl: HTMLElement | null = null;
 
   constructor(public ws: Workspace) {
@@ -79,6 +81,11 @@ export class Group {
       }
     }
     this.tabs = order;
+    // 2.7: nombre corto de cada una, por si no caben enteros. Dentro de un grupo
+    // ya va sin el cliente, así que dos iguales de clientes distintos no se confunden.
+    this.short.clear();
+    const free = this.tabs.filter((t) => !grouped(t) && t.tabConn());
+    shortNames(free.map((t) => displayName(t.title()))).forEach((s, i) => this.short.set(free[i], s));
     let box: HTMLElement | null = null;
     let boxClient = "";
     for (const t of this.tabs) {
@@ -106,6 +113,7 @@ export class Group {
       if (box && box.classList.contains("folded")) continue;
       (box || this.tabbar).appendChild(this.tabEl(t, !!c));
     }
+    fitTabs(this.tabbar);
     this.tabbar.querySelector(".tab.active, .tgroup.has-active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
 
@@ -124,6 +132,7 @@ export class Group {
     const full = t.tabConn() ? displayName(t.title()) : t.title();
     // Dentro del grupo basta con el equipo: el cliente ya sale en el grupo.
     const name = inGroup ? stripClient(full, this.ws.clientOf(t)) : full;
+    const short = this.short.get(t);
     const tip = t instanceof TextTab ? t.displayPath() : `${full}${t.where() ? " · " + t.where() : ""}${badge ? " · " + badge.tip : ""}`;
     const el = h(`button.tab${t === this.active ? ".active" : ""}${dirty ? ".is-dirty" : ""}${t.pinned ? ".pinned" : ""}${landing.has(t.id) ? ".fx-landing" : ""}${t.isCut() && fxOn() ? ".fx-cut" : ""}`, {
       "data-tab": String(t.id),
@@ -174,7 +183,7 @@ export class Group {
         : t instanceof TextTab
           ? fileIcon(t.title())
           : h("span.ftype", { style: { background: t.color() } }),
-      h("span.tname", null, name),
+      h("span.tname", short && short !== name ? { "data-full": name, "data-short": short } : null, name),
       t.subtitle() ? h("span.tsub", null, t.subtitle()) : null,
       badge ? h("span.trec", { title: badge.tip, "aria-label": badge.tip }, badge.text) : null,
       tunnelMark(t),

@@ -52,6 +52,8 @@ const unlocked = { before: "window.__DRAKODE_UNLOCKED__ = true" };
 
 
 const emit = (p, ev, d) => p.evaluate(([e, x]) => window.__DRAKODE_MOCK__.emit(e, x), [ev, d]);
+/** En reposo solo se ve el número; el texto entero va en la etiqueta. */
+const rest = (p, text) => p.locator(`.isla .isl-c:not(.out) .rest[aria-label^="${text}"]`).waitFor();
 const box = (p) => p.locator(".isla").boundingBox();
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 /** Dos sesiones SSH; la segunda, delante. */
@@ -60,7 +62,7 @@ const two = async (p) => {
   await p.waitForFunction(() => window.__calls.filter((x) => x[0] === "term_open").length === 1);
   await p.conn("10.129.10.10").dblclick();
   await p.waitForFunction(() => window.__calls.filter((x) => x[0] === "term_open").length === 2);
-  await has(p, ".isla", "2 sesiones");
+  await rest(p, "2 sesiones");
 };
 const slow = `if (c === "sftp_connect") await new Promise((r) => { window.__go = r; });`;
 const rdp = `if (c === "rdp_connect") { const id = (window.__r = (window.__r || 10) + 1); setTimeout(() => window.__DRAKODE_MOCK__.emit("rdp", { id, kind: "connected", width: 1280, height: 720, text: "" }), 300); return id; }`;
@@ -70,7 +72,7 @@ const tests = {
   // Conectar: los pasos de verdad, «dentro» y a reposo. En reposo cabe en la barra.
   async conectar() {
     const p = await open("conectar", slow + ids);
-    await has(p, ".isla .rest", "Sin sesiones");
+    await rest(p, "Sin sesiones");
     await p.conn("10.40.0.10").dblclick();
     await has(p, ".isla", "Conectando con MX-ONE");
     await wait(700);
@@ -79,7 +81,7 @@ const tests = {
     await has(p, ".isla .isl-sub", /Acceso|acceso/);
     await p.evaluate(() => window.__go());
     await has(p, ".isla", "MX-ONE, dentro");
-    await has(p, ".isla .rest", "1 sesión");
+    await rest(p, "1 sesión");
     await wait(700);
     const b = await box(p);
     assert.ok(b.height === 32 && b.y + b.height <= 46, `en reposo cabe en la barra: ${JSON.stringify(b)}`);
@@ -97,7 +99,7 @@ const tests = {
     await p.shot("otra");
     await has(p, ".isla", "MX-ONE ha vuelto");
     // La de delante: la franja de siempre, sin isla.
-    await has(p, ".isla .rest", "2 sesiones");
+    await rest(p, "2 sesiones");
     await emit(p, "term", { id: 2, kind: "closed", dropped: true });
     await p.waitForSelector(".cut-strip");
     assert.equal(await p.locator(".isla", { hasText: "se ha cortado" }).count(), 0);
@@ -174,11 +176,11 @@ const tests = {
     await two(p);
     for (const ip of ["10.40.0.21", "10.129.10.20"]) await p.conn(ip).dblclick();
     await p.setViewportSize({ width: 820, height: 700 });
-    await has(p, ".isla .rest", "4 sesiones");
+    await rest(p, "4 sesiones");
     await wait(900);
     const r = await p.evaluate(() => {
       const i = document.querySelector(".isla").getBoundingClientRect();
-      const t = document.querySelector(".tb-tabs").getBoundingClientRect();
+      const t = document.querySelector(".tb-more").getBoundingClientRect();
       const k = document.querySelector(".tb-key").getBoundingClientRect();
       return { left: i.left, right: i.right, tabs: t.right, key: k.left };
     });

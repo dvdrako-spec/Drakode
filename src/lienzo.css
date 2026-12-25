@@ -339,3 +339,34 @@ kbd,.home kbd{font:450 12px var(--font-ui);background:none;color:var(--muted);pa
 
 /* 2.5: cambiar la contraseña */
 .pc-row{display:flex;gap:6px}.pc-row .input{flex:1;font-family:var(--font-mono);font-size:15px}
+
+/* 2.7: barra limpia. Los menús salen del logo, «Presentar» está en ⋯ y las
+   pestañas se encogen antes de salirse. */
+.tb-logo{display:flex;align-items:center;gap:1px;width:auto;height:32px;margin-right:4px;padding:0 5px;border:0;border-radius:8px;background:none;color:var(--muted)}
+.tb-logo:hover{background:var(--bg-hover)}
+body.pres .tb-logo svg:last-child{display:none}
+body:not(.pres) .tb-present{display:none}
+.tb-more{display:none;align-items:center;gap:4px;flex:none;height:28px;padding:0 7px 0 9px;border:0;border-radius:6px;background:none;color:var(--text-2);font:500 13px var(--font-ui);font-variant-numeric:tabular-nums}
+.tb-more.show{display:flex}.tb-more:hover{background:var(--bg-hover)}.tb-more[aria-expanded=true]{background:var(--sel);color:var(--text)}
+.titlebar.crowded .tb-where{display:none}
+.tabbar.tight .tab.tab:not(.active){max-width:var(--tab-cap)}
+/* La × de las de fondo no ocupa sitio: sale encima al pasar el ratón. */
+.tb-tabs .tab:not(.active):not(.pinned){padding-right:9px}
+.tb-tabs .tab:not(.active):not(.pinned) .tclose{position:absolute;right:4px;top:50%;translate:0 -50%;display:none;visibility:visible;background:var(--panel)}
+.tb-tabs .tab:not(.active):not(.pinned):hover .tclose{display:grid}
+
+/* La lista de pestañas. */
+.tl{display:flex;flex-direction:column;min-height:0;max-height:min(640px,calc(100vh - 70px));padding:8px;font:14px var(--font-ui);color:var(--text)}
+.tl>input{flex:none;height:36px;margin-bottom:6px;padding:0 10px;border:0;border-bottom:1px solid var(--line2);background:none;color:inherit;font:inherit;outline:none}
+.tl-list{overflow:auto;min-height:0}.tl-none{margin:10px;color:var(--muted)}
+.tl-head{display:flex;align-items:center;gap:8px;height:30px;padding:0 4px 0 10px;font-size:13px;color:var(--text-2)}
+.tl-head b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.tl-head i{flex:none;width:8px;height:8px;border-radius:2px}
+.tl-head button{flex:none;margin-left:auto;padding:3px 6px;border:0;border-radius:5px;background:none;color:var(--muted);font:inherit}.tl-head button:hover{background:var(--fill);color:var(--text)}
+.tl-row{display:flex;align-items:center;border-radius:7px;padding-right:6px}.tl-row:hover{background:var(--fill)}.tl-row.on{background:var(--sel)}
+:root.dark .tl-row:hover{background:#33363a}:root.dark .tl-row.on{background:#3a3d42}
+.tl-go{flex:1;min-width:0;display:flex;align-items:center;gap:10px;height:32px;padding:0 8px 0 10px;border:0;background:none;color:inherit;font:inherit;text-align:left}
+.tl-go[aria-current] span{font-weight:600}.tl-go span{flex:0 1 auto;min-width:60px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tl-go small{flex:0 4 auto;min-width:0;margin-left:auto;font-size:13px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.tl-go em{flex:none;font-style:normal;font-size:13px;color:var(--warn)}
+.tl-dot{flex:none;width:7px;height:7px;border-radius:50%}.tl-dot.on{background:var(--ok)}.tl-dot.bad{background:var(--danger)}
+.tl-x,.tl-pin{flex:none;width:22px;height:22px;display:grid;place-items:center;padding:0;border:0;border-radius:5px;background:none;color:var(--muted)}.tl-x:hover{background:var(--bg-pressed);color:var(--text)}.tl-x svg{width:11px;height:11px}
+.tl-foot{display:flex;flex-wrap:wrap;gap:6px;flex:none;margin-top:6px;padding:8px 2px 2px;border-top:1px solid var(--line2)}
