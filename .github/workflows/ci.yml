@@ -135,6 +135,8 @@ jobs:
         run: node tests/ui/isla.mjs capturas
       - name: Trazas (lista, flujo, diagnóstico y cancelar)
         run: node tests/ui/trazas.mjs capturas
+      - name: Barra de pestañas
+        run: node tests/ui/barra.mjs capturas
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -192,8 +192,10 @@ function restEl(): HTMLElement {
     tun.bad ? plural(tun.bad, "túnel no llega", "túneles no llegan") : "",
     b.n ? plural(b.n, "aviso", "avisos") : "",
   ].filter(Boolean).join(", ");
-  return h("button.isl-r.low.rest", { type: "button", "aria-expanded": "false", "aria-label": `${text}. Ver lo que está en marcha`, onclick: () => setOpen(true) },
-    h(`i.isl-dot${tun.bad || b.error ? ".bad" : live ? ".on" : ""}`), text);
+  return h("button.isl-r.low.rest", { type: "button", "aria-expanded": "false", title: text, "aria-label": `${text}. Ver lo que está en marcha`, onclick: () => setOpen(true) },
+    // 2.7: en reposo, solo los números; lo demás se dice al tocarla o con el ratón encima.
+    h(`i.isl-dot${tun.bad || b.error ? ".bad" : live ? ".on" : ""}`), String(live),
+    b.n ? h("span.isl-bell", null, svg(I.bell), String(b.n)) : null);
 }
 
 function panelEl(): HTMLElement {
@@ -317,7 +319,7 @@ function place() {
   const low = !open && body?.classList.contains("low");
   if (low) wide = body!.parentElement!.offsetWidth + (sat.classList.contains("on") ? 39 : 0);
   gap.style.width = `${wide + 12}px`;
-  const tabs = gap.parentElement!.querySelector<HTMLElement>(".tb-tabs");
+  const tabs = gap.parentElement!.querySelector<HTMLElement>(".tb-more.show") || gap.parentElement!.querySelector<HTMLElement>(".tb-tabs");
   const g = gap.getBoundingClientRect();
   const from = (tabs?.getBoundingClientRect().right || 0) + 12;
   const mid = innerWidth / 2;

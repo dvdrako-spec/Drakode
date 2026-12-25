@@ -5,8 +5,16 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ## [Sin publicar]
 
+## [2.7.0] - 2026-12-25
+
 ### Añadido
 - Trazas: al abrir una captura `.pcap`, `.pcapng` o `.cap` (también en `.gz`), Drakode enseña sus llamadas SIP, el flujo de mensajes y qué falla en cada una, con los paquetes que lo prueban y qué revisar. También desde Ctrl+K. Todo se analiza en el PC. «Abrir con su programa» sigue abriéndola en Wireshark.
+- Lista de pestañas: el número junto al «+» abre las pestañas por cliente, con buscador, una × en cada una y botones para cerrar un grupo entero, cerrar las demás y reabrir la última cerrada.
+
+### Cambiado
+- Barra de arriba más limpia: Archivo, Editar, Buscar, Ver y Herramientas salen del logo, «Presentar» está en el menú ⋯ (y en F9) y la isla en reposo enseña solo los números.
+- Las pestañas se encogen para caber todas antes de salirse de la barra: primero se acortan los nombres y luego se recortan las más anchas. La que se tiene delante se ve entera.
+- «usuario@ip» de la sesión se quita de la barra cuando no caben las pestañas.
 
 ## [2.6.0] - 2026-12-25
 
