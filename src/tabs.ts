@@ -247,7 +247,7 @@ export class TextTab extends Tab {
 export abstract class CustomTab extends Tab {
   kind = "custom" as const;
   abstract el: HTMLElement;
-  abstract type: "log" | "compare" | "settings" | "terminal" | "files" | "follow" | "hex" | "dircompare" | "rdp" | "web" | "sql" | "panel" | "pdf";
+  abstract type: "log" | "compare" | "settings" | "terminal" | "files" | "follow" | "hex" | "dircompare" | "rdp" | "web" | "sql" | "panel" | "pdf" | "trace";
   onShow() {}
   onHide() {}
   /** Devuelve false para cancelar el cierre. */

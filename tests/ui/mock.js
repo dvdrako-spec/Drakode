@@ -48,6 +48,12 @@
   window.__DRAKODE_DND__ = true;
   window.__DRAKODE_MOCK__ = { conns, files, routes, emit: (event, payload) => (listeners[event] || []).forEach((id) => callbacks.get(id)?.({ event, payload, id: 0 })) };
   const handlers = {
+    // Trazas: resultados reales del motor con capturas generadas (trazas.json).
+    trace_open: () => ({ id: 1, summary: window.__DRAKODE_TRACE__.summary }),
+    trace_call: ({ index }) => window.__DRAKODE_TRACE__.calls[index].detail,
+    trace_message: ({ index, n }) => window.__DRAKODE_TRACE__.calls[index].texts[n - 1],
+    trace_cancel: () => null,
+    trace_close: () => null,
     load_store: ({ name }) => store[name] ?? null,
     save_store: ({ name, value }) => { store[name] = value; return null; },
     save_settings: ({ patch, base }) => ({ rev: 1, value: (store.settings = { ...(store.settings || base), ...patch }) }),

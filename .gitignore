@@ -5,3 +5,11 @@ src-tauri/gen
 
 # CLI de Bitwarden incluida (la descarga el flujo de Release)
 src-tauri/resources/bw/*.exe
+
+# Capturas de red: pueden llevar datos de clientes y el repo es público
+*.pcap
+*.pcapng
+*.cap
+*.pcap.gz
+*.pcapng.gz
+*.cap.gz

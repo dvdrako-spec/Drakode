@@ -47,6 +47,7 @@ b.isl-t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:260p
 .isl-r.low>b{font-weight:500}
 .isl-r.rest{border:0;background:none;padding:0 15px;font-family:inherit;font-weight:450;font-variant-numeric:tabular-nums;cursor:pointer}
 .isl-dot{flex:none;width:7px;height:7px;border-radius:50%;background:#6b7078}
+.isl-bell{display:inline-flex;align-items:center;gap:5px;color:#c9ccd1}.isl-bell svg{width:14px;height:14px}
 .isl-dot.on{background:#5fbf72}.isl-dot.bad{background:#ff8d87}
 
 /* Avisos. */

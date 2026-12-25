@@ -18,10 +18,12 @@ import { formatDocument, STRUCTURED } from "./lint";
 import { isRunning, outputVisible, RUNNABLE, runActive, stopRun, toggleOutput } from "./runner";
 import { transformMenu } from "./transform";
 import { restoreWindow, toggleMaximizeSafe } from "./winrescue";
-import { autoColor, clientColor, foldAll, inkOn, isFolded, stripClient, toggleFold } from "./group";
+import { autoColor, clientColor, inkOn } from "./group";
+import { fitTabs } from "./tabfit";
+import { openTabsList } from "./tabslist";
 
 /**
- * 1.6: una sola cabecera (opción A): logo, pestañas, «● usuario@ip:puerto» de
+ * 1.6: una sola cabecera (opción A): logo (2.7: con los menús), pestañas, «● usuario@ip:puerto» de
  * la sesión activa, llave de Bitwarden, menú ⋯ y botones de ventana.
  */
 export function titlebar(): { el: HTMLElement; tabs: HTMLElement; renderWhere: () => void; setTitle: (t: string) => void } {
@@ -32,11 +34,9 @@ export function titlebar(): { el: HTMLElement; tabs: HTMLElement; renderWhere: (
     newTabMenu(r.left, r.bottom + 4);
   }, "tb-plus");
   tabs.appendChild(plus);
-  // 1.9: ▾ con todas las pestañas cuando no caben.
-  const allTabs: HTMLElement = iconButton(I.chevronsDown, "Todas las pestañas", null, () => {
-    const r = allTabs.getBoundingClientRect();
-    tabsMenu(r.left, r.bottom + 4);
-  }, "tb-more");
+  // 2.7: cuántas pestañas hay; al tocarlo sale la lista para buscarlas y cerrarlas.
+  const count = h("span");
+  const allTabs: HTMLElement = h("button.tb-more", { type: "button", "aria-label": "Todas las pestañas", "data-tip": "Todas las pestañas: buscar y cerrar", "aria-haspopup": "dialog", "aria-expanded": "false", onclick: () => openTabsList(allTabs) }, count, svg(I.chevronDown));
   const where = h("div.tb-where", { "data-tauri-drag-region": "" });
   // 2.6: la isla: lo que está en marcha, los avisos y las sesiones.
   const island = mountIsla();
@@ -54,28 +54,14 @@ export function titlebar(): { el: HTMLElement; tabs: HTMLElement; renderWhere: (
   const present = h("button.tb-present", { "aria-label": "Presentar", "data-tip": "Presentar: letra grande, sin árbol, avisos callados y datos ficticios", "data-key": "F9", onclick: () => import("./presentar").then((m) => m.togglePresent()) },
     svg(I.present), h("span", null, "Presentar"));
   const maxBtn = h("button", { "aria-label": "Maximizar", onclick: () => toggleMaximizeSafe() }, svg(I.max));
-  // 2.1: barra de menús (Archivo, Editar, Buscar, Ver…) solo con un editor de texto delante.
-  const menubar = h("nav.tb-menubar", { "aria-label": "Menús" });
-  let menubarOn = false;
-  const renderMenubar = () => {
-    const on = app.ws.active instanceof TextTab;
-    menubar.classList.toggle("show", on);
-    if (on === menubarOn) return;
-    menubarOn = on;
-    clear(menubar);
-    if (!on) return;
-    for (const name of ["Archivo", "Editar", "Buscar", "Ver", "Herramientas"]) {
-      const b: HTMLElement = h("button.tb-menu", { type: "button", role: "menuitem", onclick: () => {
-        const r = b.getBoundingClientRect();
-        const items = app.toolbar.topMenus().find(([n]) => n === name)?.[1] || [];
-        contextMenu(r.left, r.bottom + 2, items);
-      } }, name);
-      menubar.append(b);
-    }
-  };
+  // 2.7: los menús (Archivo, Editar, Buscar, Ver…) salen del logo: en la barra
+  // les quitaban a las pestañas más de un cuarto del ancho.
+  const logo: HTMLElement = h("button.tb-logo", { type: "button", "aria-label": "Menús: Archivo, Editar, Buscar, Ver y Herramientas", "data-tip": "Menús", "aria-haspopup": "menu", onclick: () => {
+    const r = logo.getBoundingClientRect();
+    contextMenu(r.left, r.bottom + 4, app.toolbar.topMenus().map(([label, items]) => ({ label, items })));
+  } }, svg(I.logo(22)), svg(I.chevronDown));
   const el = h("header.titlebar", { "data-tauri-drag-region": "" },
-    h("div.tb-logo", { "data-tauri-drag-region": "", title: "Drakode" }, svg(I.logo(22))),
-    menubar,
+    logo,
     tabs,
     allTabs,
     h("div.tb-drag", { "data-tauri-drag-region": "" }),
@@ -94,7 +80,6 @@ export function titlebar(): { el: HTMLElement; tabs: HTMLElement; renderWhere: (
     if ((e.target as HTMLElement).hasAttribute("data-tauri-drag-region") || (e.target as HTMLElement).classList.contains("tabbar")) toggleMaximizeSafe();
   });
   const renderWhere = () => {
-    renderMenubar();
     island.sync();
     app.sidebar?.sync();
     clear(where);
@@ -115,13 +100,24 @@ export function titlebar(): { el: HTMLElement; tabs: HTMLElement; renderWhere: (
     const live = t!.live();
     where.append(h(`span.dot${live ? ".on" : ""}`, { "aria-label": live ? "Conectada" : "Sin conectar" }), h("span.tb-where-text", { "data-tauri-drag-region": "", title: w }, w));
   };
-  // ¿Caben las pestañas? Si no, aparece ▾.
-  const fit = () => {
-    const bar = tabs.querySelector(".tabbar") as HTMLElement | null;
-    allTabs.classList.toggle("show", !!bar && bar.scrollWidth > bar.clientWidth + 2);
+  // Las pestañas se ajustan cuando cambia el sitio libre: al mover la ventana, al
+  // crecer la isla… El hueco para arrastrar la ventana es el que lo nota.
+  let asked = 0;
+  const refit = () => {
+    cancelAnimationFrame(asked);
+    asked = requestAnimationFrame(() => tabs.querySelectorAll<HTMLElement>(".tabbar").forEach(fitTabs));
   };
-  new ResizeObserver(fit).observe(tabs);
-  new MutationObserver(fit).observe(tabs, { childList: true, subtree: true });
+  const room = new ResizeObserver(refit);
+  room.observe(el);
+  room.observe(tabs);
+  room.observe(el.querySelector(".tb-drag")!);
+  document.fonts?.ready.then(refit);
+  const recount = () => {
+    const n = app.ws ? app.ws.allTabs().length : 0;
+    allTabs.classList.toggle("show", n > 1);
+    if (count.textContent !== String(n)) count.textContent = String(n);
+  };
+  new MutationObserver(recount).observe(tabs, { childList: true, subtree: true });
   return {
     el,
     tabs,
@@ -130,31 +126,6 @@ export function titlebar(): { el: HTMLElement; tabs: HTMLElement; renderWhere: (
       document.title = t ? `${t} · Drakode` : "Drakode";
     },
   };
-}
-
-/** 1.9: lista de todas las pestañas abiertas (cuando no caben en la barra). 2.0: agrupada por cliente. */
-function tabsMenu(x: number, y: number) {
-  const items: MenuItem[] = [];
-  const all = app.ws.allTabs();
-  const byClient = new Map<string, typeof all>();
-  for (const t of all) {
-    const c = app.ws.clientOf(t);
-    byClient.set(c, [...(byClient.get(c) || []), t]);
-  }
-  for (const [c, tabs] of byClient) {
-    if (items.length) items.push({ separator: true, label: "" });
-    if (c || byClient.size > 1) items.push({ title: true, label: c ? `${c}${isFolded(c) ? " · plegado" : ""}` : "Sin cliente", swatch: c ? clientColor(tabs[0].tabConn()) || autoColor(c) : undefined });
-    for (const t of tabs) {
-      const name = t.tabConn() ? stripClient(displayName(t.title()), c) : t.title();
-      items.push({ label: `${t === app.ws.active ? "● " : ""}${t.pinned ? "📌 " : ""}${name}${t.subtitle() ? " · " + t.subtitle() : ""}`, action: () => {
-        if (c && isFolded(c)) toggleFold(c, app.ws, false);
-        app.ws.activate(t);
-      } });
-    }
-  }
-  if (!items.length) items.push({ label: "No hay pestañas", disabled: true });
-  else items.push({ separator: true, label: "" }, { label: "Plegar todos los grupos", key: "Ctrl+Mayús+G", action: () => foldAll(app.ws, true) });
-  contextMenu(x, y, items);
 }
 
 /** Menú del «+» de las pestañas. */
@@ -358,6 +329,7 @@ export class Toolbar {
     menu.push({ label: "Ver", items: clean(view) });
     menu.push({ label: "Herramientas", items: clean(tools) });
     menu.push({ separator: true, label: "" });
+    menu.push({ label: "Presentar", key: "F9", action: () => import("./presentar").then((m) => m.togglePresent()) });
     menu.push({ label: "Túneles", action: () => import("./tunnelspanel").then((m) => m.openTunnels()) });
     menu.push({ label: "Ajustes", key: "Ctrl+,", action: () => commands.openSettings() });
     menu.push({ label: "Atajos de teclado", key: "F1", action: () => import("./shortcutsheet").then((m) => m.showShortcuts()) });

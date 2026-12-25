@@ -237,7 +237,7 @@ body.detached .tb-present { display: none; }
 .pres.has-client .titlebar .logo path { fill: var(--ci); }
 body.pres .titlebar { height: 58px; padding-left: 14px; }
 body.pres .titlebar .logo { width: 32px; height: 32px; }
-body.pres .tb-where, body.pres .tb-key, body.pres .tb-tasks, body.pres .tb-plus, body.pres .tb-menubar { display: none !important; }
+body.pres .tb-where, body.pres .tb-key, body.pres .tb-tasks, body.pres .tb-plus, body.pres .tb-more { display: none !important; }
 body.pres .tb-tabs .tab { height: 40px; font-size: 16px; padding-left: 13px; max-width: 320px; }
 body.pres .tgroup { font-size: 16px; height: 34px; }
 body.pres .tgbox { height: 46px; }

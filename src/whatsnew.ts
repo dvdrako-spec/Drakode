@@ -11,6 +11,10 @@ import { h } from "./util";
 
 /** Tres líneas por versión: lo que más se nota. */
 const NOTES: Record<string, string[]> = {
+  "2.7.0": [
+    "Trazas: abre una captura de Wireshark o tcpdump (o búscala con Ctrl+K, «traza») y verás qué falla en cada llamada SIP, con qué paquetes y qué revisar. Es la primera entrega: contrasta lo que diga antes de darlo por bueno.",
+    "Barra de arriba más limpia: los menús salen del logo, «Presentar» está en ⋯ y las pestañas se encogen para caber. El número junto al «+» abre la lista de pestañas por cliente.",
+  ],
   "2.6.0": [
     "La isla: una pieza negra en la barra de arriba que cambia de forma con lo que pasa. Enseña los pasos al conectar, lo que sube o baja, Bitwarden, los avisos y si se corta una sesión de otra pestaña.",
     "Tócala y verás tus sesiones, lo que está en marcha y los últimos avisos. Si prefieres que no se mueva, quita los efectos en Ajustes › General.",

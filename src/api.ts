@@ -4,7 +4,7 @@ import { invoke as rawInvoke } from "@tauri-apps/api/core";
 /** Llamadas que tardan más de esto se anotan en el registro de diagnóstico. */
 const SLOW_MS = 1500;
 const SLOW_SKIP = new Set(["log_open_local", "log_open_remote", "log_filter", "log_find_faults", "log_refresh", "log_timeline", "log_only_new",
-  "log_open_merged", "log_search", "sftp_connect", "test_probe", "test_web_check", "rdp_check", "test_sha256", "test_write_csv", "test_drop", "sftp_test", "folder_search", "folder_replace", "walk_files", "term_open", "transfer_enqueue", "diag_log", "sync_plan", "sync_apply", "config_backup", "import_rdm", "rdp_connect", "sql_open", "sql_query", "disk_usage", "disk_biggest", "ssh_who"]);
+  "log_open_merged", "log_search", "sftp_connect", "test_probe", "test_web_check", "rdp_check", "test_sha256", "test_write_csv", "test_drop", "sftp_test", "folder_search", "folder_replace", "walk_files", "term_open", "transfer_enqueue", "diag_log", "sync_plan", "sync_apply", "config_backup", "import_rdm", "rdp_connect", "sql_open", "sql_query", "disk_usage", "disk_biggest", "ssh_who", "trace_open"]);
 export const slowCalls: string[] = [];
 
 async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
@@ -57,6 +57,15 @@ import type { Volume } from "./bindings/Volume";
 import type { DiskUse } from "./bindings/DiskUse";
 import type { Heavy } from "./bindings/Heavy";
 export type { SqlOpened, SqlRows, SqlTable, Inside, Volume, DiskUse, Heavy };
+import type { TraceOpened } from "./bindings/TraceOpened";
+import type { TraceProgress } from "./bindings/TraceProgress";
+import type { TraceSummary } from "./bindings/TraceSummary";
+import type { CallRow } from "./bindings/CallRow";
+import type { CallDetail } from "./bindings/CallDetail";
+import type { FlowMessage } from "./bindings/FlowMessage";
+import type { Finding } from "./bindings/Finding";
+import type { Verdict } from "./bindings/Verdict";
+export type { TraceOpened, TraceProgress, TraceSummary, CallRow, CallDetail, FlowMessage, Finding, Verdict };
 import type { Perms } from "./bindings/Perms";
 import type { KnownHost } from "./bindings/KnownHost";
 export type { Perms, KnownHost };
@@ -464,6 +473,13 @@ export const api = {
   bwCheck: (ids: string[]) => invoke<BwCheck[]>("bw_check", { ids }),
   /** Escribe la contraseña de la conexión en la terminal (no pasa por aquí). */
   termTypeSecret: (id: number, connId: string, enter: boolean) => invoke<void>("term_type_secret", { id, connId, enter }),
+
+  // Trazas: `job` lo elige quien llama, para seguir el progreso y cancelar.
+  traceOpen: (path: string, job: number) => invoke<TraceOpened>("trace_open", { path, job }),
+  traceCancel: (job: number) => invoke<void>("trace_cancel", { job }),
+  traceCall: (id: number, index: number) => invoke<CallDetail>("trace_call", { id, index }),
+  traceMessage: (id: number, index: number, n: number) => invoke<string>("trace_message", { id, index, n }),
+  traceClose: (id: number) => invoke<void>("trace_close", { id }),
 
   profilesLoad: () => invoke<Profile[]>("profiles_load"),
   profilesSave: (profiles: Profile[]) => invoke<void>("profiles_save", { profiles }),
