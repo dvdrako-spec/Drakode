@@ -8,8 +8,11 @@ import { displayName } from "./names";
 import { stripClient } from "./group";
 import { listen } from "@tauri-apps/api/event";
 import { api, Conn } from "./api";
+import { app } from "./app";
 import { I } from "./icons";
 import { flyToTab, fxOn } from "./effects";
+import { islaDrop, islaFlash, islaPut } from "./isla";
+import { connKind, kindSvg } from "./conntype";
 import { hopConn } from "./route";
 import { clear, errMsg, h, svg } from "./util";
 
@@ -52,6 +55,7 @@ export class ConnSteps {
   /** Empieza (o vuelve a empezar) a conectar. */
   start() {
     views.add(this);
+    this.t0 = performance.now();
     const via = this.viaName();
     this.sub.textContent = this.where();
     const step = (state: State, text: string) => ({ state, text, at: performance.now(), ms: 0 });
@@ -62,6 +66,7 @@ export class ConnSteps {
     this.steps.set("ready", step("wait", ""));
     clear(this.diag);
     this.render();
+    this.tell();
   }
 
   private viaName(): string {
@@ -97,10 +102,27 @@ export class ConnSteps {
     }
     if (e.step === "host" && e.state === "ok") s.text = "Responde";
     this.render();
+    if (e.state !== "fail") this.tell();
+  }
+
+  private t0 = 0;
+  private get islaId() {
+    return `con:${this.opts.tab ?? this.conn.id}`;
+  }
+  /** 2.6: los mismos pasos, en la isla. */
+  private tell() {
+    const real = ORDER.filter((k) => this.steps.get(k)?.state !== "skip");
+    const ok = real.filter((k) => this.steps.get(k)?.state === "ok").length;
+    const run = real.find((k) => this.steps.get(k)?.state === "run");
+    const sub = run === "route" ? `Por ${this.viaName()}` : run === "auth" ? (this.conn.secretSource === "bitwarden" ? "Acceso desde Bitwarden" : "Comprobando el acceso") : run === "ready" ? "Abriendo la terminal" : "Buscando el equipo";
+    islaPut({ id: this.islaId, icon: kindSvg(connKind(this.conn)), tone: "ok", rank: 7, title: `Conectando con ${this.name()}`, short: this.name(), sub, ring: Math.min(1, (ok + 0.35) / real.length) });
   }
 
   /** Ha fallado: marca el paso en curso (o el que diga el código de error) con el motivo. */
   fail(reason: string, code = "") {
+    islaDrop(this.islaId);
+    const mine = app.ws.allTabs().find((t) => t.id === this.opts.tab);
+    if (mine && mine.group?.active !== mine) islaFlash({ icon: I.alert, tone: "bad", title: `${this.name()} no ha conectado`, actions: [["Ver", () => app.ws.activate(mine)]] }, 7000);
     let at: StepId | undefined = (["route", "host", "auth", "ready"] as StepId[]).find((k) => this.steps.get(k)?.state === "fail");
     if (at) {
       // El backend ya dijo qué paso falló: los siguientes vuelven a «pendiente».
@@ -124,6 +146,8 @@ export class ConnSteps {
   /** Conectado: se quita. */
   done() {
     views.delete(this);
+    islaDrop(this.islaId);
+    islaFlash({ icon: I.check, tone: "ok", title: this.opts.again ? `${this.name()} ha vuelto` : `${this.name()}, dentro`, sub: secs(performance.now() - this.t0) });
     for (const s of this.steps.values()) if (s.state !== "skip") s.state = "ok";
     this.render();
     const { tab, again } = this.opts;
@@ -147,6 +171,7 @@ export class ConnSteps {
 
   dispose() {
     views.delete(this);
+    islaDrop(this.islaId);
     this.el.remove();
   }
 

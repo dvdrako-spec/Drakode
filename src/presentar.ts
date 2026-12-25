@@ -10,7 +10,8 @@ import { logoSvg } from "./logo";
 import { P } from "./presentstate";
 import { endTemporary, isDark, settings, setTemporary } from "./settings";
 import type { TerminalTab } from "./terminal";
-import { noticesPanel, toast } from "./ui";
+import { openIsla } from "./isla";
+import { toast } from "./ui";
 import { clear, h, svg } from "./util";
 import { CustomTab } from "./workspace";
 
@@ -96,10 +97,7 @@ async function stop() {
   if (P.muted) {
     const n = P.muted;
     P.muted = 0;
-    toast(n === 1 ? "Llegó 1 aviso mientras presentabas" : `Llegaron ${n} avisos mientras presentabas`, "info", 9000, ["Ver", () => {
-      const bell = document.querySelector<HTMLElement>(".now");
-      if (bell) noticesPanel(bell);
-    }]);
+    toast(n === 1 ? "Llegó 1 aviso mientras presentabas" : `Llegaron ${n} avisos mientras presentabas`, "info", 9000, ["Ver", openIsla]);
   }
 }
 

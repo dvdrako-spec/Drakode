@@ -131,6 +131,8 @@ jobs:
         run: node tests/ui/conexiones.mjs capturas
       - name: Funciones de la 2.5 (administrador, disco, avisos, contraseña, SQL…)
         run: node tests/ui/funciones.mjs capturas
+      - name: La isla (conectar, subir, cortes, avisos y Bitwarden)
+        run: node tests/ui/isla.mjs capturas
       - uses: actions/upload-artifact@v4
         if: always()
         with:

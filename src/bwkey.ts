@@ -11,6 +11,7 @@ import { endTask, setTask } from "./tasks";
 import { writeClip } from "./clip";
 import { api, BwAccess, BwAccount, BwImportPlan, BwMiss, BwSync, Conn } from "./api";
 import { app } from "./app";
+import { I } from "./icons";
 import { settings, update } from "./settings";
 import { ask, confirm, contextMenu, MenuItem, prompt, toast } from "./ui";
 import { keyUnlocked } from "./effects";
@@ -291,7 +292,6 @@ async function doUnlock(team: boolean): Promise<boolean> {
   const pw = await prompt(title, `Contraseña maestra de ${accountText({ email, server: cfg.server }) || "tu cuenta"} (no se guarda)`, "", { password: true, okLabel: "Desbloquear" });
   if (!pw) return false;
   setBusy(`Desbloqueando ${nameOf(team)}`);
-  toast("Desbloqueando en segundo plano: puedes seguir trabajando (la llave gira)", "info", 3500);
   try {
     let call = () => api.bwUnlock(cfg.server, cfg.cli, email, pw, team);
     for (;;) {
@@ -337,12 +337,12 @@ async function doUnlock(team: boolean): Promise<boolean> {
   await refresh();
   keyUnlocked(keyEl);
   if (team) {
-    toast("Bóveda de la empresa desbloqueada durante 30 minutos");
+    opened("Bóveda de la empresa abierta");
     // De paso se pone al día el árbol «Equipo» (sin esperar).
     loadTeamVault().catch((e) => toast(`El árbol «Equipo» no se ha podido actualizar: ${errMsg(e)}`, "error", 9000));
     return true;
   }
-  toast("Bitwarden desbloqueado durante 30 minutos");
+  opened("Bitwarden abierto");
   // Trae los cambios de la bóveda (sin bloquear: sin internet sigue con la copia local).
   sync(true).then((ok) => {
     if (!ok) toast(`Bitwarden sin conexión con el servidor: se usa la copia local${st.lastOk ? ` (última sincronización ${st.lastOk})` : ""}. Las contraseñas siguen funcionando.`, "info", 7000);
@@ -350,11 +350,15 @@ async function doUnlock(team: boolean): Promise<boolean> {
   return true;
 }
 
+/** 2.6: la isla dice que ya está (isla.ts usa este módulo: se carga al hacer falta). */
+const opened = (title: string) => import("./isla").then((m) => m.islaFlash({ icon: I.check, tone: "ok", title, sub: "Durante 30 min" }, 3000));
+
 /** Bloquea una bóveda, o las dos si no se dice cuál. */
 export async function lockNow(team?: boolean) {
   await api.bwLock(team).catch(() => {});
   await refresh();
-  toast(team ? "Bóveda de la empresa bloqueada" : "Bitwarden bloqueado");
+  // La tuya lo dice la isla al ver que se ha cerrado, con su botón para volver a abrirla.
+  if (team) toast("Bóveda de la empresa bloqueada");
 }
 
 /** Menú de la llave. */

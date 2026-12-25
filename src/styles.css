@@ -366,10 +366,6 @@ select.input { padding: 0 6px; }
 .dialog .ok { color: var(--ok); font-size: 12px; }
 .fp { font-family: var(--font-mono); font-size: 12px; padding: 8px 10px; border-radius: 8px; background: var(--bg-input); word-break: break-all; user-select: text; }
 
-.toast-host { position: fixed; right: 16px; bottom: 40px; z-index: 950; display: flex; flex-direction: column; gap: 8px; align-items: flex-end; }
-.toast { max-width: 420px; padding: 10px 14px; border-radius: 10px; background: #1d1d1f; color: #fff; box-shadow: var(--shadow); font-size: 12.5px; line-height: 1.4; user-select: text; }
-.toast.error { background: #8e1f14; }
-:root.dark .toast { background: #3a3a40; }
 
 .menu { position: fixed; z-index: 970; min-width: 200px; padding: 5px; border-radius: 10px; background: var(--bg); border: 1px solid var(--border-strong); box-shadow: var(--shadow); display: flex; flex-direction: column; }
 .menu button { display: flex; align-items: center; gap: 10px; height: 28px; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; text-align: left; color: var(--text); font-size: 12.5px; }
@@ -1116,8 +1112,6 @@ body.term-full .body { padding: 0; }
 .tab .ttun { display: inline-grid; place-items: center; width: 14px; height: 14px; color: var(--muted); flex: none; }
 .tab .ttun svg { width: 12px; height: 12px; }
 .tab .ttun.down { color: #f0524f; }
-.toast.with-action { display: flex; align-items: center; gap: 10px; pointer-events: auto; }
-.toast.with-action .btn { flex: none; }
 /* Reproductor de grabaciones. */
 .player-ctl { display: flex; align-items: center; gap: 8px; padding: 6px 10px; }
 .player-ctl .icon-btn.on { color: var(--accent); }
@@ -1150,7 +1144,7 @@ body.term-full .body { padding: 0; }
 
 /* ---------- 1.8 ---------- */
 /* Mientras se hace la captura de una sesión, sin botones flotantes ni avisos encima. */
-body.capturing .fab, body.capturing .toast-host, body.capturing .term-banner { visibility: hidden !important; }
+body.capturing .fab, body.capturing .term-banner { visibility: hidden !important; }
 
 /* =================== 1.9: estilo WebStorm (tema «Islands») =================== */
 /* Colores medidos en WebStorm: marco gris #26282C, paneles redondeados #191A1C,
@@ -1325,15 +1319,6 @@ body.term-full .main:focus-within { border-color: transparent; }
 :root.dark .menu hr { border-top-color: #43454a; }
 
 /* Avisos tipo globo (abajo a la derecha) y panel de notificaciones. */
-.toast-host { right: 14px; bottom: 14px; }
-.toast { max-width: 380px; padding: 10px 12px 10px 14px; border-radius: 8px; font-size: 12.5px; display: flex; align-items: flex-start; gap: 10px; animation: toast-in 0.16s ease-out; }
-:root.dark .toast { background: #2b2d30; color: var(--text); border: 1px solid #43454a; }
-:root.dark .toast.error { background: #3c2425; border-color: #6e3436; }
-.toast .t-x { border: 0; background: transparent; color: var(--muted); padding: 0; width: 16px; height: 16px; display: grid; place-items: center; flex: none; margin-left: auto; cursor: pointer; }
-.toast .t-x:hover { color: var(--text); }
-.toast.out { opacity: 0; transform: translateX(12px); transition: opacity 0.2s, transform 0.2s; }
-@keyframes toast-in { from { opacity: 0; transform: translateY(8px); } }
-@media (prefers-reduced-motion: reduce) { .toast { animation: none; } }
 .tb-bell { position: relative; }
 .tb-bell .bell-n { position: absolute; right: 4px; top: 4px; min-width: 14px; height: 14px; padding: 0 3px; border-radius: 7px; background: var(--accent); color: #fff; font-size: 9.5px; font-weight: 700; display: grid; place-items: center; line-height: 1; }
 .tb-bell .bell-n.err { background: var(--danger); }

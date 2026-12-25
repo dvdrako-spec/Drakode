@@ -7,6 +7,7 @@ import { api, Conn, emptyConn, Entry, Progress, SshHost, TransferReq } from "./a
 import { app } from "./app";
 import { setMode } from "./chrome";
 import { I } from "./icons";
+import { islaFlash } from "./isla";
 import { extra, settings, update } from "./settings";
 import { ask, confirm, contextMenu, iconButton, MenuItem, modal, prompt, toast } from "./ui";
 import { fileIcon, folderIcon } from "./fileicon";
@@ -1576,6 +1577,11 @@ export class RemoteView {
     } else {
       endTask("transfers");
       const ok = this.batch.size > 0 && [...this.batch].every((id) => this.transfers.get(id)?.state === "done");
+      if (ok) {
+        const list = [...this.batch].map((id) => this.transfers.get(id)!);
+        const up = list[0].direction !== "down";
+        islaFlash({ icon: I.check, tone: "ok", title: list.length === 1 ? `${up ? "Subido" : "Bajado"} ${list[0].name}` : `${list.length} transferencias terminadas`, actions: [["Ver", () => import("./filestab").then((m) => m.openFiles())]] }, 4000);
+      }
       this.batch.clear();
       setTransferFrac(null, ok);
     }

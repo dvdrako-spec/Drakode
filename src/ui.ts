@@ -54,8 +54,6 @@ export function iconButton(icon: string, label: string, key: string | null, oncl
 
 // ---------- avisos ----------
 
-let toastHost: HTMLElement | null = null;
-
 /** 1.6: últimos errores enseñados (para el informe de errores). */
 export const recentErrors: string[] = [];
 export function noteError(msg: string) {
@@ -85,17 +83,21 @@ export function clearNotices() {
   markNoticesSeen();
 }
 
-/** Aviso tipo globo abajo a la derecha: se va solo y queda en la campana. */
+export interface ToastSpec { msg: string; kind: "info" | "error"; ms: number; actions: [string, () => void][] }
+let toastView: ((t: ToastSpec) => void) | null = null;
+const early: ToastSpec[] = [];
+/** 2.6: los avisos salen en la isla (isla.ts). Los de antes de que esté, esperan. */
+export function setToastView(fn: (t: ToastSpec) => void) {
+  toastView = fn;
+  early.splice(0).forEach(fn);
+}
+
+/** Aviso corto en la isla: se va solo y, si dice algo que haga falta después, queda guardado. */
 export function toast(msg: string, kind: "info" | "error" = "info", ms = 3500, action?: [string, () => void] | [string, () => void][]) {
   // 2.2: uno o varios botones.
   const actions: [string, () => void][] = !action ? [] : Array.isArray(action[0]) ? (action as [string, () => void][]) : [action as [string, () => void]];
   if (kind === "error") noteError(msg);
-  if (!toastHost) {
-    toastHost = h("div.toast-host");
-    document.body.appendChild(toastHost);
-  }
   // Los avisos cortos de confirmación («copiado») no se guardan.
-  const muted = P.quiet;
   const keep = kind === "error" || msg.length > 40 || actions.length > 0;
   if (keep) {
     notices.unshift({ msg, kind, at: Date.now() });
@@ -104,26 +106,14 @@ export function toast(msg: string, kind: "info" | "error" = "info", ms = 3500, a
     if (kind === "error") unseenErr = true;
     noticeListeners.forEach((f) => f());
   }
-  // 2.3: presentando, los avisos se quedan en la campana.
-  if (muted) {
+  // 2.3: presentando, los avisos se quedan guardados.
+  if (P.quiet) {
     if (keep) P.muted++;
     return;
   }
-  // Como mucho 3 globos a la vez.
-  while (toastHost.children.length >= 3) toastHost.firstElementChild?.remove();
-  const out = () => {
-    t.classList.add("out");
-    setTimeout(() => t.remove(), 220);
-  };
-  // 1.7: aviso con un botón (p. ej. «Restaurar» o «Reproducir»).
-  const t = h(`div.toast${kind === "error" ? ".error" : ""}${actions.length ? ".with-action" : ""}`, { role: kind === "error" ? "alert" : "status" }, h("span", null, msg),
-    ...actions.map(([label, fn]) => h("button.btn.small", { onclick: () => { t.remove(); fn(); } }, label)),
-    h("button.t-x", { "aria-label": "Cerrar aviso", onclick: out }, svg(I.x)));
-  toastHost.appendChild(t);
-  let timer = setTimeout(out, kind === "error" ? Math.max(ms, 6000) : ms);
-  // Mientras el ratón está encima no se va.
-  t.addEventListener("mouseenter", () => clearTimeout(timer));
-  t.addEventListener("mouseleave", () => (timer = setTimeout(out, 2000)));
+  const spec = { msg, kind, ms: kind === "error" ? Math.max(ms, 6000) : ms, actions };
+  if (toastView) toastView(spec);
+  else early.push(spec);
 }
 
 // ---------- diálogos ----------
@@ -139,7 +129,7 @@ export function isDialogOpen() {
   return openDialogs.length > 0 || !!document.querySelector(OVERLAYS);
 }
 
-const OVERLAYS = "body > .menu, body > .qo-scrim, body > .scrim, body > .find-float, body > .popover, body > .conn-card.pinned";
+const OVERLAYS = "body > .menu, body > .qo-scrim, body > .scrim, body > .find-float, body > .popover, body > .conn-card.pinned, body > .isl.open";
 
 // Cualquier menú o ventana que se añada o quite del body avisa a las webs.
 new MutationObserver((muts) => {
