@@ -11,6 +11,10 @@ import { h } from "./util";
 
 /** Tres líneas por versión: lo que más se nota. */
 const NOTES: Record<string, string[]> = {
+  "2.6.0": [
+    "La isla: una pieza negra en la barra de arriba que cambia de forma con lo que pasa. Enseña los pasos al conectar, lo que sube o baja, Bitwarden, los avisos y si se corta una sesión de otra pestaña.",
+    "Tócala y verás tus sesiones, lo que está en marcha y los últimos avisos. Si prefieres que no se mueva, quita los efectos en Ajustes › General.",
+  ],
   "2.5.0": [
     "Escritorio remoto: copia y pega archivos e imágenes, oye el sonido, copia texto de la pantalla y escribe como teclado donde no se puede pegar. Y consultas SQL de solo lectura con clic derecho en un servidor Windows.",
     "Servidores: abre archivos como administrador, mira qué llena el disco, reinicia y vuelve a entrar solo, y cambia una contraseña caducada guardándola en tu Bitwarden. En el menú ⋯ de la terminal, «Avísame».",

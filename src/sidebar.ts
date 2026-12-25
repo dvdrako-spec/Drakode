@@ -99,7 +99,7 @@ export class Sidebar {
     main.addEventListener("pointerenter", () => clearTimeout(this.peekTimer));
     this.switcher.addEventListener("pointerenter", () => { if (this.el.classList.contains("peek")) clearTimeout(this.peekTimer); });
     document.addEventListener("pointerdown", (e) => {
-      if (this.el.classList.contains("peek") && !this.el.contains(e.target as Node_) && !(e.target as HTMLElement).closest(".ctx,.scrim,.conn-card,.toast-host")) this.peek(false);
+      if (this.el.classList.contains("peek") && !this.el.contains(e.target as Node_) && !(e.target as HTMLElement).closest(".ctx,.scrim,.conn-card,.isl")) this.peek(false);
     }, true);
   }
   private peekEnd() {

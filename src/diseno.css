@@ -72,7 +72,6 @@ body.detached .tb-present { display: none; }
 .node, .conn-tree .node { font-size: 14px; }
 .menu button { font-size: 13.5px; }
 .input, .btn { font-size: 13.5px; }
-.toast { font-size: 14px; }
 
 /* ---------- inicio ---------- */
 .welcome.home { align-items: stretch; justify-content: flex-start; gap: 32px; padding: clamp(24px, 6vh, 56px) clamp(20px, 5vw, 72px) 40px; }

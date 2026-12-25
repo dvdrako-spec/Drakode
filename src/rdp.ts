@@ -8,6 +8,8 @@ import { api, Conn, RdpInput } from "./api";
 import { app } from "./app";
 import { dropScene, flyToTab, fxOn, logoMark } from "./effects";
 import { CutStrip, cutTitle } from "./cutstrip";
+import { kindSvg } from "./conntype";
+import { islaCut, islaDrop, islaFlash, islaPut, islaUncut } from "./isla";
 import { stripClient } from "./group";
 import { displayName } from "./names";
 import { extra, settings } from "./settings";
@@ -274,6 +276,8 @@ export class RdpTab extends CustomTab {
   private clipTimer = 0;
   private clipSeqSeen = 0;
   dispose() {
+    islaUncut(this);
+    this.islaEnd();
     if (fullTab === this) exitFull();
     clearInterval(this.clipTimer);
     this.userClosed = true;
@@ -305,6 +309,14 @@ export class RdpTab extends CustomTab {
     return { width, height, scale: settings.rdpHiDpi === false ? 100 : winScale(), lowBandwidth: false, sound: this.wantSound };
   }
 
+  private shortName = () => stripClient(displayName(this.conn.name), displayName((this.conn.group || "").split("/")[0].trim()));
+  private t0 = 0;
+  /** 2.6: por dónde va la conexión, en la isla. */
+  private islaStep(sub: string, ring: number) {
+    if (!this.strip) islaPut({ id: `con:${this.id}`, icon: kindSvg("rdp"), tone: "ok", rank: 7, title: `Conectando con ${this.shortName()}`, short: this.shortName(), sub, ring });
+  }
+  private islaEnd = () => islaDrop(`con:${this.id}`);
+
   async connect(password?: string, accept?: string): Promise<void> {
     this.dropTimers();
     clearTimeout(this.stableTimer);
@@ -313,8 +325,13 @@ export class RdpTab extends CustomTab {
     this.lastSize = "";
     this.phase = "connecting";
     this.paint();
-    if (this.strip) this.strip.say("Volviendo a conectar…", -1);
+    if (this.strip) {
+      this.strip.say("Volviendo a conectar…", -1);
+      islaCut(this, kindSvg("rdp"), this.shortName(), "Volviendo a conectar", ["Ver", () => app.ws.activate(this)]);
+    }
     else this.showOverlay(this.attempt ? `Reconectando con ${this.conn.name}… (intento ${this.attempt})` : `Conectando con ${this.conn.name}…`);
+    this.t0 = performance.now();
+    this.islaStep("Buscando el equipo", 0.2);
     // 2.4: por dónde se llega (directo o por el SSH del cliente).
     const way = await openHop(this.conn);
     if (stale()) return;
@@ -328,6 +345,7 @@ export class RdpTab extends CustomTab {
     // La pestaña recién creada aún no tiene tamaño: se espera a que se pinte.
     for (let i = 0; i < 10 && this.host.clientWidth < 50; i++) await new Promise((r) => setTimeout(r, 30));
     if (stale()) return;
+    this.islaStep("Abriendo el escritorio", 0.6);
     const ch = new Channel<ArrayBuffer>();
     ch.onmessage = (buf) => {
       if (!stale()) this.draw(buf);
@@ -355,6 +373,7 @@ export class RdpTab extends CustomTab {
       this.stableTimer = window.setTimeout(() => (this.attempt = 0), 30_000);
     } catch (e) {
       if (stale()) return;
+      this.islaEnd();
       const code = errCode(e);
       if (code !== "need_secret" && code !== "cert_unknown") markFailed(this.conn.id, errMsg(e));
       if (code === "need_secret" || code === "auth_failed") {
@@ -440,8 +459,7 @@ export class RdpTab extends CustomTab {
   private stripTimer = 0;
   private showCut(secs: number, why: string, first: boolean) {
     if (!this.strip) {
-      const name = stripClient(displayName(this.conn.name), displayName((this.conn.group || "").split("/")[0].trim()));
-      this.strip = new CutStrip(cutTitle(name, this.cutAt), { onNow: () => { this.dropTimers(); this.connect(); }, onClose: () => app.ws.closeTab(this) });
+      this.strip = new CutStrip(cutTitle(this.shortName(), this.cutAt), { onNow: () => { this.dropTimers(); this.connect(); }, onClose: () => app.ws.closeTab(this) });
       this.strip.el.title = why;
       this.host.append(this.strip.el);
       this.host.classList.add("is-cut");
@@ -452,6 +470,7 @@ export class RdpTab extends CustomTab {
     const show = () => {
       const ms = Math.max(0, end - Date.now());
       this.strip?.say(`Se vuelve a probar en ${Math.ceil(ms / 1000)} s.`, ms / (secs * 1000));
+      islaCut(this, kindSvg("rdp"), this.shortName(), `Se vuelve a probar en ${Math.ceil(ms / 1000)} s`, ["Ahora", () => { this.dropTimers(); this.connect(); }]);
     };
     show();
     this.dropTimers();
@@ -472,15 +491,19 @@ export class RdpTab extends CustomTab {
   onEvent(e: RdpEvent) {
     switch (e.kind) {
       case "connected":
-      case "size":
+      case "size": {
         this.phase = "open";
         this.setDesktop(e.width, e.height);
+        const back = this.cut;
         this.cut = false;
         this.paint();
         // 2.3.1: el escritorio ya se ve; el logo vuela por encima a su pestaña.
         if (e.kind === "connected" && this.group?.active === this) flyToTab(this.overlay.querySelector(".fx-mark svg"), this.id);
         this.hideOverlay();
         if (e.kind === "connected") {
+          this.islaEnd();
+          islaUncut(this, this.shortName());
+          if (!back) islaFlash({ icon: I.check, tone: "ok", title: `${this.shortName()}, dentro`, sub: `${((performance.now() - this.t0) / 1000).toFixed(1).replace(".", ",")} s` });
           markOk(this.conn.id);
           offerSave(this.conn);
           api.rdpClipboard(this.rdpId).catch(() => {});
@@ -488,6 +511,7 @@ export class RdpTab extends CustomTab {
           setTimeout(() => this.onResize(), 300);
         }
         break;
+      }
       case "closed":
         live.delete(e.id);
         clearTimeout(this.stableTimer);
@@ -557,6 +581,8 @@ export class RdpTab extends CustomTab {
   }
 
   private closedOverlay(text: string, ...extra: HTMLElement[]) {
+    this.islaEnd();
+    islaUncut(this);
     this.phase = "closed";
     this.dropStrip();
     this.paint();

@@ -30,6 +30,8 @@ import { hopConn } from "./route";
 import { lasted, plain, tell, TextWatch, Watch } from "./notify";
 import { EXPIRED_RE } from "./passchange";
 import { CutStrip, cutTitle } from "./cutstrip";
+import { kindSvg } from "./conntype";
+import { islaCut, islaUncut } from "./isla";
 import { stripClient } from "./group";
 import { displayName } from "./names";
 import { Blocks } from "./termblocks";
@@ -344,8 +346,12 @@ export class TerminalTab extends CustomTab {
     if (on && !this.cut) this.cutAt = Date.now();
     this.cut = on;
     this.el.classList.toggle("is-cut", on);
-    if (!on) this.strip = null;
+    if (!on) {
+      this.strip = null;
+      islaUncut(this, this.shortName());
+    }
   }
+  private shortName = () => stripClient(displayName(this.conn.name), displayName((this.conn.group || "").split("/")[0].trim()));
   quick(): QuickAction[] {
     const out: QuickAction[] = [];
     if (this.mode === "ssh") out.push({ icon: I.bolt, label: "Comandos guardados", run: (b) => this.cmdsPopover(b) });
@@ -935,8 +941,7 @@ export class TerminalTab extends CustomTab {
   /** Pone la franja en el sitio del aviso y dice en qué está. */
   private showCut(note: string, part: number | null = null, label = "Reconectar") {
     if (!this.strip) {
-      const name = stripClient(displayName(this.conn.name), displayName((this.conn.group || "").split("/")[0].trim()));
-      this.strip = new CutStrip(cutTitle(name, this.cutAt || Date.now()), { onNow: () => this.restart(), onClose: () => app.ws.closeTab(this) });
+      this.strip = new CutStrip(cutTitle(this.shortName(), this.cutAt || Date.now()), { onNow: () => this.restart(), onClose: () => app.ws.closeTab(this) });
     }
     if (!this.strip.el.isConnected) {
       this.setBanner("", "");
@@ -944,6 +949,9 @@ export class TerminalTab extends CustomTab {
       this.banner.append(this.strip.el);
     }
     this.strip.say(note, part, label);
+    // 2.6: si se está en otra pestaña, lo cuenta la isla.
+    islaCut(this, kindSvg("ssh"), this.shortName(), part === null ? "Hace falta que la abras tú" : note.replace(", en la misma carpeta", "").replace(/\.$/, ""),
+      part === null ? ["Ver", () => app.ws.activate(this)] : ["Ahora", () => this.restart()]);
   }
 
   /**
@@ -1555,6 +1563,7 @@ export class TerminalTab extends CustomTab {
   }
 
   dispose() {
+    islaUncut(this);
     this.disposed = true;
     this.unhost();
     clearTimeout(this.askTimer);

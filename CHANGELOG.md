@@ -5,6 +5,17 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ## [Sin publicar]
 
+## [2.6.0] - 2026-12-25
+
+### Añadido
+- La isla: una pieza en la barra de título que cambia de forma con lo que pasa. Enseña los pasos al conectar por SSH y escritorio remoto, las transferencias con su tanto por ciento, el desbloqueo de Bitwarden, la cuenta atrás de una sesión que se corta en otra pestaña y los comandos que terminan. Si pasan dos cosas a la vez, la segunda sale en una burbuja al lado.
+- Al tocar la isla se ven las sesiones abiertas, lo que está en marcha y los últimos avisos.
+- Cuando Bitwarden se bloquea solo, la isla lo dice con un botón para volver a abrirlo.
+
+### Cambiado
+- Los avisos salen en la isla y ya no en la esquina de abajo. Si llega uno encima de otro, el de debajo vuelve después.
+- El texto de lo que estaba en marcha en la barra de título pasa a la isla.
+
 ## [2.5.0] - 2026-12-24
 
 ### Añadido

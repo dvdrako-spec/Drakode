@@ -8,7 +8,7 @@ import { colorMenus } from "./linemarks";
 import { I } from "./icons";
 import { isDark, settings, update } from "./settings";
 import { contextMenu, iconButton, MenuItem } from "./ui";
-import { runningButton } from "./running";
+import { mountIsla } from "./isla";
 import { displayName } from "./names";
 import type { Conn } from "./api";
 import { clear, h, svg } from "./util";
@@ -38,8 +38,8 @@ export function titlebar(): { el: HTMLElement; tabs: HTMLElement; renderWhere: (
     tabsMenu(r.left, r.bottom + 4);
   }, "tb-more");
   const where = h("div.tb-where", { "data-tauri-drag-region": "" });
-  // 2.4: un solo texto para lo que está en marcha (subidas, túneles y avisos).
-  const running = runningButton();
+  // 2.6: la isla: lo que está en marcha, los avisos y las sesiones.
+  const island = mountIsla();
   // 1.7: la llave cambia de color (verde, ámbar sin conexión, rojo bloqueada) y abre un menú.
   const key: HTMLElement = iconButton(I.key, "Bitwarden: desbloquear y ver el estado", null, () => {
     const r = key.getBoundingClientRect();
@@ -79,7 +79,7 @@ export function titlebar(): { el: HTMLElement; tabs: HTMLElement; renderWhere: (
     tabs,
     allTabs,
     h("div.tb-drag", { "data-tauri-drag-region": "" }),
-    running,
+    island.gap,
     where,
     key,
     present,
@@ -95,6 +95,7 @@ export function titlebar(): { el: HTMLElement; tabs: HTMLElement; renderWhere: (
   });
   const renderWhere = () => {
     renderMenubar();
+    island.sync();
     app.sidebar?.sync();
     clear(where);
     const t = app.ws.active;
