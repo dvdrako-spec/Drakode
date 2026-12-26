@@ -69,7 +69,7 @@
     trace_sound_save: () => null,
     trace_probe_script: () => "ping -c 3 10.20.9.9",
     trace_probe: () => ({ outcome: "confirmado", title: "Confirmado: los mensajes grandes no llegan", text: "10.20.9.9 contesta a los pequeños y no a los grandes.", steps: [
-      { label: "Ping pequeño", ok: true, detail: "" }, { label: "Ping de 1489 bytes", ok: false, detail: "" }, { label: "SIP pequeño (OPTIONS)", ok: true, detail: "SIP/2.0 200 OK" }, { label: "SIP de 1489 bytes (OPTIONS)", ok: null, detail: "" }] }),
+      { label: "Ping pequeño", ok: true, detail: "" }, { label: "Ping de 1489 bytes", ok: false, detail: "" }, { label: "SIP pequeño (OPTIONS)", ok: true, detail: "SIP/2.0 200 OK" }, { label: "SIP de 1489 bytes (OPTIONS)", ok: false, detail: "" }] }),
     trace_close: () => null,
     load_store: ({ name }) => store[name] ?? null,
     save_store: ({ name, value }) => { store[name] = value; return null; },

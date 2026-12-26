@@ -94,12 +94,15 @@ fn read(out: &str, ip: IpAddr, port: u16, bytes: u16) -> ProbeResult {
         (Outcome::Duda, "Está encendido, pero no contesta a SIP".into(), format!("La red llega hasta {ip} y vuelve. A SIP no contesta, aunque hay teléfonos que no responden a los sondeos: mira si pasa lo mismo con uno que funcione."))
     } else if sip_big == yes {
         (Outcome::Descartado, "El tamaño no es la causa".into(), format!("{ip} contesta a un SIP igual de grande que el que falló."))
-    } else if (ping == yes && big == no) || (sip == yes && sip_big == no) {
+    } else if ping == yes && big == no && !(sip == yes && sip_big == no) {
+        // Solo lo dice el ping, y hay cortafuegos que tiran los pings grandes.
+        (Outcome::Confirmado, "Muy probable: los mensajes grandes no llegan".into(), format!("{ip} contesta al ping pequeño y no al de {} bytes. Lo normal es que sea el MTU de esa red, aunque algún cortafuegos tira solo los pings grandes. Para salir de dudas, pasa el equipo a SIP por TCP y repite la llamada.", u32::from(bytes) + 28))
+    } else if sip == yes && sip_big == no {
         (
             Outcome::Confirmado,
             "Confirmado: los mensajes grandes no llegan".into(),
             format!(
-                "{ip} contesta a los pequeños y no a los de {} bytes. Hay que ajustar el MTU de esa red o pasar el equipo a SIP por TCP.",
+                "{ip} contesta a un SIP pequeño y no a uno de {} bytes. Hay que ajustar el MTU de esa red o pasar el equipo a SIP por TCP.",
                 u32::from(bytes) + 28
             ),
         )
@@ -143,6 +146,8 @@ mod tests {
     #[test]
     fn what_each_answer_proves() {
         assert_eq!(at("ping ok\npingbig no\nsip ok SIP/2.0 200 OK\nsipbig no\n", 1461), Outcome::Confirmado);
+        // Con solo el ping no se da por confirmado.
+        assert!(read("ping ok\npingbig no\nsip no\nsipbig no\n", "10.20.9.9".parse().unwrap(), 5060, 1461).title.starts_with("Muy probable"));
         // Bloquean el ping, pero el SIP lo dice.
         assert_eq!(at("ping no\npingbig no\nsip ok SIP/2.0 200 OK\nsipbig no\n", 1461), Outcome::Confirmado);
         // El ping grande está bloqueado, pero un SIP igual sí llega.
