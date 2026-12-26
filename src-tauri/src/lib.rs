@@ -466,6 +466,7 @@ pub fn run() {
             term::term_write,
             term::term_resize,
             term::term_close,
+            term::term_hold,
             logs::log_timeline,
             logs::log_only_new,
             logs::log_search,
@@ -613,6 +614,9 @@ pub fn run() {
             term::term_type_secret,
             windows::window_detach,
             windows::window_handoff,
+            windows::window_at_cursor,
+            windows::window_send,
+            windows::window_to_cursor,
         ])
         .run(context)
         .expect("error al iniciar Drakode");

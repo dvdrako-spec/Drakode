@@ -19,11 +19,14 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use tauri::{AppHandle, Emitter, State};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
+use tokio::sync::watch;
 
 #[derive(Default)]
 pub struct Terms {
     next: AtomicU64,
     map: tokio::sync::Mutex<HashMap<u64, UnboundedSender<Cmd>>>,
+    /// Salida en pausa mientras la terminal cambia de ventana (ver `term_hold`).
+    held: std::sync::Mutex<HashMap<u64, watch::Sender<bool>>>,
 }
 
 enum Cmd {
@@ -62,7 +65,12 @@ pub enum Out {
     Closed { code: Option<u32>, dropped: bool },
 }
 
-fn spawn_batcher(id: u64, sink: impl Fn(TermEvent) + Send + Sync + 'static) -> UnboundedSender<Out> {
+/// Espera mientras la salida está en pausa. Si ya nadie puede pausarla, sigue.
+async fn while_held(held: &mut watch::Receiver<bool>) {
+    let _ = held.wait_for(|h| !*h).await;
+}
+
+fn spawn_batcher(id: u64, mut held: watch::Receiver<bool>, sink: impl Fn(TermEvent) + Send + Sync + 'static) -> UnboundedSender<Out> {
     let (tx, mut rx) = unbounded_channel::<Out>();
     tauri::async_runtime::spawn(async move {
         use tokio::time::{timeout_at, Instant};
@@ -104,9 +112,11 @@ fn spawn_batcher(id: u64, sink: impl Fn(TermEvent) + Send + Sync + 'static) -> U
                     None => break 'outer,
                 }
             }
+            while_held(&mut held).await;
             data(&mut buf);
             last = Instant::now();
         }
+        while_held(&mut held).await;
         data(&mut buf);
         let (code, dropped) = closed.unwrap_or((None, false));
         sink(TermEvent { id, kind: "closed", data: String::new(), code, dropped });
@@ -321,7 +331,9 @@ pub async fn term_open(
     let title = format!("{} ({}@{}:{})", live.conn.name, live.conn.user, live.conn.host, live.conn.port);
     let mut slog = if command.is_some() { None } else { open_log(&log, &title) };
     let log_file = slog.as_ref().map(|l| l.path.to_string_lossy().to_string()).unwrap_or_default();
-    let out = spawn_batcher(id, app_sink(app));
+    let (hold, held) = watch::channel(false);
+    lock(&terms.held).insert(id, hold);
+    let out = spawn_batcher(id, held, app_sink(app));
     let mut ch = ch;
     let handle_closed = live.clone();
     tokio::spawn(async move {
@@ -436,7 +448,9 @@ pub async fn term_open_local(
     });
 
     // Lectura (hilo propio: la API es bloqueante).
-    let out = spawn_batcher(id, app_sink(app));
+    let (hold, held) = watch::channel(false);
+    lock(&terms.held).insert(id, hold);
+    let out = spawn_batcher(id, held, app_sink(app));
     let slog2 = slog.clone();
     std::thread::spawn(move || {
         let mut buf = vec![0u8; 16 * 1024];
@@ -518,8 +532,19 @@ pub async fn term_resize(terms: State<'_, Terms>, id: u64, cols: u32, rows: u32)
     send(&terms, id, Cmd::Resize(cols.max(20), rows.max(5))).await
 }
 
+/// Pausa o reanuda lo que sale de una terminal. Al pasarla a otra ventana, lo
+/// que llega entre que una la suelta y la otra la recoge espera aquí, en orden.
+#[tauri::command]
+pub async fn term_hold(terms: State<'_, Terms>, id: u64, on: bool) -> CmdResult<()> {
+    let held = lock(&terms.held);
+    let tx = held.get(&id).ok_or_else(|| E::code("not_connected", "La terminal está cerrada"))?;
+    tx.send_replace(on);
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn term_close(terms: State<'_, Terms>, id: u64) -> CmdResult<()> {
+    lock(&terms.held).remove(&id);
     if let Some(tx) = terms.map.lock().await.remove(&id) {
         let _ = tx.send(Cmd::Close);
     }
@@ -534,7 +559,8 @@ mod tests {
     async fn output_is_batched_in_order() {
         let got = std::sync::Arc::new(std::sync::Mutex::new(Vec::<(String, String)>::new()));
         let g = got.clone();
-        let tx = spawn_batcher(7, move |ev| lock(&g).push((ev.kind.to_string(), ev.data)));
+        let (_hold, held) = watch::channel(false);
+        let tx = spawn_batcher(7, held, move |ev| lock(&g).push((ev.kind.to_string(), ev.data)));
         let b64 = base64::engine::general_purpose::STANDARD;
         // Eco al escribir: sale enseguida, sin esperar.
         tx.send(Out::Data(b"a".to_vec())).unwrap();
@@ -553,6 +579,29 @@ mod tests {
         let all: Vec<u8> = datas.iter().flat_map(|e| b64.decode(&e.1).unwrap()).collect();
         assert_eq!(all.len(), 1 + 10_000);
         assert_eq!(all[0], b'a');
+    }
+
+    #[tokio::test]
+    async fn held_output_waits_and_keeps_its_order() {
+        let got = std::sync::Arc::new(std::sync::Mutex::new(Vec::<(String, String)>::new()));
+        let g = got.clone();
+        let (hold, held) = watch::channel(false);
+        let tx = spawn_batcher(7, held, move |ev| lock(&g).push((ev.kind.to_string(), ev.data)));
+        let b64 = base64::engine::general_purpose::STANDARD;
+        hold.send_replace(true);
+        for i in 0..50 {
+            tx.send(Out::Data(format!("{i},").into_bytes())).unwrap();
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        }
+        tx.send(Out::Closed { code: Some(0), dropped: false }).unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+        assert!(lock(&got).is_empty(), "en pausa no sale nada");
+        hold.send_replace(false);
+        tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+        let v = lock(&got).clone();
+        let all: Vec<u8> = v.iter().filter(|e| e.0 == "data").flat_map(|e| b64.decode(&e.1).unwrap()).collect();
+        assert_eq!(String::from_utf8(all).unwrap(), (0..50).map(|i| format!("{i},")).collect::<String>());
+        assert_eq!(v.last().unwrap().0, "closed");
     }
 
     #[test]

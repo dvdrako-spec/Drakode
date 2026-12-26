@@ -78,8 +78,9 @@ pageant = "0.2"
 # Web en pestaña: certificados autofirmados y captura (los mismos que usa Tauri).
 webview2-com = "0.39"
 windows-core = "0.62"
-# Lector de texto de Windows para el escritorio remoto (2.5).
-windows = { version = "0.62", features = ["Media_Ocr", "Graphics_Imaging", "Storage_Streams", "Foundation_Collections", "UI_Notifications", "Data_Xml_Dom"] }
+# Lector de texto de Windows para el escritorio remoto (2.5) y qué ventana hay
+# bajo el ratón al arrastrar una pestaña.
+windows = { version = "0.62", features = ["Media_Ocr", "Graphics_Imaging", "Storage_Streams", "Foundation_Collections", "UI_Notifications", "Data_Xml_Dom", "Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
 # RDP con servidores antiguos (TLS 1.0/1.1 o cifrados viejos): el TLS de
 # Windows (SChannel), el mismo que usa mstsc, cuando rustls no puede.
 tokio-native-tls = "0.3"

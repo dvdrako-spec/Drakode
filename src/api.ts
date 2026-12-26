@@ -319,6 +319,8 @@ export const api = {
   webPing: (connId: string, via: string | null, url: string) => rawInvoke<boolean>("web_ping", { connId, via, url }),
   termWrite: (id: number, data: string) => invoke<void>("term_write", { id, data }),
   termResize: (id: number, cols: number, rows: number) => invoke<void>("term_resize", { id, cols, rows }),
+  /** Pausa la salida de la terminal mientras cambia de ventana. */
+  termHold: (id: number, on: boolean) => invoke<void>("term_hold", { id, on }),
   termClose: (id: number) => invoke<void>("term_close", { id }),
   logTimeline: (id: number) => invoke<Bucket[]>("log_timeline", { id }),
   logOnlyNew: (id: number, baseId: number) => invoke<FilterInfo>("log_only_new", { id, baseId }),
@@ -474,7 +476,12 @@ export const api = {
   bwNote: (itemId: string, vault = "") => invoke<string>("bw_note", { itemId, vault }),
   bwCopyItem: (itemId: string, field: "username" | "password", vault = "") => invoke<string>("bw_copy_item", { itemId, field, vault }),
   /** 1.7: abre otra ventana de Drakode que abrirá `handoff`. */
-  windowDetach: (handoff: string, title: string) => invoke<string>("window_detach", { handoff, title }),
+  windowDetach: (handoff: string, title: string, atCursor = false) => invoke<string>("window_detach", { handoff, title, atCursor }),
+  /** Pasa una pestaña a otra ventana de Drakode ya abierta (la recoge con `windowHandoff`). */
+  windowSend: (to: string, handoff: string) => invoke<void>("window_send", { to, handoff }),
+  /** La ventana de Drakode que hay bajo el ratón; null si es otra cosa. */
+  windowAtCursor: () => invoke<string | null>("window_at_cursor"),
+  windowToCursor: () => invoke<void>("window_to_cursor"),
   windowHandoff: () => invoke<string | null>("window_handoff"),
   bwEntries: (team = false) => invoke<BwEntry[]>("bw_entries", { team }),
   /** 2.3.1: permiso para leer la bóveda entera si no hay colección CLIENTES (hasta cerrar Drakode). */

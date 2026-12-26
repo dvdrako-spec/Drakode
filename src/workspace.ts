@@ -1288,23 +1288,29 @@ export class Workspace {
   private installSplitZones() {
     const left = h("div.zone.left", null, "Soltar a la izquierda");
     const right = h("div.zone.right", null, "Soltar a la derecha");
-    const zones = h("div.split-zones", null, left, right);
+    // Para sacarla a otra ventana sin salir de esta (p. ej. maximizada con un solo monitor).
+    const win = h("div.zone.win");
+    const zones = h("div.split-zones", null, left, right, win);
     let dragging = 0;
     const hide = () => {
       dragging = 0;
       zones.classList.remove("show");
       left.classList.remove("hot");
       right.classList.remove("hot");
+      win.classList.remove("hot");
     };
     document.addEventListener("dragstart", (e) => {
       if (!e.dataTransfer?.types.includes("text/drakode-tab")) return;
       dragging = Number(e.dataTransfer.getData("text/drakode-tab")) || -1;
       if (!zones.isConnected) this.el.appendChild(zones);
+      const moved = this.allTabs().find((x) => x.id === dragging);
+      const alone = document.body.classList.contains("detached") && this.allTabs().length < 2;
+      zones.classList.toggle("can-win", !!moved && !alone && (!!moved.sessionRef() || !!moved.ref()));
       // Las webs (navegador nativo) taparían las zonas: se apartan mientras tanto.
       setTimeout(() => zones.classList.add("show"), 0);
     });
     document.addEventListener("dragend", hide);
-    for (const [z, side] of [[left, "left"], [right, "right"]] as const) {
+    for (const [z, side] of [[left, "left"], [right, "right"], [win, "win"]] as const) {
       z.addEventListener("dragover", (e) => {
         if (!dragging) return;
         e.preventDefault();
@@ -1316,7 +1322,9 @@ export class Workspace {
         const id = Number(e.dataTransfer?.getData("text/drakode-tab"));
         hide();
         const t = this.allTabs().find((x) => x.id === id);
-        if (t) this.splitTo(t, side);
+        if (!t) return;
+        if (side === "win") import("./detach").then((m) => m.detachTab(t));
+        else this.splitTo(t, side);
       });
     }
   }
@@ -1423,9 +1431,10 @@ export class Workspace {
     }
     // 1.5.4: opciones propias de la pestaña (p. ej. PowerShell como administrador).
     // 1.7: sacar a otra ventana y reconectar todo un cliente.
-    if (t.sessionRef()) {
+    if (t.sessionRef() || t.ref()) {
       items.push({ separator: true, label: "" });
       items.push({ label: "Sacar a otra ventana", action: () => import("./detach").then((m) => m.detachTab(t)) });
+      if (document.body.classList.contains("detached")) items.push({ label: "Devolver a la ventana principal", action: () => import("./detach").then((m) => m.moveToWindow(t, "main")) });
     }
     const conn = t.tabConn();
     const client = (conn?.group || "").split("/")[0].trim();
