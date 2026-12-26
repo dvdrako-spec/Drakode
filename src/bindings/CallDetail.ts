@@ -2,6 +2,7 @@
 import type { Check } from "./Check";
 import type { Finding } from "./Finding";
 import type { FlowMessage } from "./FlowMessage";
+import type { Leg } from "./Leg";
 import type { Party } from "./Party";
 import type { StreamRow } from "./StreamRow";
 
@@ -13,4 +14,4 @@ more: number, streams: Array<StreamRow>,
 /**
  * Tramos en retención, en segundos desde el primer mensaje.
  */
-holds: Array<[number, number]>, findings: Array<Finding>, checks: Array<Check>, };
+holds: Array<[number, number]>, findings: Array<Finding>, checks: Array<Check>, legs: Array<Leg>, };

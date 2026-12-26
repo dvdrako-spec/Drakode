@@ -143,6 +143,19 @@ pub struct Check {
     pub detail: String,
 }
 
+/// La misma llamada al otro lado de un equipo que la vuelve a hacer con otro
+/// Call-ID (centralita, SBC). Es una deducción: por eso lleva el motivo.
+#[derive(Serialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct Leg {
+    pub index: u32,
+    /// El tramo que sale de aquí; si no, el que llega.
+    pub next: bool,
+    pub title: String,
+    pub why: String,
+}
+
 #[derive(Serialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
@@ -157,4 +170,5 @@ pub struct CallDetail {
     pub holds: Vec<(f64, f64)>,
     pub findings: Vec<Finding>,
     pub checks: Vec<Check>,
+    pub legs: Vec<Leg>,
 }

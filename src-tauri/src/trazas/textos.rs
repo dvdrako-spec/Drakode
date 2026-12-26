@@ -14,6 +14,39 @@ const fn t(level: Level, title: &'static str, what: &'static str, check: &'stati
     Text { level, title, what, check, escalate }
 }
 
+/// Causa de telefonía (Q.850) que algunos equipos añaden al error SIP.
+pub fn cause(code: u16) -> Option<&'static str> {
+    Some(match code {
+        1 => "número no asignado",
+        2 | 3 => "no hay ruta hasta el destino",
+        16 => "fin normal de la llamada",
+        17 => "destino ocupado",
+        18 => "el destino no responde",
+        19 => "suena, pero nadie contesta",
+        20 => "usuario ausente",
+        21 => "llamada rechazada",
+        22 => "el número ha cambiado",
+        27 => "destino fuera de servicio",
+        28 => "número incompleto o con formato no válido",
+        29 => "servicio rechazado",
+        31 => "fin normal, sin más detalle",
+        34 => "no hay canales libres",
+        38 => "red fuera de servicio",
+        41 => "fallo temporal",
+        42 => "equipo saturado",
+        44 => "el canal pedido no está libre",
+        47 => "sin recursos",
+        50 | 57 => "servicio no autorizado",
+        58 | 63 => "servicio no disponible ahora",
+        65 | 79 => "servicio no admitido",
+        88 => "destino incompatible",
+        102 => "se agotó el tiempo de espera",
+        111 => "error de protocolo",
+        127 => "error entre redes, sin más detalle",
+        _ => return None,
+    })
+}
+
 pub fn sip_error(code: u16) -> Text {
     match code {
         400 => t(
@@ -89,8 +122,8 @@ pub fn sip_error(code: u16) -> Text {
         500 => t(Problema, "Error interno", "El equipo que responde falló al tratar la llamada.", &["Registros del equipo que responde", "Su versión"], true),
         502 => t(
             Problema,
-            "Respuesta inválida del siguiente equipo",
-            "Un equipo intermedio recibió algo que no entendió.",
+            "No se pudo pasar la llamada al siguiente equipo",
+            "Un equipo intermedio la mandó al siguiente y no obtuvo una respuesta válida, o no obtuvo ninguna.",
             &["Estado del siguiente equipo en la ruta"],
             true,
         ),

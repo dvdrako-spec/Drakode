@@ -256,6 +256,19 @@ pub struct Call {
     pub streams: Vec<(usize, Option<Side>)>,
     /// Solo se ven los mensajes de un lado, aunque la llamada siguió adelante.
     pub one_sided: bool,
+    /// Tramos en los que parece seguir la llamada, por orden, y el anterior.
+    pub next: Vec<Link>,
+    pub prev: Option<Link>,
+}
+
+/// Dos tramos que parecen la misma llamada.
+#[derive(Debug, Clone, Copy)]
+pub struct Link {
+    pub call: usize,
+    /// El número marcado es idéntico; si no, uno acaba en el otro.
+    pub exact: bool,
+    /// Segundos entre un INVITE y el otro.
+    pub after: f64,
 }
 
 fn at(side: Side) -> usize {
@@ -362,6 +375,7 @@ pub fn calls(cap: &Capture) -> Vec<Call> {
     }
     let mut out: Vec<Call> = order.into_iter().map(|m| build(cap, m)).collect();
     link(cap, &mut out);
+    legs(cap, &mut out);
     out
 }
 
@@ -385,6 +399,8 @@ fn build(cap: &Capture, msgs: Vec<usize>) -> Call {
         fax: false,
         streams: Vec::new(),
         one_sided: false,
+        next: Vec::new(),
+        prev: None,
     };
     transactions(cap, &mut c);
     c.is_call = c.txs.iter().any(|t| t.method == "INVITE");
@@ -582,7 +598,102 @@ fn link(cap: &Capture, calls: &mut [Call]) {
     }
 }
 
+/// Segundos que tarda, como mucho, un equipo en sacar la llamada que le entra.
+const FORWARD: f64 = 4.0;
+/// Llamadas recientes al mismo equipo que se miran; con más, no se relaciona.
+const MAX_RECENT: usize = 200;
+
+/// Número marcado, tal como sale en la petición.
+fn dialed(m: &Msg) -> &str {
+    let sip::Start::Request { uri, .. } = &m.sip.start else { return "" };
+    let user = uri.split_once(':').map_or("", |x| x.1);
+    let user = user.split_once('@').map_or("", |x| x.0);
+    user.split(';').next().unwrap_or_default().trim_start_matches('+')
+}
+
+/// `Some(true)` si es el mismo número; `Some(false)` si solo cambia un prefijo.
+fn same_number(a: &str, b: &str) -> Option<bool> {
+    let digits = |s: &str| s.len() >= 4 && s.bytes().all(|c| c.is_ascii_digit());
+    if a.len() >= 3 && a == b {
+        return Some(true);
+    }
+    (digits(a) && digits(b) && (a.ends_with(b) || b.ends_with(a))).then_some(false)
+}
+
+/// Relaciona la llamada que entra en un equipo con la que ese equipo saca con
+/// otro Call-ID. Solo si no hay duda: mismo número, justo después y sin otra
+/// llamada con la que se pueda confundir.
+fn legs(cap: &Capture, calls: &mut [Call]) {
+    let mut into: HashMap<IpAddr, Vec<usize>> = HashMap::new();
+    let mut found: Vec<(usize, Link)> = Vec::new();
+    let mut routed: HashSet<usize> = HashSet::new();
+    for (i, c) in calls.iter().enumerate() {
+        let open = c.tx().filter(|t| t.method == "INVITE" && !t.inside).and_then(|t| t.reqs.first()).and_then(|r| c.msg(cap, *r));
+        let Some(m) = open.filter(|_| !c.late) else { continue };
+        let mut options: Vec<(Link, bool)> = Vec::new();
+        for (n, k) in into.get(&m.src.ip()).into_iter().flatten().rev().enumerate() {
+            let Some(a) = calls.get(*k) else { continue };
+            let Some(x) = a.tx().and_then(|t| t.reqs.first()).and_then(|r| a.msg(cap, *r)) else { continue };
+            let after = m.ts - x.ts;
+            if after > 32.0 {
+                break;
+            }
+            if n >= MAX_RECENT {
+                options.clear();
+                break;
+            }
+            // Si ya sacó otro tramo, este puede ser una segunda ruta.
+            let soon = after <= FORWARD || routed.contains(k);
+            if !soon || closed(cap, a).is_some_and(|t| t < m.ts) {
+                continue;
+            }
+            if let Some(exact) = same_number(dialed(x), dialed(m)) {
+                let who = !m.sip.from.user.is_empty() && x.sip.from.user == m.sip.from.user;
+                options.push((Link { call: *k, exact, after }, who));
+            }
+        }
+        // Con varias candidatas, solo vale la única que tiene el mismo origen.
+        if options.len() > 1 {
+            options.retain(|o| o.1);
+        }
+        if let [(l, _)] = options.as_slice() {
+            routed.insert(l.call);
+            found.push((i, *l));
+        }
+        into.entry(m.dst.ip()).or_default().push(i);
+    }
+    for (i, l) in found {
+        if let Some(c) = calls.get_mut(i) {
+            c.prev = Some(l);
+        }
+        if let Some(a) = calls.get_mut(l.call) {
+            a.next.push(Link { call: i, ..l });
+        }
+    }
+}
+
+/// Cuándo se contestó, se rechazó o se canceló la llamada.
+fn closed(cap: &Capture, c: &Call) -> Option<f64> {
+    let t = c.tx()?;
+    let done = t.resps.iter().chain(&c.cancel).filter_map(|r| c.msg(cap, *r)).filter(|m| m.sip.is_request() || m.sip.code().is_some_and(|x| x >= 200));
+    // El 401 no cierra nada: detrás va el mismo INVITE con contraseña.
+    done.filter(|m| !matches!(m.sip.code(), Some(401 | 407))).map(|m| m.ts).reduce(f64::min)
+}
+
 // ---------- lo que se enseña ----------
+
+fn leg(cap: &Capture, calls: &[Call], l: &Link, next: bool) -> Option<Leg> {
+    let c = calls.get(l.call)?;
+    let m = c.tx().and_then(|t| t.reqs.first()).and_then(|r| c.msg(cap, *r))?;
+    let number = if l.exact { format!("mismo número marcado ({})", dialed(m)) } else { "número marcado igual salvo el prefijo".into() };
+    let ms = (l.after * 1000.0).round();
+    Some(Leg {
+        index: l.call as u32,
+        next,
+        title: format!("{} → {}", m.src.ip(), m.dst.ip()),
+        why: format!("Parece la misma llamada: {number}, el equipo que la recibe es el que la vuelve a sacar y pasan {ms} ms entre los dos INVITE."),
+    })
+}
 
 fn party_name(a: &sip::Addr) -> String {
     match (a.user.is_empty(), a.host.is_empty()) {
@@ -673,7 +784,7 @@ fn sdp_line(m: &Msg) -> String {
     format!("{ip}:{} {}{}{dir}", a.port, names.join(", "), if a.srtp { " (cifrado)" } else { "" })
 }
 
-pub fn detail(cap: &Capture, c: &Call, f: &[Finding], index: u32) -> CallDetail {
+pub fn detail(cap: &Capture, calls: &[Call], c: &Call, f: &[Finding], index: u32) -> CallDetail {
     let t0 = c.start(cap);
     let mut parties: Vec<Party> = Vec::new();
     let mut messages = Vec::new();
@@ -757,5 +868,6 @@ pub fn detail(cap: &Capture, c: &Call, f: &[Finding], index: u32) -> CallDetail 
         holds: c.holds(cap).into_iter().take(500).map(|(a, b)| (a - t0, b - t0)).collect(),
         findings: f.to_vec(),
         checks: super::reglas::checks(cap, c, f),
+        legs: c.prev.iter().filter_map(|l| leg(cap, calls, l, false)).chain(c.next.iter().take(20).filter_map(|l| leg(cap, calls, l, true))).collect(),
     }
 }

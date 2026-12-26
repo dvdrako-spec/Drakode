@@ -181,15 +181,19 @@ fn errors() {
 
 #[test]
 fn reason_goes_with_the_error() {
-    let t = run(|c| {
-        let inv = req("x", "INVITE", 1, "");
-        c.udp(T0, (PHONE, 5060), (PBX, 5060), &inv.bytes());
-        let mut e = resp(&inv, "503 Service Unavailable", "b1");
-        e.extra = "Reason: Q.850;cause=34;text=\"<b>sin circuitos</b>\"\r\n".into();
-        c.udp(T0 + 0.1, (PBX, 5060), (PHONE, 5060), &e.bytes());
-    });
-    // Tal cual llegó: la interfaz lo pinta como texto.
-    assert!(detail(&t, "x").findings[0].explanation.contains("cause=34;text=\"<b>sin circuitos</b>\""));
+    let with = |reason: &str| {
+        let t = run(|c| {
+            let inv = req("x", "INVITE", 1, "");
+            c.udp(T0, (PHONE, 5060), (PBX, 5060), &inv.bytes());
+            let mut r = resp(&inv, "503 Service Unavailable", "b1");
+            r.extra = format!("Reason: {reason}\r\n");
+            c.udp(T0 + 0.1, (PBX, 5060), (PHONE, 5060), &r.bytes());
+        });
+        detail(&t, "x").findings[0].explanation.clone()
+    };
+    // La causa conocida se traduce; lo demás va tal cual.
+    assert!(with("Q.850;cause=34;text=\"No circuit\"").contains("no hay canales libres (causa Q.850 34)"));
+    assert!(with("Q.850;cause=199;text=\"<b>raro</b>\"").contains("cause=199;text=\"<b>raro</b>\""));
 }
 
 #[test]
@@ -549,6 +553,72 @@ fn cancel() {
     let b = all(Link::Eth).pcap();
     let r = analyze_reader(Reader::new(Box::new(std::io::Cursor::new(b)), 0).unwrap(), &AtomicBool::new(true), |_| {});
     assert!(matches!(r, Err(Fallo::Cancelado)));
+}
+
+/// La central recibe la llamada y la saca con otro Call-ID. `tries`: veces que
+/// manda el INVITE; `code`: lo que le contestan ahí; `big`: INVITE partido.
+fn two_legs(c: &mut Cap, t: f64, number: &str, tries: usize, code: Option<&str>, big: bool) {
+    const FAR: &str = "10.20.9.9";
+    let inv = req("entra", "INVITE", 1, "");
+    c.udp(t, (PHONE, 5060), (PBX, 5060), &inv.bytes());
+    c.udp(t + 0.01, (PBX, 5060), (PHONE, 5060), &resp(&inv, "100 Trying", "").bytes());
+    let mut out = M { first: format!("INVITE sip:{number}@{FAR} SIP/2.0"), from: "900", from_tag: "s1", ..req("sale", "INVITE", 7, "") };
+    if big {
+        out.extra = format!("X-Relleno: {}\r\n", "p".repeat(1500));
+    }
+    for dt in [0.03, 0.53, 1.53].iter().take(tries) {
+        if big {
+            c.split(t + dt, (PBX, 5060), (FAR, 5060), &out.bytes());
+        } else {
+            c.udp(t + dt, (PBX, 5060), (FAR, 5060), &out.bytes());
+        }
+    }
+    if let Some(code) = code {
+        c.udp(t + 0.2, (FAR, 5060), (PBX, 5060), &resp(&out, code, "f1").bytes());
+    }
+    let mut end = resp(&inv, "502 Bad Gateway", "b1");
+    end.extra = "Reason: Q.850;cause=27;text=\"Destination out of order\"\r\n".into();
+    c.udp(t + 1.03, (PBX, 5060), (PHONE, 5060), &end.bytes());
+}
+
+#[test]
+fn next_leg_explains_the_error() {
+    let t = run(|c| two_legs(c, T0, "202", 2, None, true));
+    let d = detail(&t, "entra");
+    let f = &d.findings[0];
+    assert_eq!((f.code.as_str(), f.title.as_str()), ("SIP_502", "El siguiente equipo no contesta (502)"));
+    for text in ["destino fuera de servicio (causa Q.850 27)", "10.20.9.9:5060", "2 veces", "partido en 2 paquetes", "no demostrada"] {
+        assert!(f.explanation.contains(text), "falta «{text}»: {}", f.explanation);
+    }
+    assert_eq!((d.legs.len(), d.legs[0].index, d.legs[0].next), (1, row(&t, "sale").index, true));
+    let out = detail(&t, "sale");
+    assert_eq!(codes(&t, "sale"), ["SIN_RESPUESTA"]);
+    assert!(out.findings[0].explanation.contains("devolvió un 502"));
+    assert!(!out.legs[0].next);
+    // Sin partir, no se habla de trozos.
+    let t = run(|c| two_legs(c, T0, "202", 2, None, false));
+    assert!(!detail(&t, "entra").findings[0].explanation.contains("partido"));
+    // Un solo INVITE: la respuesta pudo no pasar por aquí, así que no se afirma.
+    let t = run(|c| two_legs(c, T0, "202", 1, None, false));
+    assert!(!detail(&t, "entra").findings[0].title.contains("no contesta"));
+    assert_eq!(codes(&t, "sale"), ["SIN_RESPUESTA?"]);
+    // El siguiente sí contesta: el error es suyo.
+    let t = run(|c| two_legs(c, T0, "202", 1, Some("404 Not Found"), false));
+    assert!(detail(&t, "entra").findings[0].explanation.contains("10.20.9.9 respondió 404"));
+}
+
+#[test]
+fn unrelated_calls_are_not_joined() {
+    // Otro número.
+    let t = run(|c| two_legs(c, T0, "305", 2, None, false));
+    assert!(detail(&t, "entra").legs.is_empty());
+    // Dos llamadas al mismo número a la vez: no se sabe cuál de las dos sigue.
+    let t = run(|c| {
+        let other = M { from: "103", ..req("otra", "INVITE", 1, "") };
+        c.udp(T0 - 0.1, ("10.20.0.12", 5060), (PBX, 5060), &other.bytes());
+        two_legs(c, T0, "202", 2, None, false);
+    });
+    assert!(detail(&t, "entra").legs.is_empty() && detail(&t, "otra").legs.is_empty());
 }
 
 /// Tiempo y memoria con unos 80 MB. A mano, en release:

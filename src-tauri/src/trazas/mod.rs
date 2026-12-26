@@ -69,7 +69,7 @@ fn analyze_reader(mut rd: captura::Reader, cancel: &AtomicBool, mut progress: im
     }
     let cap = b.finish(&rd, dec.stats);
     let calls = hechos::calls(&cap);
-    let findings: Vec<Vec<Finding>> = calls.iter().map(|c| reglas::call(&cap, c)).collect();
+    let findings: Vec<Vec<Finding>> = (0..calls.len()).map(|i| reglas::call(&cap, &calls, i)).collect();
     let rows = calls.iter().zip(&findings).enumerate().map(|(i, (c, f))| hechos::row(&cap, c, f, i as u32)).collect();
     let summary = TraceSummary {
         format: rd.format(),
@@ -89,7 +89,7 @@ impl Trace {
     pub fn call(&self, index: u32) -> Option<CallDetail> {
         let i = index as usize;
         let (c, f) = (self.calls.get(i)?, self.findings.get(i)?);
-        Some(hechos::detail(&self.cap, c, f, index))
+        Some(hechos::detail(&self.cap, &self.calls, c, f, index))
     }
 
     /// El mensaje `n` de una llamada, entero y tal cual llegó.
