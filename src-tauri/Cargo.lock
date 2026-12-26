@@ -1504,7 +1504,7 @@ version = "2.7.1"
 dependencies = [
  "anyhow",
  "arboard",
- "base64 0.22.1",
+ "base64 0.23.1",
  "chrono",
  "dirs 6.0.0",
  "encoding_rs",
