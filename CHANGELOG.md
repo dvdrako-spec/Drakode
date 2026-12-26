@@ -5,6 +5,19 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ## [Sin publicar]
 
+### Añadido
+- Markdown: botón «Código | Dividido | Vista» arriba a la derecha de los `.md`. Se abren como los dejaste la última vez, y Ctrl+Mayús+V pasa de uno a otro.
+- Markdown: el código y la vista previa se desplazan a la par, y al cambiar de vista se sigue por el mismo sitio.
+- Markdown: colores en los bloques de código, avisos (`[!NOTE]`, `[!WARNING]`…), notas al pie, imágenes de la carpeta del documento y enlaces entre apartados y a otros archivos, también en los del servidor.
+
+### Cambiado
+- Markdown: las líneas largas se parten por defecto; Alt+Z en un `.md` cambia solo los `.md`.
+- Markdown: las imágenes de internet no se cargan solas, sale su nombre con el enlace.
+
+### Corregido
+- Markdown: con líneas largas, la vista previa se quedaba fuera de la ventana y no se veía.
+- Markdown: las tablas anchas ya no descolocan la página y respetan la alineación, y los datos del principio (`---`) ya no salen como un título.
+
 ## [2.7.1] - 2026-12-26
 
 ### Añadido

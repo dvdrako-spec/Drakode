@@ -13,13 +13,13 @@ import { FindPanel, setFindVisible } from "./find";
 import { countProblems, problemsMenu, STRUCTURED } from "./lint";
 import { Lang, langFor, LANGS } from "./languages";
 import { wordCount } from "./markdown";
-import { addRecent, extra, settings } from "./settings";
+import { addRecent, extra, settings, update } from "./settings";
 import { ask, contextMenu, MenuItem, toast } from "./ui";
 import { asAdmin, canAdmin, denied, openFileAdmin } from "./admin";
 import { baseId, basename, clear, debounce, errCode, errMsg, fmtNum, h, isWin } from "./util";
 import { foldAll, Group, isFolded, toggleFold } from "./group";
-import { CustomTab, SessionRef, StatusItem, Tab, TAB_COLORS, TabRef, TextTab } from "./tabs";
-import { baseExtensions, langC, langExt, roC, tabC, tabExt, wrapC, wsC } from "./editorext";
+import { CustomTab, type MdMode, SessionRef, StatusItem, Tab, TAB_COLORS, TabRef, TextTab } from "./tabs";
+import { baseExtensions, langC, langExt, roC, tabC, tabExt, wrapC, wrapOn, wsC } from "./editorext";
 import { whitespaceExt } from "./editmenu";
 import { nppC, nppExt } from "./npp";
 import { colorKey, savedColors } from "./colorstore";
@@ -469,7 +469,7 @@ export class Workspace {
         baseExtensions(this.onUpdate),
         lineMarksExt(() => this.colorKeyOf(t)),
         langC.of(langExt(t.lang)),
-        wrapC.of(settings.wrap ? EditorView.lineWrapping : []),
+        wrapC.of(wrapOn(t) ? EditorView.lineWrapping : []),
         roC.of([EditorState.readOnly.of(t.readonly), EditorView.editable.of(!t.readonly)]),
         tabC.of(tabExt()),
         ideC.of(ideExt(t)),
@@ -482,7 +482,7 @@ export class Workspace {
   applySettings() {
     for (const t of this.allTabs()) {
       if (!(t instanceof TextTab)) continue;
-      const effects = [wrapC.reconfigure(settings.wrap ? EditorView.lineWrapping : []), tabC.reconfigure(tabExt()), ideC.reconfigure(ideExt(t)), wsC.reconfigure(whitespaceExt()), nppC.reconfigure(nppExt(t, hasLsp(t)))];
+      const effects = [wrapC.reconfigure(wrapOn(t) ? EditorView.lineWrapping : []), tabC.reconfigure(tabExt()), ideC.reconfigure(ideExt(t)), wsC.reconfigure(whitespaceExt()), nppC.reconfigure(nppExt(t, hasLsp(t)))];
       const g = t.group;
       if (g && g.active === t && g.view) {
         g.view.dispatch({ effects });
@@ -498,6 +498,7 @@ export class Workspace {
   setLanguage(t: TextTab, lang: Lang) {
     t.lang = lang;
     this.reconfigure(t, langC.reconfigure(langExt(lang)));
+    this.reconfigure(t, wrapC.reconfigure(wrapOn(t) ? EditorView.lineWrapping : []));
     this.reconfigure(t, ideC.reconfigure(ideExt(t)));
     t.group?.renderTabs();
     t.group?.renderContent();
@@ -665,7 +666,7 @@ export class Workspace {
     t.lang = langFor(doc.path);
     t.readonly = !!doc.readonly;
     t.mtime = doc.modified || 0;
-    if (t.lang.id === "markdown") t.mdMode = "split";
+    if (t.lang.id === "markdown") t.mdMode = ["editor", "split", "preview"].includes(settings.mdView) ? settings.mdView : "split";
     t.state = this.makeState(doc.text, t);
     t.saved = t.state.doc;
     this.restoreColors(t).catch(() => {});
@@ -1502,6 +1503,8 @@ export class Workspace {
       if (g.active instanceof CustomTab && (g.active as any).openFind) (g.active as any).openFind();
       return;
     }
+    // En un .md con solo la vista previa se busca en el texto: hay que verlo.
+    if (g.active.lang.id === "markdown" && g.active.mdMode === "preview") this.setMdMode("split");
     if (!g.find) {
       g.find = new FindPanel(() => g.view, () => this.closeFind(g));
       g.content.appendChild(g.find.el);
@@ -1522,11 +1525,16 @@ export class Workspace {
     this.changed();
   }
 
-  setMdMode(mode: "editor" | "split" | "preview") {
+  setMdMode(mode: MdMode, remember = false) {
     const t = this.active;
     if (!(t instanceof TextTab) || t.lang.id !== "markdown") return;
+    if (remember && mode !== settings.mdView) update({ mdView: mode });
+    if (t.mdMode === mode) return;
+    const g = t.group!;
+    const line = g.mdTop();
     t.mdMode = mode;
-    t.group!.renderContent();
+    g.renderContent();
+    g.mdScrollTo(line);
     this.changed();
   }
 

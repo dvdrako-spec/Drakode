@@ -56,6 +56,11 @@ export function langExt(l: Lang): Extension {
   return [l.load(), lintFor(l.id)];
 }
 
+/** ¿Se parten las líneas largas? Los .md tienen su propio ajuste. */
+export function wrapOn(t: { lang: Lang }): boolean {
+  return t.lang.id === "markdown" ? settings.mdWrap : settings.wrap;
+}
+
 export function tabExt(): Extension {
   const unit = settings.insertSpaces ? " ".repeat(settings.tabSize) : "\t";
   return [EditorState.tabSize.of(settings.tabSize), indentUnit.of(unit)];
