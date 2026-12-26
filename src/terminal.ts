@@ -567,8 +567,15 @@ export class TerminalTab extends CustomTab {
    * 1.7: suelta la sesión para que otra ventana se la quede (sacar a otra
    * ventana): devuelve lo que hace falta para seguir allí con la misma pantalla.
    */
-  release(): { termId: number; logFile: string; screen: string } | null {
+  async release(): Promise<{ termId: number; logFile: string; screen: string } | null> {
     if (this.state !== "open" || !this.termId || this.mode === "tail") return null;
+    const id = this.termId;
+    // Lo que diga el equipo desde aquí espera en Rust hasta que otra ventana la recoja.
+    if (!(await api.termHold(id, true).then(() => true).catch(() => false))) return null;
+    // Lo que ya estaba de camino tiene que estar pintado antes de copiar la pantalla.
+    await new Promise((r) => setTimeout(r, 60));
+    await new Promise<void>((r) => this.term.write(this.hl.flush(), r));
+    if (this.disposed || this.state !== "open" || this.termId !== id) return null;
     const out = { termId: this.termId, logFile: this.logFile, screen: this.serializer.serialize({ scrollback: 5000 }) };
     live.delete(this.termId);
     this.termId = 0;
@@ -583,6 +590,7 @@ export class TerminalTab extends CustomTab {
     this.logFile = h0.logFile;
     live.set(this.termId, this);
     this.state = "open";
+    api.termHold(this.termId, false).catch(() => {});
     this.setBanner("", "");
     this.pollTunnels();
     requestAnimationFrame(() => {

@@ -5,6 +5,15 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ## [Sin publicar]
 
+### Añadido
+- Separar pestañas arrastrando: al soltar una fuera de la ventana se abre en una nueva justo ahí. Con la ventana maximizada, también en la franja de abajo que sale al arrastrar.
+- Juntar pestañas arrastrando: al soltar una encima de otra ventana de Drakode pasa a esa, y si la suya se queda vacía, se cierra. También con clic derecho › Devolver a la ventana principal.
+- Los archivos de texto y los registros también se pueden sacar a otra ventana (si no tienen cambios sin guardar).
+
+### Corregido
+- Al pasar una terminal a otra ventana ya no se pierde lo que el equipo escribe mientras se abre.
+- Las zonas para soltar una pestaña a un lado ya no quedan tapadas por una pestaña web.
+
 ## [2.7.0] - 2026-12-25
 
 ### Añadido

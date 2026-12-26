@@ -1355,6 +1355,12 @@ body.term-full .main:focus-within { border-color: transparent; }
 .split-zones .zone.left { left: 8px; }
 .split-zones .zone.right { right: 8px; }
 .split-zones .zone.hot { border-color: var(--accent); background: rgba(53, 116, 240, 0.14); color: var(--text); }
+.split-zones .zone.win { display: none; top: auto; left: 8px; right: 8px; width: auto; height: 64px; }
+.split-zones.can-win .zone.win { display: grid; border-color: var(--border-strong); background: var(--bg); color: var(--muted); }
+.split-zones.can-win .zone.win.hot { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, var(--bg)); color: var(--text); }
+.split-zones.can-win .zone:not(.win) { bottom: 80px; }
+/* Una pestaña de otra ventana encima de esta. */
+.join-overlay { position: fixed; inset: 0; z-index: 900; pointer-events: none; display: grid; place-items: center; padding: 24px; text-align: center; font-size: 16px; font-weight: 600; color: var(--text); border: 3px solid var(--accent); background: color-mix(in srgb, var(--bg) 82%, transparent); }
 
 /* El editor como WebStorm. */
 :root.dark .cm-cursor { border-left-color: #ced0d6 !important; border-left-width: 2px !important; }

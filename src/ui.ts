@@ -126,10 +126,12 @@ const openDialogs: HTMLElement[] = [];
  * apartan mientras tanto, así no tapan ni cortan los menús.
  */
 export function isDialogOpen() {
-  return openDialogs.length > 0 || !!document.querySelector(OVERLAYS);
+  return openDialogs.length > 0 || !!document.querySelector(`${OVERLAYS}, ${DRAGGING}`);
 }
 
 const OVERLAYS = "body > .menu, body > .qo-scrim, body > .scrim, body > .find-float, body > .popover, body > .conn-card.pinned, body > .isl.open";
+// Al arrastrar una pestaña, las zonas para soltarla van donde está la web.
+const DRAGGING = "body.tab-drag, body.tab-over";
 
 // Cualquier menú o ventana que se añada o quite del body avisa a las webs.
 new MutationObserver((muts) => {
