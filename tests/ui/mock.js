@@ -53,6 +53,38 @@
     trace_call: ({ index }) => window.__DRAKODE_TRACE__.calls[index].detail,
     trace_message: ({ index, n }) => window.__DRAKODE_TRACE__.calls[index].texts[n - 1],
     trace_cancel: () => null,
+    // Ocho segundos: habla el llamante, con un hueco, y el llamado calla a medias.
+    trace_sound: () => {
+      const info = new TextEncoder().encode(JSON.stringify({ rate: 8000, start: 1, gaps: [{ caller: true, from: 2, to: 3, packets: 50 }], missing: [], limited: false }));
+      const n = 64000, raw = new ArrayBuffer(4 + info.length + 44 + n * 4), v = new DataView(raw);
+      v.setUint32(0, info.length, true);
+      new Uint8Array(raw, 4).set(info);
+      for (let i = 0; i < n; i++) {
+        const t = i / 8000, voice = (p) => Math.sin(i * 0.4) * 14000 * Math.abs(Math.sin(t * 5 + p)) * Math.abs(Math.sin(t * 1.3 + p));
+        v.setInt16(4 + info.length + 44 + i * 4, t > 2 && t < 3 ? 0 : voice(0), true);
+        v.setInt16(4 + info.length + 46 + i * 4, t < 4 ? 0 : voice(2), true);
+      }
+      return raw;
+    },
+    trace_sound_save: () => null,
+    // Trama a trama: el filtro de verdad es de Rust; aquí basta con el protocolo.
+    trace_frames: ({ call, sip, rtp, other, filter }) => {
+      if (filter === "patata") throw { code: "trace_filter", message: "No entiendo «patata»" };
+      const all = Object.entries(window.__DRAKODE_TRACE__.frames).filter(([k]) => call === null || +k === call);
+      const seen = new Set();
+      const kind = { SIP: sip, RTP: rtp, RTCP: rtp };
+      window.__frames = all.flatMap(([, x]) => x.rows).filter((r) => !seen.has(r.n) && seen.add(r.n)).sort((a, b) => a.n - b.n)
+        .filter((r) => (kind[r.proto] ?? other) && (!filter || r.proto.toLowerCase() === filter));
+      return { view: (window.__view = (window.__view || 0) + 1), shown: window.__frames.length, total: 11710, limited: false };
+    },
+    trace_rows: ({ from, count }) => window.__frames.slice(from, from + count),
+    trace_find: ({ n }) => { const i = window.__frames.findIndex((r) => r.n >= n); return [i < 0 ? window.__frames.length : i, window.__frames[i]?.n === n]; },
+    trace_frame: ({ n }) => { const all = Object.values(window.__DRAKODE_TRACE__.frames); return { ...(all.map((x) => x.open[n]).find(Boolean) || Object.values(all[0].open)[0]), n, audio: window.__frames.find((r) => r.n === n)?.proto === "RTP" }; },
+    trace_flow: ({ n }) => Object.values(window.__DRAKODE_TRACE__.frames).find((x) => x.flow && x.rows.some((r) => r.n === n))?.flow ?? null,
+    trace_frames_save: () => window.__frames.length,
+    trace_probe_script: () => "ping -c 3 10.20.9.9",
+    trace_probe: () => ({ outcome: "confirmado", title: "Confirmado: los mensajes grandes no llegan", text: "10.20.9.9 contesta a los pequeños y no a los grandes.", steps: [
+      { label: "Ping pequeño", ok: true, detail: "" }, { label: "Ping de 1489 bytes", ok: false, detail: "" }, { label: "SIP pequeño (OPTIONS)", ok: true, detail: "SIP/2.0 200 OK" }, { label: "SIP de 1489 bytes (OPTIONS)", ok: false, detail: "" }] }),
     trace_close: () => null,
     load_store: ({ name }) => store[name] ?? null,
     save_store: ({ name, value }) => { store[name] = value; return null; },

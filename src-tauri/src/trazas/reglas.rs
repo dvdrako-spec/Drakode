@@ -1,11 +1,11 @@
 //! Reglas genéricas, para cualquier fabricante. Cada una mira primero si la
 //! captura podía ver lo que falta: si no, el hallazgo no es concluyente.
 
-use super::hechos::{Call, Capture, Side, Tx};
+use super::hechos::{Call, Capture, DeafMap, Msg, Side, Tx};
 use super::rtp::{Stream, JITTER_BAD, JITTER_WARN};
 use super::textos;
 use super::tipos::*;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::net::IpAddr;
 
 /// Pérdida (%) que se nota y que rompe la voz.
@@ -21,7 +21,10 @@ const MAX_PROOF: usize = 60;
 
 struct New<'a> {
     cap: &'a Capture,
+    calls: &'a [Call],
     call: &'a Call,
+    deaf: &'a DeafMap,
+    index: usize,
     out: Vec<Finding>,
 }
 
@@ -37,6 +40,7 @@ fn finding(code: &str, level: Level, title: String, explanation: String, check: 
         frames: Vec::new(),
         messages: Vec::new(),
         parent: String::new(),
+        probe: None,
     }
 }
 
@@ -73,9 +77,11 @@ fn pct(p: f64) -> String {
     format!("{p:.1} %").replace('.', ",")
 }
 
-pub fn call(cap: &Capture, c: &Call) -> Vec<Finding> {
-    let mut n = New { cap, call: c, out: Vec::new() };
+pub fn call(cap: &Capture, calls: &[Call], deaf: &DeafMap, i: usize) -> Vec<Finding> {
+    let Some(c) = calls.get(i) else { return Vec::new() };
+    let mut n = New { cap, calls, call: c, deaf, index: i, out: Vec::new() };
     no_answer(&mut n);
+    unheard(&mut n);
     errors(&mut n);
     login(&mut n);
     lost_ack(&mut n);
@@ -105,6 +111,7 @@ fn arrange(mut v: Vec<Finding>) -> Vec<Finding> {
     // Sin señalización no se ha podido hablar: primero lo que impide la llamada.
     let order = |f: &Finding| match f.code.as_str() {
         "SIN_RESPUESTA" => 0,
+        "RESPUESTA_NO_LLEGA" => 1,
         "ACK_PERDIDO" => 1,
         "AUTENTICACION" => 2,
         x if x.starts_with("SIP_") => 3,
@@ -118,6 +125,95 @@ fn arrange(mut v: Vec<Finding>) -> Vec<Finding> {
 }
 
 // ---------- 1. sin respuesta ----------
+
+/// Veces que se mandó una petición, sin contar las copias de la captura.
+fn tries(c: &Call, t: &Tx) -> usize {
+    t.reqs.iter().filter(|i| c.again.contains(i)).count() + 1
+}
+
+/// Una causa posible por el tamaño del mensaje, y cómo comprobarla.
+#[derive(Default)]
+struct Size {
+    text: String,
+    check: Option<String>,
+    bytes: u16,
+    split: bool,
+}
+
+/// Un mensaje UDP grande puede no llegar: partido, porque algún cortafuegos tira
+/// los trozos; sin poder partirse, porque no cabe por una VPN. Nunca se afirma,
+/// y ni se cuenta si a ese destino ya le ha llegado bien otro así de grande.
+fn size_note(cap: &Capture, calls: &[Call], m: &Msg) -> Size {
+    // Por debajo de esto cabe por cualquier VPN habitual.
+    const SAFE: u16 = 1280;
+    let big = m.whole.filter(|w| *w > SAFE);
+    let split = m.frames.len() > 1;
+    if m.tcp || (!split && big.is_none()) {
+        return Size::default();
+    }
+    let like = |x: &Msg| if split { x.frames.len() > 1 } else { x.whole >= big };
+    let passed = calls.iter().flat_map(|c| c.txs.iter().map(move |t| (c, t))).any(|(c, t)| {
+        !t.resps.is_empty() && t.reqs.iter().filter_map(|r| c.msg(cap, *r)).any(|x| !x.tcp && x.dst == m.dst && x.src.ip() == m.src.ip() && like(x))
+    });
+    if passed {
+        return Size::default();
+    }
+    let (x, y) = (m.src.ip(), m.dst.ip());
+    let Some(size) = big.filter(|_| !split) else {
+        return Size {
+            text: format!(
+                "\nEl mensaje ocupa {} bytes y sale partido en {} paquetes UDP: algunos cortafuegos tiran los trozos. Es una causa posible, no demostrada.",
+                m.raw.len(),
+                m.frames.len()
+            ),
+            check: Some("Si el cortafuegos deja pasar UDP fragmentado; se puede probar con SIP por TCP o con menos códecs".into()),
+            bytes: u16::try_from(m.raw.len()).unwrap_or(u16::MAX),
+            split: true,
+        };
+    };
+    let ping = format!(
+        "Desde {x}, «ping -M do -s {} {y}» y otro con «-s 1200»: si solo falla el primero, el mensaje no cabe. Se arregla con el MTU de la red o con SIP por TCP",
+        size.saturating_sub(28)
+    );
+    // Cabecera IP y TCP: 40 bytes más que el segmento.
+    match cap.mss.get(&y).filter(|v| v.0.saturating_add(40) < size) {
+        Some((mss, frame)) => Size {
+            text: format!(
+                "\nLo más probable, sin estar demostrado: no cabe por la red. Ocupa {size} bytes y va marcado para no partirse, y {y} pide por TCP paquetes de {} como mucho (paquete {frame}).",
+                mss.saturating_add(40)
+            ),
+            check: Some(ping),
+            bytes: size.saturating_sub(28),
+            split: false,
+        },
+        // Por debajo de 1.400 cabe por casi todas las VPN: no merece la pena decirlo.
+        None if size > 1400 => Size {
+            text: format!("\nEl mensaje ocupa {size} bytes y va marcado para no partirse: por una VPN puede no caber. Es una causa posible, no demostrada."),
+            check: Some(ping),
+            bytes: size.saturating_sub(28),
+            split: false,
+        },
+        None => Size::default(),
+    }
+}
+
+/// La prueba que confirma o descarta que `m` no llega a su destino.
+fn probe(m: &Msg, size: &Size) -> Option<Probe> {
+    Some(Probe { from: m.src.ip().to_string(), ip: m.dst.ip().to_string(), port: if m.tcp { 0 } else { m.dst.port() }, bytes: size.bytes, split: size.split })
+}
+
+/// ¿Da señales de vida el equipo que no contesta?
+fn alive(cap: &Capture, m: &Msg) -> String {
+    let y = m.dst.ip();
+    match cap.heard.get(&y) {
+        Some((ts, frame, port)) => {
+            let gap = (m.ts - ts).abs();
+            let when = if *ts < m.ts { "antes" } else { "después" };
+            format!("\n{y} no está apagado: la captura ve otro paquete suyo {} {when} (el {frame}, desde el puerto {port}).", secs(gap))
+        }
+        None => format!("\nEn toda la captura no hay ningún paquete de {y}."),
+    }
+}
 
 fn no_answer(n: &mut New) {
     let (cap, c) = (n.cap, n.call);
@@ -150,7 +246,14 @@ fn no_answer(n: &mut New) {
         if c.txs.iter().any(|o| o.cseq == t.cseq && o.method == t.method && !o.resps.is_empty()) {
             continue;
         }
-        let tries = t.reqs.iter().filter(|i| c.again.contains(i)).count() + 1;
+        let tries = tries(c, t);
+        let size = size_note(cap, n.calls, m);
+        let last = t.reqs.last().and_then(|i| c.msg(cap, *i)).map_or(m.ts, |m| m.ts);
+        // Quien manda el INVITE se rindió: devolvió un error por el tramo de entrada.
+        let gave_up = c.prev.and_then(|l| n.calls.get(l.call)).and_then(|a| {
+            let (code, at) = a.tx().and_then(|x| last_final(cap, a, x)).filter(|x| x.0 >= 400)?;
+            a.msg(cap, at).filter(|e| e.ts > last).map(|e| (code, e.ts - m.ts, a, e))
+        });
         let rest = cap.last - t.reqs.last().and_then(|i| c.msg(cap, *i)).map_or(m.ts, |m| m.ts);
         let refused = cap.refused.get(&m.dst).copied();
         if let Some(frame) = refused {
@@ -163,33 +266,69 @@ fn no_answer(n: &mut New) {
                 false,
             );
             n.add(f, &t.reqs, &[frame]);
-        } else if tries >= 3 {
-            let back = cap.pairs.contains(&(m.dst.ip(), m.src.ip()));
+        } else if let Some((code, wait, a, e)) = gave_up.filter(|_| tries == 2) {
+            let (x, y) = (m.src.ip(), m.dst.ip());
+            let quiet = alive(cap, m);
+            let who = a.caller.map(|i| i.to_string()).unwrap_or_default();
+            let mut f = finding(
+                "SIN_RESPUESTA",
+                Level::Problema,
+                format!("{y} no contesta al INVITE"),
+                format!(
+                    "{x} lo mandó 2 veces a {} y no se ve ninguna respuesta. A los {} se rindió y devolvió un {code} a {who}.{quiet}{}",
+                    m.dst,
+                    secs(wait),
+                    size.text
+                ),
+                &[],
+                true,
+            );
+            f.probe = probe(m, &size);
+            f.check = reach(m, size.check);
+            n.add(f, &t.reqs, &e.frames);
+        } else if let Some(d) = n.deaf.get(&(m.dst.ip(), m.src.ip())).and_then(|d| d.first()).filter(|_| !m.tcp && rest > 4.0) {
+            // Con un intento bastaría la duda, pero se ve que tampoco le llega lo demás.
+            let (x, y) = (m.src.ip(), m.dst.ip());
+            let other = n.calls.get(d.call).and_then(|c| Some((c, c.txs.get(d.tx)?)));
+            let frames: Vec<u32> =
+                other.iter().flat_map(|(c, t)| t.reqs.iter().filter_map(|r| c.msg(cap, *r))).flat_map(|m| m.frames.iter().copied()).collect();
+            let what = other.map(|x| x.1.method.as_str()).unwrap_or_default();
             let f = finding(
                 "SIN_RESPUESTA",
                 Level::Problema,
-                format!("{} sin respuesta", t.method),
-                format!(
-                    "{} repitió el {} {tries} veces hacia {} y no recibió ninguna respuesta.{}",
-                    m.src.ip(),
-                    t.method,
-                    m.dst,
-                    if back { " La captura sí ve otros paquetes de vuelta entre esos dos equipos." } else { "" }
-                ),
-                &["Red y cortafuegos entre los dos equipos", "Que el destino esté encendido y escuchando en ese puerto", "Si el destino contesta a otra IP"],
+                format!("{y} no contesta al {}", t.method),
+                format!("{x} se lo manda y no se ve respuesta. {y} tampoco se entera de lo demás: repite su {what} aunque {x} ya se lo ha contestado. Todo apunta a que lo que sale de {x} no le llega."),
+                &[],
                 true,
             );
+            let mut f = f;
+            f.check = way_back(x, y);
+            f.probe = probe(m, &Size::default());
+            n.add(f, &t.reqs, &frames);
+        } else if tries >= 3 {
+            let mut f = finding(
+                "SIN_RESPUESTA",
+                Level::Problema,
+                format!("{} no contesta al {}", m.dst.ip(), t.method),
+                format!("{} mandó el {} {tries} veces a {} y no recibió ninguna respuesta.{}{}", m.src.ip(), t.method, m.dst, alive(cap, m), size.text),
+                &[],
+                true,
+            );
+            f.probe = probe(m, &size);
+            f.check = reach(m, size.check);
             n.add(f, &t.reqs, &[]);
         } else if rest > 1.0 || c.is_call {
             let why = if m.tcp || rest <= 1.0 {
                 "La captura no permite saber si llegó a contestarse."
+            } else if tries > 1 {
+                "El origen lo repitió una vez y no volvió a insistir. La captura no permite saber si después llegó a contestarse."
             } else {
                 "El origen no volvió a insistir, así que la respuesta pudo ir por otro camino."
             };
             n.unsure(
                 "SIN_RESPUESTA",
                 &format!("No se ve respuesta al {}", t.method),
-                format!("Se ve el {} de {} a {}, pero ninguna respuesta. {why}", t.method, m.src.ip(), m.dst.ip()),
+                format!("Se ve el {} de {} a {}, pero ninguna respuesta. {why}{}", t.method, m.src.ip(), m.dst.ip(), size.text),
                 &["Capturar en el equipo de destino", "Dejar la captura en marcha hasta que acabe la llamada"],
                 &t.reqs,
                 &[],
@@ -198,7 +337,118 @@ fn no_answer(n: &mut New) {
     }
 }
 
+/// Qué mirar cuando un equipo no contesta a otro.
+fn reach(m: &Msg, size: Option<String>) -> Vec<String> {
+    let (x, y) = (m.src.ip(), m.dst.ip());
+    let mut v = vec![
+        format!("Que {y} esté encendido y con SIP en el puerto {}", m.dst.port()),
+        format!("Red, rutas y cortafuegos entre {x} y {y}, en los dos sentidos"),
+        format!("Capturar en {y}: si le llega el {} y a dónde contesta", m.sip.method),
+    ];
+    if let Some(c) = size {
+        v.insert(0, c);
+    }
+    v
+}
+
+/// Qué mirar cuando lo que sale de `x` no llega a `y`, pero lo de `y` sí llega.
+fn way_back(x: IpAddr, y: IpAddr) -> Vec<String> {
+    vec![
+        format!("El camino de {x} hacia {y}: rutas, cortafuegos y VPN de esa sede"),
+        "Si les pasa a más equipos de la misma red: entonces no es el teléfono".into(),
+        format!("Capturar en {y}, o en su router, para ver si le llega la respuesta"),
+    ]
+}
+
+/// Repite una petición que ya se le ha contestado.
+fn unheard(n: &mut New) {
+    let (cap, c) = (n.cap, n.call);
+    let mine: Vec<_> = n.deaf.iter().flat_map(|(k, v)| v.iter().filter(|d| d.call == n.index).map(move |d| (*k, d))).collect();
+    let Some(((who, to), d)) = mine.into_iter().min_by_key(|x| x.1.tx) else { return };
+    let Some(t) = c.txs.get(d.tx) else { return };
+    let mut f = finding(
+        "RESPUESTA_NO_LLEGA",
+        Level::Problema,
+        format!("A {who} no le llegan las respuestas"),
+        format!(
+            "{who} repite el {} {} veces aunque la captura ve que {to} ya se lo ha contestado. O la respuesta se pierde después de este punto, o {who} la descarta.",
+            t.method, d.times
+        ),
+        &[],
+        true,
+    );
+    f.check = way_back(to, who);
+    // Se prueba al revés: de quien contesta a quien no se entera.
+    f.probe =
+        t.reqs.first().and_then(|r| c.msg(cap, *r)).map(|m| Probe { from: to.to_string(), ip: who.to_string(), port: m.src.port(), bytes: 0, split: false });
+    n.add(f, &[t.reqs.as_slice(), t.resps.as_slice()].concat(), &[]);
+}
+
 // ---------- 2 y 3. errores y autenticación ----------
+
+/// Lo que se ve en el tramo siguiente cuando esta llamada acaba en error.
+struct Onward {
+    text: String,
+    /// Se mandó de nuevo y nadie contestó, o la red dijo que ahí no hay nadie.
+    silent: bool,
+    check: Vec<String>,
+    probe: Option<Probe>,
+    frames: Vec<u32>,
+}
+
+fn onward(n: &New, by: IpAddr, when: f64) -> Option<Onward> {
+    let cap = n.cap;
+    // Si probó varias rutas, cuenta la última antes de devolver el error.
+    let legs = n.call.next.iter().filter_map(|l| Some((l, n.calls.get(l.call)?)));
+    let (l, c, t, m) =
+        legs.filter_map(|(l, c)| Some((l, c, c.tx()?, c.tx().and_then(|t| t.reqs.first()).and_then(|r| c.msg(cap, *r))?))).rfind(|x| x.3.ts < when)?;
+    if m.src.ip() != by || c.one_sided {
+        return None;
+    }
+    let y = m.dst.ip();
+    let same = if l.exact { "mismo número" } else { "mismo número salvo el prefijo" };
+    let intro =
+        format!("\n{by} pasó la llamada a {} (parece la misma llamada: {same} y {} después)", m.dst, secs(l.after.max(0.1)).replace("0,1 s", "menos de 0,2 s"));
+    let mut frames = m.frames.clone();
+    let (text, silent) = match last_final(cap, c, t) {
+        Some((code, at)) if code >= 400 => {
+            frames.extend(c.msg(cap, at).map(|e| e.frames.clone()).unwrap_or_default());
+            (format!("{intro}, y {y} respondió {code}: {}.", textos::sip_error(code).title.to_lowercase()), false)
+        }
+        Some(_) => return None,
+        None if t.resps.is_empty() => {
+            let refused = cap.refused.get(&m.dst);
+            frames.extend(refused);
+            let times = tries(c, t);
+            frames.extend(t.reqs.iter().skip(1).filter_map(|r| c.msg(cap, *r)).flat_map(|m| m.frames.iter().copied()));
+            let sent = if times > 1 { format!(", se lo mandó {times} veces") } else { String::new() };
+            let size = size_note(cap, n.calls, m);
+            let end = if refused.is_some() { "la red dice que ahí no escucha nadie" } else { "no se ve ninguna respuesta" };
+            let text = format!("{intro}{sent} y {end}.{}{}", if times > 1 { alive(cap, m) } else { String::new() }, size.text);
+            return Some(Onward { text, silent: times > 1 || refused.is_some(), probe: probe(m, &size), check: reach(m, size.check), frames });
+        }
+        None => (format!("{intro}, y {y} empezó a tratarla, pero no se ve cómo acabó."), false),
+    };
+    Some(Onward {
+        text,
+        silent,
+        check: vec![format!("Registros de {y}: por qué responde así"), "Abrir el otro tramo para ver sus mensajes".into()],
+        probe: None,
+        frames,
+    })
+}
+
+/// Lo que el equipo añade al error, traducido si es una causa Q.850.
+fn reason(m: &Msg) -> String {
+    let raw = &m.sip.reason;
+    let low = raw.to_ascii_lowercase();
+    let code = low.split_once("q.850").and_then(|x| x.1.split_once("cause=")).map(|x| x.1.chars().take_while(|c| c.is_ascii_digit()).collect::<String>());
+    match code.and_then(|c| c.parse().ok()).and_then(|c| Some((c, textos::cause(c)?))) {
+        Some((c, text)) => format!(" Motivo que da: {text} (causa Q.850 {c})."),
+        None if raw.is_empty() => String::new(),
+        None => format!(" El equipo añade: «{raw}»."),
+    }
+}
 
 /// Última respuesta definitiva de una petición: código y mensaje.
 fn last_final(cap: &Capture, c: &Call, t: &Tx) -> Option<(u16, usize)> {
@@ -222,7 +472,7 @@ fn errors(n: &mut New) {
         let same = c.txs.iter().filter(|o| o.cseq == t.cseq && o.method == t.method);
         let born = same.filter_map(|o| o.resps.iter().find(|r| c.msg(cap, **r).and_then(|m| m.sip.code()) == Some(code)).copied()).min().unwrap_or(at);
         let Some(m) = c.msg(cap, born) else { continue };
-        let said = if m.sip.reason.is_empty() { String::new() } else { format!(" El equipo añade: «{}».", m.sip.reason) };
+        let said = reason(m);
         if code < 400 {
             let f = finding(
                 "SIP_3XX",
@@ -247,17 +497,44 @@ fn errors(n: &mut New) {
         }
         let tried = c.txs.iter().flat_map(|o| &o.reqs).filter_map(|r| c.msg(cap, *r)).any(|m| m.sip.credentials);
         let login = if code == 403 && tried { " Llegó después de mandar usuario y contraseña, que pueden no valer." } else { "" };
-        let f = finding(
+        let more = if t.method == "INVITE" && !t.inside { onward(n, m.src.ip(), m.ts) } else { None };
+        // Con el tramo siguiente a la vista sobra la explicación general.
+        let network = matches!(code, 408 | 480 | 500..=599);
+        let silent = network && more.as_ref().is_some_and(|o| o.silent);
+        let rang = t.resps.iter().filter_map(|r| c.msg(cap, *r)).find(|r| r.sip.code() == Some(180) && r.src == m.src).map(|r| m.ts - r.ts);
+        let rang = rang.filter(|_| matches!(code, 486 | 600 | 603) && t.method == "INVITE");
+        let (title, what) = match (silent, rang) {
+            (true, _) => ("El siguiente equipo no contesta", String::new()),
+            (_, Some(s)) => (
+                if code == 603 { "Sonó y se rechazó" } else { "Sonó y después dio ocupado" },
+                format!("Sonó {} antes de responder esto: la llamada llegó bien hasta ahí. Suele ser que la rechazan en el terminal. ", secs(s)),
+            ),
+            _ => (x.title, format!("{} ", x.what)),
+        };
+        let mut f = finding(
             &format!("SIP_{code}"),
             level,
-            format!("{} ({code})", x.title),
-            format!("{} Lo responde {} al {}.{during}{login}{said}", x.what, m.src.ip(), t.method),
+            format!("{title} ({code})"),
+            format!("{what}Lo responde {} al {}.{during}{login}{said}", m.src.ip(), t.method),
             x.check,
             x.escalate && level == Level::Problema,
         );
+        let mut frames = Vec::new();
+        if rang.is_some() {
+            f.check = vec![
+                format!("Si alguien rechazó la llamada en el terminal que hay detrás de {}", m.src.ip()),
+                "Si nadie la rechazó: desvíos, «no molestar» y cobertura o batería si es inalámbrico".into(),
+            ];
+        }
+        if let Some(o) = more {
+            f.explanation += &o.text;
+            f.check = o.check;
+            f.probe = o.probe;
+            frames = o.frames;
+        }
         let mut proof: Vec<usize> = t.reqs.first().copied().into_iter().collect();
         proof.push(born);
-        n.add(f, &proof, &[]);
+        n.add(f, &proof, &frames);
     }
 }
 
@@ -676,8 +953,50 @@ pub fn checks(cap: &Capture, c: &Call, f: &[Finding]) -> Vec<Check> {
 
 // ---------- avisos de la captura ----------
 
-pub fn capture(cap: &Capture, calls: &[Call]) -> Vec<Finding> {
+/// Varios equipos de la misma red a los que no les llega lo que se les contesta.
+fn networks(cap: &Capture, calls: &[Call], deaf: &DeafMap) -> Vec<Finding> {
+    let mut nets: BTreeMap<([u8; 3], IpAddr), Vec<IpAddr>> = BTreeMap::new();
+    for (who, to) in deaf.keys() {
+        if let IpAddr::V4(v) = who {
+            let [a, b, c, _] = v.octets();
+            nets.entry(([a, b, c], *to)).or_default().push(*who);
+        }
+    }
     let mut out = Vec::new();
+    for (([a, b, c], to), mut who) in nets.into_iter().filter(|x| x.1.len() > 1) {
+        who.sort_unstable();
+        let mut names: Vec<String> = who.iter().take(5).map(|i| i.to_string()).collect();
+        if who.len() > names.len() {
+            names.push(format!("{} más", who.len() - names.len()));
+        }
+        let mut f = finding(
+            "RED_SIN_VUELTA",
+            Level::Problema,
+            format!("A la red {a}.{b}.{c}.x no le llegan las respuestas"),
+            format!(
+                "{} equipos ({}) repiten peticiones que {to} ya les ha contestado. Al pasarles a varios, apunta a la red de esa sede y no a un teléfono.",
+                who.len(),
+                names.join(", ")
+            ),
+            &[],
+            true,
+        );
+        f.check = vec![
+            format!("El camino de {to} hacia esa red: rutas, cortafuegos y VPN"),
+            "Capturar en el router de esa sede, para ver si llegan las respuestas".into(),
+        ];
+        let proof = who.iter().filter_map(|w| deaf.get(&(*w, to))?.first()).filter_map(|d| {
+            let c = calls.get(d.call)?;
+            c.msg(cap, *c.txs.get(d.tx)?.reqs.last()?)?.frames.last().copied()
+        });
+        f.frames = proof.take(MAX_PROOF).collect();
+        out.push(f);
+    }
+    out
+}
+
+pub fn capture(cap: &Capture, calls: &[Call], deaf: &DeafMap) -> Vec<Finding> {
+    let mut out = networks(cap, calls, deaf);
     let mut warn = |code: &str, level, title: &str, text: String, check: &[&str]| out.push(finding(code, level, title.into(), text, check, false));
     if cap.stats.other_link > 0 {
         warn(

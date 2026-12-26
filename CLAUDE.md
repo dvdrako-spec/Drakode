@@ -40,6 +40,7 @@ Analizador de capturas SIP/RTP para técnicos N1/N2: dice qué falla, con qué p
 - A la interfaz se le manda la lista de llamadas; el detalle se pide al abrir cada una.
 - Primero los hechos de cada llamada (`hechos.rs`) y después las reglas que los consultan (`reglas.rs`). Cada regla mira antes qué pudo ver la captura.
 - Un diagnóstico principal por llamada; lo que pueda venir de él va debajo (`parent`).
-- Una entrega cada vez, y se para al terminarla: 1 ocho reglas y pestaña sencilla; 2 Dany la prueba con trazas reales; 3 resto de reglas, MX-ONE, exportar e informe, y captura por SSH; 4 unir tramos de un SBC. Comparar llamadas y escuchar el audio no se hace todavía.
+- Una entrega cada vez, y se para al terminarla: 1 ocho reglas y pestaña sencilla; 2 Dany la prueba con trazas reales; 3 resto de reglas, MX-ONE, exportar e informe, y captura por SSH; 4 unir tramos de un SBC. Comparar llamadas no se hace todavía. Escuchar el audio (`audio.rs`, solo G.711) y «Comprobar por SSH» (`trazas_probe.rs`) los pidió Dany al probarla, igual que la vista «Avanzado» (`tramas.rs`, `desglose.rs`, `filtro.rs`): la lista se hace la primera vez y los bytes se releen del archivo.
+- «Comprobar» solo manda ping y OPTIONS, después de preguntar, y a la orden solo llegan IP y números ya comprobados.
 - `tests/ui/trazas.json` no se edita a mano: lo rehace `cargo test trazas::pruebas::datos_de_la_interfaz -- --ignored`.
 - Pasar con datos sintéticos no valida una regla: hay que decir qué falta por probar con trazas reales.

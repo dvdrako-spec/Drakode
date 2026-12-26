@@ -114,6 +114,13 @@ impl Sip {
     pub fn is_request(&self) -> bool {
         self.code().is_none()
     }
+    /// La primera línea, sin la versión.
+    pub fn line(&self) -> String {
+        match &self.start {
+            Start::Request { method, uri } => format!("{method} {}", clean(uri, 160)),
+            Start::Response { .. } => self.label(),
+        }
+    }
     pub fn label(&self) -> String {
         match &self.start {
             Start::Request { method, .. } => method.clone(),

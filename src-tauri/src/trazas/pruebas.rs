@@ -1,6 +1,6 @@
 use super::generador::*;
 use super::tipos::*;
-use super::{analyze_reader, captura::Reader, Fallo, Trace};
+use super::{analyze_reader, captura::Reader, Fallo, Query, Trace};
 use std::io::Write;
 use std::sync::atomic::AtomicBool;
 
@@ -181,15 +181,19 @@ fn errors() {
 
 #[test]
 fn reason_goes_with_the_error() {
-    let t = run(|c| {
-        let inv = req("x", "INVITE", 1, "");
-        c.udp(T0, (PHONE, 5060), (PBX, 5060), &inv.bytes());
-        let mut e = resp(&inv, "503 Service Unavailable", "b1");
-        e.extra = "Reason: Q.850;cause=34;text=\"<b>sin circuitos</b>\"\r\n".into();
-        c.udp(T0 + 0.1, (PBX, 5060), (PHONE, 5060), &e.bytes());
-    });
-    // Tal cual llegó: la interfaz lo pinta como texto.
-    assert!(detail(&t, "x").findings[0].explanation.contains("cause=34;text=\"<b>sin circuitos</b>\""));
+    let with = |reason: &str| {
+        let t = run(|c| {
+            let inv = req("x", "INVITE", 1, "");
+            c.udp(T0, (PHONE, 5060), (PBX, 5060), &inv.bytes());
+            let mut r = resp(&inv, "503 Service Unavailable", "b1");
+            r.extra = format!("Reason: {reason}\r\n");
+            c.udp(T0 + 0.1, (PBX, 5060), (PHONE, 5060), &r.bytes());
+        });
+        detail(&t, "x").findings[0].explanation.clone()
+    };
+    // La causa conocida se traduce; lo demás va tal cual.
+    assert!(with("Q.850;cause=34;text=\"No circuit\"").contains("no hay canales libres (causa Q.850 34)"));
+    assert!(with("Q.850;cause=199;text=\"<b>raro</b>\"").contains("cause=199;text=\"<b>raro</b>\""));
 }
 
 #[test]
@@ -551,6 +555,188 @@ fn cancel() {
     assert!(matches!(r, Err(Fallo::Cancelado)));
 }
 
+/// La central recibe la llamada y la saca con otro Call-ID. `tries`: veces que
+/// manda el INVITE; `code`: lo que le contestan ahí; `big`: INVITE partido.
+fn two_legs(c: &mut Cap, t: f64, number: &str, tries: usize, code: Option<&str>, big: bool) {
+    let inv = req("entra", "INVITE", 1, "");
+    c.udp(t, (PHONE, 5060), (PBX, 5060), &inv.bytes());
+    c.udp(t + 0.01, (PBX, 5060), (PHONE, 5060), &resp(&inv, "100 Trying", "").bytes());
+    let mut out = M { first: format!("INVITE sip:{number}@{FAR} SIP/2.0"), from: "900", from_tag: "s1", ..req("sale", "INVITE", 7, "") };
+    if big {
+        out.extra = format!("X-Relleno: {}\r\n", "p".repeat(1500));
+    }
+    for dt in [0.03, 0.53, 1.53].iter().take(tries) {
+        if big {
+            c.split(t + dt, (PBX, 5060), (FAR, 5060), &out.bytes());
+        } else {
+            c.udp(t + dt, (PBX, 5060), (FAR, 5060), &out.bytes());
+        }
+    }
+    if let Some(code) = code {
+        c.udp(t + 0.2, (FAR, 5060), (PBX, 5060), &resp(&out, code, "f1").bytes());
+    }
+    let mut end = resp(&inv, "502 Bad Gateway", "b1");
+    end.extra = "Reason: Q.850;cause=27;text=\"Destination out of order\"\r\n".into();
+    c.udp(t + 1.03, (PBX, 5060), (PHONE, 5060), &end.bytes());
+}
+
+#[test]
+fn next_leg_explains_the_error() {
+    let t = run(|c| two_legs(c, T0, "202", 2, None, true));
+    let d = detail(&t, "entra");
+    let f = &d.findings[0];
+    assert_eq!((f.code.as_str(), f.title.as_str()), ("SIP_502", "El siguiente equipo no contesta (502)"));
+    for text in ["destino fuera de servicio (causa Q.850 27)", "10.20.9.9:5060", "2 veces", "partido en 2 paquetes", "no demostrada"] {
+        assert!(f.explanation.contains(text), "falta «{text}»: {}", f.explanation);
+    }
+    assert_eq!((d.legs.len(), d.legs[0].index, d.legs[0].next), (1, row(&t, "sale").index, true));
+    let out = detail(&t, "sale");
+    assert_eq!(codes(&t, "sale"), ["SIN_RESPUESTA"]);
+    assert!(out.findings[0].explanation.contains("devolvió un 502"));
+    assert!(!out.legs[0].next);
+    // Sin partir, no se habla de trozos.
+    let t = run(|c| two_legs(c, T0, "202", 2, None, false));
+    assert!(!detail(&t, "entra").findings[0].explanation.contains("partido"));
+    // Un solo INVITE: la respuesta pudo no pasar por aquí, así que no se afirma.
+    let t = run(|c| two_legs(c, T0, "202", 1, None, false));
+    assert!(!detail(&t, "entra").findings[0].title.contains("no contesta"));
+    assert_eq!(codes(&t, "sale"), ["SIN_RESPUESTA?"]);
+    // El siguiente sí contesta: el error es suyo.
+    let t = run(|c| two_legs(c, T0, "202", 1, Some("404 Not Found"), false));
+    assert!(detail(&t, "entra").findings[0].explanation.contains("10.20.9.9 respondió 404"));
+}
+
+#[test]
+fn unrelated_calls_are_not_joined() {
+    // Otro número.
+    let t = run(|c| two_legs(c, T0, "305", 2, None, false));
+    assert!(detail(&t, "entra").legs.is_empty());
+    // Dos llamadas al mismo número a la vez: no se sabe cuál de las dos sigue.
+    let t = run(|c| {
+        let other = M { from: "103", ..req("otra", "INVITE", 1, "") };
+        c.udp(T0 - 0.1, ("10.20.0.12", 5060), (PBX, 5060), &other.bytes());
+        two_legs(c, T0, "202", 2, None, false);
+    });
+    assert!(detail(&t, "entra").legs.is_empty() && detail(&t, "otra").legs.is_empty());
+}
+
+const FAR: &str = "10.20.9.9";
+
+/// INVITE de unos `size` bytes de la centralita a un teléfono lejano, que se
+/// repite `tries` veces; con `code`, contesta.
+fn far_call(c: &mut Cap, t: f64, id: &str, size: usize, tries: usize, code: Option<&str>) {
+    let mut m = req(id, "INVITE", 1, "");
+    let base = m.bytes().len() + 28 + "X-Relleno: \r\n".len();
+    m.extra = format!("X-Relleno: {}\r\n", "p".repeat(size - base));
+    for dt in [0.0, 0.5, 1.5, 3.5].iter().take(tries) {
+        c.whole(t + dt, (PBX, 5060), (FAR, 5060), &m.bytes());
+    }
+    if let Some(code) = code {
+        c.udp(t + 0.1, (FAR, 5060), (PBX, 5060), &resp(&m, code, "f1").bytes());
+    }
+}
+
+#[test]
+fn too_big_for_the_path() {
+    let main = |t: &Trace| detail(t, "grande").findings[0].clone();
+    // El teléfono está vivo y no admite más de 1.400 bytes.
+    let phone = |c: &mut Cap, mss| c.syn(T0 - 5.0, (FAR, 80), (PBX, 40000), mss);
+    let t = run(|c| {
+        phone(c, 1360);
+        far_call(c, T0, "grande", 1489, 4, None);
+    });
+    let f = main(&t);
+    assert_eq!((f.code.as_str(), f.conclusive), ("SIN_RESPUESTA", true));
+    for text in ["4 veces", "no está apagado", "desde el puerto 80", "Lo más probable, sin estar demostrado", "Ocupa 1489 bytes", "paquetes de 1400"] {
+        assert!(f.explanation.contains(text), "falta «{text}»: {}", f.explanation);
+    }
+    assert!(f.check[0].contains("ping -M do -s 1461 10.20.9.9"));
+    // Sin saber cuánto admite, solo es posible.
+    let f = main(&run(|c| far_call(c, T0, "grande", 1489, 4, None)));
+    assert!(f.explanation.contains("causa posible, no demostrada") && f.explanation.contains("ningún paquete de 10.20.9.9"));
+    // Cabe de sobra, o a ese teléfono ya le ha llegado otro igual: no es el tamaño.
+    let small = run(|c| {
+        phone(c, 1360);
+        far_call(c, T0, "grande", 900, 4, None);
+    });
+    let passed = run(|c| {
+        phone(c, 1360);
+        far_call(c, T0 - 3.0, "otra", 1489, 1, Some("486 Busy Here"));
+        far_call(c, T0, "grande", 1489, 4, None);
+    });
+    for t in [small, passed] {
+        assert!(!main(&t).explanation.contains("partirse"), "{}", main(&t).explanation);
+        assert!(!main(&t).check.iter().any(|x| x.contains("ping")));
+    }
+}
+
+/// Un teléfono que se registra y repite `again` veces tras la respuesta.
+fn repeats(c: &mut Cap, t: f64, id: &str, phone: &str, again: usize) {
+    let r = req(id, "REGISTER", 1, "");
+    c.udp(t, (phone, 5060), (PBX, 5060), &r.bytes());
+    c.udp(t + 0.04, (PBX, 5060), (phone, 5060), &resp(&r, "200 OK", "p1").bytes());
+    for dt in [0.5, 1.5, 3.5].iter().take(again) {
+        c.udp(t + dt, (phone, 5060), (PBX, 5060), &r.bytes());
+        c.udp(t + dt + 0.001, (PBX, 5060), (phone, 5060), &resp(&r, "200 OK", "p1").bytes());
+    }
+}
+
+#[test]
+fn answers_do_not_arrive() {
+    let t = run(|c| {
+        repeats(c, T0, "reg1", FAR, 2);
+        repeats(c, T0 + 0.2, "reg2", "10.20.9.10", 2);
+        far_call(c, T0 + 1.0, "llamada", 700, 1, None);
+        c.udp(T0 + 9.0, (PHONE, 9), (PBX, 9), b"fin");
+    });
+    assert_eq!(codes(&t, "reg1"), ["RESPUESTA_NO_LLEGA"]);
+    assert_eq!(row(&t, "reg1").verdict, Verdict::Problema);
+    let net = t.summary.warnings.iter().find(|w| w.code == "RED_SIN_VUELTA").unwrap();
+    assert!(net.title.contains("10.20.9.x") && net.explanation.contains("2 equipos") && !net.frames.is_empty());
+    // La llamada a ese teléfono se explica con lo mismo.
+    let f = &detail(&t, "llamada").findings[0];
+    assert!(f.conclusive && f.explanation.contains("repite su REGISTER"), "{}", f.explanation);
+    // Una repetición suelta es un paquete perdido, y uno solo no es la red.
+    let t = run(|c| repeats(c, T0, "reg1", FAR, 1));
+    assert!(codes(&t, "reg1").is_empty());
+    let t = run(|c| {
+        repeats(c, T0, "reg1", FAR, 2);
+        repeats(c, T0, "reg2", "10.20.8.10", 2);
+    });
+    assert!(!warned(&t, "RED_SIN_VUELTA"));
+}
+
+#[test]
+fn slow_answer_is_not_a_lost_one() {
+    // Repite antes de que le contesten: la respuesta tardó, pero le llega.
+    let t = run(|c| {
+        let r = req("lento", "REGISTER", 1, "");
+        for dt in [0.0, 0.5, 1.5] {
+            c.udp(T0 + dt, (FAR, 5060), (PBX, 5060), &r.bytes());
+        }
+        c.udp(T0 + 1.6, (PBX, 5060), (FAR, 5060), &resp(&r, "200 OK", "p1").bytes());
+    });
+    assert!(codes(&t, "lento").is_empty());
+}
+
+#[test]
+fn rang_before_busy() {
+    let busy = |ring: bool| {
+        run(|c| {
+            let inv = req("ocupado", "INVITE", 1, "");
+            c.udp(T0, (PHONE, 5060), (PBX, 5060), &inv.bytes());
+            if ring {
+                c.udp(T0 + 0.1, (PBX, 5060), (PHONE, 5060), &resp(&inv, "180 Ringing", "b1").bytes());
+            }
+            c.udp(T0 + 3.8, (PBX, 5060), (PHONE, 5060), &resp(&inv, "486 Busy Here", "b1").bytes());
+        })
+    };
+    let f = detail(&busy(true), "ocupado").findings[0].clone();
+    assert_eq!((f.title.as_str(), f.level), ("Sonó y después dio ocupado (486)", Level::Aviso));
+    assert!(f.explanation.contains("Sonó 3,7 s"));
+    assert_eq!(detail(&busy(false), "ocupado").findings[0].title, "Destino ocupado (486)");
+}
+
 /// Tiempo y memoria con unos 80 MB. A mano, en release:
 /// `cargo test --release trazas::pruebas::medir_80mb -- --ignored --nocapture`
 #[test]
@@ -591,13 +777,207 @@ fn medir_80mb() {
 fn datos_de_la_interfaz() {
     let mut c = all(Link::Eth);
     no_ack(&mut c, T0 + 4000.0, "ack-perdido@ejemplo", 7, None, Some(32.0));
-    let t = read(c.pcap()).unwrap();
+    two_legs(&mut c, T0 + 4100.0, "202", 2, None, true);
+    let t = on_disk("interfaz", c.pcap());
     let mut calls = Vec::new();
     for r in &t.summary.calls {
         let d = t.call(r.index).unwrap();
         let texts: Vec<_> = d.messages.iter().map(|m| t.message(r.index, m.n).unwrap()).collect();
         calls.push(serde_json::json!({ "detail": d, "texts": texts }));
     }
-    let all = serde_json::json!({ "summary": t.summary, "calls": calls });
+    // La vista avanzada de tres llamadas: la de dos tramos y una con pérdida.
+    let lossy = t.summary.calls.iter().find(|c| c.headline.starts_with("Pérdida")).unwrap().index;
+    let mut frames = serde_json::Map::new();
+    for i in [row(&t, "entra").index, row(&t, "sale").index, lossy] {
+        let rows: Vec<_> = seen(&t, Some(i), "").into_iter().take(160).collect();
+        let open: serde_json::Map<_, _> = rows.iter().take(40).map(|r| (r.n.to_string(), serde_json::json!(t.frame(r.n).unwrap()))).collect();
+        let flow = rows.iter().find(|r| r.proto == "RTP" && r.warn).and_then(|r| t.flow(r.n));
+        frames.insert(i.to_string(), serde_json::json!({ "rows": rows, "open": open, "flow": flow }));
+    }
+    let all = serde_json::json!({ "summary": t.summary, "calls": calls, "frames": frames });
     std::fs::write("../tests/ui/trazas.json", all.to_string() + "\n").unwrap();
+}
+
+fn sound(f: impl FnOnce(&mut Cap), id: &str) -> (SoundInfo, Vec<[i16; 2]>) {
+    let mut c = Cap::new(Link::Eth);
+    f(&mut c);
+    let b = c.pcap();
+    let t = read(b.clone()).unwrap();
+    let rd = Reader::new(Box::new(std::io::Cursor::new(b)), 0).unwrap();
+    let (info, wav) = t.sound_from(rd, row(&t, id).index, &AtomicBool::new(false)).unwrap().unwrap();
+    assert_eq!((&wav[..4], &wav[36..40], wav.len()), (&b"RIFF"[..], &b"data"[..], 44 + u32::from_le_bytes(wav[40..44].try_into().unwrap()) as usize));
+    let two = |b: &[u8]| i16::from_le_bytes([b[0], b[1]]);
+    (info, wav[44..].chunks_exact(4).map(|b| [two(b), two(&b[2..])]).collect())
+}
+
+#[test]
+fn listen() {
+    // El llamado calla y al llamante le faltan 50 paquetes seguidos.
+    let up = Voice { burst: (100, 150), ..VOICE };
+    let (info, pcm) = sound(|c| call(c, T0, &Talk { up: Some(up), down: Some(Voice { silence: true, ..VOICE }), ..talk("oir") }), "oir");
+    assert!((pcm.len() as f64 / 8000.0 - 8.0).abs() < 0.1, "{}", pcm.len());
+    assert!((info.start - 1.05).abs() < 0.01 && info.missing.is_empty());
+    let loud = |v: &[[i16; 2]], side: usize| v.iter().map(|s| i32::from(s[side]).abs()).max().unwrap_or(0);
+    assert!(loud(&pcm[..8000], 0) > 20_000 && loud(&pcm, 1) <= 8);
+    let [g] = info.gaps.as_slice() else { panic!("{:?}", info.gaps) };
+    assert!(g.caller && g.packets == 50 && (g.from - 2.0).abs() < 0.01 && (g.to - 3.0).abs() < 0.01);
+    assert_eq!(loud(&pcm[16_100..23_900], 0), 0);
+    // Lo que no se sabe tocar se dice, y lo cifrado no se toca.
+    let g729 = Voice { pt: 18, ..VOICE };
+    let (info, pcm) = sound(|c| call(c, T0, &Talk { pts: &[18], up: Some(g729), down: Some(g729), ..talk("oir") }), "oir");
+    assert_eq!((info.missing, pcm.len()), (vec!["G729".to_string()], 0));
+    let (info, pcm) = sound(|c| call(c, T0, &Talk { srtp: true, ..talk("oir") }), "oir");
+    assert!(info.missing[0].contains("cifrado") && pcm.is_empty());
+}
+
+// ---------- trama a trama ----------
+
+/// Una captura en un archivo de verdad: la vista avanzada la vuelve a leer.
+struct OnDisk(Trace, std::path::PathBuf);
+impl Drop for OnDisk {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.1);
+    }
+}
+impl std::ops::Deref for OnDisk {
+    type Target = Trace;
+    fn deref(&self) -> &Trace {
+        &self.0
+    }
+}
+
+fn on_disk(name: &str, b: Vec<u8>) -> OnDisk {
+    let p = std::env::temp_dir().join(format!("drakode-{name}-{}.pcap", std::process::id()));
+    std::fs::write(&p, b).unwrap();
+    OnDisk(super::analyze(&p, &AtomicBool::new(false), |_| {}).unwrap(), p)
+}
+
+fn seen(t: &Trace, call: Option<u32>, filter: &str) -> Vec<TraceRow> {
+    let q = Query { call, sip: true, rtp: true, other: true, filter: filter.into() };
+    let v = t.frames(&q, &AtomicBool::new(false)).unwrap_or_else(|e| panic!("{filter}: {e:?}"));
+    let r = t.rows(v.view, 0, 1000);
+    assert_eq!(r.len(), v.shown.min(1000) as usize);
+    r
+}
+
+#[test]
+fn frame_by_frame() {
+    let mut c = Cap::new(Link::Eth);
+    two_legs(&mut c, T0, "202", 2, None, true);
+    c.syn(T0 + 0.02, (FAR, 80), (PBX, 41822), 1360);
+    c.refuse(T0 + 0.6, (FAR, 5060), (PBX, 5060));
+    // Otra llamada y otros equipos, que no son de esta.
+    call(&mut c, T0 + 100.0, &talk("otra"));
+    let t = on_disk("tramas", c.pcap());
+    let all = seen(&t, None, "");
+    assert_eq!(all.len() as u32, t.summary.packets);
+    assert!(all.windows(2).all(|w| w[0].n + 1 == w[1].n));
+    // La llamada trae su otro tramo y lo demás que se dicen esos equipos.
+    let mine = seen(&t, Some(row(&t, "entra").index), "");
+    assert_eq!(mine.iter().map(|r| r.proto.as_str()).collect::<Vec<_>>(), ["SIP", "SIP", "TCP", "SIP", "SIP", "SIP", "SIP", "ICMP", "SIP"]);
+    assert!(mine[2].info.contains("[SYN, ACK]  MSS=1360"), "{}", mine[2].info);
+    assert!(mine[3].info.starts_with("Trozo de «INVITE», que se completa en la trama 5"), "{}", mine[3].info);
+    assert!(mine[6].info.starts_with("INVITE sip:202@") && mine[6].info.ends_with("repetido"), "{}", mine[6].info);
+    assert!(mine[7].info.contains("no escucha nadie"));
+    assert!((mine[1].gap - 10.0).abs() < 0.01 && mine[8].warn);
+    // Filtros, los propios y los de Wireshark.
+    let n = |f: &str| seen(&t, None, f).len();
+    assert_eq!(n("sip.Call-ID == \"entra\""), 3);
+    assert_eq!(n("sip.Method == INVITE && ip.dst == 10.20.9.9"), 4);
+    assert_eq!(n("sip.Status-Code >= 500 or icmp"), 2);
+    assert_eq!(n("10.20.9.0/24 y no sip"), 2);
+    assert_eq!(n("frame.number == 1 || frame.number == 3"), 2);
+    assert_eq!(n("contiene \"Q.850;CAUSE=27\""), 1);
+    assert_eq!(n("puerto == 41822"), 1);
+    assert_eq!(n("!(rtp || sip)"), 2);
+    assert_eq!(n("rtp") + n("!rtp"), all.len());
+    for bad in ["sip &&", "(sip", "sip)", "patata", "patata == 1", "ip == hola", "puerto == x", "\"a", "sip rtp", "ip > 10.0.0.1"] {
+        let q = Query { filter: bad.into(), ..Default::default() };
+        assert!(matches!(t.frames(&q, &AtomicBool::new(false)), Err(Fallo::Filtro(_))), "{bad}");
+    }
+    assert!(super::filtro::parse(&"(".repeat(3000)).is_err() && super::filtro::parse(&"!".repeat(3000)).is_err());
+    // Lo que se guarda se vuelve a leer igual.
+    seen(&t, Some(row(&t, "entra").index), "");
+    let out = t.1.with_extension("pcapng");
+    assert_eq!(t.save(&out, &AtomicBool::new(false)).unwrap(), 9);
+    let again = read(std::fs::read(&out).unwrap()).unwrap();
+    std::fs::remove_file(&out).unwrap();
+    assert_eq!((again.summary.packets, codes(&again, "entra")), (9, codes(&t, "entra")));
+    // Nunca encima de la captura abierta.
+    assert!(t.save(&t.1, &AtomicBool::new(false)).is_err() && std::fs::metadata(&t.1).unwrap().len() > 1000);
+}
+
+#[test]
+fn inside_a_frame() {
+    let mut c = Cap::new(Link::Vlan);
+    far_call(&mut c, T0, "grande", 1461, 1, None);
+    c.syn(T0 - 0.5, (FAR, 80), (PBX, 41822), 1360);
+    two_legs(&mut c, T0 + 50.0, "202", 1, None, true);
+    call(&mut c, T0 + 100.0, &talk("voz"));
+    let t = on_disk("dentro", c.pcap());
+    let open = |r: &TraceRow| t.frame(r.n).unwrap().unwrap();
+    let find = |f: &TraceFrame, s: &str| f.nodes.iter().find(|n| n.text.starts_with(s)).unwrap_or_else(|| panic!("falta {s}: {:?}", f.nodes)).clone();
+    let f = open(&seen(&t, None, "sip.Call-ID == grande")[0]);
+    // Cada campo señala sus bytes.
+    let bytes = |n: &Node| f.bytes[n.from as usize..n.to as usize].to_vec();
+    assert_eq!(bytes(&find(&f, "VLAN: 100")), [0, 100]);
+    assert_eq!(bytes(&find(&f, "Destino: 10.20.9.9")), [10, 20, 9, 9]);
+    let df = find(&f, "No partir (DF): sí");
+    assert!(df.warn && df.note.contains("1400") && bytes(&df) == [0x40, 0]);
+    assert_eq!(bytes(&find(&f, "Puerto de destino: 5060")), 5060u16.to_be_bytes());
+    assert_eq!(bytes(&find(&f, "Call-ID:")), b"Call-ID: grande\r\n");
+    let offer = open(&seen(&t, None, "sdp && sip.Call-ID == voz")[0]);
+    assert_eq!(find(&offer, "m=audio").depth, 2);
+    // Partido: el mensaje sale entero y dice de qué tramas viene.
+    let parts = seen(&t, None, "sip.Call-ID == sale");
+    let f = open(&parts[1]);
+    assert!(find(&f, "SIP · INVITE").note.contains(&format!("{}, {}", parts[0].n, parts[1].n)));
+    assert!(find(&f, "Trozo de un paquete partido").warn);
+    // Audio.
+    let voice = seen(&t, None, "rtp");
+    assert!(voice[0].info.starts_with("PCMA  Sec="), "{}", voice[0].info);
+    let f = open(&voice[0]);
+    assert!(f.audio && find(&f, "RTP · PCMA").depth == 0);
+    assert!(t.frame(0).unwrap().is_none() && t.frame(9_999_999).unwrap().is_none());
+}
+
+#[test]
+fn audio_point_by_point() {
+    let up = Voice { burst: (100, 103), ..VOICE };
+    let mut c = Cap::new(Link::Eth);
+    call(&mut c, T0, &Talk { up: Some(up), ..talk("voz") });
+    let t = on_disk("puntos", c.pcap());
+    let i = row(&t, "voz").index;
+    let rows = seen(&t, Some(i), &format!("rtp && ip.src == {PHONE}"));
+    let bad: Vec<_> = rows.iter().filter(|r| r.warn).collect();
+    assert!(bad.len() == 1 && bad[0].info.contains("faltan 3 tramas") && (bad[0].gap - 80.0).abs() < 1.0, "{bad:?}");
+    let f = t.flow(bad[0].n).unwrap();
+    assert_eq!((f.call, f.points.len(), f.points.iter().map(|p| p.lost).sum::<u32>()), (Some(i), rows.len(), 3));
+    assert!((f.start - 1.05).abs() < 0.01 && f.stream.unwrap().sender == "llamante");
+    assert!(t.flow(1).is_none());
+}
+
+/// Bytes al azar y tramas dañadas: se enseña lo que se pueda, sin caerse.
+#[test]
+fn broken_frames_open() {
+    let mut c = all(Link::Eth);
+    let mut rng = Rng(7);
+    c.frames.truncate(600);
+    for (i, (_, f)) in c.frames.iter_mut().enumerate() {
+        if i % 3 == 0 {
+            for _ in 0..4 {
+                let at = rng.below(f.len());
+                f[at] = rng.next() as u8;
+            }
+        }
+        if i % 7 == 0 {
+            f.truncate(rng.below(f.len()));
+        }
+    }
+    let t = on_disk("rotas", c.pcap());
+    for r in seen(&t, None, "") {
+        let f = t.frame(r.n).unwrap().unwrap();
+        assert!(f.nodes.iter().all(|n| n.from <= n.to && n.to as usize <= f.bytes.len()));
+        t.flow(r.n);
+    }
 }

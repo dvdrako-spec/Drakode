@@ -71,6 +71,27 @@ const files = `
   if (c === "sudo_secret") { window.__sudo = a.secret; return null; }`;
 
 const tests = {
+  // Filtro del panel remoto: comodines, y parte del nombre como siempre.
+  async filtro() {
+    const p = await open("filtro", `if (c === "sftp_list") return ["llamada1.pcap", "LLAMADA2.PCAP", "llamada3.pcapng", "messages.log"].map((name) => ({ name, path: a.path + "/" + name, dir: false, size: 40, modified: 1765000000 }));`);
+    await p.conn("10.129.10.10").click({ button: "right" });
+    await p.locator(".menu button", { hasText: /SFTP|Archivos/ }).first().click();
+    const row = p.locator(".frow[data-path]", { hasText: "messages.log" });
+    await row.waitFor();
+    const pane = p.locator("section.pane[aria-label=Servidor]");
+    const names = () => pane.locator(".frow[data-path] .fn > span:last-child").allTextContents();
+    const box = pane.locator("input.pfilter");
+    await box.fill("*.pcap");
+    assert.deepEqual((await names()).sort(), ["LLAMADA2.PCAP", "llamada1.pcap"]);
+    await p.shot("comodin");
+    await box.fill("pcap");
+    assert.equal((await names()).length, 3);
+    await box.fill("*.zip");
+    await has(p, ".side-note", "Nada coincide con «*.zip»");
+    await box.press("Escape");
+    assert.equal((await names()).length, 4);
+    await p.context().close();
+  },
   // Sin permiso: se ofrece entrar como administrador, se pide la de sudo y no ensucia el árbol.
   async administrador() {
     const p = await open("administrador", files);

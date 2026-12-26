@@ -5,6 +5,28 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ## [Sin publicar]
 
+## [2.7.1] - 2026-12-26
+
+### Añadido
+- Trazas: botón «Avanzado» para ver la captura trama a trama: lista con filtro, desglose por capas con sus bytes, clic derecho para filtrar, marcar y medir tiempos, y gráfica de cada audio. Se pueden guardar las tramas que se ven en otra captura.
+- Trazas: escuchar una llamada en G.711, con la onda de cada lado, los trozos que faltan en rojo y la opción de guardarla en WAV.
+- Trazas: «Comprobar por SSH» prueba desde el servidor si el equipo que no contesta responde a ping y a SIP, en pequeño y con el tamaño del mensaje que falló, y dice si confirma o descarta la causa.
+- Trazas: relaciona la llamada que entra en una centralita con la que sale de ella, y se salta de una a otra. Con un error como el 502 dice qué equipo no contesta.
+- Trazas: avisa de los mensajes que pueden no caber por la red o llegar partidos, con la prueba para comprobarlo, y de los teléfonos y sedes a los que no les llegan las respuestas.
+- Trazas: copiar el filtro de Wireshark de una llamada o de los paquetes de un hallazgo.
+- Separar pestañas arrastrando: al soltar una fuera de la ventana se abre en una nueva justo ahí. Con la ventana maximizada, también en la franja de abajo que sale al arrastrar.
+- Juntar pestañas arrastrando: al soltar una encima de otra ventana de Drakode pasa a esa, y si la suya se queda vacía, se cierra. También con clic derecho › Devolver a la ventana principal.
+- Los archivos de texto y los registros también se pueden sacar a otra ventana (si no tienen cambios sin guardar).
+
+### Cambiado
+- Trazas: distingue una línea ocupada de una llamada que sonó y después se rechazó, y dice si el equipo que no contesta da señales de vida.
+- Archivos (SFTP): el filtro acepta comodines. `*.pcap` enseña solo los que acaban así; `*` vale por lo que sea y `?` por un carácter. Sin comodines sigue buscando parte del nombre.
+
+### Corregido
+- Trazas: ya no dice que el origen no volvió a insistir cuando sí repitió el mensaje.
+- Al pasar una terminal a otra ventana ya no se pierde lo que el equipo escribe mientras se abre.
+- Las zonas para soltar una pestaña a un lado ya no quedan tapadas por una pestaña web.
+
 ## [2.7.0] - 2026-12-25
 
 ### Añadido

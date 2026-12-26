@@ -72,7 +72,7 @@ Drakode reúne en una sola ventana lo que normalmente piden tres programas: **un
 - Importa conexiones de Remote Desktop Manager con su árbol de carpetas (sin contraseñas).
 - Contraseñas desde **Bitwarden** (también Vaultwarden): no se escriben en el disco; en la cuenta personal también guarda los cambios; funciona sin internet con la copia local y la llave de la barra dice el estado.
 - Escribe la contraseña en el terminal (<kbd>Ctrl</kbd>+<kbd>Mayús</kbd>+<kbd>P</kbd>) o la copia (se borra del portapapeles a los 30 s).
-- Restaura las sesiones al abrir, saca pestañas a otra ventana, color por cliente y papelera de conexiones.
+- Restaura las sesiones al abrir, separa y junta pestañas entre ventanas arrastrándolas, color por cliente y papelera de conexiones.
 - Graba una sesión de terminal y la reproduce, con el nº de incidencia en el nombre.
 
 </td>

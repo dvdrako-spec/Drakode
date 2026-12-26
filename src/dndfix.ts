@@ -21,6 +21,22 @@ interface Drag {
 }
 
 let cur: Drag | null = null;
+/** El ratón está fuera de la ventana, o encima de otra que la tapa. */
+let away = false;
+let cancelled = false;
+
+/** El último arrastre acabó sin soltar (Esc). */
+export const dragCancelled = () => cancelled;
+
+/** Mientras está fuera no se suelta nada aquí (lo lleva tabdrag.ts). */
+export function setAway(on: boolean) {
+  away = on;
+  const d = cur;
+  if (!on || !d?.over) return;
+  d.over.dispatchEvent(new DragEvent("dragleave", { bubbles: true, dataTransfer: d.dt }));
+  d.over = null;
+  d.accepted = false;
+}
 
 function fire(type: string, target: Element, e: MouseEvent, dt: DataTransfer): boolean {
   const ev = new DragEvent(type, { bubbles: true, cancelable: true, composed: true, clientX: e.clientX, clientY: e.clientY, screenX: e.screenX, screenY: e.screenY, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey, dataTransfer: dt });
@@ -58,8 +74,15 @@ function onMove(e: MouseEvent) {
   }
   e.preventDefault();
   if (d.ghost) d.ghost.style.transform = `translate(${e.clientX + 12}px, ${e.clientY + 8}px)`;
-  const el = document.elementFromPoint(e.clientX, e.clientY);
-  if (!el) return;
+  const el = away ? null : document.elementFromPoint(e.clientX, e.clientY);
+  if (!el) {
+    // Fuera de la ventana: lo último que había debajo ya no cuenta.
+    if (d.over) fire("dragleave", d.over, e, d.dt);
+    d.over = null;
+    d.accepted = false;
+    document.body.classList.toggle("dnd-no", !away);
+    return;
+  }
   if (el !== d.over) {
     if (d.over) fire("dragleave", d.over, e, d.dt);
     fire("dragenter", el, e, d.dt);
@@ -77,6 +100,7 @@ function finish(e: MouseEvent, drop: boolean) {
   document.body.classList.remove("dnd-active", "dnd-no");
   if (drop && d.over && d.accepted) fire("drop", d.over, e, d.dt);
   else if (d.over) fire("dragleave", d.over, e, d.dt);
+  cancelled = !drop;
   fire("dragend", d.src, e, d.dt);
   // Que el clic al soltar no abra lo que hay debajo.
   const stop = (ev: Event) => {

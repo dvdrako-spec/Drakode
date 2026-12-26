@@ -215,6 +215,7 @@ export function installShortcuts() {
     else if (ctrl && !e.shiftKey && !inEditor && (k === "PageDown" || k === "PageUp")) app.ws.cycleTab(k === "PageUp" ? -1 : 1, true);
     else if (ctrl && !e.shiftKey && k === "f" && !files) {
       if (logTab()) logTab().focusFilter();
+      else if ((app.ws.active as any)?.type === "trace") (app.ws.active as any).focusFilter();
       else commands.find(false);
     } else if (ctrl && !e.shiftKey && k === "h" && !files) commands.find(true);
     else if (ctrl && !e.shiftKey && k === "g" && !files) app.ws.askGoToLine();

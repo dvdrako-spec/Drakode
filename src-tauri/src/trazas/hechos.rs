@@ -27,6 +27,8 @@ pub struct Msg {
     pub src: SocketAddr,
     pub dst: SocketAddr,
     pub tcp: bool,
+    /// Bytes del paquete IP si va por UDP y marcado para que nadie lo parta.
+    pub whole: Option<u16>,
     pub sip: Sip,
     pub raw: Box<[u8]>,
 }
@@ -44,6 +46,10 @@ pub struct Capture {
     /// Puertos donde un equipo ha dicho que no escucha nadie, y en qué paquete.
     pub refused: HashMap<SocketAddr, u32>,
     pub tls: HashSet<(IpAddr, IpAddr)>,
+    /// Lo más que admite cada equipo por segmento TCP, y en qué paquete lo dice.
+    pub mss: HashMap<IpAddr, (u16, u32)>,
+    /// Lo último que mandó cada equipo: hora, paquete y puerto de origen.
+    pub heard: HashMap<IpAddr, (f64, u32, u16)>,
     pub first: f64,
     pub last: f64,
     pub cut: bool,
@@ -86,8 +92,15 @@ impl Builder {
                 }
                 return;
             }
-            L4::Tcp { seq, syn } => {
+            L4::Tcp { seq, syn, mss } => {
                 self.saw(a, b);
+                self.heard(&p);
+                if let Some(v) = mss.filter(|_| self.cap.mss.len() < MAX_PAIRS) {
+                    let e = self.cap.mss.entry(a).or_insert((v, p.frame));
+                    if v < e.0 {
+                        *e = (v, p.frame);
+                    }
+                }
                 if !self.tcp.knows(p.src, p.dst) && matches!(p.data.get(..2), Some([0x16 | 0x17, 3])) {
                     if TLS_PORTS.contains(&p.dst.port()) || TLS_PORTS.contains(&p.src.port()) {
                         self.cap.tls.insert((a.min(b), a.max(b)));
@@ -95,17 +108,20 @@ impl Builder {
                     return;
                 }
                 for m in self.tcp.push(p.src, p.dst, seq, syn, &p.data, p.frame, p.ts) {
-                    self.sip(m.ts, m.frames, p.src, p.dst, true, &m.data);
+                    self.sip(m.ts, m.frames, p.src, p.dst, true, None, &m.data);
                 }
                 return;
             }
-            L4::Udp => self.saw(a, b),
+            L4::Udp => {
+                self.saw(a, b);
+                self.heard(&p);
+            }
         }
         if sip::starts(&p.data) {
             let mut frames = p.others;
             frames.push(p.frame);
             frames.sort_unstable();
-            self.sip(p.ts, frames, p.src, p.dst, false, &p.data);
+            self.sip(p.ts, frames, p.src, p.dst, false, p.whole, &p.data);
             return;
         }
         if NOT_RTP.contains(&p.src.port()) || NOT_RTP.contains(&p.dst.port()) || rtp::is_rtcp(&p.data) {
@@ -142,6 +158,15 @@ impl Builder {
         (!name.eq_ignore_ascii_case("telephone-event") && *clock > 0).then_some(*clock)
     }
 
+    fn heard(&mut self, p: &Packet) {
+        let (ip, now) = (p.src.ip(), (p.ts, p.frame, p.src.port()));
+        if let Some(old) = self.cap.heard.get_mut(&ip) {
+            *old = now;
+        } else if self.cap.heard.len() < MAX_PAIRS {
+            self.cap.heard.insert(ip, now);
+        }
+    }
+
     fn saw(&mut self, a: IpAddr, b: IpAddr) {
         if self.cap.pairs.len() < MAX_PAIRS && self.cap.pairs.insert((a, b)) {
             self.cap.srcs.insert(a);
@@ -150,7 +175,7 @@ impl Builder {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn sip(&mut self, ts: f64, frames: Vec<u32>, src: SocketAddr, dst: SocketAddr, tcp: bool, data: &[u8]) {
+    fn sip(&mut self, ts: f64, frames: Vec<u32>, src: SocketAddr, dst: SocketAddr, tcp: bool, whole: Option<u16>, data: &[u8]) {
         let Some(sip) = sip::parse(data) else {
             self.cap.corrupt += 1;
             return;
@@ -166,7 +191,7 @@ impl Builder {
         }
         let raw: Box<[u8]> = data.get(..data.len().min(sip::MAX_MESSAGE)).unwrap_or_default().into();
         self.raw += raw.len();
-        self.cap.msgs.push(Msg { ts, frames, src, dst, tcp, sip, raw });
+        self.cap.msgs.push(Msg { ts, frames, src, dst, tcp, whole, sip, raw });
     }
 
     pub fn finish(mut self, rd: &Reader, stats: Stats) -> Capture {
@@ -256,6 +281,19 @@ pub struct Call {
     pub streams: Vec<(usize, Option<Side>)>,
     /// Solo se ven los mensajes de un lado, aunque la llamada siguió adelante.
     pub one_sided: bool,
+    /// Tramos en los que parece seguir la llamada, por orden, y el anterior.
+    pub next: Vec<Link>,
+    pub prev: Option<Link>,
+}
+
+/// Dos tramos que parecen la misma llamada.
+#[derive(Debug, Clone, Copy)]
+pub struct Link {
+    pub call: usize,
+    /// El número marcado es idéntico; si no, uno acaba en el otro.
+    pub exact: bool,
+    /// Segundos entre un INVITE y el otro.
+    pub after: f64,
 }
 
 fn at(side: Side) -> usize {
@@ -362,6 +400,35 @@ pub fn calls(cap: &Capture) -> Vec<Call> {
     }
     let mut out: Vec<Call> = order.into_iter().map(|m| build(cap, m)).collect();
     link(cap, &mut out);
+    legs(cap, &mut out);
+    out
+}
+
+/// Un equipo que repite algo que ya se le contestó: no le llega la respuesta.
+pub struct Deaf {
+    pub call: usize,
+    pub tx: usize,
+    pub times: usize,
+}
+
+/// Por quién repite y a quién. La repetición que se cruza con la respuesta no
+/// cuenta, y una suelta tampoco: puede ser un paquete perdido.
+pub type DeafMap = HashMap<(IpAddr, IpAddr), Vec<Deaf>>;
+
+pub fn deaf(cap: &Capture, calls: &[Call]) -> DeafMap {
+    let mut out = DeafMap::new();
+    for (call, c) in calls.iter().enumerate() {
+        for (tx, t) in c.txs.iter().enumerate().filter(|(_, t)| t.method != "ACK") {
+            let Some(m) = t.reqs.first().and_then(|r| c.msg(cap, *r)).filter(|m| !m.tcp) else { continue };
+            let Some(done) = t.resps.iter().filter_map(|r| c.msg(cap, *r)).find(|x| x.sip.code().is_some_and(|x| x >= 200)) else { continue };
+            let late = |r: &&usize| c.again.contains(r) && c.msg(cap, **r).is_some_and(|x| x.src == m.src && x.dst == m.dst && x.ts > done.ts + 0.3);
+            let times = t.reqs.iter().filter(late).count();
+            // Tiene que ser la respuesta a este equipo, no la de otro tramo.
+            if times >= 2 && done.dst.ip() == m.src.ip() && done.src.ip() == m.dst.ip() {
+                out.entry((m.src.ip(), m.dst.ip())).or_default().push(Deaf { call, tx, times });
+            }
+        }
+    }
     out
 }
 
@@ -385,6 +452,8 @@ fn build(cap: &Capture, msgs: Vec<usize>) -> Call {
         fax: false,
         streams: Vec::new(),
         one_sided: false,
+        next: Vec::new(),
+        prev: None,
     };
     transactions(cap, &mut c);
     c.is_call = c.txs.iter().any(|t| t.method == "INVITE");
@@ -582,7 +651,102 @@ fn link(cap: &Capture, calls: &mut [Call]) {
     }
 }
 
+/// Segundos que tarda, como mucho, un equipo en sacar la llamada que le entra.
+const FORWARD: f64 = 4.0;
+/// Llamadas recientes al mismo equipo que se miran; con más, no se relaciona.
+const MAX_RECENT: usize = 200;
+
+/// Número marcado, tal como sale en la petición.
+fn dialed(m: &Msg) -> &str {
+    let sip::Start::Request { uri, .. } = &m.sip.start else { return "" };
+    let user = uri.split_once(':').map_or("", |x| x.1);
+    let user = user.split_once('@').map_or("", |x| x.0);
+    user.split(';').next().unwrap_or_default().trim_start_matches('+')
+}
+
+/// `Some(true)` si es el mismo número; `Some(false)` si solo cambia un prefijo.
+fn same_number(a: &str, b: &str) -> Option<bool> {
+    let digits = |s: &str| s.len() >= 4 && s.bytes().all(|c| c.is_ascii_digit());
+    if a.len() >= 3 && a == b {
+        return Some(true);
+    }
+    (digits(a) && digits(b) && (a.ends_with(b) || b.ends_with(a))).then_some(false)
+}
+
+/// Relaciona la llamada que entra en un equipo con la que ese equipo saca con
+/// otro Call-ID. Solo si no hay duda: mismo número, justo después y sin otra
+/// llamada con la que se pueda confundir.
+fn legs(cap: &Capture, calls: &mut [Call]) {
+    let mut into: HashMap<IpAddr, Vec<usize>> = HashMap::new();
+    let mut found: Vec<(usize, Link)> = Vec::new();
+    let mut routed: HashSet<usize> = HashSet::new();
+    for (i, c) in calls.iter().enumerate() {
+        let open = c.tx().filter(|t| t.method == "INVITE" && !t.inside).and_then(|t| t.reqs.first()).and_then(|r| c.msg(cap, *r));
+        let Some(m) = open.filter(|_| !c.late) else { continue };
+        let mut options: Vec<(Link, bool)> = Vec::new();
+        for (n, k) in into.get(&m.src.ip()).into_iter().flatten().rev().enumerate() {
+            let Some(a) = calls.get(*k) else { continue };
+            let Some(x) = a.tx().and_then(|t| t.reqs.first()).and_then(|r| a.msg(cap, *r)) else { continue };
+            let after = m.ts - x.ts;
+            if after > 32.0 {
+                break;
+            }
+            if n >= MAX_RECENT {
+                options.clear();
+                break;
+            }
+            // Si ya sacó otro tramo, este puede ser una segunda ruta.
+            let soon = after <= FORWARD || routed.contains(k);
+            if !soon || closed(cap, a).is_some_and(|t| t < m.ts) {
+                continue;
+            }
+            if let Some(exact) = same_number(dialed(x), dialed(m)) {
+                let who = !m.sip.from.user.is_empty() && x.sip.from.user == m.sip.from.user;
+                options.push((Link { call: *k, exact, after }, who));
+            }
+        }
+        // Con varias candidatas, solo vale la única que tiene el mismo origen.
+        if options.len() > 1 {
+            options.retain(|o| o.1);
+        }
+        if let [(l, _)] = options.as_slice() {
+            routed.insert(l.call);
+            found.push((i, *l));
+        }
+        into.entry(m.dst.ip()).or_default().push(i);
+    }
+    for (i, l) in found {
+        if let Some(c) = calls.get_mut(i) {
+            c.prev = Some(l);
+        }
+        if let Some(a) = calls.get_mut(l.call) {
+            a.next.push(Link { call: i, ..l });
+        }
+    }
+}
+
+/// Cuándo se contestó, se rechazó o se canceló la llamada.
+fn closed(cap: &Capture, c: &Call) -> Option<f64> {
+    let t = c.tx()?;
+    let done = t.resps.iter().chain(&c.cancel).filter_map(|r| c.msg(cap, *r)).filter(|m| m.sip.is_request() || m.sip.code().is_some_and(|x| x >= 200));
+    // El 401 no cierra nada: detrás va el mismo INVITE con contraseña.
+    done.filter(|m| !matches!(m.sip.code(), Some(401 | 407))).map(|m| m.ts).reduce(f64::min)
+}
+
 // ---------- lo que se enseña ----------
+
+fn leg(cap: &Capture, calls: &[Call], l: &Link, next: bool) -> Option<Leg> {
+    let c = calls.get(l.call)?;
+    let m = c.tx().and_then(|t| t.reqs.first()).and_then(|r| c.msg(cap, *r))?;
+    let number = if l.exact { format!("mismo número marcado ({})", dialed(m)) } else { "número marcado igual salvo el prefijo".into() };
+    let ms = (l.after * 1000.0).round();
+    Some(Leg {
+        index: l.call as u32,
+        next,
+        title: format!("{} → {}", m.src.ip(), m.dst.ip()),
+        why: format!("Parece la misma llamada: {number}, el equipo que la recibe es el que la vuelve a sacar y pasan {ms} ms entre los dos INVITE."),
+    })
+}
 
 fn party_name(a: &sip::Addr) -> String {
     match (a.user.is_empty(), a.host.is_empty()) {
@@ -673,7 +837,32 @@ fn sdp_line(m: &Msg) -> String {
     format!("{ip}:{} {}{}{dir}", a.port, names.join(", "), if a.srtp { " (cifrado)" } else { "" })
 }
 
-pub fn detail(cap: &Capture, c: &Call, f: &[Finding], index: u32) -> CallDetail {
+/// Nombre del códec de un tipo de carga, según los SDP de la llamada.
+pub fn codec(cap: &Capture, c: &Call, pt: u8) -> String {
+    let mut named = c.msgs.iter().filter_map(|i| cap.msgs.get(*i)?.sip.sdp.as_ref()).flat_map(|x| &x.audio).flat_map(|a| &a.codecs);
+    let found = named.find(|x| x.0 == pt && !x.1.is_empty()).map(|x| x.1.clone());
+    found.or(sip::fixed_codec(pt).map(|x| x.0.into())).unwrap_or_else(|| format!("tipo {pt}"))
+}
+
+pub fn stream_row(cap: &Capture, c: &Call, s: &Stream, side: Option<Side>) -> StreamRow {
+    let t0 = c.start(cap);
+    let codec = codec(cap, c, s.main_type());
+    StreamRow {
+        src: s.src.to_string(),
+        dst: s.dst.to_string(),
+        sender: side.map(|x| x.name()).unwrap_or_default().into(),
+        playable: super::audio::playable(&codec) && !c.ends.iter().flatten().any(|e| e.srtp),
+        codec,
+        packets: u32::try_from(s.packets).unwrap_or(u32::MAX),
+        first: s.first - t0,
+        last: s.last - t0,
+        loss: s.loss(),
+        jitter_mean: s.jitter_mean(),
+        jitter_max: s.jitter_mean().map(|_| s.jitter_max),
+    }
+}
+
+pub fn detail(cap: &Capture, calls: &[Call], c: &Call, f: &[Finding], index: u32) -> CallDetail {
     let t0 = c.start(cap);
     let mut parties: Vec<Party> = Vec::new();
     let mut messages = Vec::new();
@@ -720,34 +909,7 @@ pub fn detail(cap: &Capture, c: &Call, f: &[Finding], index: u32) -> CallDetail 
             repeated: c.copies.contains(&i) || c.again.contains(&i),
         });
     }
-    let streams = c
-        .streams
-        .iter()
-        .filter_map(|(n, side)| Some((cap.streams.get(*n)?, side)))
-        .take(200)
-        .map(|(s, side)| {
-            let pt = s.main_type();
-            let named = c
-                .msgs
-                .iter()
-                .filter_map(|i| cap.msgs.get(*i)?.sip.sdp.as_ref())
-                .flat_map(|x| &x.audio)
-                .flat_map(|a| &a.codecs)
-                .find(|x| x.0 == pt && !x.1.is_empty());
-            StreamRow {
-                src: s.src.to_string(),
-                dst: s.dst.to_string(),
-                sender: side.map(|x| x.name()).unwrap_or_default().into(),
-                codec: named.map(|x| x.1.clone()).or(sip::fixed_codec(pt).map(|x| x.0.into())).unwrap_or_else(|| format!("tipo {pt}")),
-                packets: u32::try_from(s.packets).unwrap_or(u32::MAX),
-                first: s.first - t0,
-                last: s.last - t0,
-                loss: s.loss(),
-                jitter_mean: s.jitter_mean(),
-                jitter_max: s.jitter_mean().map(|_| s.jitter_max),
-            }
-        })
-        .collect();
+    let streams = c.streams.iter().filter_map(|(n, side)| Some((cap.streams.get(*n)?, side))).take(200).map(|(s, side)| stream_row(cap, c, s, *side)).collect();
     CallDetail {
         index,
         parties,
@@ -757,5 +919,6 @@ pub fn detail(cap: &Capture, c: &Call, f: &[Finding], index: u32) -> CallDetail 
         holds: c.holds(cap).into_iter().take(500).map(|(a, b)| (a - t0, b - t0)).collect(),
         findings: f.to_vec(),
         checks: super::reglas::checks(cap, c, f),
+        legs: c.prev.iter().filter_map(|l| leg(cap, calls, l, false)).chain(c.next.iter().take(20).filter_map(|l| leg(cap, calls, l, true))).collect(),
     }
 }

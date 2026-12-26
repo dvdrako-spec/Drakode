@@ -41,6 +41,23 @@ pub struct Finding {
     pub messages: Vec<u32>,
     /// Código del hallazgo que puede explicar este.
     pub parent: String,
+    /// Prueba que lo confirma o lo descarta, si la hay.
+    pub probe: Option<Probe>,
+}
+
+/// Qué probar desde `from`, el equipo que mandó el mensaje.
+#[derive(Serialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct Probe {
+    pub from: String,
+    pub ip: String,
+    /// Puerto SIP por UDP; a cero, solo ping.
+    pub port: u16,
+    /// Lo que ocupaba el mensaje que pudo no caber; a cero, el tamaño no importa.
+    pub bytes: u16,
+    /// Salió partido en varios paquetes.
+    pub split: bool,
 }
 
 #[derive(Serialize, Debug, Clone)]
@@ -116,6 +133,8 @@ pub struct StreamRow {
     /// «llamante», «llamado» o vacío si no se sabe.
     pub sender: String,
     pub codec: String,
+    /// Se puede escuchar.
+    pub playable: bool,
     pub packets: u32,
     pub first: f64,
     pub last: f64,
@@ -143,6 +162,19 @@ pub struct Check {
     pub detail: String,
 }
 
+/// La misma llamada al otro lado de un equipo que la vuelve a hacer con otro
+/// Call-ID (centralita, SBC). Es una deducción: por eso lleva el motivo.
+#[derive(Serialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct Leg {
+    pub index: u32,
+    /// El tramo que sale de aquí; si no, el que llega.
+    pub next: bool,
+    pub title: String,
+    pub why: String,
+}
+
 #[derive(Serialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
@@ -157,4 +189,109 @@ pub struct CallDetail {
     pub holds: Vec<(f64, f64)>,
     pub findings: Vec<Finding>,
     pub checks: Vec<Check>,
+    pub legs: Vec<Leg>,
+}
+
+/// Trozo que falta en el audio, en segundos desde que empieza.
+#[derive(Serialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct Gap {
+    pub caller: bool,
+    pub from: f64,
+    pub to: f64,
+    pub packets: u32,
+}
+
+#[derive(Serialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct SoundInfo {
+    pub rate: u32,
+    /// Cuándo empieza el audio, en segundos desde el primer mensaje.
+    pub start: f64,
+    pub gaps: Vec<Gap>,
+    /// Códecs que no se pueden escuchar.
+    pub missing: Vec<String>,
+    /// La llamada es más larga de lo que se deja escuchar.
+    pub limited: bool,
+}
+
+/// Una trama en la lista de la vista avanzada.
+#[derive(Serialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct TraceRow {
+    pub n: u32,
+    /// Segundos desde que empieza la llamada o la captura.
+    pub at: f64,
+    /// Milisegundos desde la trama anterior de la lista.
+    pub gap: f64,
+    pub src: String,
+    pub dst: String,
+    pub src_port: u16,
+    pub dst_port: u16,
+    pub proto: String,
+    pub bytes: u32,
+    pub info: String,
+    pub warn: bool,
+}
+
+/// Un campo de la trama y los bytes que ocupa.
+#[derive(Serialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct Node {
+    pub depth: u8,
+    pub text: String,
+    pub note: String,
+    pub warn: bool,
+    pub from: u32,
+    pub to: u32,
+}
+
+#[derive(Serialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct TraceFrame {
+    pub n: u32,
+    pub nodes: Vec<Node>,
+    pub bytes: Vec<u8>,
+    /// Bytes que guardó la captura; `bytes` puede llevar menos.
+    pub size: u32,
+    pub audio: bool,
+    pub call: Option<u32>,
+}
+
+#[derive(Serialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct FlowPoint {
+    pub n: u32,
+    pub at: f64,
+    pub gap: f64,
+    pub lost: u32,
+}
+
+/// Un flujo de audio, trama a trama.
+#[derive(Serialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct TraceFlow {
+    pub call: Option<u32>,
+    /// Cuándo empieza, en segundos desde el primer mensaje de la llamada.
+    pub start: f64,
+    pub stream: Option<StreamRow>,
+    pub points: Vec<FlowPoint>,
+}
+
+#[derive(Serialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct TraceView {
+    pub view: u32,
+    pub shown: u32,
+    pub total: u32,
+    /// La captura tiene más tramas de las que se enseñan.
+    pub limited: bool,
 }

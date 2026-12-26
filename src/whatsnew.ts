@@ -11,6 +11,11 @@ import { h } from "./util";
 
 /** Tres líneas por versión: lo que más se nota. */
 const NOTES: Record<string, string[]> = {
+  "2.7.1": [
+    "Trazas: el botón «Avanzado» enseña la captura trama a trama, con filtro, desglose, bytes y la gráfica del audio. Con las llamadas en G.711 también puedes escuchar a cada lado.",
+    "Trazas dice mejor por qué no contesta un equipo, y «Comprobar por SSH» lo prueba desde el servidor con un ping y una pregunta SIP.",
+    "Arrastra una pestaña fuera de la ventana para separarla, o encima de otra ventana de Drakode para juntarla. El filtro de archivos entiende *.pcap.",
+  ],
   "2.7.0": [
     "Trazas: abre una captura de Wireshark o tcpdump (o búscala con Ctrl+K, «traza») y verás qué falla en cada llamada SIP, con qué paquetes y qué revisar. Es la primera entrega: contrasta lo que diga antes de darlo por bueno.",
     "Barra de arriba más limpia: los menús salen del logo, «Presentar» está en ⋯ y las pestañas se encogen para caber. El número junto al «+» abre la lista de pestañas por cliente.",

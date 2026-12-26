@@ -130,7 +130,6 @@ async function main() {
   // 1.7: una ventana sacada aparte solo abre la pestaña que se le pasó.
   if (!isMain) {
     document.body.classList.add("detached");
-    remoteReady.then(() => import("./detach").then((m) => m.receiveHandoff())).catch(() => {});
   } else {
     remoteReady.then(() => ws.restoreSession()).then(async () => {
       await ws.offerRecovery().catch(() => {});
@@ -139,6 +138,11 @@ async function main() {
       import("./whatsnew").then((m) => m.afterStart()).catch(() => {});
     }).catch(() => {});
   }
+  // Arrastrar pestañas entre ventanas; lo que nos pasen se abre con las conexiones ya leídas.
+  remoteReady.then(async () => {
+    (await import("./tabdrag")).installTabDrag();
+    await (await import("./detach")).receiveHandoff();
+  }).catch(() => {});
   // Otra ventana de Drakode (p. ej. «Abrir con Drakode») nos pasa sus rutas.
   if (isMain) listen<string[]>("open-paths", async (e) => {
     for (const p of e.payload) await openPath(p);

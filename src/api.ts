@@ -4,7 +4,7 @@ import { invoke as rawInvoke } from "@tauri-apps/api/core";
 /** Llamadas que tardan más de esto se anotan en el registro de diagnóstico. */
 const SLOW_MS = 1500;
 const SLOW_SKIP = new Set(["log_open_local", "log_open_remote", "log_filter", "log_find_faults", "log_refresh", "log_timeline", "log_only_new",
-  "log_open_merged", "log_search", "sftp_connect", "test_probe", "test_web_check", "rdp_check", "test_sha256", "test_write_csv", "test_drop", "sftp_test", "folder_search", "folder_replace", "walk_files", "term_open", "transfer_enqueue", "diag_log", "sync_plan", "sync_apply", "config_backup", "import_rdm", "rdp_connect", "sql_open", "sql_query", "disk_usage", "disk_biggest", "ssh_who", "trace_open"]);
+  "log_open_merged", "log_search", "sftp_connect", "test_probe", "test_web_check", "rdp_check", "test_sha256", "test_write_csv", "test_drop", "sftp_test", "folder_search", "folder_replace", "walk_files", "term_open", "transfer_enqueue", "diag_log", "sync_plan", "sync_apply", "config_backup", "import_rdm", "rdp_connect", "sql_open", "sql_query", "disk_usage", "disk_biggest", "ssh_who", "trace_open", "trace_sound", "trace_sound_save", "trace_probe", "trace_frames", "trace_frames_save"]);
 export const slowCalls: string[] = [];
 
 async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
@@ -58,6 +58,15 @@ import type { DiskUse } from "./bindings/DiskUse";
 import type { Heavy } from "./bindings/Heavy";
 export type { SqlOpened, SqlRows, SqlTable, Inside, Volume, DiskUse, Heavy };
 import type { TraceOpened } from "./bindings/TraceOpened";
+import type { FlowPoint } from "./bindings/FlowPoint";
+import type { Node as TraceNode } from "./bindings/Node";
+import type { TraceFlow } from "./bindings/TraceFlow";
+import type { TraceFrame } from "./bindings/TraceFrame";
+import type { TraceRow } from "./bindings/TraceRow";
+import type { TraceView } from "./bindings/TraceView";
+import type { Probe } from "./bindings/Probe";
+import type { ProbeResult } from "./bindings/ProbeResult";
+import type { SoundInfo } from "./bindings/SoundInfo";
 import type { TraceProgress } from "./bindings/TraceProgress";
 import type { TraceSummary } from "./bindings/TraceSummary";
 import type { CallRow } from "./bindings/CallRow";
@@ -65,7 +74,7 @@ import type { CallDetail } from "./bindings/CallDetail";
 import type { FlowMessage } from "./bindings/FlowMessage";
 import type { Finding } from "./bindings/Finding";
 import type { Verdict } from "./bindings/Verdict";
-export type { TraceOpened, TraceProgress, TraceSummary, CallRow, CallDetail, FlowMessage, Finding, Verdict };
+export type { TraceOpened, TraceProgress, TraceSummary, CallRow, CallDetail, FlowMessage, Finding, Verdict, Probe, ProbeResult, SoundInfo, FlowPoint, TraceNode, TraceFlow, TraceFrame, TraceRow, TraceView };
 import type { Perms } from "./bindings/Perms";
 import type { KnownHost } from "./bindings/KnownHost";
 export type { Perms, KnownHost };
@@ -310,6 +319,8 @@ export const api = {
   webPing: (connId: string, via: string | null, url: string) => rawInvoke<boolean>("web_ping", { connId, via, url }),
   termWrite: (id: number, data: string) => invoke<void>("term_write", { id, data }),
   termResize: (id: number, cols: number, rows: number) => invoke<void>("term_resize", { id, cols, rows }),
+  /** Pausa la salida de la terminal mientras cambia de ventana. */
+  termHold: (id: number, on: boolean) => invoke<void>("term_hold", { id, on }),
   termClose: (id: number) => invoke<void>("term_close", { id }),
   logTimeline: (id: number) => invoke<Bucket[]>("log_timeline", { id }),
   logOnlyNew: (id: number, baseId: number) => invoke<FilterInfo>("log_only_new", { id, baseId }),
@@ -465,7 +476,12 @@ export const api = {
   bwNote: (itemId: string, vault = "") => invoke<string>("bw_note", { itemId, vault }),
   bwCopyItem: (itemId: string, field: "username" | "password", vault = "") => invoke<string>("bw_copy_item", { itemId, field, vault }),
   /** 1.7: abre otra ventana de Drakode que abrirá `handoff`. */
-  windowDetach: (handoff: string, title: string) => invoke<string>("window_detach", { handoff, title }),
+  windowDetach: (handoff: string, title: string, atCursor = false) => invoke<string>("window_detach", { handoff, title, atCursor }),
+  /** Pasa una pestaña a otra ventana de Drakode ya abierta (la recoge con `windowHandoff`). */
+  windowSend: (to: string, handoff: string) => invoke<void>("window_send", { to, handoff }),
+  /** La ventana de Drakode que hay bajo el ratón; null si es otra cosa. */
+  windowAtCursor: () => invoke<string | null>("window_at_cursor"),
+  windowToCursor: () => invoke<void>("window_to_cursor"),
   windowHandoff: () => invoke<string | null>("window_handoff"),
   bwEntries: (team = false) => invoke<BwEntry[]>("bw_entries", { team }),
   /** 2.3.1: permiso para leer la bóveda entera si no hay colección CLIENTES (hasta cerrar Drakode). */
@@ -479,6 +495,19 @@ export const api = {
   traceCancel: (job: number) => invoke<void>("trace_cancel", { job }),
   traceCall: (id: number, index: number) => invoke<CallDetail>("trace_call", { id, index }),
   traceMessage: (id: number, index: number, n: number) => invoke<string>("trace_message", { id, index, n }),
+  /** Largo del JSON (4 bytes), el JSON (SoundInfo) y un WAV de dos canales. */
+  traceSound: (id: number, index: number, job: number) => invoke<ArrayBuffer>("trace_sound", { id, index, job }),
+  traceSoundSave: (id: number, index: number, path: string) => invoke<void>("trace_sound_save", { id, index, path }),
+  traceProbe: (id: string, { ip, port, bytes, split }: Probe) => invoke<ProbeResult>("trace_probe", { id, ip, port, bytes, split }),
+  traceProbeScript: ({ ip, port, bytes, split }: Probe) => invoke<string>("trace_probe_script", { ip, port, bytes, split }),
+  // Trama a trama: se elige qué se ve (`view`) y se piden las filas por trozos.
+  traceFrames: (id: number, job: number, q: { call: number | null; sip: boolean; rtp: boolean; other: boolean; filter: string }) => invoke<TraceView>("trace_frames", { id, job, ...q }),
+  traceRows: (id: number, view: number, from: number, count: number) => invoke<TraceRow[]>("trace_rows", { id, view, from, count }),
+  /** Posición de una trama, y si está de verdad o es la siguiente. */
+  traceFind: (id: number, n: number) => invoke<[number, boolean] | null>("trace_find", { id, n }),
+  traceFrame: (id: number, n: number) => invoke<TraceFrame>("trace_frame", { id, n }),
+  traceFlow: (id: number, n: number) => invoke<TraceFlow | null>("trace_flow", { id, n }),
+  traceFramesSave: (id: number, path: string) => invoke<number>("trace_frames_save", { id, path }),
   traceClose: (id: number) => invoke<void>("trace_close", { id }),
 
   profilesLoad: () => invoke<Profile[]>("profiles_load"),

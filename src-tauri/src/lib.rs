@@ -42,6 +42,7 @@ mod transfers;
 mod tray;
 mod trazas;
 mod trazas_cmd;
+mod trazas_probe;
 mod tunnels;
 mod web;
 mod windows;
@@ -442,6 +443,16 @@ pub fn run() {
             trazas_cmd::trace_call,
             trazas_cmd::trace_message,
             trazas_cmd::trace_close,
+            trazas_cmd::trace_sound,
+            trazas_cmd::trace_frames,
+            trazas_cmd::trace_rows,
+            trazas_cmd::trace_find,
+            trazas_cmd::trace_frame,
+            trazas_cmd::trace_flow,
+            trazas_cmd::trace_frames_save,
+            trazas_cmd::trace_sound_save,
+            trazas_probe::trace_probe,
+            trazas_probe::trace_probe_script,
             admin::conn_admin,
             admin::sudo_secret,
             admin::ssh_reboot,
@@ -455,6 +466,7 @@ pub fn run() {
             term::term_write,
             term::term_resize,
             term::term_close,
+            term::term_hold,
             logs::log_timeline,
             logs::log_only_new,
             logs::log_search,
@@ -602,6 +614,9 @@ pub fn run() {
             term::term_type_secret,
             windows::window_detach,
             windows::window_handoff,
+            windows::window_at_cursor,
+            windows::window_send,
+            windows::window_to_cursor,
         ])
         .run(context)
         .expect("error al iniciar Drakode");

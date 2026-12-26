@@ -24,7 +24,8 @@ pub struct Frame<'a> {
     pub ts: f64,
     pub link: u32,
     pub data: &'a [u8],
-    /// Guardó menos bytes de los que tenía el paquete.
+    /// Bytes que tenía el paquete; si guardó menos, `cut`.
+    pub orig: u32,
     pub cut: bool,
 }
 
@@ -211,7 +212,7 @@ impl Reader {
         self.n = self.n.saturating_add(1);
         self.last_ts = h.ts;
         self.done = h.total;
-        Ok(Some(Frame { n: self.n, ts: h.ts, link: h.link, data: self.win.at(h.at, h.len), cut: (h.len as u64) < u64::from(h.orig) }))
+        Ok(Some(Frame { n: self.n, ts: h.ts, link: h.link, data: self.win.at(h.at, h.len), orig: h.orig, cut: (h.len as u64) < u64::from(h.orig) }))
     }
 
     // ---------- pcap ----------

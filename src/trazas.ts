@@ -8,6 +8,9 @@ import { app } from "./app";
 import { writeClip } from "./clip";
 import type { Group } from "./group";
 import { I } from "./icons";
+import type { Probed } from "./traceprobe";
+import type { FramesPane } from "./traceframes";
+import type { SoundPanel } from "./tracesound";
 import "./trazas.css";
 import { toast } from "./ui";
 import { basename, clear, errCode, errMsg, h, isWin, svg } from "./util";
@@ -21,6 +24,7 @@ const VERDICT: Record<Verdict, [string, string, string]> = {
   problema: ["bad", "✕", "Con problemas"],
   noConcluyente: ["unk", "?", "No concluyente"],
 };
+const OUTCOME = { confirmado: VERDICT.problema, descartado: VERDICT.ok, duda: VERDICT.noConcluyente } as const;
 const SEEN = { ok: ["ok", "✓", "Bien"], bad: ["bad", "✕", "Mal"], unknown: ["unk", "?", "No se sabe"] } as const;
 
 const two = (n: number) => String(n).padStart(2, "0");
@@ -36,6 +40,11 @@ const dec = (n: number, d = 1) => n.toFixed(d).replace(".", ",");
 const count = (n: number, one: string, many: string) => `${n.toLocaleString("es-ES")} ${n === 1 ? one : many}`;
 const plain = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 const mark = ([cls, sign, text]: readonly [string, string, string]) => h(`span.tz-mark.${cls}`, { role: "img", "aria-label": text, title: text }, sign);
+
+/** Lo que se pega en la barra de filtros de Wireshark. */
+async function copyFilter(text: string) {
+  if (await writeClip(text)) toast("Filtro copiado: pégalo en la barra de filtros de Wireshark");
+}
 
 let jobs = 0;
 const running = new Map<number, (done: number) => void>();
@@ -53,6 +62,12 @@ export class TraceTab extends CustomTab {
   private list = h("div.tz-calls", { "aria-label": "Llamadas" });
   private flow = h("div.tz-flow", { tabindex: "0", "aria-label": "Flujo SIP" });
   private message = h("div.tz-msg", { hidden: true });
+  private sound: SoundPanel | null = null;
+  private frames: FramesPane | null = null;
+  private detail: CallDetail | null = null;
+  private more = h("button.btn.small", { type: "button", disabled: true, title: "Ver la captura trama a trama", onclick: () => this.advanced() }, "Avanzado") as HTMLButtonElement;
+  /** Pruebas ya hechas, por llamada y hallazgo. */
+  private probed = new Map<string, Probed>();
   private side = h("div.tz-side", { "aria-label": "Diagnóstico" });
   private open: TraceOpened | null = null;
   private job = 0;
@@ -83,6 +98,7 @@ export class TraceTab extends CustomTab {
         h("span.term-where", { title: path }, path),
         h("span.grow"),
         this.info,
+        this.more,
         h("button.btn.small", { type: "button", onclick: () => this.external() }, svg(I.openFile), "Abrir con su programa")),
       this.warnings,
       h("div.tz-main", null,
@@ -105,6 +121,8 @@ export class TraceTab extends CustomTab {
   }
   dispose() {
     this.closed = true;
+    this.hush();
+    this.frames?.dispose();
     if (this.job) api.traceCancel(this.job).catch(() => {});
     if (this.open) api.traceClose(this.open.id).catch(() => {});
   }
@@ -149,11 +167,12 @@ export class TraceTab extends CustomTab {
     clear(this.warnings);
     if (s.warnings.length) {
       this.warnings.append(h("details", { open: !s.calls.length },
-        h("summary", null, mark(VERDICT.aviso), h("b", null, "Sobre la captura:"), " ", s.warnings.map((w) => w.title).join(" · ")),
+        h("summary", null, mark(s.warnings.some((w) => w.level === "problema") ? VERDICT.problema : VERDICT.aviso), h("b", null, "Sobre la captura:"), " ", s.warnings.map((w) => w.title).join(" · ")),
         ...s.warnings.map((w) => h("div.tz-warn", null, h("b", null, w.title), h("p", null, w.explanation), this.steps(w)))));
     }
     if (!s.calls.length) this.say(h("p", null, "No hay ninguna conversación SIP en esta captura."), ...s.warnings.map((w) => h("p.meta", null, `${w.title}. ${w.explanation}`)), h("button.btn", { type: "button", onclick: () => this.external() }, "Abrir con su programa"));
     else this.cover.hidden = true;
+    this.more.disabled = !s.packets;
     this.paintList();
     // Se abre la primera llamada con problemas; si no hay, la primera.
     const first = s.calls.find((c) => c.call && c.verdict === "problema") || s.calls.find((c) => c.call) || s.calls[0];
@@ -202,9 +221,11 @@ export class TraceTab extends CustomTab {
     });
     const seq = ++this.seq;
     this.hideMessage();
+    this.hush();
     try {
       const d = await api.traceCall(this.open.id, index);
       if (seq !== this.seq || this.closed) return;
+      this.detail = d;
       this.paintFlow(d);
       this.paintSide(d);
     } catch (e) {
@@ -274,21 +295,98 @@ export class TraceTab extends CustomTab {
     rows.find((b) => b.classList.contains("hl"))?.scrollIntoView({ block: "center" });
   }
 
+  // ---------- audio ----------
+
+  private async listen(index: number, from = 0) {
+    if (!this.open) return;
+    if (this.sound?.call === index) return this.sound.go(from);
+    this.hush();
+    const seq = this.seq;
+    const { SoundPanel } = await import("./tracesound");
+    if (seq !== this.seq || this.closed || this.sound) return;
+    this.sound = new SoundPanel(this.open.id, index, ++jobs, () => this.hush(), from);
+    if (this.frames) this.frames.el.append(this.sound.el);
+    else this.flow.after(this.sound.el);
+  }
+
+  private hush() {
+    this.sound?.dispose();
+    this.sound = null;
+  }
+
+  // ---------- trama a trama ----------
+
+  /** Abre la vista avanzada con la llamada que se está viendo y su hallazgo. */
+  private async advanced(f?: Finding) {
+    if (!this.open || this.frames) return;
+    const { FramesPane } = await import("./traceframes");
+    if (this.closed || !this.open || this.frames) return;
+    const d = this.detail;
+    const row = d && this.open.summary.calls.find((c) => c.index === d.index);
+    this.hush();
+    this.frames = new FramesPane({
+      trace: this.open.id, call: d ? d.index : null, name: row ? `${row.from} → ${row.to}` : "", finding: f ?? d?.findings.find((x) => x.frames.length) ?? null,
+      job: () => ++jobs, close: () => this.basic(), external: () => this.external(), listen: (call, at) => this.listen(call, at),
+    });
+    this.el.classList.add("advanced");
+    this.el.append(this.frames.el);
+  }
+
+  private basic() {
+    this.hush();
+    this.frames?.dispose();
+    this.frames = null;
+    this.el.classList.remove("advanced");
+    this.more.focus();
+  }
+
+  /** Ctrl+F: la búsqueda de lo que se está viendo. */
+  focusFilter() {
+    if (this.frames) this.frames.focusFilter();
+    else this.search.focus();
+  }
+
   // ---------- diagnóstico ----------
+
+  /** Botón «Comprobar» y, cuando se ha hecho, lo que ha salido. */
+  private probe(f: Finding, index: number): HTMLElement | null {
+    const p = f.probe;
+    if (!p) return null;
+    const key = `${index} ${f.code} ${p.from} ${p.ip}`;
+    const box = h("div.tz-try");
+    const paint = () => {
+      const done = this.probed.get(key);
+      clear(box);
+      if (done) {
+        const r = done.result;
+        box.append(h("div.tz-result", { role: "status" }, h("b", null, mark(OUTCOME[r.outcome]), r.title), h("p", null, r.text),
+          h("ul.tz-checks", null, ...r.steps.map((s) => h("li", null, mark(SEEN[s.ok === null ? "unknown" : s.ok ? "ok" : "bad"]), h("span", null, s.label, h("small", null, s.ok === null ? "No se ha podido probar" : s.ok ? s.detail || "Contesta" : "Sin respuesta"))))),
+          h("p.meta", null, `Probado desde ${done.name}.${done.other ? ` El mensaje salió de ${p.from}: el camino puede ser otro.` : ""}`)));
+      }
+      box.append(h("button.btn.small", { type: "button", onclick: async () => {
+        const r = await (await import("./traceprobe")).askProbe(p);
+        if (!r) return;
+        this.probed.set(key, r);
+        paint();
+      } }, done ? "Repetir la prueba" : "Comprobar por SSH"));
+    };
+    paint();
+    return box;
+  }
 
   private steps(f: Finding): HTMLElement | null {
     return f.check.length ? h("div.tz-steps", null, h("b", null, "Qué revisar"), h("ul", null, ...f.check.map((c) => h("li", null, c)))) : null;
   }
 
-  private finding(f: Finding, children: Finding[]): HTMLElement {
+  private finding(f: Finding, children: Finding[], index: number): HTMLElement {
     const v = !f.conclusive ? VERDICT.noConcluyente : f.level === "problema" ? VERDICT.problema : f.level === "aviso" ? VERDICT.aviso : (["unk", "i", "Información"] as const);
     const seen = f.frames.slice(0, 12).join(", ") + (f.frames.length > 12 ? ` y ${f.frames.length - 12} más` : "");
     const head = h("button.tz-pick", { type: "button", "aria-pressed": "false", disabled: !f.messages.length, title: f.messages.length ? "Resaltar sus mensajes en el flujo" : undefined }, mark(v), h("b", null, f.title));
     head.addEventListener("click", () => this.highlight(f, head));
-    return h("article.tz-find", { "data-code": f.code }, head, h("p", null, f.explanation), this.steps(f),
+    return h("article.tz-find", { "data-code": f.code }, head, h("p", null, f.explanation), this.steps(f), this.probe(f, index),
       f.escalate ? h("p.tz-esc", null, "Conviene escalarlo con esta captura.") : null,
-      seen ? h("p.meta", null, `${f.frames.length === 1 ? "Paquete" : "Paquetes"} ${seen}`) : null,
-      children.length ? h("div.tz-kids", null, h("small", null, "Puede venir de lo anterior"), ...children.map((c) => this.finding(c, []))) : null);
+      seen ? h("p.meta", null, `${f.frames.length === 1 ? "Paquete" : "Paquetes"} ${seen} · `, h("button.tz-link", { type: "button", title: "Para ver solo estos paquetes en Wireshark", onclick: () => copyFilter(f.frames.map((n) => `frame.number == ${n}`).join(" || ")) }, "Copiar filtro"), " · ", h("button.tz-link", { type: "button", title: "Verlos trama a trama", onclick: () => this.advanced(f) }, "Ver tramas")) : null,
+      children.length ? h("div.tz-kids", null, h("small", null, "Puede venir de lo anterior"), ...children.map((c) => this.finding(c, [], index))) : null);
   }
 
   private paintSide(d: CallDetail) {
@@ -297,16 +395,28 @@ export class TraceTab extends CustomTab {
     clear(this.side);
     this.side.append(h("h3", null, "Diagnóstico"));
     if (!tops.length) this.side.append(h("p.tz-good", null, mark(VERDICT.ok), "Sin fallos en lo que se ha podido comprobar."));
-    this.side.append(...tops.map((f) => this.finding(f, d.findings.filter((c) => c.parent === f.code))));
+    this.side.append(...tops.map((f) => this.finding(f, d.findings.filter((c) => c.parent === f.code), d.index)));
+    if (d.legs.length) {
+      this.side.append(h("h3", null, "La misma llamada, en otro tramo"), ...d.legs.map((l) => h("button.tz-leg", { type: "button", title: "Abrir este tramo", onclick: () => this.select(l.index) },
+        h("b", null, `${l.next ? "Sigue en" : "Viene de"} ${l.title}`), h("small", null, l.why))));
+    }
     if (d.checks.length) {
       this.side.append(h("h3", null, "Qué se ha comprobado"), h("ul.tz-checks", null, ...d.checks.map((c) => h("li", null, mark(SEEN[c.state]), h("span", null, c.label, h("small", null, c.detail))))));
     }
+    const row = this.open?.summary.calls.find((c) => c.index === d.index);
     if (d.streams.length) {
-      this.side.append(h("h3", null, "Audio"), ...d.streams.map((s) => h("div.tz-stream", null,
+      const ear = d.streams.some((s) => s.playable);
+      this.side.append(h("h3", null, "Audio"),
+        ear ? h("button.btn.small.tz-ear", { type: "button", onclick: () => this.listen(d.index) }, svg(I.play), "Escuchar la llamada")
+          : h("p.meta", null, "No se puede escuchar: está cifrado o en un códec que Drakode no reproduce. Solo suena G.711 (PCMA y PCMU)."), ...d.streams.map((s) => h("div.tz-stream", null,
         h("b", null, s.sender ? `Del ${s.sender}` : "Sin identificar"), h("span.meta", null, `${s.src} → ${s.dst}`),
         h("span", null, [s.codec, count(s.packets, "paquete", "paquetes"), `pérdida ${dec(s.loss)} %`, s.jitterMean === null ? "" : `jitter ${dec(s.jitterMean)} ms de media${s.jitterMax === null ? "" : ` y ${dec(s.jitterMax)} de máxima`}`].filter(Boolean).join(" · ")))));
     }
+    else if (row?.call && row.talk !== null) {
+      this.side.append(h("h3", null, "Audio"), h("p.meta", null, "La captura no lleva el audio de esta llamada. Para escucharlo hay que capturar también los puertos RTP, no solo el 5060."));
+    }
     if (d.holds.length) this.side.append(h("p.meta", null, `En espera: ${d.holds.map(([a, b]) => `del segundo ${dec(a)} al ${dec(b)}`).join("; ")}.`));
+    if (row?.callId) this.side.append(h("button.btn.small.tz-wire", { type: "button", onclick: () => copyFilter(`sip.Call-ID == "${row.callId.replace(/["\\]/g, "\\$&")}"`) }, "Copiar filtro de la llamada"));
     this.side.scrollTop = 0;
   }
 }

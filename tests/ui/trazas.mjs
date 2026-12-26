@@ -80,6 +80,13 @@ for (const theme of ["dark", "light"]) {
   await p.call("Servicio no disponible").click();
   await has(p, ".tz-pick", "Servicio no disponible (503)");
   assert.equal(await p.locator(".tz-msg").isVisible(), false);
+  // Del tramo que entra se salta al que sale, y se puede volver.
+  await p.call("El siguiente equipo no contesta (502)").click();
+  await p.locator(".tz-leg", { hasText: "Sigue en 10.20.0.2 → 10.20.9.9" }).click();
+  await has(p, ".tz-pick", "10.20.9.9 no contesta al INVITE");
+  await p.shot("3-tramo");
+  await p.locator(".tz-leg", { hasText: "Viene de" }).click();
+  await has(p, ".tz-pick", "El siguiente equipo no contesta (502)");
   await p.getByRole("button", { name: "Con fallos" }).click();
   assert.equal(await p.locator(".tz-call", { hasText: "Sin fallos" }).count(), 0);
   await p.locator(".tz-left input").fill("nada de esto");
@@ -87,6 +94,137 @@ for (const theme of ["dark", "light"]) {
   // Al cerrar la pestaña se suelta la memoria.
   await p.keyboard.press("Control+w");
   await p.waitForFunction(() => window.__calls.some((x) => x[0] === "trace_close"));
+  await p.context().close();
+}
+
+// Escuchar: onda de cada lado, pausa, salto, callar un lado, guardar y cerrar.
+{
+  const p = await open("audio", { hook: `if (c === "plugin:dialog|save") return "C:\\\\trazas\\\\llamada.wav";` });
+  await p.getByRole("button", { name: "Escuchar la llamada" }).click();
+  await has(p, ".tz-mute", "Faltan 50 paquetes");
+  const box = p.locator(".tz-sound");
+  const now = async () => Number(await box.locator(".tz-track").getAttribute("aria-valuenow"));
+  const b = await box.locator(".tz-track").boundingBox();
+  await p.mouse.click(b.x + b.width / 2, b.y + 20);
+  assert.equal(await now(), 4);
+  await box.getByRole("button", { name: "Escuchar" }).click();
+  await p.waitForFunction(() => Number(document.querySelector(".tz-track").getAttribute("aria-valuenow")) >= 5);
+  await box.getByRole("button", { name: "Pausa" }).click();
+  await box.locator(".tz-mute", { hasText: "Llamado" }).click();
+  assert.equal(await box.locator(".tz-mute[aria-pressed=false]").count(), 1);
+  // Las dos ondas están pintadas.
+  assert.deepEqual(await box.locator("canvas").evaluateAll((all) => all.map((c) => c.getContext("2d").getImageData(0, 0, c.width, c.height).data.some((v) => v))), [true, true]);
+  await p.shot("1-onda");
+  await box.getByRole("button", { name: "Guardar WAV" }).click();
+  await p.waitForFunction(() => window.__calls.some((x) => x[0] === "trace_sound_save" && x[1].path.endsWith("llamada.wav")));
+  // Otra llamada lo cierra; una sin audio dice por qué.
+  await p.call("Servicio no disponible").click();
+  await has(p, ".tz-pick", "Servicio no disponible (503)");
+  assert.equal(await box.count(), 0);
+  await p.context().close();
+}
+
+// Comprobar por SSH: pregunta antes, no hace nada si se cancela y enseña el resultado.
+{
+  const d = JSON.parse(trace);
+  const f = d.calls.flatMap((c) => c.detail.findings).filter((x) => x.probe);
+  assert.ok(f.length);
+  f.forEach((x) => Object.assign(x.probe, { from: "10.40.0.10", bytes: 1461 }));
+  const p = await open("comprobar", { data: JSON.stringify(d) });
+  await p.call("10.20.9.9 no contesta").click();
+  const go = p.getByRole("button", { name: "Comprobar por SSH" });
+  await go.click();
+  const box = p.locator(".tz-probe");
+  await has(p, ".tz-probe", "la mejor prueba");
+  await box.locator("summary").click();
+  await has(p, ".tz-probe pre", "ping -c 3");
+  await p.shot("1-pregunta");
+  await box.getByRole("button", { name: "Cancelar" }).click();
+  assert.equal(await p.count("trace_probe"), 0);
+  await go.click();
+  await box.locator("select").selectOption({ label: "MX-ONE - Cliente Ejemplo · 10.129.10.10" });
+  await has(p, ".tz-probe", "puede ser distinto");
+  await box.getByRole("button", { name: "Comprobar" }).click();
+  await has(p, ".tz-result", "Confirmado: los mensajes grandes no llegan");
+  await has(p, ".tz-result", "el camino puede ser otro");
+  await p.locator(".tz-result").scrollIntoViewIfNeeded();
+  await p.shot("2-resultado");
+  // El resultado sigue ahí al volver a la llamada.
+  await p.call("Servicio no disponible").click();
+  await has(p, ".tz-pick", "Servicio no disponible (503)");
+  await p.call("10.20.9.9 no contesta").click();
+  await has(p, ".tz-result", "Confirmado");
+  assert.equal(await p.count("trace_probe"), 1);
+  await p.context().close();
+}
+
+// Vista avanzada: trama a trama, con el fallo señalado, desglose, bytes y filtro.
+for (const theme of ["dark", "light"]) {
+  const p = await open(`avanzado-${theme}`, { theme, hook: `if (c === "plugin:dialog|save") return "C:\\\\trazas\\\\tramas.pcapng";` });
+  await p.call("10.20.9.9 no contesta").click();
+  await has(p, ".tz-pick", "10.20.9.9 no contesta al INVITE");
+  await p.getByRole("button", { name: "Avanzado" }).click();
+  // Se abre en la primera trama del hallazgo, con el otro tramo de la llamada.
+  await has(p, ".tf-proof", "10.20.9.9 no contesta al INVITE");
+  await has(p, ".tf-tree", "SIP · INVITE");
+  const sel = p.locator(".tf-space [aria-selected=true]");
+  const first = await sel.innerText();
+  assert.ok(await p.locator(".tf-dot").count() > 1);
+  await p.getByRole("button", { name: "Siguiente ›" }).click();
+  await p.waitForFunction((t) => document.querySelector(".tf-space [aria-selected=true]")?.innerText !== t, first);
+  // Con el teclado.
+  await p.locator(".tf-list").focus();
+  await p.keyboard.press("Home");
+  await p.waitForFunction(() => document.querySelector(".tf-space .tf-r").getAttribute("aria-selected") === "true");
+  await p.keyboard.press("ArrowDown");
+  await p.keyboard.press("m");
+  assert.equal(await p.locator(".tf-flag").count(), 1);
+  await p.keyboard.press("t");
+  assert.match(await sel.innerText(), /\n0,000\n/);
+  await p.keyboard.press("t");
+  // Un campo señala sus bytes, y un byte su campo.
+  await p.keyboard.press("Home");
+  await p.locator(".tf-t", { hasText: "IP versión 4" }).click();
+  await p.locator(".tf-t i", { hasText: "▸" }).nth(2).click();
+  await p.locator(".tf-t", { hasText: "Protocolo: 17" }).click();
+  assert.deepEqual(await p.locator(".tf-x .on").allInnerTexts(), ["11"]);
+  await p.locator(".tf-x span").nth(36).click();
+  await has(p, ".tf-t[aria-current]", "Puerto de destino: 5060");
+  await p.shot("1-desglose");
+  // Clic derecho: filtra por conversación y se puede deshacer.
+  await sel.click({ button: "right" });
+  await p.locator(".menu", { hasText: "Ver solo esta conversación" }).waitFor();
+  await p.shot("2-menu");
+  await p.keyboard.press("Escape");
+  // Ctrl+F va al filtro; si está mal, lo dice y no borra la lista.
+  await p.keyboard.press("Control+f");
+  await p.keyboard.type("patata");
+  await has(p, ".tf-bad", "No entiendo «patata»");
+  assert.ok(await p.locator(".tf-space .tf-r").count() > 3);
+  await p.locator(".tf-bar input").fill("rtp");
+  await has(p, ".tf-empty", "Ninguna trama coincide");
+  await p.locator(".tf-bar input").fill("");
+  await has(p, ".tf-space .tf-r", "INVITE");
+  await p.getByRole("button", { name: "Guardar estas tramas…" }).click();
+  await p.waitForFunction(() => window.__calls.some((x) => x[0] === "trace_frames_save"));
+  // Y se vuelve a donde se estaba.
+  await p.getByRole("button", { name: "‹ Diagnóstico" }).click();
+  await has(p, ".tz-pick", "10.20.9.9 no contesta al INVITE");
+  assert.equal(await p.locator(".tf").count(), 0);
+  // Audio: gráfica, salto a un punto y escuchar desde ahí.
+  await p.call("Pérdida del").click();
+  await has(p, ".tz-pick", "Pérdida del");
+  await p.locator(".tz-side .tz-link", { hasText: "Ver tramas" }).first().click();
+  await p.locator(".tf-kinds button", { hasText: "SIP" }).click();
+  await p.locator(".tf-r", { hasText: "antes de esta" }).first().click();
+  await has(p, ".tf-stats", "Mayor separación");
+  assert.ok(await p.locator(".tf-plot canvas").evaluate((c) => c.getContext("2d").getImageData(0, 0, c.width, c.height).data.some((v) => v)));
+  await p.shot("3-audio");
+  await p.getByRole("button", { name: "Escuchar desde aquí" }).click();
+  await has(p, ".tz-mute", "Llamante");
+  await p.shot("4-escuchar");
+  await p.getByRole("button", { name: "Desglose y bytes" }).click();
+  await has(p, ".tf-hex", "0000");
   await p.context().close();
 }
 
@@ -113,11 +251,16 @@ for (const theme of ["dark", "light"]) {
   Object.assign(c.detail.findings[0], { title: evil, explanation: evil, check: [evil] });
   Object.assign(c.detail.checks[0], { label: evil, detail: evil });
   if (c.detail.streams[0]) c.detail.streams[0].codec = evil;
+  Object.values(d.frames).forEach((x) => x.rows.forEach((r) => Object.assign(r, { src: evil, proto: evil, info: evil })));
+  Object.values(d.frames).forEach((x) => Object.values(x.open).forEach((f) => f.nodes.forEach((n) => Object.assign(n, { text: evil, note: evil }))));
   Object.assign(d.summary.warnings[0], { title: evil, explanation: evil });
   c.texts[0] = evil;
   const p = await open("html", { data: JSON.stringify(d) });
   await p.locator(".tz-m").first().click();
   await has(p, ".tz-msg pre", evil);
+  await p.locator(".tz-tab .btn", { hasText: "Avanzado" }).click();
+  await p.getByRole("button", { name: "Toda la captura" }).click();
+  await has(p, ".tf-tree", evil);
   await p.waitForTimeout(200);
   assert.equal(await p.locator(".tz-tab img").count(), 0);
   assert.equal(await p.evaluate(() => window.__pwned), undefined);
