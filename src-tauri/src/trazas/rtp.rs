@@ -36,6 +36,7 @@ pub const JITTER_BAD: f64 = 50.0;
 pub struct Stream {
     pub src: SocketAddr,
     pub dst: SocketAddr,
+    pub ssrc: u32,
     pub first: f64,
     pub last: f64,
     pub first_frame: u32,
@@ -67,6 +68,7 @@ impl Stream {
         Stream {
             src,
             dst,
+            ssrc: h.ssrc,
             first: ts,
             last: ts,
             first_frame: frame,

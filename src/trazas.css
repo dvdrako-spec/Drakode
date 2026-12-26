@@ -61,6 +61,20 @@
 .tz-checks{list-style:none;margin:0;padding:0}.tz-checks li{display:flex;gap:9px;padding:4px 0}.tz-checks small{display:block;color:var(--muted);font-size:12px;overflow-wrap:anywhere}
 .tz-stream{padding:6px 0}.tz-stream+.tz-stream{border-top:1px solid var(--line)}.tz-stream>*{display:block}.tz-stream .meta{font:12px var(--font-mono);overflow-wrap:anywhere}
 
+.tz-try{margin-top:10px}.tz-ear{margin-bottom:6px}.tz-wire{margin-top:20px}
+.tz-result{margin-bottom:10px;padding:10px 12px;border-radius:8px;background:var(--bg-hover)}.tz-result>b{display:flex;gap:9px;font-weight:600}.tz-result .tz-checks{margin-top:6px}
+.tz-link{padding:0;border:0;background:none;color:var(--text-2);font:inherit;text-decoration:underline;text-underline-offset:2px;cursor:pointer}.tz-link:hover{color:var(--text)}
+.tz-probe details{font-size:12px;color:var(--text-3)}.tz-probe summary{cursor:pointer}.tz-probe pre{max-height:180px;overflow:auto;margin:6px 0 0;font:11.5px/1.5 var(--font-mono);white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
+
+.tz-sound{flex:none;padding-bottom:10px;border-top:1px solid var(--border);font-size:13px}.tz-sound>p{margin:6px 12px 0}
+.tz-sound-head{display:flex;align-items:center;gap:8px;padding:8px 12px}.tz-sound-head .grow{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tz-clock{font-variant-numeric:tabular-nums;white-space:nowrap}
+.tz-lanes{display:flex;gap:10px;padding:0 12px}.tz-mutes{flex:none;width:142px;display:grid;gap:4px}
+.tz-mute{height:44px;padding:4px 8px;border:0;border-radius:6px;background:var(--bg-hover);color:var(--text);font:13px/1.3 var(--font-ui);text-align:left;cursor:pointer}.tz-mute b,.tz-mute small{display:block;font-weight:550}.tz-mute small{white-space:nowrap;font-weight:400;font-size:11.5px;color:var(--muted)}
+.tz-mute[aria-pressed=false]{background:none;color:var(--muted)}.tz-mute[aria-pressed=false] b{text-decoration:line-through}
+.tz-track{position:relative;flex:1;min-width:0;display:grid;gap:4px;cursor:pointer;touch-action:none}.tz-track canvas{display:block;width:100%;height:44px;min-width:0;border-radius:4px;background:var(--bg-hover)}
+.tz-cursor{position:absolute;top:0;bottom:0;width:2px;margin-left:-1px;background:var(--text);pointer-events:none}
+
 .tz-warns:empty{display:none}.tz-warns{flex:none;max-height:45%;overflow:auto;border-bottom:1px solid var(--border);font-size:13px;line-height:1.5}
 .tz-warns summary{padding:7px 14px;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.tz-warns summary .tz-mark{margin:0 7px 0 4px;vertical-align:-2px}
 .tz-warn{padding:4px 14px 12px 40px;max-width:80ch;user-select:text}.tz-warn p{margin:2px 0}

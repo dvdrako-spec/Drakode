@@ -97,6 +97,35 @@ pub async fn trace_message(state: State<'_, Traces>, id: u32, index: u32, n: u32
     state.get(id)?.message(index, n).ok_or_else(|| E::msg("Ese mensaje no está en la traza"))
 }
 
+/// El audio de una llamada, para la pestaña: el largo del JSON, el JSON con lo
+/// que lleva y el WAV. `job` lo pone la interfaz, para cancelar.
+#[tauri::command]
+pub async fn trace_sound(state: State<'_, Traces>, id: u32, index: u32, job: u32) -> CmdResult<tauri::ipc::Response> {
+    let t = state.get(id)?;
+    let stop = Arc::new(AtomicBool::new(false));
+    lock(&state.jobs).insert(job, stop.clone());
+    let r = blocking(move || {
+        let (info, wav) = t.sound(index, &stop).map_err(|f| explain("la captura", f))?.ok_or_else(|| E::msg("Esa llamada no está en la traza"))?;
+        let head = serde_json::to_vec(&info).map_err(|e| E::msg(e.to_string()))?;
+        Ok([&(head.len() as u32).to_le_bytes()[..], &head, &wav].concat())
+    })
+    .await;
+    lock(&state.jobs).remove(&job);
+    Ok(tauri::ipc::Response::new(r?))
+}
+
+/// Guarda el audio en un WAV que ha elegido la persona.
+#[tauri::command]
+pub async fn trace_sound_save(state: State<'_, Traces>, id: u32, index: u32, path: String) -> CmdResult<()> {
+    let t = state.get(id)?;
+    blocking(move || {
+        let (_, wav) =
+            t.sound(index, &AtomicBool::new(false)).map_err(|f| explain("la captura", f))?.ok_or_else(|| E::msg("Esa llamada no está en la traza"))?;
+        std::fs::write(&path, wav).map_err(|e| E::io(&path, e))
+    })
+    .await
+}
+
 #[tauri::command]
 pub async fn trace_close(state: State<'_, Traces>, id: u32) -> CmdResult<()> {
     lock(&state.open).remove(&id);

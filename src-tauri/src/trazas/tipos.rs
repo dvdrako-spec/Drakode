@@ -41,6 +41,23 @@ pub struct Finding {
     pub messages: Vec<u32>,
     /// Código del hallazgo que puede explicar este.
     pub parent: String,
+    /// Prueba que lo confirma o lo descarta, si la hay.
+    pub probe: Option<Probe>,
+}
+
+/// Qué probar desde `from`, el equipo que mandó el mensaje.
+#[derive(Serialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct Probe {
+    pub from: String,
+    pub ip: String,
+    /// Puerto SIP por UDP; a cero, solo ping.
+    pub port: u16,
+    /// Lo que ocupaba el mensaje que pudo no caber; a cero, el tamaño no importa.
+    pub bytes: u16,
+    /// Salió partido en varios paquetes.
+    pub split: bool,
 }
 
 #[derive(Serialize, Debug, Clone)]
@@ -116,6 +133,8 @@ pub struct StreamRow {
     /// «llamante», «llamado» o vacío si no se sabe.
     pub sender: String,
     pub codec: String,
+    /// Se puede escuchar.
+    pub playable: bool,
     pub packets: u32,
     pub first: f64,
     pub last: f64,
@@ -171,4 +190,29 @@ pub struct CallDetail {
     pub findings: Vec<Finding>,
     pub checks: Vec<Check>,
     pub legs: Vec<Leg>,
+}
+
+/// Trozo que falta en el audio, en segundos desde que empieza.
+#[derive(Serialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct Gap {
+    pub caller: bool,
+    pub from: f64,
+    pub to: f64,
+    pub packets: u32,
+}
+
+#[derive(Serialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct SoundInfo {
+    pub rate: u32,
+    /// Cuándo empieza el audio, en segundos desde el primer mensaje.
+    pub start: f64,
+    pub gaps: Vec<Gap>,
+    /// Códecs que no se pueden escuchar.
+    pub missing: Vec<String>,
+    /// La llamada es más larga de lo que se deja escuchar.
+    pub limited: bool,
 }

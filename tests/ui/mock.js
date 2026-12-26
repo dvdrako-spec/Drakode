@@ -53,6 +53,23 @@
     trace_call: ({ index }) => window.__DRAKODE_TRACE__.calls[index].detail,
     trace_message: ({ index, n }) => window.__DRAKODE_TRACE__.calls[index].texts[n - 1],
     trace_cancel: () => null,
+    // Ocho segundos: habla el llamante, con un hueco, y el llamado calla a medias.
+    trace_sound: () => {
+      const info = new TextEncoder().encode(JSON.stringify({ rate: 8000, start: 1, gaps: [{ caller: true, from: 2, to: 3, packets: 50 }], missing: [], limited: false }));
+      const n = 64000, raw = new ArrayBuffer(4 + info.length + 44 + n * 4), v = new DataView(raw);
+      v.setUint32(0, info.length, true);
+      new Uint8Array(raw, 4).set(info);
+      for (let i = 0; i < n; i++) {
+        const t = i / 8000, voice = (p) => Math.sin(i * 0.4) * 14000 * Math.abs(Math.sin(t * 5 + p)) * Math.abs(Math.sin(t * 1.3 + p));
+        v.setInt16(4 + info.length + 44 + i * 4, t > 2 && t < 3 ? 0 : voice(0), true);
+        v.setInt16(4 + info.length + 46 + i * 4, t < 4 ? 0 : voice(2), true);
+      }
+      return raw;
+    },
+    trace_sound_save: () => null,
+    trace_probe_script: () => "ping -c 3 10.20.9.9",
+    trace_probe: () => ({ outcome: "confirmado", title: "Confirmado: los mensajes grandes no llegan", text: "10.20.9.9 contesta a los pequeños y no a los grandes.", steps: [
+      { label: "Ping pequeño", ok: true, detail: "" }, { label: "Ping de 1489 bytes", ok: false, detail: "" }, { label: "SIP pequeño (OPTIONS)", ok: true, detail: "SIP/2.0 200 OK" }, { label: "SIP de 1489 bytes (OPTIONS)", ok: null, detail: "" }] }),
     trace_close: () => null,
     load_store: ({ name }) => store[name] ?? null,
     save_store: ({ name, value }) => { store[name] = value; return null; },

@@ -837,6 +837,13 @@ fn sdp_line(m: &Msg) -> String {
     format!("{ip}:{} {}{}{dir}", a.port, names.join(", "), if a.srtp { " (cifrado)" } else { "" })
 }
 
+/// Nombre del códec de un tipo de carga, según los SDP de la llamada.
+pub fn codec(cap: &Capture, c: &Call, pt: u8) -> String {
+    let mut named = c.msgs.iter().filter_map(|i| cap.msgs.get(*i)?.sip.sdp.as_ref()).flat_map(|x| &x.audio).flat_map(|a| &a.codecs);
+    let found = named.find(|x| x.0 == pt && !x.1.is_empty()).map(|x| x.1.clone());
+    found.or(sip::fixed_codec(pt).map(|x| x.0.into())).unwrap_or_else(|| format!("tipo {pt}"))
+}
+
 pub fn detail(cap: &Capture, calls: &[Call], c: &Call, f: &[Finding], index: u32) -> CallDetail {
     let t0 = c.start(cap);
     let mut parties: Vec<Party> = Vec::new();
@@ -891,18 +898,13 @@ pub fn detail(cap: &Capture, calls: &[Call], c: &Call, f: &[Finding], index: u32
         .take(200)
         .map(|(s, side)| {
             let pt = s.main_type();
-            let named = c
-                .msgs
-                .iter()
-                .filter_map(|i| cap.msgs.get(*i)?.sip.sdp.as_ref())
-                .flat_map(|x| &x.audio)
-                .flat_map(|a| &a.codecs)
-                .find(|x| x.0 == pt && !x.1.is_empty());
+            let codec = codec(cap, c, pt);
             StreamRow {
                 src: s.src.to_string(),
                 dst: s.dst.to_string(),
                 sender: side.map(|x| x.name()).unwrap_or_default().into(),
-                codec: named.map(|x| x.1.clone()).or(sip::fixed_codec(pt).map(|x| x.0.into())).unwrap_or_else(|| format!("tipo {pt}")),
+                playable: super::audio::playable(&codec) && !c.ends.iter().flatten().any(|e| e.srtp),
+                codec,
                 packets: u32::try_from(s.packets).unwrap_or(u32::MAX),
                 first: s.first - t0,
                 last: s.last - t0,

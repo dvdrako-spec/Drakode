@@ -97,6 +97,67 @@ for (const theme of ["dark", "light"]) {
   await p.context().close();
 }
 
+// Escuchar: onda de cada lado, pausa, salto, callar un lado, guardar y cerrar.
+{
+  const p = await open("audio", { hook: `if (c === "plugin:dialog|save") return "C:\\\\trazas\\\\llamada.wav";` });
+  await p.getByRole("button", { name: "Escuchar la llamada" }).click();
+  await has(p, ".tz-mute", "Faltan 50 paquetes");
+  const box = p.locator(".tz-sound");
+  const now = async () => Number(await box.locator(".tz-track").getAttribute("aria-valuenow"));
+  const b = await box.locator(".tz-track").boundingBox();
+  await p.mouse.click(b.x + b.width / 2, b.y + 20);
+  assert.equal(await now(), 4);
+  await box.getByRole("button", { name: "Escuchar" }).click();
+  await p.waitForFunction(() => Number(document.querySelector(".tz-track").getAttribute("aria-valuenow")) >= 5);
+  await box.getByRole("button", { name: "Pausa" }).click();
+  await box.locator(".tz-mute", { hasText: "Llamado" }).click();
+  assert.equal(await box.locator(".tz-mute[aria-pressed=false]").count(), 1);
+  // Las dos ondas están pintadas.
+  assert.deepEqual(await box.locator("canvas").evaluateAll((all) => all.map((c) => c.getContext("2d").getImageData(0, 0, c.width, c.height).data.some((v) => v))), [true, true]);
+  await p.shot("1-onda");
+  await box.getByRole("button", { name: "Guardar WAV" }).click();
+  await p.waitForFunction(() => window.__calls.some((x) => x[0] === "trace_sound_save" && x[1].path.endsWith("llamada.wav")));
+  // Otra llamada lo cierra; una sin audio dice por qué.
+  await p.call("Servicio no disponible").click();
+  await has(p, ".tz-pick", "Servicio no disponible (503)");
+  assert.equal(await box.count(), 0);
+  await p.context().close();
+}
+
+// Comprobar por SSH: pregunta antes, no hace nada si se cancela y enseña el resultado.
+{
+  const d = JSON.parse(trace);
+  const f = d.calls.flatMap((c) => c.detail.findings).filter((x) => x.probe);
+  assert.ok(f.length);
+  f.forEach((x) => Object.assign(x.probe, { from: "10.40.0.10", bytes: 1461 }));
+  const p = await open("comprobar", { data: JSON.stringify(d) });
+  await p.call("10.20.9.9 no contesta").click();
+  const go = p.getByRole("button", { name: "Comprobar por SSH" });
+  await go.click();
+  const box = p.locator(".tz-probe");
+  await has(p, ".tz-probe", "la mejor prueba");
+  await box.locator("summary").click();
+  await has(p, ".tz-probe pre", "ping -c 3");
+  await p.shot("1-pregunta");
+  await box.getByRole("button", { name: "Cancelar" }).click();
+  assert.equal(await p.count("trace_probe"), 0);
+  await go.click();
+  await box.locator("select").selectOption({ label: "MX-ONE - Cliente Ejemplo · 10.129.10.10" });
+  await has(p, ".tz-probe", "puede ser distinto");
+  await box.getByRole("button", { name: "Comprobar" }).click();
+  await has(p, ".tz-result", "Confirmado: los mensajes grandes no llegan");
+  await has(p, ".tz-result", "el camino puede ser otro");
+  await p.locator(".tz-result").scrollIntoViewIfNeeded();
+  await p.shot("2-resultado");
+  // El resultado sigue ahí al volver a la llamada.
+  await p.call("Servicio no disponible").click();
+  await has(p, ".tz-pick", "Servicio no disponible (503)");
+  await p.call("10.20.9.9 no contesta").click();
+  await has(p, ".tz-result", "Confirmado");
+  assert.equal(await p.count("trace_probe"), 1);
+  await p.context().close();
+}
+
 // Ventana pequeña: las tres zonas siguen a la vista.
 {
   const p = await open("pequena", { width: 1000 });

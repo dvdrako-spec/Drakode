@@ -4,4 +4,8 @@ export type StreamRow = { src: string, dst: string,
 /**
  * «llamante», «llamado» o vacío si no se sabe.
  */
-sender: string, codec: string, packets: number, first: number, last: number, loss: number, jitterMean: number | null, jitterMax: number | null, };
+sender: string, codec: string, 
+/**
+ * Se puede escuchar.
+ */
+playable: boolean, packets: number, first: number, last: number, loss: number, jitterMean: number | null, jitterMax: number | null, };

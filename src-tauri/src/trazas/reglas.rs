@@ -40,6 +40,7 @@ fn finding(code: &str, level: Level, title: String, explanation: String, check: 
         frames: Vec::new(),
         messages: Vec::new(),
         parent: String::new(),
+        probe: None,
     }
 }
 
@@ -135,6 +136,8 @@ fn tries(c: &Call, t: &Tx) -> usize {
 struct Size {
     text: String,
     check: Option<String>,
+    bytes: u16,
+    split: bool,
 }
 
 /// Un mensaje UDP grande puede no llegar: partido, porque algún cortafuegos tira
@@ -164,6 +167,8 @@ fn size_note(cap: &Capture, calls: &[Call], m: &Msg) -> Size {
                 m.frames.len()
             ),
             check: Some("Si el cortafuegos deja pasar UDP fragmentado; se puede probar con SIP por TCP o con menos códecs".into()),
+            bytes: u16::try_from(m.raw.len()).unwrap_or(u16::MAX),
+            split: true,
         };
     };
     let ping = format!(
@@ -178,14 +183,23 @@ fn size_note(cap: &Capture, calls: &[Call], m: &Msg) -> Size {
                 mss.saturating_add(40)
             ),
             check: Some(ping),
+            bytes: size.saturating_sub(28),
+            split: false,
         },
         // Por debajo de 1.400 cabe por casi todas las VPN: no merece la pena decirlo.
         None if size > 1400 => Size {
             text: format!("\nEl mensaje ocupa {size} bytes y va marcado para no partirse: por una VPN puede no caber. Es una causa posible, no demostrada."),
             check: Some(ping),
+            bytes: size.saturating_sub(28),
+            split: false,
         },
         None => Size::default(),
     }
+}
+
+/// La prueba que confirma o descarta que `m` no llega a su destino.
+fn probe(m: &Msg, size: &Size) -> Option<Probe> {
+    Some(Probe { from: m.src.ip().to_string(), ip: m.dst.ip().to_string(), port: if m.tcp { 0 } else { m.dst.port() }, bytes: size.bytes, split: size.split })
 }
 
 /// ¿Da señales de vida el equipo que no contesta?
@@ -269,6 +283,7 @@ fn no_answer(n: &mut New) {
                 &[],
                 true,
             );
+            f.probe = probe(m, &size);
             f.check = reach(m, size.check);
             n.add(f, &t.reqs, &e.frames);
         } else if let Some(d) = n.deaf.get(&(m.dst.ip(), m.src.ip())).and_then(|d| d.first()).filter(|_| !m.tcp && rest > 4.0) {
@@ -288,6 +303,7 @@ fn no_answer(n: &mut New) {
             );
             let mut f = f;
             f.check = way_back(x, y);
+            f.probe = probe(m, &Size::default());
             n.add(f, &t.reqs, &frames);
         } else if tries >= 3 {
             let mut f = finding(
@@ -298,6 +314,7 @@ fn no_answer(n: &mut New) {
                 &[],
                 true,
             );
+            f.probe = probe(m, &size);
             f.check = reach(m, size.check);
             n.add(f, &t.reqs, &[]);
         } else if rest > 1.0 || c.is_call {
@@ -345,7 +362,7 @@ fn way_back(x: IpAddr, y: IpAddr) -> Vec<String> {
 
 /// Repite una petición que ya se le ha contestado.
 fn unheard(n: &mut New) {
-    let c = n.call;
+    let (cap, c) = (n.cap, n.call);
     let mine: Vec<_> = n.deaf.iter().flat_map(|(k, v)| v.iter().filter(|d| d.call == n.index).map(move |d| (*k, d))).collect();
     let Some(((who, to), d)) = mine.into_iter().min_by_key(|x| x.1.tx) else { return };
     let Some(t) = c.txs.get(d.tx) else { return };
@@ -361,6 +378,9 @@ fn unheard(n: &mut New) {
         true,
     );
     f.check = way_back(to, who);
+    // Se prueba al revés: de quien contesta a quien no se entera.
+    f.probe =
+        t.reqs.first().and_then(|r| c.msg(cap, *r)).map(|m| Probe { from: to.to_string(), ip: who.to_string(), port: m.src.port(), bytes: 0, split: false });
     n.add(f, &[t.reqs.as_slice(), t.resps.as_slice()].concat(), &[]);
 }
 
@@ -372,6 +392,7 @@ struct Onward {
     /// Se mandó de nuevo y nadie contestó, o la red dijo que ahí no hay nadie.
     silent: bool,
     check: Vec<String>,
+    probe: Option<Probe>,
     frames: Vec<u32>,
 }
 
@@ -404,11 +425,17 @@ fn onward(n: &New, by: IpAddr, when: f64) -> Option<Onward> {
             let size = size_note(cap, n.calls, m);
             let end = if refused.is_some() { "la red dice que ahí no escucha nadie" } else { "no se ve ninguna respuesta" };
             let text = format!("{intro}{sent} y {end}.{}{}", if times > 1 { alive(cap, m) } else { String::new() }, size.text);
-            return Some(Onward { text, silent: times > 1 || refused.is_some(), check: reach(m, size.check), frames });
+            return Some(Onward { text, silent: times > 1 || refused.is_some(), probe: probe(m, &size), check: reach(m, size.check), frames });
         }
         None => (format!("{intro}, y {y} empezó a tratarla, pero no se ve cómo acabó."), false),
     };
-    Some(Onward { text, silent, check: vec![format!("Registros de {y}: por qué responde así"), "Abrir el otro tramo para ver sus mensajes".into()], frames })
+    Some(Onward {
+        text,
+        silent,
+        check: vec![format!("Registros de {y}: por qué responde así"), "Abrir el otro tramo para ver sus mensajes".into()],
+        probe: None,
+        frames,
+    })
 }
 
 /// Lo que el equipo añade al error, traducido si es una causa Q.850.
@@ -502,6 +529,7 @@ fn errors(n: &mut New) {
         if let Some(o) = more {
             f.explanation += &o.text;
             f.check = o.check;
+            f.probe = o.probe;
             frames = o.frames;
         }
         let mut proof: Vec<usize> = t.reqs.first().copied().into_iter().collect();

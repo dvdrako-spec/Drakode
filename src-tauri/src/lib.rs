@@ -42,6 +42,7 @@ mod transfers;
 mod tray;
 mod trazas;
 mod trazas_cmd;
+mod trazas_probe;
 mod tunnels;
 mod web;
 mod windows;
@@ -442,6 +443,10 @@ pub fn run() {
             trazas_cmd::trace_call,
             trazas_cmd::trace_message,
             trazas_cmd::trace_close,
+            trazas_cmd::trace_sound,
+            trazas_cmd::trace_sound_save,
+            trazas_probe::trace_probe,
+            trazas_probe::trace_probe_script,
             admin::conn_admin,
             admin::sudo_secret,
             admin::ssh_reboot,

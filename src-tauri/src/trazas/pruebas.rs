@@ -788,3 +788,35 @@ fn datos_de_la_interfaz() {
     let all = serde_json::json!({ "summary": t.summary, "calls": calls });
     std::fs::write("../tests/ui/trazas.json", all.to_string() + "\n").unwrap();
 }
+
+fn sound(f: impl FnOnce(&mut Cap), id: &str) -> (SoundInfo, Vec<[i16; 2]>) {
+    let mut c = Cap::new(Link::Eth);
+    f(&mut c);
+    let b = c.pcap();
+    let t = read(b.clone()).unwrap();
+    let rd = Reader::new(Box::new(std::io::Cursor::new(b)), 0).unwrap();
+    let (info, wav) = t.sound_from(rd, row(&t, id).index, &AtomicBool::new(false)).unwrap().unwrap();
+    assert_eq!((&wav[..4], &wav[36..40], wav.len()), (&b"RIFF"[..], &b"data"[..], 44 + u32::from_le_bytes(wav[40..44].try_into().unwrap()) as usize));
+    let two = |b: &[u8]| i16::from_le_bytes([b[0], b[1]]);
+    (info, wav[44..].chunks_exact(4).map(|b| [two(b), two(&b[2..])]).collect())
+}
+
+#[test]
+fn listen() {
+    // El llamado calla y al llamante le faltan 50 paquetes seguidos.
+    let up = Voice { burst: (100, 150), ..VOICE };
+    let (info, pcm) = sound(|c| call(c, T0, &Talk { up: Some(up), down: Some(Voice { silence: true, ..VOICE }), ..talk("oir") }), "oir");
+    assert!((pcm.len() as f64 / 8000.0 - 8.0).abs() < 0.1, "{}", pcm.len());
+    assert!((info.start - 1.05).abs() < 0.01 && info.missing.is_empty());
+    let loud = |v: &[[i16; 2]], side: usize| v.iter().map(|s| i32::from(s[side]).abs()).max().unwrap_or(0);
+    assert!(loud(&pcm[..8000], 0) > 20_000 && loud(&pcm, 1) <= 8);
+    let [g] = info.gaps.as_slice() else { panic!("{:?}", info.gaps) };
+    assert!(g.caller && g.packets == 50 && (g.from - 2.0).abs() < 0.01 && (g.to - 3.0).abs() < 0.01);
+    assert_eq!(loud(&pcm[16_100..23_900], 0), 0);
+    // Lo que no se sabe tocar se dice, y lo cifrado no se toca.
+    let g729 = Voice { pt: 18, ..VOICE };
+    let (info, pcm) = sound(|c| call(c, T0, &Talk { pts: &[18], up: Some(g729), down: Some(g729), ..talk("oir") }), "oir");
+    assert_eq!((info.missing, pcm.len()), (vec!["G729".to_string()], 0));
+    let (info, pcm) = sound(|c| call(c, T0, &Talk { srtp: true, ..talk("oir") }), "oir");
+    assert!(info.missing[0].contains("cifrado") && pcm.is_empty());
+}
