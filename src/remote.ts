@@ -12,6 +12,7 @@ import { extra, settings, update } from "./settings";
 import { ask, confirm, contextMenu, iconButton, MenuItem, modal, prompt, toast } from "./ui";
 import { fileIcon, folderIcon } from "./fileicon";
 import { displayName } from "./names";
+import { hasWildcards, nameFilter } from "./namefilter";
 import { endTask, setTask } from "./tasks";
 import { markFailed, markOk } from "./connstate";
 import { askAccess, offerSave, syncOnce } from "./access";
@@ -507,7 +508,7 @@ export class RemoteView {
   private makePane(side: "local" | "remote"): PaneState {
     const list = h("div.flist", { tabindex: "0" });
     const pathInput = h("input.ppath", { spellcheck: false, "aria-label": "Ruta", "data-tip": "Escribe una ruta · Tab completa el nombre de la carpeta" }) as HTMLInputElement;
-    const filterInput = h("input.pfilter", { spellcheck: false, placeholder: "Filtrar", "aria-label": "Filtrar por nombre" }) as HTMLInputElement;
+    const filterInput = h("input.pfilter", { spellcheck: false, placeholder: "Filtrar", "data-tip": "Parte del nombre, o con comodines: *.pcap", "aria-label": "Filtrar por nombre" }) as HTMLInputElement;
     const el = h("section.pane", { "aria-label": side === "local" ? "Este equipo" : "Servidor" });
     const p: PaneState = { side, path: "", entries: [], sel: new Set(), anchor: "", el, list, pathInput, filterInput, filter: "", sig: "", gen: 0, okPath: "", okConn: null, shown: "" };
     pathInput.addEventListener("keydown", (e) => {
@@ -652,7 +653,10 @@ export class RemoteView {
   private visible(p: PaneState): Entry[] {
     const remote = !!this.connOf(p);
     let list = p.entries.filter((e) => settings.showHidden || !(remote ? e.name.startsWith(".") : e.hidden));
-    if (p.filter) list = list.filter((e) => e.name.toLowerCase().includes(p.filter));
+    if (p.filter) {
+      const match = nameFilter(p.filter);
+      list = list.filter((e) => match(e.name));
+    }
     const { key, desc } = settings.sftpSort;
     const ext = (n: string) => (n.includes(".") ? n.slice(n.lastIndexOf(".") + 1).toLowerCase() : "");
     const cmp = (a: Entry, b: Entry) => {
@@ -732,7 +736,7 @@ export class RemoteView {
       }
       p.list.appendChild(row);
     }
-    if (!rows.length && p.entries.length && p.filter) p.list.appendChild(h("div.side-note", null, `Nada contiene «${p.filter}»`));
+    if (!rows.length && p.entries.length && p.filter) p.list.appendChild(h("div.side-note", null, `${hasWildcards(p.filter) ? "Nada coincide con" : "Nada contiene"} «${p.filter}»`));
     p.list.scrollTop = top;
     this.renderStatus();
   }
