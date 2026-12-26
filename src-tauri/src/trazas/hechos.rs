@@ -27,6 +27,8 @@ pub struct Msg {
     pub src: SocketAddr,
     pub dst: SocketAddr,
     pub tcp: bool,
+    /// Bytes del paquete IP si va por UDP y marcado para que nadie lo parta.
+    pub whole: Option<u16>,
     pub sip: Sip,
     pub raw: Box<[u8]>,
 }
@@ -44,6 +46,10 @@ pub struct Capture {
     /// Puertos donde un equipo ha dicho que no escucha nadie, y en qué paquete.
     pub refused: HashMap<SocketAddr, u32>,
     pub tls: HashSet<(IpAddr, IpAddr)>,
+    /// Lo más que admite cada equipo por segmento TCP, y en qué paquete lo dice.
+    pub mss: HashMap<IpAddr, (u16, u32)>,
+    /// Lo último que mandó cada equipo: hora, paquete y puerto de origen.
+    pub heard: HashMap<IpAddr, (f64, u32, u16)>,
     pub first: f64,
     pub last: f64,
     pub cut: bool,
@@ -86,8 +92,15 @@ impl Builder {
                 }
                 return;
             }
-            L4::Tcp { seq, syn } => {
+            L4::Tcp { seq, syn, mss } => {
                 self.saw(a, b);
+                self.heard(&p);
+                if let Some(v) = mss.filter(|_| self.cap.mss.len() < MAX_PAIRS) {
+                    let e = self.cap.mss.entry(a).or_insert((v, p.frame));
+                    if v < e.0 {
+                        *e = (v, p.frame);
+                    }
+                }
                 if !self.tcp.knows(p.src, p.dst) && matches!(p.data.get(..2), Some([0x16 | 0x17, 3])) {
                     if TLS_PORTS.contains(&p.dst.port()) || TLS_PORTS.contains(&p.src.port()) {
                         self.cap.tls.insert((a.min(b), a.max(b)));
@@ -95,17 +108,20 @@ impl Builder {
                     return;
                 }
                 for m in self.tcp.push(p.src, p.dst, seq, syn, &p.data, p.frame, p.ts) {
-                    self.sip(m.ts, m.frames, p.src, p.dst, true, &m.data);
+                    self.sip(m.ts, m.frames, p.src, p.dst, true, None, &m.data);
                 }
                 return;
             }
-            L4::Udp => self.saw(a, b),
+            L4::Udp => {
+                self.saw(a, b);
+                self.heard(&p);
+            }
         }
         if sip::starts(&p.data) {
             let mut frames = p.others;
             frames.push(p.frame);
             frames.sort_unstable();
-            self.sip(p.ts, frames, p.src, p.dst, false, &p.data);
+            self.sip(p.ts, frames, p.src, p.dst, false, p.whole, &p.data);
             return;
         }
         if NOT_RTP.contains(&p.src.port()) || NOT_RTP.contains(&p.dst.port()) || rtp::is_rtcp(&p.data) {
@@ -142,6 +158,15 @@ impl Builder {
         (!name.eq_ignore_ascii_case("telephone-event") && *clock > 0).then_some(*clock)
     }
 
+    fn heard(&mut self, p: &Packet) {
+        let (ip, now) = (p.src.ip(), (p.ts, p.frame, p.src.port()));
+        if let Some(old) = self.cap.heard.get_mut(&ip) {
+            *old = now;
+        } else if self.cap.heard.len() < MAX_PAIRS {
+            self.cap.heard.insert(ip, now);
+        }
+    }
+
     fn saw(&mut self, a: IpAddr, b: IpAddr) {
         if self.cap.pairs.len() < MAX_PAIRS && self.cap.pairs.insert((a, b)) {
             self.cap.srcs.insert(a);
@@ -150,7 +175,7 @@ impl Builder {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn sip(&mut self, ts: f64, frames: Vec<u32>, src: SocketAddr, dst: SocketAddr, tcp: bool, data: &[u8]) {
+    fn sip(&mut self, ts: f64, frames: Vec<u32>, src: SocketAddr, dst: SocketAddr, tcp: bool, whole: Option<u16>, data: &[u8]) {
         let Some(sip) = sip::parse(data) else {
             self.cap.corrupt += 1;
             return;
@@ -166,7 +191,7 @@ impl Builder {
         }
         let raw: Box<[u8]> = data.get(..data.len().min(sip::MAX_MESSAGE)).unwrap_or_default().into();
         self.raw += raw.len();
-        self.cap.msgs.push(Msg { ts, frames, src, dst, tcp, sip, raw });
+        self.cap.msgs.push(Msg { ts, frames, src, dst, tcp, whole, sip, raw });
     }
 
     pub fn finish(mut self, rd: &Reader, stats: Stats) -> Capture {
@@ -376,6 +401,34 @@ pub fn calls(cap: &Capture) -> Vec<Call> {
     let mut out: Vec<Call> = order.into_iter().map(|m| build(cap, m)).collect();
     link(cap, &mut out);
     legs(cap, &mut out);
+    out
+}
+
+/// Un equipo que repite algo que ya se le contestó: no le llega la respuesta.
+pub struct Deaf {
+    pub call: usize,
+    pub tx: usize,
+    pub times: usize,
+}
+
+/// Por quién repite y a quién. La repetición que se cruza con la respuesta no
+/// cuenta, y una suelta tampoco: puede ser un paquete perdido.
+pub type DeafMap = HashMap<(IpAddr, IpAddr), Vec<Deaf>>;
+
+pub fn deaf(cap: &Capture, calls: &[Call]) -> DeafMap {
+    let mut out = DeafMap::new();
+    for (call, c) in calls.iter().enumerate() {
+        for (tx, t) in c.txs.iter().enumerate().filter(|(_, t)| t.method != "ACK") {
+            let Some(m) = t.reqs.first().and_then(|r| c.msg(cap, *r)).filter(|m| !m.tcp) else { continue };
+            let Some(done) = t.resps.iter().filter_map(|r| c.msg(cap, *r)).find(|x| x.sip.code().is_some_and(|x| x >= 200)) else { continue };
+            let late = |r: &&usize| c.again.contains(r) && c.msg(cap, **r).is_some_and(|x| x.src == m.src && x.dst == m.dst && x.ts > done.ts + 0.3);
+            let times = t.reqs.iter().filter(late).count();
+            // Tiene que ser la respuesta a este equipo, no la de otro tramo.
+            if times >= 2 && done.dst.ip() == m.src.ip() && done.src.ip() == m.dst.ip() {
+                out.entry((m.src.ip(), m.dst.ip())).or_default().push(Deaf { call, tx, times });
+            }
+        }
+    }
     out
 }
 

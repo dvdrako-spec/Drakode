@@ -558,7 +558,6 @@ fn cancel() {
 /// La central recibe la llamada y la saca con otro Call-ID. `tries`: veces que
 /// manda el INVITE; `code`: lo que le contestan ahí; `big`: INVITE partido.
 fn two_legs(c: &mut Cap, t: f64, number: &str, tries: usize, code: Option<&str>, big: bool) {
-    const FAR: &str = "10.20.9.9";
     let inv = req("entra", "INVITE", 1, "");
     c.udp(t, (PHONE, 5060), (PBX, 5060), &inv.bytes());
     c.udp(t + 0.01, (PBX, 5060), (PHONE, 5060), &resp(&inv, "100 Trying", "").bytes());
@@ -621,6 +620,123 @@ fn unrelated_calls_are_not_joined() {
     assert!(detail(&t, "entra").legs.is_empty() && detail(&t, "otra").legs.is_empty());
 }
 
+const FAR: &str = "10.20.9.9";
+
+/// INVITE de unos `size` bytes de la centralita a un teléfono lejano, que se
+/// repite `tries` veces; con `code`, contesta.
+fn far_call(c: &mut Cap, t: f64, id: &str, size: usize, tries: usize, code: Option<&str>) {
+    let mut m = req(id, "INVITE", 1, "");
+    let base = m.bytes().len() + 28 + "X-Relleno: \r\n".len();
+    m.extra = format!("X-Relleno: {}\r\n", "p".repeat(size - base));
+    for dt in [0.0, 0.5, 1.5, 3.5].iter().take(tries) {
+        c.whole(t + dt, (PBX, 5060), (FAR, 5060), &m.bytes());
+    }
+    if let Some(code) = code {
+        c.udp(t + 0.1, (FAR, 5060), (PBX, 5060), &resp(&m, code, "f1").bytes());
+    }
+}
+
+#[test]
+fn too_big_for_the_path() {
+    let main = |t: &Trace| detail(t, "grande").findings[0].clone();
+    // El teléfono está vivo y no admite más de 1.400 bytes.
+    let phone = |c: &mut Cap, mss| c.syn(T0 - 5.0, (FAR, 80), (PBX, 40000), mss);
+    let t = run(|c| {
+        phone(c, 1360);
+        far_call(c, T0, "grande", 1489, 4, None);
+    });
+    let f = main(&t);
+    assert_eq!((f.code.as_str(), f.conclusive), ("SIN_RESPUESTA", true));
+    for text in ["4 veces", "no está apagado", "desde el puerto 80", "Lo más probable, sin estar demostrado", "Ocupa 1489 bytes", "paquetes de 1400"] {
+        assert!(f.explanation.contains(text), "falta «{text}»: {}", f.explanation);
+    }
+    assert!(f.check[0].contains("ping -M do -s 1461 10.20.9.9"));
+    // Sin saber cuánto admite, solo es posible.
+    let f = main(&run(|c| far_call(c, T0, "grande", 1489, 4, None)));
+    assert!(f.explanation.contains("causa posible, no demostrada") && f.explanation.contains("ningún paquete de 10.20.9.9"));
+    // Cabe de sobra, o a ese teléfono ya le ha llegado otro igual: no es el tamaño.
+    let small = run(|c| {
+        phone(c, 1360);
+        far_call(c, T0, "grande", 900, 4, None);
+    });
+    let passed = run(|c| {
+        phone(c, 1360);
+        far_call(c, T0 - 3.0, "otra", 1489, 1, Some("486 Busy Here"));
+        far_call(c, T0, "grande", 1489, 4, None);
+    });
+    for t in [small, passed] {
+        assert!(!main(&t).explanation.contains("partirse"), "{}", main(&t).explanation);
+        assert!(!main(&t).check.iter().any(|x| x.contains("ping")));
+    }
+}
+
+/// Un teléfono que se registra y repite `again` veces tras la respuesta.
+fn repeats(c: &mut Cap, t: f64, id: &str, phone: &str, again: usize) {
+    let r = req(id, "REGISTER", 1, "");
+    c.udp(t, (phone, 5060), (PBX, 5060), &r.bytes());
+    c.udp(t + 0.04, (PBX, 5060), (phone, 5060), &resp(&r, "200 OK", "p1").bytes());
+    for dt in [0.5, 1.5, 3.5].iter().take(again) {
+        c.udp(t + dt, (phone, 5060), (PBX, 5060), &r.bytes());
+        c.udp(t + dt + 0.001, (PBX, 5060), (phone, 5060), &resp(&r, "200 OK", "p1").bytes());
+    }
+}
+
+#[test]
+fn answers_do_not_arrive() {
+    let t = run(|c| {
+        repeats(c, T0, "reg1", FAR, 2);
+        repeats(c, T0 + 0.2, "reg2", "10.20.9.10", 2);
+        far_call(c, T0 + 1.0, "llamada", 700, 1, None);
+        c.udp(T0 + 9.0, (PHONE, 9), (PBX, 9), b"fin");
+    });
+    assert_eq!(codes(&t, "reg1"), ["RESPUESTA_NO_LLEGA"]);
+    assert_eq!(row(&t, "reg1").verdict, Verdict::Problema);
+    let net = t.summary.warnings.iter().find(|w| w.code == "RED_SIN_VUELTA").unwrap();
+    assert!(net.title.contains("10.20.9.x") && net.explanation.contains("2 equipos") && !net.frames.is_empty());
+    // La llamada a ese teléfono se explica con lo mismo.
+    let f = &detail(&t, "llamada").findings[0];
+    assert!(f.conclusive && f.explanation.contains("repite su REGISTER"), "{}", f.explanation);
+    // Una repetición suelta es un paquete perdido, y uno solo no es la red.
+    let t = run(|c| repeats(c, T0, "reg1", FAR, 1));
+    assert!(codes(&t, "reg1").is_empty());
+    let t = run(|c| {
+        repeats(c, T0, "reg1", FAR, 2);
+        repeats(c, T0, "reg2", "10.20.8.10", 2);
+    });
+    assert!(!warned(&t, "RED_SIN_VUELTA"));
+}
+
+#[test]
+fn slow_answer_is_not_a_lost_one() {
+    // Repite antes de que le contesten: la respuesta tardó, pero le llega.
+    let t = run(|c| {
+        let r = req("lento", "REGISTER", 1, "");
+        for dt in [0.0, 0.5, 1.5] {
+            c.udp(T0 + dt, (FAR, 5060), (PBX, 5060), &r.bytes());
+        }
+        c.udp(T0 + 1.6, (PBX, 5060), (FAR, 5060), &resp(&r, "200 OK", "p1").bytes());
+    });
+    assert!(codes(&t, "lento").is_empty());
+}
+
+#[test]
+fn rang_before_busy() {
+    let busy = |ring: bool| {
+        run(|c| {
+            let inv = req("ocupado", "INVITE", 1, "");
+            c.udp(T0, (PHONE, 5060), (PBX, 5060), &inv.bytes());
+            if ring {
+                c.udp(T0 + 0.1, (PBX, 5060), (PHONE, 5060), &resp(&inv, "180 Ringing", "b1").bytes());
+            }
+            c.udp(T0 + 3.8, (PBX, 5060), (PHONE, 5060), &resp(&inv, "486 Busy Here", "b1").bytes());
+        })
+    };
+    let f = detail(&busy(true), "ocupado").findings[0].clone();
+    assert_eq!((f.title.as_str(), f.level), ("Sonó y después dio ocupado (486)", Level::Aviso));
+    assert!(f.explanation.contains("Sonó 3,7 s"));
+    assert_eq!(detail(&busy(false), "ocupado").findings[0].title, "Destino ocupado (486)");
+}
+
 /// Tiempo y memoria con unos 80 MB. A mano, en release:
 /// `cargo test --release trazas::pruebas::medir_80mb -- --ignored --nocapture`
 #[test]
@@ -661,6 +777,7 @@ fn medir_80mb() {
 fn datos_de_la_interfaz() {
     let mut c = all(Link::Eth);
     no_ack(&mut c, T0 + 4000.0, "ack-perdido@ejemplo", 7, None, Some(32.0));
+    two_legs(&mut c, T0 + 4100.0, "202", 2, None, true);
     let t = read(c.pcap()).unwrap();
     let mut calls = Vec::new();
     for r in &t.summary.calls {

@@ -26,6 +26,8 @@ pub enum L4 {
     Tcp {
         seq: u32,
         syn: bool,
+        /// Lo más que admite por segmento, si lo dice (solo al conectar).
+        mss: Option<u16>,
     },
     /// Un equipo dice que en `SocketAddr` no escucha nadie.
     Unreachable(SocketAddr),
@@ -39,6 +41,8 @@ pub struct Packet<'a> {
     pub src: SocketAddr,
     pub dst: SocketAddr,
     pub l4: L4,
+    /// Bytes del paquete IP si va marcado para que nadie lo parta.
+    pub whole: Option<u16>,
     pub data: Cow<'a, [u8]>,
 }
 
@@ -72,6 +76,7 @@ struct Ip<'a> {
     cut: bool,
     /// Identificador, posición y si siguen más.
     frag: Option<(u32, usize, bool)>,
+    whole: Option<u16>,
 }
 
 fn ipv4(b: &[u8]) -> Option<Ip<'_>> {
@@ -94,6 +99,7 @@ fn ipv4(b: &[u8]) -> Option<Ip<'_>> {
         data: b.get(ihl..end.min(b.len()))?,
         cut: end > b.len(),
         frag: (more || off > 0).then_some((u32::from(be16(b, 4)?), off, more)),
+        whole: (fo & 0x4000 != 0).then_some(be16(b, 2)?),
     })
 }
 
@@ -127,7 +133,7 @@ fn ipv6(b: &[u8]) -> Option<Ip<'_>> {
             break;
         }
     }
-    Some(Ip { src: addr(8)?, dst: addr(24)?, proto: next, data: b.get(p..end.min(b.len()))?, cut: end > b.len(), frag })
+    Some(Ip { src: addr(8)?, dst: addr(24)?, proto: next, data: b.get(p..end.min(b.len()))?, cut: end > b.len(), frag, whole: None })
 }
 
 /// Dónde empieza la IP dentro de la trama. `Err` si el enlace no se sabe leer.
@@ -218,7 +224,7 @@ impl Decoder {
             Cow::Borrowed(d) => Cow::Borrowed(d.get(range)?),
             Cow::Owned(d) => Cow::Owned(d.get(range)?.to_vec()),
         };
-        Some(Packet { ts: f.ts, frame: f.n, others, src: SocketAddr::new(ip.src, sp), dst: SocketAddr::new(ip.dst, dp), l4, data })
+        Some(Packet { ts: f.ts, frame: f.n, others, src: SocketAddr::new(ip.src, sp), dst: SocketAddr::new(ip.dst, dp), l4, whole: ip.whole, data })
     }
 
     fn join(&mut self, ip: &Ip, (id, off, more): (u32, usize, bool), f: &Frame) -> Option<(Vec<u8>, Vec<u32>)> {
@@ -264,6 +270,18 @@ impl Decoder {
     }
 }
 
+/// Opción 2 de la cabecera TCP.
+fn mss(mut o: &[u8]) -> Option<u16> {
+    loop {
+        match *o.first()? {
+            0 => return None,
+            1 => o = o.get(1..)?,
+            2 => return be16(o, 2).filter(|v| *v > 0),
+            _ => o = o.get(usize::from(*o.get(1)?).max(2)..)?,
+        }
+    }
+}
+
 type Transport = (u16, u16, L4, std::ops::Range<usize>);
 
 fn transport(b: &[u8], ip: &Ip) -> Option<Transport> {
@@ -278,7 +296,9 @@ fn transport(b: &[u8], ip: &Ip) -> Option<Transport> {
             if head < 20 || head > b.len() {
                 return None;
             }
-            Some((be16(b, 0)?, be16(b, 2)?, L4::Tcp { seq: be32(b, 4)?, syn: b.get(13)? & 2 != 0 }, head..b.len()))
+            let syn = b.get(13)? & 2 != 0;
+            let mss = if syn { mss(b.get(20..head)?) } else { None };
+            Some((be16(b, 0)?, be16(b, 2)?, L4::Tcp { seq: be32(b, 4)?, syn, mss }, head..b.len()))
         }
         // «Puerto inalcanzable», con el principio del paquete que lo provocó.
         1 | 58 => {

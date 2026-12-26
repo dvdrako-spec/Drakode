@@ -149,7 +149,7 @@ export class TraceTab extends CustomTab {
     clear(this.warnings);
     if (s.warnings.length) {
       this.warnings.append(h("details", { open: !s.calls.length },
-        h("summary", null, mark(VERDICT.aviso), h("b", null, "Sobre la captura:"), " ", s.warnings.map((w) => w.title).join(" · ")),
+        h("summary", null, mark(s.warnings.some((w) => w.level === "problema") ? VERDICT.problema : VERDICT.aviso), h("b", null, "Sobre la captura:"), " ", s.warnings.map((w) => w.title).join(" · ")),
         ...s.warnings.map((w) => h("div.tz-warn", null, h("b", null, w.title), h("p", null, w.explanation), this.steps(w)))));
     }
     if (!s.calls.length) this.say(h("p", null, "No hay ninguna conversación SIP en esta captura."), ...s.warnings.map((w) => h("p.meta", null, `${w.title}. ${w.explanation}`)), h("button.btn", { type: "button", onclick: () => this.external() }, "Abrir con su programa"));
@@ -298,6 +298,10 @@ export class TraceTab extends CustomTab {
     this.side.append(h("h3", null, "Diagnóstico"));
     if (!tops.length) this.side.append(h("p.tz-good", null, mark(VERDICT.ok), "Sin fallos en lo que se ha podido comprobar."));
     this.side.append(...tops.map((f) => this.finding(f, d.findings.filter((c) => c.parent === f.code))));
+    if (d.legs.length) {
+      this.side.append(h("h3", null, "La misma llamada, en otro tramo"), ...d.legs.map((l) => h("button.tz-leg", { type: "button", title: "Abrir este tramo", onclick: () => this.select(l.index) },
+        h("b", null, `${l.next ? "Sigue en" : "Viene de"} ${l.title}`), h("small", null, l.why))));
+    }
     if (d.checks.length) {
       this.side.append(h("h3", null, "Qué se ha comprobado"), h("ul.tz-checks", null, ...d.checks.map((c) => h("li", null, mark(SEEN[c.state]), h("span", null, c.label, h("small", null, c.detail))))));
     }

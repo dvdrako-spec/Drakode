@@ -69,7 +69,8 @@ fn analyze_reader(mut rd: captura::Reader, cancel: &AtomicBool, mut progress: im
     }
     let cap = b.finish(&rd, dec.stats);
     let calls = hechos::calls(&cap);
-    let findings: Vec<Vec<Finding>> = (0..calls.len()).map(|i| reglas::call(&cap, &calls, i)).collect();
+    let deaf = hechos::deaf(&cap, &calls);
+    let findings: Vec<Vec<Finding>> = (0..calls.len()).map(|i| reglas::call(&cap, &calls, &deaf, i)).collect();
     let rows = calls.iter().zip(&findings).enumerate().map(|(i, (c, f))| hechos::row(&cap, c, f, i as u32)).collect();
     let summary = TraceSummary {
         format: rd.format(),
@@ -78,7 +79,7 @@ fn analyze_reader(mut rd: captura::Reader, cancel: &AtomicBool, mut progress: im
         seconds: (cap.last - cap.first).max(0.0),
         sip_messages: cap.msgs.len() as u32,
         rtp_streams: cap.streams.len() as u32,
-        warnings: reglas::capture(&cap, &calls),
+        warnings: reglas::capture(&cap, &calls, &deaf),
         calls: rows,
     };
     progress(1.0);

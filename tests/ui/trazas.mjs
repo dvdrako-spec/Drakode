@@ -80,6 +80,13 @@ for (const theme of ["dark", "light"]) {
   await p.call("Servicio no disponible").click();
   await has(p, ".tz-pick", "Servicio no disponible (503)");
   assert.equal(await p.locator(".tz-msg").isVisible(), false);
+  // Del tramo que entra se salta al que sale, y se puede volver.
+  await p.call("El siguiente equipo no contesta (502)").click();
+  await p.locator(".tz-leg", { hasText: "Sigue en 10.20.0.2 → 10.20.9.9" }).click();
+  await has(p, ".tz-pick", "10.20.9.9 no contesta al INVITE");
+  await p.shot("3-tramo");
+  await p.locator(".tz-leg", { hasText: "Viene de" }).click();
+  await has(p, ".tz-pick", "El siguiente equipo no contesta (502)");
   await p.getByRole("button", { name: "Con fallos" }).click();
   assert.equal(await p.locator(".tz-call", { hasText: "Sin fallos" }).count(), 0);
   await p.locator(".tz-left input").fill("nada de esto");

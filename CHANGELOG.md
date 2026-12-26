@@ -5,6 +5,16 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ## [Sin publicar]
 
+### Añadido
+- Trazas: relaciona la llamada que entra en una centralita con la que sale de ella, y se salta de una a otra. Con un error como el 502 dice qué equipo no contesta.
+- Trazas: avisa de los mensajes que pueden no caber por la red o llegar partidos, con la prueba para comprobarlo, y de los teléfonos y sedes a los que no les llegan las respuestas.
+
+### Cambiado
+- Trazas: distingue una línea ocupada de una llamada que sonó y después se rechazó, y dice si el equipo que no contesta da señales de vida.
+
+### Corregido
+- Trazas: ya no dice que el origen no volvió a insistir cuando sí repitió el mensaje.
+
 ## [2.7.0] - 2026-12-25
 
 ### Añadido

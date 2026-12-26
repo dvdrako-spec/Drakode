@@ -86,6 +86,19 @@ impl Cap {
         let u = udp(src.1, dst.1, data);
         self.ip(ts, ipv4(src.0, dst.0, 17, self.id, 0, &u));
     }
+    /// Marcado para que nadie lo parta.
+    pub fn whole(&mut self, ts: f64, src: (&str, u16), dst: (&str, u16), data: &[u8]) {
+        self.id = self.id.wrapping_add(1);
+        let u = udp(src.1, dst.1, data);
+        self.ip(ts, ipv4(src.0, dst.0, 17, self.id, 0x4000, &u));
+    }
+    /// Principio de una conexión TCP, con el tamaño máximo que admite `src`.
+    pub fn syn(&mut self, ts: f64, src: (&str, u16), dst: (&str, u16), mss: u16) {
+        let mut t = [src.1.to_be_bytes(), dst.1.to_be_bytes()].concat();
+        t.extend([0, 0, 0, 1, 0, 0, 0, 1, 0x70, 0x12, 0xff, 0xff, 0, 0, 0, 0, 1, 3, 3, 7, 2, 4]);
+        t.extend(mss.to_be_bytes());
+        self.ip(ts, ipv4(src.0, dst.0, 6, 0, 0x4000, &t));
+    }
     /// Partido en dos por la red.
     pub fn split(&mut self, ts: f64, src: (&str, u16), dst: (&str, u16), data: &[u8]) {
         self.id = self.id.wrapping_add(1);
