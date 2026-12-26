@@ -139,7 +139,7 @@ jobs:
         run: node tests/ui/barra.mjs capturas
       - name: Pestañas entre ventanas
         run: node tests/ui/ventanas.mjs capturas
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: capturas

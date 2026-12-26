@@ -45,7 +45,7 @@ jobs:
           & $d/bw/bw.exe --version
           if ($LASTEXITCODE -ne 0) { throw 'bw.exe no arranca' }
           Get-ChildItem $d -Recurse | Select-Object FullName, Length
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: Drakode-prueba
           path: Drakode-prueba
