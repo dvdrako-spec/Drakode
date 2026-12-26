@@ -844,6 +844,24 @@ pub fn codec(cap: &Capture, c: &Call, pt: u8) -> String {
     found.or(sip::fixed_codec(pt).map(|x| x.0.into())).unwrap_or_else(|| format!("tipo {pt}"))
 }
 
+pub fn stream_row(cap: &Capture, c: &Call, s: &Stream, side: Option<Side>) -> StreamRow {
+    let t0 = c.start(cap);
+    let codec = codec(cap, c, s.main_type());
+    StreamRow {
+        src: s.src.to_string(),
+        dst: s.dst.to_string(),
+        sender: side.map(|x| x.name()).unwrap_or_default().into(),
+        playable: super::audio::playable(&codec) && !c.ends.iter().flatten().any(|e| e.srtp),
+        codec,
+        packets: u32::try_from(s.packets).unwrap_or(u32::MAX),
+        first: s.first - t0,
+        last: s.last - t0,
+        loss: s.loss(),
+        jitter_mean: s.jitter_mean(),
+        jitter_max: s.jitter_mean().map(|_| s.jitter_max),
+    }
+}
+
 pub fn detail(cap: &Capture, calls: &[Call], c: &Call, f: &[Finding], index: u32) -> CallDetail {
     let t0 = c.start(cap);
     let mut parties: Vec<Party> = Vec::new();
@@ -891,29 +909,7 @@ pub fn detail(cap: &Capture, calls: &[Call], c: &Call, f: &[Finding], index: u32
             repeated: c.copies.contains(&i) || c.again.contains(&i),
         });
     }
-    let streams = c
-        .streams
-        .iter()
-        .filter_map(|(n, side)| Some((cap.streams.get(*n)?, side)))
-        .take(200)
-        .map(|(s, side)| {
-            let pt = s.main_type();
-            let codec = codec(cap, c, pt);
-            StreamRow {
-                src: s.src.to_string(),
-                dst: s.dst.to_string(),
-                sender: side.map(|x| x.name()).unwrap_or_default().into(),
-                playable: super::audio::playable(&codec) && !c.ends.iter().flatten().any(|e| e.srtp),
-                codec,
-                packets: u32::try_from(s.packets).unwrap_or(u32::MAX),
-                first: s.first - t0,
-                last: s.last - t0,
-                loss: s.loss(),
-                jitter_mean: s.jitter_mean(),
-                jitter_max: s.jitter_mean().map(|_| s.jitter_max),
-            }
-        })
-        .collect();
+    let streams = c.streams.iter().filter_map(|(n, side)| Some((cap.streams.get(*n)?, side))).take(200).map(|(s, side)| stream_row(cap, c, s, *side)).collect();
     CallDetail {
         index,
         parties,

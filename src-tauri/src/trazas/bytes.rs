@@ -18,3 +18,19 @@ pub fn u16e(b: &[u8], at: usize, big: bool) -> Option<u16> {
 pub fn u32e(b: &[u8], at: usize, big: bool) -> Option<u32> {
     be32(b, at).map(|v| if big { v } else { v.swap_bytes() })
 }
+
+/// ¿Coinciden los primeros `bits`?
+pub fn prefix(a: &[u8], b: &[u8], bits: u8) -> bool {
+    let mut left = u32::from(bits);
+    a.iter().zip(b).all(|(x, y)| {
+        let take = left.min(8);
+        left -= take;
+        let mask = if take == 0 { 0 } else { 0xffu8 << (8 - take) };
+        x & mask == y & mask
+    })
+}
+
+/// Dónde empieza `part` dentro de `whole`, si es un trozo suyo.
+pub fn offset(part: &[u8], whole: &[u8]) -> usize {
+    (part.as_ptr() as usize).saturating_sub(whole.as_ptr() as usize).min(whole.len())
+}

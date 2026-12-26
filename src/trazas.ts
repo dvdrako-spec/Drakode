@@ -9,6 +9,7 @@ import { writeClip } from "./clip";
 import type { Group } from "./group";
 import { I } from "./icons";
 import type { Probed } from "./traceprobe";
+import type { FramesPane } from "./traceframes";
 import type { SoundPanel } from "./tracesound";
 import "./trazas.css";
 import { toast } from "./ui";
@@ -62,6 +63,9 @@ export class TraceTab extends CustomTab {
   private flow = h("div.tz-flow", { tabindex: "0", "aria-label": "Flujo SIP" });
   private message = h("div.tz-msg", { hidden: true });
   private sound: SoundPanel | null = null;
+  private frames: FramesPane | null = null;
+  private detail: CallDetail | null = null;
+  private more = h("button.btn.small", { type: "button", disabled: true, title: "Ver la captura trama a trama", onclick: () => this.advanced() }, "Avanzado") as HTMLButtonElement;
   /** Pruebas ya hechas, por llamada y hallazgo. */
   private probed = new Map<string, Probed>();
   private side = h("div.tz-side", { "aria-label": "Diagnóstico" });
@@ -94,6 +98,7 @@ export class TraceTab extends CustomTab {
         h("span.term-where", { title: path }, path),
         h("span.grow"),
         this.info,
+        this.more,
         h("button.btn.small", { type: "button", onclick: () => this.external() }, svg(I.openFile), "Abrir con su programa")),
       this.warnings,
       h("div.tz-main", null,
@@ -117,6 +122,7 @@ export class TraceTab extends CustomTab {
   dispose() {
     this.closed = true;
     this.hush();
+    this.frames?.dispose();
     if (this.job) api.traceCancel(this.job).catch(() => {});
     if (this.open) api.traceClose(this.open.id).catch(() => {});
   }
@@ -166,6 +172,7 @@ export class TraceTab extends CustomTab {
     }
     if (!s.calls.length) this.say(h("p", null, "No hay ninguna conversación SIP en esta captura."), ...s.warnings.map((w) => h("p.meta", null, `${w.title}. ${w.explanation}`)), h("button.btn", { type: "button", onclick: () => this.external() }, "Abrir con su programa"));
     else this.cover.hidden = true;
+    this.more.disabled = !s.packets;
     this.paintList();
     // Se abre la primera llamada con problemas; si no hay, la primera.
     const first = s.calls.find((c) => c.call && c.verdict === "problema") || s.calls.find((c) => c.call) || s.calls[0];
@@ -218,6 +225,7 @@ export class TraceTab extends CustomTab {
     try {
       const d = await api.traceCall(this.open.id, index);
       if (seq !== this.seq || this.closed) return;
+      this.detail = d;
       this.paintFlow(d);
       this.paintSide(d);
     } catch (e) {
@@ -289,18 +297,53 @@ export class TraceTab extends CustomTab {
 
   // ---------- audio ----------
 
-  private async listen(index: number) {
-    if (!this.open || this.sound) return;
+  private async listen(index: number, from = 0) {
+    if (!this.open) return;
+    if (this.sound?.call === index) return this.sound.go(from);
+    this.hush();
     const seq = this.seq;
     const { SoundPanel } = await import("./tracesound");
     if (seq !== this.seq || this.closed || this.sound) return;
-    this.sound = new SoundPanel(this.open.id, index, ++jobs, () => this.hush());
-    this.flow.after(this.sound.el);
+    this.sound = new SoundPanel(this.open.id, index, ++jobs, () => this.hush(), from);
+    if (this.frames) this.frames.el.append(this.sound.el);
+    else this.flow.after(this.sound.el);
   }
 
   private hush() {
     this.sound?.dispose();
     this.sound = null;
+  }
+
+  // ---------- trama a trama ----------
+
+  /** Abre la vista avanzada con la llamada que se está viendo y su hallazgo. */
+  private async advanced(f?: Finding) {
+    if (!this.open || this.frames) return;
+    const { FramesPane } = await import("./traceframes");
+    if (this.closed || !this.open || this.frames) return;
+    const d = this.detail;
+    const row = d && this.open.summary.calls.find((c) => c.index === d.index);
+    this.hush();
+    this.frames = new FramesPane({
+      trace: this.open.id, call: d ? d.index : null, name: row ? `${row.from} → ${row.to}` : "", finding: f ?? d?.findings.find((x) => x.frames.length) ?? null,
+      job: () => ++jobs, close: () => this.basic(), external: () => this.external(), listen: (call, at) => this.listen(call, at),
+    });
+    this.el.classList.add("advanced");
+    this.el.append(this.frames.el);
+  }
+
+  private basic() {
+    this.hush();
+    this.frames?.dispose();
+    this.frames = null;
+    this.el.classList.remove("advanced");
+    this.more.focus();
+  }
+
+  /** Ctrl+F: la búsqueda de lo que se está viendo. */
+  focusFilter() {
+    if (this.frames) this.frames.focusFilter();
+    else this.search.focus();
   }
 
   // ---------- diagnóstico ----------
@@ -342,7 +385,7 @@ export class TraceTab extends CustomTab {
     head.addEventListener("click", () => this.highlight(f, head));
     return h("article.tz-find", { "data-code": f.code }, head, h("p", null, f.explanation), this.steps(f), this.probe(f, index),
       f.escalate ? h("p.tz-esc", null, "Conviene escalarlo con esta captura.") : null,
-      seen ? h("p.meta", null, `${f.frames.length === 1 ? "Paquete" : "Paquetes"} ${seen} · `, h("button.tz-link", { type: "button", title: "Para ver solo estos paquetes en Wireshark", onclick: () => copyFilter(f.frames.map((n) => `frame.number == ${n}`).join(" || ")) }, "Copiar filtro")) : null,
+      seen ? h("p.meta", null, `${f.frames.length === 1 ? "Paquete" : "Paquetes"} ${seen} · `, h("button.tz-link", { type: "button", title: "Para ver solo estos paquetes en Wireshark", onclick: () => copyFilter(f.frames.map((n) => `frame.number == ${n}`).join(" || ")) }, "Copiar filtro"), " · ", h("button.tz-link", { type: "button", title: "Verlos trama a trama", onclick: () => this.advanced(f) }, "Ver tramas")) : null,
       children.length ? h("div.tz-kids", null, h("small", null, "Puede venir de lo anterior"), ...children.map((c) => this.finding(c, [], index))) : null);
   }
 

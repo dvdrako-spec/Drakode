@@ -31,7 +31,7 @@ export class SoundPanel {
   private closed = false;
   private resize = new ResizeObserver(() => this.draw());
 
-  constructor(private trace: number, private index: number, private job: number, private onclose: () => void) {
+  constructor(private trace: number, private index: number, private job: number, private onclose: () => void, private from = 0) {
     this.el.append(h("div.tz-sound-head", null, h("span.meta.grow", { role: "status" }, "Sacando el audio de la captura…"), this.closer()));
     this.track.addEventListener("pointerdown", (e) => {
       this.track.setPointerCapture(e.pointerId);
@@ -110,7 +110,7 @@ export class SoundPanel {
       ...["Suena lo que pasó por el punto de captura." + (gaps.length ? " En rojo, los trozos que faltan." : ""), other, limited ? "Solo se pueden escuchar los primeros 30 minutos." : ""].filter(Boolean).map((t) => h("p.meta", null, t)));
     this.label();
     this.resize.observe(this.track);
-    this.move();
+    this.go(this.from);
   }
 
   private draw() {
@@ -203,6 +203,16 @@ export class SoundPanel {
     this.at = Math.min(Math.max(t, 0), this.buf.duration);
     this.move();
     if (was) this.toggle();
+  }
+
+  /** Va a un segundo de la llamada, contado desde su primer mensaje. */
+  go(from: number) {
+    this.from = from;
+    if (this.info) this.seek(from ? from - this.info.start : 0);
+  }
+
+  get call() {
+    return this.index;
   }
 
   private point(e: PointerEvent) {

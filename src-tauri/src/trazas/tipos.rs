@@ -216,3 +216,82 @@ pub struct SoundInfo {
     /// La llamada es más larga de lo que se deja escuchar.
     pub limited: bool,
 }
+
+/// Una trama en la lista de la vista avanzada.
+#[derive(Serialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct TraceRow {
+    pub n: u32,
+    /// Segundos desde que empieza la llamada o la captura.
+    pub at: f64,
+    /// Milisegundos desde la trama anterior de la lista.
+    pub gap: f64,
+    pub src: String,
+    pub dst: String,
+    pub src_port: u16,
+    pub dst_port: u16,
+    pub proto: String,
+    pub bytes: u32,
+    pub info: String,
+    pub warn: bool,
+}
+
+/// Un campo de la trama y los bytes que ocupa.
+#[derive(Serialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct Node {
+    pub depth: u8,
+    pub text: String,
+    pub note: String,
+    pub warn: bool,
+    pub from: u32,
+    pub to: u32,
+}
+
+#[derive(Serialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct TraceFrame {
+    pub n: u32,
+    pub nodes: Vec<Node>,
+    pub bytes: Vec<u8>,
+    /// Bytes que guardó la captura; `bytes` puede llevar menos.
+    pub size: u32,
+    pub audio: bool,
+    pub call: Option<u32>,
+}
+
+#[derive(Serialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct FlowPoint {
+    pub n: u32,
+    pub at: f64,
+    pub gap: f64,
+    pub lost: u32,
+}
+
+/// Un flujo de audio, trama a trama.
+#[derive(Serialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct TraceFlow {
+    pub call: Option<u32>,
+    /// Cuándo empieza, en segundos desde el primer mensaje de la llamada.
+    pub start: f64,
+    pub stream: Option<StreamRow>,
+    pub points: Vec<FlowPoint>,
+}
+
+#[derive(Serialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct TraceView {
+    pub view: u32,
+    pub shown: u32,
+    pub total: u32,
+    /// La captura tiene más tramas de las que se enseñan.
+    pub limited: bool,
+}

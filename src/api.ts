@@ -4,7 +4,7 @@ import { invoke as rawInvoke } from "@tauri-apps/api/core";
 /** Llamadas que tardan más de esto se anotan en el registro de diagnóstico. */
 const SLOW_MS = 1500;
 const SLOW_SKIP = new Set(["log_open_local", "log_open_remote", "log_filter", "log_find_faults", "log_refresh", "log_timeline", "log_only_new",
-  "log_open_merged", "log_search", "sftp_connect", "test_probe", "test_web_check", "rdp_check", "test_sha256", "test_write_csv", "test_drop", "sftp_test", "folder_search", "folder_replace", "walk_files", "term_open", "transfer_enqueue", "diag_log", "sync_plan", "sync_apply", "config_backup", "import_rdm", "rdp_connect", "sql_open", "sql_query", "disk_usage", "disk_biggest", "ssh_who", "trace_open", "trace_sound", "trace_sound_save", "trace_probe"]);
+  "log_open_merged", "log_search", "sftp_connect", "test_probe", "test_web_check", "rdp_check", "test_sha256", "test_write_csv", "test_drop", "sftp_test", "folder_search", "folder_replace", "walk_files", "term_open", "transfer_enqueue", "diag_log", "sync_plan", "sync_apply", "config_backup", "import_rdm", "rdp_connect", "sql_open", "sql_query", "disk_usage", "disk_biggest", "ssh_who", "trace_open", "trace_sound", "trace_sound_save", "trace_probe", "trace_frames", "trace_frames_save"]);
 export const slowCalls: string[] = [];
 
 async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
@@ -58,6 +58,12 @@ import type { DiskUse } from "./bindings/DiskUse";
 import type { Heavy } from "./bindings/Heavy";
 export type { SqlOpened, SqlRows, SqlTable, Inside, Volume, DiskUse, Heavy };
 import type { TraceOpened } from "./bindings/TraceOpened";
+import type { FlowPoint } from "./bindings/FlowPoint";
+import type { Node as TraceNode } from "./bindings/Node";
+import type { TraceFlow } from "./bindings/TraceFlow";
+import type { TraceFrame } from "./bindings/TraceFrame";
+import type { TraceRow } from "./bindings/TraceRow";
+import type { TraceView } from "./bindings/TraceView";
 import type { Probe } from "./bindings/Probe";
 import type { ProbeResult } from "./bindings/ProbeResult";
 import type { SoundInfo } from "./bindings/SoundInfo";
@@ -68,7 +74,7 @@ import type { CallDetail } from "./bindings/CallDetail";
 import type { FlowMessage } from "./bindings/FlowMessage";
 import type { Finding } from "./bindings/Finding";
 import type { Verdict } from "./bindings/Verdict";
-export type { TraceOpened, TraceProgress, TraceSummary, CallRow, CallDetail, FlowMessage, Finding, Verdict, Probe, ProbeResult, SoundInfo };
+export type { TraceOpened, TraceProgress, TraceSummary, CallRow, CallDetail, FlowMessage, Finding, Verdict, Probe, ProbeResult, SoundInfo, FlowPoint, TraceNode, TraceFlow, TraceFrame, TraceRow, TraceView };
 import type { Perms } from "./bindings/Perms";
 import type { KnownHost } from "./bindings/KnownHost";
 export type { Perms, KnownHost };
@@ -487,6 +493,14 @@ export const api = {
   traceSoundSave: (id: number, index: number, path: string) => invoke<void>("trace_sound_save", { id, index, path }),
   traceProbe: (id: string, { ip, port, bytes, split }: Probe) => invoke<ProbeResult>("trace_probe", { id, ip, port, bytes, split }),
   traceProbeScript: ({ ip, port, bytes, split }: Probe) => invoke<string>("trace_probe_script", { ip, port, bytes, split }),
+  // Trama a trama: se elige qué se ve (`view`) y se piden las filas por trozos.
+  traceFrames: (id: number, job: number, q: { call: number | null; sip: boolean; rtp: boolean; other: boolean; filter: string }) => invoke<TraceView>("trace_frames", { id, job, ...q }),
+  traceRows: (id: number, view: number, from: number, count: number) => invoke<TraceRow[]>("trace_rows", { id, view, from, count }),
+  /** Posición de una trama, y si está de verdad o es la siguiente. */
+  traceFind: (id: number, n: number) => invoke<[number, boolean] | null>("trace_find", { id, n }),
+  traceFrame: (id: number, n: number) => invoke<TraceFrame>("trace_frame", { id, n }),
+  traceFlow: (id: number, n: number) => invoke<TraceFlow | null>("trace_flow", { id, n }),
+  traceFramesSave: (id: number, path: string) => invoke<number>("trace_frames_save", { id, path }),
   traceClose: (id: number) => invoke<void>("trace_close", { id }),
 
   profilesLoad: () => invoke<Profile[]>("profiles_load"),

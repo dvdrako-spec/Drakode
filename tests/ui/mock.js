@@ -67,6 +67,21 @@
       return raw;
     },
     trace_sound_save: () => null,
+    // Trama a trama: el filtro de verdad es de Rust; aquí basta con el protocolo.
+    trace_frames: ({ call, sip, rtp, other, filter }) => {
+      if (filter === "patata") throw { code: "trace_filter", message: "No entiendo «patata»" };
+      const all = Object.entries(window.__DRAKODE_TRACE__.frames).filter(([k]) => call === null || +k === call);
+      const seen = new Set();
+      const kind = { SIP: sip, RTP: rtp, RTCP: rtp };
+      window.__frames = all.flatMap(([, x]) => x.rows).filter((r) => !seen.has(r.n) && seen.add(r.n)).sort((a, b) => a.n - b.n)
+        .filter((r) => (kind[r.proto] ?? other) && (!filter || r.proto.toLowerCase() === filter));
+      return { view: (window.__view = (window.__view || 0) + 1), shown: window.__frames.length, total: 11710, limited: false };
+    },
+    trace_rows: ({ from, count }) => window.__frames.slice(from, from + count),
+    trace_find: ({ n }) => { const i = window.__frames.findIndex((r) => r.n >= n); return [i < 0 ? window.__frames.length : i, window.__frames[i]?.n === n]; },
+    trace_frame: ({ n }) => { const all = Object.values(window.__DRAKODE_TRACE__.frames); return { ...(all.map((x) => x.open[n]).find(Boolean) || Object.values(all[0].open)[0]), n, audio: window.__frames.find((r) => r.n === n)?.proto === "RTP" }; },
+    trace_flow: ({ n }) => Object.values(window.__DRAKODE_TRACE__.frames).find((x) => x.flow && x.rows.some((r) => r.n === n))?.flow ?? null,
+    trace_frames_save: () => window.__frames.length,
     trace_probe_script: () => "ping -c 3 10.20.9.9",
     trace_probe: () => ({ outcome: "confirmado", title: "Confirmado: los mensajes grandes no llegan", text: "10.20.9.9 contesta a los pequeños y no a los grandes.", steps: [
       { label: "Ping pequeño", ok: true, detail: "" }, { label: "Ping de 1489 bytes", ok: false, detail: "" }, { label: "SIP pequeño (OPTIONS)", ok: true, detail: "SIP/2.0 200 OK" }, { label: "SIP de 1489 bytes (OPTIONS)", ok: false, detail: "" }] }),

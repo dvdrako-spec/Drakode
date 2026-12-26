@@ -9,6 +9,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 - Trazas: relaciona la llamada que entra en una centralita con la que sale de ella, y se salta de una a otra. Con un error como el 502 dice qué equipo no contesta.
 - Trazas: avisa de los mensajes que pueden no caber por la red o llegar partidos, con la prueba para comprobarlo, y de los teléfonos y sedes a los que no les llegan las respuestas.
 
+- Trazas: botón «Avanzado» para ver la captura trama a trama: lista con filtro, desglose por capas con sus bytes, clic derecho para filtrar, marcar y medir tiempos, y gráfica de cada audio. Se pueden guardar las tramas que se ven en otra captura.
 - Trazas: escuchar una llamada en G.711, con la onda de cada lado, los trozos que faltan en rojo y la opción de guardarla en WAV.
 - Trazas: «Comprobar por SSH» prueba desde el servidor si el equipo que no contesta responde a ping y a SIP, en pequeño y con el tamaño del mensaje que falló, y dice si confirma o descarta la causa.
 - Trazas: copiar el filtro de Wireshark de una llamada o de los paquetes de un hallazgo.
