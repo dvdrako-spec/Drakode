@@ -201,6 +201,8 @@ jobs:
         run: node tests/ui/ayuda.mjs capturas
       - name: Árbol de conexiones
         run: node tests/ui/arbol.mjs capturas
+      - name: Menú de la izquierda
+        run: node tests/ui/menu.mjs capturas
       - name: Trazas (lista, flujo, diagnóstico y cancelar)
         run: node tests/ui/trazas.mjs capturas
       - name: Barra de pestañas

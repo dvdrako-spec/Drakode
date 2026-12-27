@@ -2,15 +2,15 @@
 import { EditorView } from "@codemirror/view";
 import { api, SearchQuery, SearchResult } from "./api";
 import { app } from "./app";
-import { SidePanel } from "./sidebar";
+import { chip } from "./sidehead";
 import { modal, toast } from "./ui";
 import { basename, clear, debounce, dirname, errMsg, fmtNum, fmtSize, h, isWin } from "./util";
 import { TextTab } from "./workspace";
 import { fileIcon } from "./fileicon";
 
-export class FolderSearchPanel implements SidePanel {
+/** Lo de «Contenido» en Archivos: busca con el campo de arriba, que le pasa la barra lateral. */
+export class FolderSearchPanel {
   el: HTMLElement;
-  private find: HTMLInputElement;
   private repl: HTMLInputElement;
   private include: HTMLInputElement;
   private summary: HTMLElement;
@@ -20,9 +20,12 @@ export class FolderSearchPanel implements SidePanel {
   private seq = 0;
   private undoBar: HTMLElement;
 
-  constructor() {
+  /** Lo que solo se ve si se pide: opciones y reemplazar. */
+  readonly show = { opts: false, repl: false };
+  private rows: { opts: HTMLElement; repl: HTMLElement };
+
+  constructor(private find: HTMLInputElement) {
     const inp = (label: string, ph: string) => h("input.input", { "aria-label": label, placeholder: ph, spellcheck: false }) as HTMLInputElement;
-    this.find = inp("Buscar", "Buscar");
     this.repl = inp("Reemplazar por", "Reemplazar por");
     this.include = inp("Incluir solo", "Incluir solo: *.conf, *.py, config");
     this.include.classList.add("small");
@@ -30,35 +33,42 @@ export class FolderSearchPanel implements SidePanel {
     this.results = h("div.fs-results");
     this.title = h("div.side-title");
     this.undoBar = h("div.fs-undo");
-    const chip = (label: string, key: keyof typeof this.opts, text: string, mono = false) => {
-      const b = h(`button.chip${mono ? ".mono" : ""}`, { "aria-pressed": "false", "data-tip": label, onclick: () => {
+    const opt = (label: string, key: keyof typeof this.opts, text: string) => {
+      const b = chip(text, false, () => {
         this.opts[key] = !this.opts[key];
         b.setAttribute("aria-pressed", String(this.opts[key]));
         this.search();
-      } }, text);
+      }, label);
       return b;
     };
     const run = debounce(() => this.search(), 450);
-    this.find.addEventListener("input", run);
     this.repl.addEventListener("input", run);
     this.include.addEventListener("input", run);
-    this.find.addEventListener("keydown", (e) => { if (e.key === "Enter") this.search(); });
-    this.el = h("div.side-pane.fs", null,
-      h("div.side-head", null, this.title),
-      h("div.fs-form", null,
-        this.find,
-        this.repl,
-        h("div.fs-row", null,
-          chip("Distinguir mayúsculas", "caseSensitive", "Aa"),
-          chip("Palabra completa", "wholeWord", "Palabra"),
-          chip("Expresión regular", "isRegex", ".*", true),
-          h("span.grow"),
-          h("button.btn.primary.small", { onclick: () => this.replaceAll(), "data-tip": "Reemplazar en todos los archivos (con vista previa)" }, "Reemplazar…")),
-        this.include,
-        this.summary,
-        this.undoBar),
+    this.rows = {
+      opts: h("div.fs-row", null, opt("Distinguir mayúsculas", "caseSensitive", "Aa"), opt("Palabra completa", "wholeWord", "Palabra"), opt("Expresión regular", "isRegex", ".*"), this.include),
+      repl: h("div.fs-row", null, this.repl, h("button.btn.small", { onclick: () => this.replaceAll(), "data-tip": "Reemplazar en todos los archivos (con vista previa)" }, "Reemplazar…")),
+    };
+    this.el = h("div.fs", null,
+      h("div.fs-form", null, this.rows.opts, this.rows.repl, this.title, this.summary, this.undoBar),
       this.results);
+    this.sync();
   }
+
+  private sync() {
+    this.rows.opts.hidden = !this.show.opts;
+    this.rows.repl.hidden = !this.show.repl;
+  }
+  toggle(k: "opts" | "repl") {
+    this.show[k] = !this.show[k];
+    // Escondido no puede seguir contando: lo de reemplazar se vacía.
+    if (k === "repl" && !this.show.repl) this.repl.value = "";
+    this.sync();
+    if (this.show[k]) (k === "repl" ? this.repl : this.include).focus();
+    else this.find.focus();
+    this.search();
+  }
+  /** Hay alguna opción puesta (para que se note aunque estén escondidas). */
+  tuned = () => Object.values(this.opts).some(Boolean) || !!this.include.value.trim();
 
   private root(): string | null {
     return app.sidebar.localRoot();
@@ -66,7 +76,7 @@ export class FolderSearchPanel implements SidePanel {
 
   onShow() {
     const r = this.root();
-    this.title.textContent = r ? `Buscar en «${basename(r)}»` : "Buscar en la carpeta";
+    this.title.textContent = r ? `En «${basename(r)}», de este PC` : "";
     const t = app.ws.active;
     if (t instanceof TextTab && app.ws.view) {
       const st = app.ws.view.state;
@@ -76,13 +86,9 @@ export class FolderSearchPanel implements SidePanel {
     if (!r) {
       clear(this.results);
       this.summary.textContent = "";
-      this.results.appendChild(h("div.side-note", null, "Abre una carpeta (Ctrl+Mayús+O) para buscar en todos sus archivos."));
+      this.results.appendChild(h("div.side-note", null, "El contenido se busca en las carpetas de este PC. Abre una (Ctrl+Mayús+O)."));
       this.results.appendChild(h("button.btn.small", { style: { margin: "0 14px" }, onclick: async () => { await app.sidebar.pickFolder(); app.sidebar.setView("search"); } }, "Abrir carpeta…"));
     }
-    setTimeout(() => {
-      this.find.focus();
-      this.find.select();
-    }, 0);
     if (this.find.value) this.search();
   }
 
@@ -90,7 +96,7 @@ export class FolderSearchPanel implements SidePanel {
     return { search: this.find.value, replace: withReplace && this.repl.value !== "" ? this.repl.value : withReplace ? "" : null, ...this.opts, include: this.include.value };
   }
 
-  async search() {
+  search = async () => {
     const root = this.root();
     if (!root) return;
     const n = ++this.seq;

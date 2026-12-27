@@ -423,7 +423,8 @@ const tests = {
     assert.ok(await seen());
     await p.waitForTimeout(300);
     await p.shot("asoma");
-    await p.locator(".pin-btn").click();
+    await p.locator(".conn-pane .side-plus").click();
+    await p.getByText("Dejar el árbol fijo al conectar").click();
     await p.mouse.move(800, 400);
     await p.waitForFunction(() => document.querySelector(".main").getBoundingClientRect().left > 200);
     await p.context().close();

@@ -19,10 +19,16 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 - Árbol: con Ctrl y Mayús se marcan varios equipos para moverlos, abrirlos o borrarlos a la vez. Al mover se puede deshacer.
 - Árbol: «Nueva carpeta» crea la carpeta vacía y se queda hasta que se borre.
 - Árbol: «Comprobar» y «+» al pasar por un cliente: qué equipos contestan, sin abrir su página, y conexión nueva ahí mismo.
+- Archivos: con una sesión SSH delante enseña la carpeta en la que está la terminal. Al cambiar de pestaña vuelve lo que hubiera abierto de este PC.
+- Archivos: el campo de arriba busca por nombre en toda la carpeta de este PC, también en lo que no está desplegado. En un servidor, por ahora, solo en lo que ya se ve.
+- Fragmentos: con una terminal delante, un clic escribe el comando en ella sin ejecutarlo; si tiene varias líneas, pregunta antes. Cada uno enseña su primera línea, y también se guarda lo seleccionado en la terminal.
+- Columna de la izquierda: botones de Túneles, con un punto verde o rojo según estén, y de Trazas SIP.
 
 ### Cambiado
 - Árbol: el cliente se lee como un título, cada equipo lleva el icono de su tipo y las IP quedan alineadas. El número de equipos va sin texto, con un punto verde si hay alguno conectado.
 - Árbol: las sedes son rótulos y todos los equipos quedan en la misma columna. Al plegar un cliente siguen a la vista los equipos conectados.
+- Conexiones, Archivos y Fragmentos: el buscador y «+» van en una línea. En Conexiones, los filtros (abiertas, SSH, RDP, web y MX-ONE) salen al pulsar en el buscador, y dejar el árbol fijo pasa al menú «+».
+- «Buscar en la carpeta» ya no es un panel aparte: es «Contenido», dentro de Archivos. Ctrl+Mayús+F sigue llevando ahí.
 - Pestañas: el equipo va en claro y el cliente en gris, y la abierta tiene fondo propio. La isla no sale si no hay nada abierto ni nada que contar.
 - Terminal: margen alrededor del texto, colores más suaves en oscuro y sin la franja «Conectado a…».
 - Fondos: el marco, la sesión y los menús tienen tonos distintos.

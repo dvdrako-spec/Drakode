@@ -71,6 +71,7 @@ export const I = {
   structure: S(`<rect x="3" y="3" width="6" height="5" rx="1"></rect><rect x="13" y="10" width="8" height="4" rx="1"></rect><rect x="13" y="17" width="8" height="4" rx="1"></rect><path d="M6 8v11h7M6 12h7"></path>`),
   transform: S(`<path d="M4 7h11M4 12h7M4 17h11M17 10l3 3-3 3M20 13h-6"></path>`),
   bookmark: S(`<path d="M6 3h12v18l-6-4-6 4z"></path>`),
+  trace: S(`<path d="M3 12h4l2.500-6.500 5 13L17 12h4"/>`),
   timeline: S(`<path d="M4 20V10M9 20V4M14 20v-8M19 20v-5"></path>`),
   merge: S(`<path d="M6 3v6a6 6 0 0 0 6 6h6M18 15l-3-3M18 15l-3 3M6 21v-6"></path>`),
   target: S(`<circle cx="12" cy="12" r="8"></circle><circle cx="12" cy="12" r="3"></circle><path d="M12 2v3M12 19v3M2 12h3M19 12h3"></path>`),

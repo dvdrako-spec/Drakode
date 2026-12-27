@@ -28,6 +28,10 @@ function get<K extends keyof Parts>(k: K): Parts[K] {
 }
 
 export const app = {
+  /** Falso mientras se montan las piezas: aún no hay pestañas ni conexiones que mirar. */
+  get ready() {
+    return !!parts;
+  },
   get ws() {
     return get("ws");
   },

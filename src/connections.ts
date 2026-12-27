@@ -8,7 +8,8 @@ import { addConns, replaceConns } from "./connstore";
 import { I } from "./icons";
 import { settings, update } from "./settings";
 import { SidePanel } from "./sidebar";
-import { ask, confirm, contextMenu, iconButton, MenuItem, modal, prompt, toast } from "./ui";
+import { chip, sideHead } from "./sidehead";
+import { ask, confirm, contextMenu, MenuItem, modal, prompt, toast } from "./ui";
 import { autoColor, CLIENT_COLORS } from "./group";
 import { basename, clear, errMsg, h, joinLocal, svg } from "./util";
 import { displayName } from "./names";
@@ -310,8 +311,7 @@ export class ConnPanel implements SidePanel {
   private checkEnd = new Map<string, number>();
   /** 2.1: filtro rápido del árbol (no se guarda: al reiniciar se ven todas). */
   private only: "" | "rdp" | "ssh" | "web" | "mxone" | "on" = "";
-  private onlyBtn!: HTMLElement;
-  private pinBtn!: HTMLElement;
+  private chips = h("div.side-chips", { role: "group", "aria-label": "Mostrar solo" });
 
   constructor() {
     panel = this;
@@ -371,37 +371,27 @@ export class ConnPanel implements SidePanel {
       const from = e.dataTransfer?.getData("text/drakode-folder");
       if (from) this.moveFolder(from, "");
     });
-    const add: HTMLElement = iconButton(I.plus, "Nueva conexión, carpeta, importar…", null, () => {
-      const r = add.getBoundingClientRect();
-      this.moreMenu(r.left, r.bottom + 4);
-    }, "icon-btn");
-    this.pinBtn = iconButton(I.pin, "", null, () => app.sidebar.pin(settings.treeAuto !== false), "icon-btn.pin-btn");
     onConnState(() => this.render());
     // Con el ratón encima no se mueve nada: se enseña la rama al salir.
     this.list.addEventListener("pointerleave", () => this.reveal());
     document.addEventListener("drakode-tab", () => this.follow());
+    this.renderChips();
     this.el = h("div.side-pane.conn-pane", null,
-      h("div.side-head", null, h("div.side-title", null, "Conexiones"), this.pinBtn, add),
-      h("div.filter-wrap", null, this.filter, (this.onlyBtn = iconButton(I.filter, "Mostrar solo…", null, () => {
-        const r = this.onlyBtn.getBoundingClientRect();
-        this.onlyMenu(r.left, r.bottom + 4);
-      }, "icon-btn.only-btn")), h("span.kbd-hint", { "aria-hidden": "true" }, "Ctrl K")),
+      h("div.side-top", null, sideHead(this.filter, "Nueva conexión, carpeta, importar…", (x, y) => this.moreMenu(x, y), "Ctrl K"), this.chips),
       this.list);
   }
 
-  private onlyMenu(x: number, y: number) {
-    const opts: [typeof this.only, string][] = [["", "Todas"], ["on", "Solo las conectadas"], ["rdp", "Solo escritorio remoto (RDP)"], ["ssh", "Solo SSH"], ["mxone", "Solo MX-ONE"], ["web", "Solo web"]];
-    contextMenu(x, y, [
-      { title: true, label: "Mostrar" },
-      ...opts.map(([k, label]) => ({ label: (this.only === k ? "✓ " : "　") + label, action: () => {
-        this.only = k;
-        this.onlyBtn.classList.toggle("on", !!k);
-        const tip = k ? `Filtro: ${label.toLowerCase()}` : "Mostrar solo…";
-        this.onlyBtn.dataset.tip = tip;
-        this.onlyBtn.setAttribute("aria-label", tip);
-        this.render();
-      } })),
-    ]);
+  /** Se ven al pulsar en el campo, y mientras haya uno puesto. */
+  private renderChips() {
+    clear(this.chips);
+    const opts: [typeof this.only, string, string][] = [["on", "Abiertas", "Solo las conectadas"], ["ssh", "SSH", "Solo SSH"], ["rdp", "RDP", "Solo escritorio remoto"], ["web", "Web", "Solo web"], ["mxone", "MX-ONE", "Solo MX-ONE"]];
+    this.chips.classList.toggle("on", !!this.only);
+    this.chips.append(...opts.map(([k, label, tip]) => chip(label, this.only === k, () => {
+      this.only = this.only === k ? "" : k;
+      this.renderChips();
+      this.render();
+      this.reveal();
+    }, tip)));
   }
 
   private passOnly(c: Conn): boolean {
@@ -491,12 +481,6 @@ export class ConnPanel implements SidePanel {
   }
 
   onShow() {
-    const pinned = settings.treeAuto === false;
-    const tip = pinned ? "Esconder el árbol al conectar" : "Dejar el árbol fijo";
-    this.pinBtn.classList.toggle("on", pinned);
-    this.pinBtn.dataset.tip = tip;
-    this.pinBtn.setAttribute("aria-label", tip);
-    this.pinBtn.setAttribute("aria-pressed", String(pinned));
     this.render();
     this.follow();
     this.reveal();
@@ -1162,6 +1146,7 @@ export class ConnPanel implements SidePanel {
       { label: "Papelera…", action: () => import("./trash").then((m) => m.openTrash()) },
       { separator: true, label: "" },
       { label: "Túneles…", action: () => openTunnels() },
+      { label: `${settings.treeAuto === false ? "✓ " : ""}Dejar el árbol fijo al conectar`, action: () => app.sidebar.pin(settings.treeAuto !== false) },
       { label: "Filas del árbol", items: ([["comfy", "Cómoda"], ["compact", "Compacta"]] as const).map(([k, l]) => ({ label: `${(settings.rowHeight || "comfy") === k ? "✓ " : ""}${l}`, action: () => { update({ rowHeight: k }); app.sidebar.setVisible(settings.sidebar); } })) },
       { label: "Árbol común del equipo…", action: () => import("./settingsview").then((m) => m.openSettings("conexiones")) },
       { label: "Generar una clave SSH…", action: () => import("./conndialog").then((m) => m.generateKey("drakode")) },

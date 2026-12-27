@@ -22,6 +22,7 @@ import { flushHistory } from "./cmdhistory";
 import { flushSettings, loadSettings, onSettingsChange, onSettingsReset, retrySettings, settings, settingsError } from "./settings";
 import { Sidebar } from "./sidebar";
 import { titlebar, Toolbar } from "./toolbar";
+import { onTunnels, tunnelCount } from "./tunnelspanel";
 import { ask, initTooltips, toast } from "./ui";
 import { errMsg, h } from "./util";
 import { TextTab, Workspace } from "./workspace";
@@ -117,6 +118,7 @@ async function main() {
     if (keys.includes("idleMinutes")) import("./idle").then((m) => m.startIdle());
     for (const t of ws.allTabs()) (t as { settingsReset?: (k: string[]) => void }).settingsReset?.(keys);
   });
+  onTunnels(() => sidebar.setTunnels(tunnelCount()));
   sidebar.setVisible(settings.sidebar);
   // 1.6: abre el último panel (por defecto, Conexiones) sin cambiar si estaba escondido.
   sidebar.setView(settings.sideView || "conns", false).catch(() => {});
