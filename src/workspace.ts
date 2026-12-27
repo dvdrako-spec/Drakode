@@ -534,6 +534,9 @@ export class Workspace {
     const prev = g.active;
     if (prev === t && g.content.firstChild) {
       this.focusGroup(g);
+      // El clic deja el teclado en la pestaña: se devuelve a la sesión.
+      if (t instanceof TextTab) g.view?.focus();
+      else (t as { focus?: () => void }).focus?.();
       return;
     }
     if (prev instanceof TextTab && g.view) prev.state = g.view.state;

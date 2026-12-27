@@ -350,6 +350,10 @@ body:not(.pres) .tb-present{display:none}
 .tb-more.show{display:flex}.tb-more:hover{background:var(--bg-hover)}.tb-more[aria-expanded=true]{background:var(--sel);color:var(--text)}
 .titlebar.crowded .tb-where{display:none}
 .tabbar.tight .tab.tab:not(.active){max-width:var(--tab-cap)}
+/* Con poco sitio, antes el nombre que «REC» o de qué servidor es. */
+.tabbar.tight .tab:not(.active) .tsub{display:none}
+.tabbar.tight .tab:not(.active) .trec{font-size:0;gap:0;padding:0;background:none}
+.tabbar.tight .tab:not(.active) .trec::before{background:var(--danger)}
 /* La × de las de fondo no ocupa sitio: sale encima al pasar el ratón. */
 .tb-tabs .tab:not(.active):not(.pinned){padding-right:9px}
 .tb-tabs .tab:not(.active):not(.pinned) .tclose{position:absolute;right:4px;top:50%;translate:0 -50%;display:none;visibility:visible;background:var(--panel)}

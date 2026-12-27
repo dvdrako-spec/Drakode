@@ -1007,7 +1007,7 @@ pub fn parse_quick(spec: &str) -> Option<(String, String, u16)> {
 pub async fn conn_quick(state: tauri::State<'_, Sftp>, spec: String) -> CmdResult<Conn> {
     let (user, host, port) = parse_quick(&spec).ok_or_else(|| E::msg("Escribe usuario@equipo (y si hace falta :puerto)"))?;
     let mut temp = lock(&state.temp);
-    if let Some(c) = temp.values().find(|c| c.host == host && c.user == user && c.port == port) {
+    if let Some(c) = temp.values().find(|c| c.protocol == default_protocol() && c.host == host && c.user == user && c.port == port) {
         return Ok(c.clone());
     }
     let name = if user.is_empty() { host.clone() } else { format!("{user}@{host}") };
@@ -1033,7 +1033,14 @@ pub async fn conn_quick(state: tauri::State<'_, Sftp>, spec: String) -> CmdResul
 #[tauri::command]
 pub async fn conn_temp(state: tauri::State<'_, Sftp>, mut conn: Conn) -> CmdResult<Conn> {
     if conn.id.trim().is_empty() {
-        conn.id = new_id();
+        // Repetir una conexión rápida no llena el árbol de filas iguales.
+        let same = |c: &&Conn| {
+            c.id.starts_with("rapida-") && c.protocol == conn.protocol && c.host == conn.host && c.port == conn.port && c.user == conn.user && c.url == conn.url
+        };
+        if let Some(c) = lock(&state.temp).values().find(same) {
+            return Ok(c.clone());
+        }
+        conn.id = format!("rapida-{}", new_id());
     }
     if conn.name.trim().is_empty() {
         conn.name = conn.host.clone();
@@ -1259,8 +1266,16 @@ pub async fn sftp_connected(state: tauri::State<'_, Sftp>) -> CmdResult<Vec<Stri
     Ok(map.iter().filter(|(_, l)| !l.handle.is_closed()).map(|(k, _)| k.clone()).collect())
 }
 
+/// Los fallos corrientes, en español y con las mismas palabras que en local
+/// ([`E::io`]): el servidor los manda en inglés y repetidos («código: texto»).
 fn sftp_err(path: &str, e: impl std::fmt::Display) -> E {
-    E::msg(format!("«{path}»: {e}"))
+    let e = e.to_string();
+    E::msg(match e.split_once(": ") {
+        Some(("Permission denied", _)) => format!("Sin permiso para «{path}»"),
+        Some(("No such file", _)) => format!("No existe «{path}»"),
+        Some((a, b)) if a.eq_ignore_ascii_case(b) => format!("«{path}»: {a}"),
+        _ => format!("«{path}»: {e}"),
+    })
 }
 
 /// Carpeta que contiene una ruta del servidor («/a/b/c» → «/a/b»).

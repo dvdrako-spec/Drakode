@@ -293,7 +293,7 @@ body.pres-web .pres-bar { bottom: 10px; }
 
 /* ---------- remates ---------- */
 :root.dark .main, :root.dark .side-main, :root.has-client .main { border: 0; }
-.tab .tsub { flex-shrink: 12; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tab .tsub { flex-shrink: 1000; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 body.pres .tab .tsub { display: none; }
 /* La dirección de una web es de verdad aunque el resto sea ficticio: no se lee salvo al escribir en ella. */
 body.demo .web-addr:not(:focus) { filter: blur(6px); }

@@ -76,6 +76,9 @@ export function titlebar(): { el: HTMLElement; tabs: HTMLElement; renderWhere: (
       h("button.close", { "aria-label": "Cerrar", onclick: () => win.close() }, svg(I.close)),
     ),
   );
+  // Como en cualquier ventana, sus botones no se quedan con el teclado: si no, lo que
+  // se escribe después de maximizar no llega a la sesión y Intro la vuelve a encoger.
+  el.querySelector(".winbtns")!.addEventListener("mousedown", (e) => e.preventDefault());
   el.addEventListener("dblclick", (e) => {
     if ((e.target as HTMLElement).hasAttribute("data-tauri-drag-region") || (e.target as HTMLElement).classList.contains("tabbar")) toggleMaximizeSafe();
   });

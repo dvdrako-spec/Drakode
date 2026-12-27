@@ -501,6 +501,8 @@ function schedulePeek(tabEl: HTMLElement, t: Tab, active: Tab | null) {
     peekEl.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - 316))}px`;
     peekEl.style.top = `${r.bottom + 6}px`;
     document.body.appendChild(peekEl);
+    // Al ponerse a escribir estorba: taparía lo de debajo hasta mover el ratón.
+    window.addEventListener("keydown", hidePeek, { capture: true, once: true });
   }, 550);
 }
 function hidePeek() {

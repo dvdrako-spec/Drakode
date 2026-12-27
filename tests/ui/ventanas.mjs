@@ -188,6 +188,40 @@ const tests = {
     assert.equal(await p.locator(".split-zones.show, .dnd-ghost").count(), 0);
   },
 
+  // Dividir arrastrando vuelve a pintar la barra a mitad: lo arrastrado ya no está
+  // en la página y Drakode se quedaba creyendo que seguía el arrastre, sin atajos.
+  async dividir() {
+    const p = wins.get("main");
+    over = "main";
+    const box = await p.locator(".rdp-tab, .term-tab").first().boundingBox();
+    await grab(p, tab(p, "Hospital"), box.x + box.width - 30, box.y + box.height / 2);
+    await p.mouse.up();
+    await until(async () => (await p.locator(".group").count()) === 2, "la ventana dividida");
+    assert.equal(await p.evaluate(() => document.body.matches(".tab-drag, .tab-over, .dnd-active")), false, "el arrastre ha terminado");
+    await p.keyboard.press("F11");
+    await p.waitForFunction(() => document.body.classList.contains("term-full"));
+    await p.keyboard.press("F11");
+    await p.waitForFunction(() => !document.body.classList.contains("term-full"));
+    // Y juntas otra vez, para lo que sigue.
+    const all = p.locator(".tab");
+    const b = await all.filter({ hasText: "Cliente Ejemplo" }).boundingBox();
+    await grab(p, all.filter({ hasText: "Hospital" }), b.x + 20, b.y + b.height / 2);
+    await p.mouse.up();
+    await until(async () => (await p.locator(".group").count()) === 1, "un solo panel");
+  },
+
+  // Ni el clic en la pestaña abierta ni los botones de la ventana se quedan el teclado.
+  async teclado() {
+    const p = wins.get("main");
+    const inTerm = () => p.waitForFunction(() => document.activeElement?.classList.contains("xterm-helper-textarea"));
+    await tab(p, "Hospital").click();
+    await inTerm();
+    await tab(p, "Hospital").click();
+    await inTerm();
+    await p.locator(".winbtns button").nth(1).click();
+    await inTerm();
+  },
+
   // Si la otra ventana se cierra justo al soltar, la sesión se queda donde estaba.
   async fallo() {
     const p = wins.get("main");

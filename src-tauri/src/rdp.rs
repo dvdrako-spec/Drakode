@@ -185,8 +185,9 @@ fn config(user: &str, password: &str, size: DesktopSize, look: Look) -> ironrdp_
         platform: if cfg!(windows) { MajorPlatformType::WINDOWS } else { MajorPlatformType::UNIX },
         enable_server_pointer: true,
         request_data: None,
-        // Solo en la prueba con xrdp: sin esto se queda en su pantalla de entrada.
-        autologon: cfg!(test),
+        // Como mstsc: en un equipo sin NLA, o con xrdp, entra con lo que ya se ha dado
+        // en vez de volver a pedir la contraseña en su pantalla de entrada.
+        autologon: true,
         enable_audio_playback: sound,
         enable_audio_capture: false,
         compression_type: None,

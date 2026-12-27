@@ -110,11 +110,9 @@ export class TerminalTab extends CustomTab {
   termId = 0;
   state: "connecting" | "open" | "closed" = "connecting";
   private ro: ResizeObserver;
-  private n: number;
   private logFile = "";
   /** Mientras se pega algo que ya se confirmó, no se vuelve a preguntar. */
   private guardOff = false;
-  private static count = 0;
   private hl = new OutputHighlighter(palette(isDark()));
   private decoder = new TextDecoder("utf-8");
   private flushTimer: number | undefined;
@@ -146,7 +144,6 @@ export class TerminalTab extends CustomTab {
 
   constructor(public conn: Conn, public mode: TermMode = "ssh", public tailPath = "", private cwd = "", readonly admin = false) {
     super();
-    this.n = ++TerminalTab.count;
     this.term = new Terminal({
       fontFamily: '"JetBrains Mono Variable", "JetBrains Mono", "Cascadia Mono", Consolas, monospace',
       fontSize: termFont(),
@@ -303,7 +300,10 @@ export class TerminalTab extends CustomTab {
   }
 
   title() {
-    if (this.mode === "local") return `PowerShell${this.n > 1 ? ` (${this.n})` : ""}`;
+    if (this.mode === "local") {
+      const i = app.ws.allTabs().filter((t) => t instanceof TerminalTab && t.mode === "local").indexOf(this);
+      return `PowerShell${i > 0 ? ` (${i + 1})` : ""}`;
+    }
     if (this.mode === "tail") return `En directo · ${basename(this.tailPath)}`;
     const same = app.ws.allTabs().filter((t) => t instanceof TerminalTab && t.mode === "ssh" && t.conn.id === this.conn.id);
     const i = same.indexOf(this);
@@ -452,7 +452,7 @@ export class TerminalTab extends CustomTab {
       items.push({ separator: true, label: "" });
       items.push({ label: "Comandos guardados…", action: () => this.cmdsPopover(null) });
       items.push({ label: "Escribir la contraseña (Bitwarden)", key: "Ctrl+Mayús+P", action: () => this.typeSecret() });
-      items.push({ label: "Abrir SFTP de esta conexión", key: "Ctrl+E", action: () => import("./filestab").then((m) => m.openFiles(this.conn.id)) });
+      items.push({ label: "Abrir SFTP de esta conexión", action: () => import("./filestab").then((m) => m.openFiles(this.conn.id)) });
       items.push({ label: "Túneles…", action: () => import("./tunnelspanel").then((m) => m.openTunnels(this.conn)) });
     }
     items.push(...this.watchItems());
@@ -598,6 +598,8 @@ export class TerminalTab extends CustomTab {
       api.termResize(this.termId, this.term.cols, this.term.rows).catch(() => {});
     });
     this.group?.renderTabs();
+    // La barra de arriba se pintó antes de tener la sesión: la daba por desconectada.
+    app.ws.changed();
   }
 
   /** 1.7: escribe la contraseña de la conexión (Bitwarden o la escrita al conectar) sin enseñarla. */
@@ -1409,7 +1411,7 @@ export class TerminalTab extends CustomTab {
   tabMenuTop(): MenuItem[] {
     if (this.mode !== "ssh") return [];
     return [
-      { label: "Abrir en Archivos (SFTP)", key: "Ctrl+E", action: () => import("./filestab").then((m) => m.openFiles(this.conn.id)) },
+      { label: "Abrir en Archivos (SFTP)", action: () => import("./filestab").then((m) => m.openFiles(this.conn.id)) },
       { label: this.conn.tunnels?.length ? `Túneles (${this.conn.tunnels.length})…` : "Túneles…", action: () => import("./tunnelspanel").then((m) => m.openTunnels(this.conn)) },
       { label: "Abrir la web de gestión", action: () => import("./connections").then((m) => m.mgmtWebItem(this.conn).action?.()) },
     ];

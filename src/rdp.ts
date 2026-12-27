@@ -21,7 +21,7 @@ import { CustomTab, QuickAction, StatusItem } from "./workspace";
 import type { SessionRef } from "./tabs";
 let bwMod: typeof import("./bwkey") | null = null;
 import("./bwkey").then((m) => (bwMod = m));
-import { markFailed, markOk } from "./connstate";
+import { changed as connChanged, markFailed, markOk } from "./connstate";
 import { accessHost, askAccess, offerSave, syncOnce } from "./access";
 import { FilesBar, pickText, RdpSound } from "./rdpextra";
 import { findRoute, hopConn, hopOf, openHop, otherClient } from "./route";
@@ -269,6 +269,7 @@ export class RdpTab extends CustomTab {
     setTimeout(() => this.canvas.focus(), 0);
     this.onResize();
   }
+  focus = () => this.canvas.focus();
   onHide() {
     this.releaseAll();
     clearInterval(this.clipTimer);
@@ -501,6 +502,9 @@ export class RdpTab extends CustomTab {
         if (e.kind === "connected" && this.group?.active === this) flyToTab(this.overlay.querySelector(".fx-mark svg"), this.id);
         this.hideOverlay();
         if (e.kind === "connected") {
+          // Tras escribir la contraseña el teclado se quedaba sin dueño: lo que se
+          // tecleaba no llegaba al equipo hasta hacer clic en su pantalla.
+          if (this.group?.active === this && app.ws.active === this && (document.activeElement === document.body || !document.activeElement)) this.canvas.focus();
           this.islaEnd();
           islaUncut(this, this.shortName());
           if (!back) islaFlash({ icon: I.check, tone: "ok", title: `${this.shortName()}, dentro`, sub: `${((performance.now() - this.t0) / 1000).toFixed(1).replace(".", ",")} s` });
@@ -570,6 +574,7 @@ export class RdpTab extends CustomTab {
     this.group?.renderTabs();
     app.ws.renderStatus();
     app.ws.changed();
+    connChanged();
   }
 
   private showOverlay(text: string, withCancel = false) {
@@ -646,6 +651,9 @@ export class RdpTab extends CustomTab {
     const k = Math.min(r.width / this.dw, r.height / this.dh);
     this.canvas.style.width = `${Math.floor(this.dw * k)}px`;
     this.canvas.style.height = `${Math.floor(this.dh * k)}px`;
+    // Centrado puede caer a medio píxel y se ve todo borroso: se lleva al entero.
+    const px = (free: number) => (Math.round((free / 2) * devicePixelRatio) / devicePixelRatio - free / 2).toFixed(3);
+    this.canvas.style.translate = `${px(r.width - Math.floor(this.dw * k))}px ${px(r.height - Math.floor(this.dh * k))}px`;
   }
 
   private draw(buf: ArrayBuffer) {

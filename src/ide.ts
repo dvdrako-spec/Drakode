@@ -11,7 +11,7 @@ import { api } from "./api";
 import { app } from "./app";
 import { formatJson, formatXml } from "./lint";
 import { extra, settings } from "./settings";
-import { ask, toast } from "./ui";
+import { toast } from "./ui";
 import { dirname, errCode, errMsg, isWin } from "./util";
 import type { TextTab } from "./tabs";
 
@@ -67,7 +67,7 @@ const INSTALL_HINT: Record<string, string> = {
 };
 
 /** Ofrece (una vez por sesión) descargar o instalar lo que falta. */
-async function offerTool(tool: string) {
+function offerTool(tool: string) {
   if (offered.has(tool)) return;
   offered.add(tool);
   const dl: Record<string, string> = { shellcheck: "shellcheck", shfmt: "shfmt", rust: "rust-analyzer" };
@@ -76,18 +76,20 @@ async function offerTool(tool: string) {
     toast(`Para esto hace falta ${name}. Instálalo y vuelve a abrir el archivo.`, "info", 7000);
     return;
   }
-  const r = await ask("Falta una herramienta", `Para esto Drakode usa ${name}, que no está instalado. ¿Lo descargo de su página oficial de GitHub a la carpeta de herramientas de Drakode?`,
-    [{ label: "Ahora no", value: "no" }, { label: "Descargar", value: "yes", primary: true }], "no");
-  if (r !== "yes") return;
-  try {
-    toast(`Descargando ${name}…`);
-    await api.ideToolInstall(dl[tool]);
-    missing.delete(tool);
-    toast(`${name} instalado`);
-    app.ws.groups.forEach((g) => g.view && forceLinting(g.view));
-  } catch (e) {
-    toast(errMsg(e), "error", 8000);
-  }
+  const install = async () => {
+    try {
+      toast(`Descargando ${name}…`);
+      await api.ideToolInstall(dl[tool]);
+      missing.delete(tool);
+      toast(`${name} instalado`);
+      app.ws.groups.forEach((g) => g.view && forceLinting(g.view));
+    } catch (e) {
+      toast(errMsg(e), "error", 8000);
+    }
+  };
+  // Un aviso y no un diálogo: sale solo al abrir el archivo, mientras se escribe,
+  // y se comía las teclas (un Intro ponía a descargar).
+  toast(`Para esto hace falta ${name}, que no está instalado`, "info", 9000, ["Descargar de GitHub", install]);
 }
 
 // ---------- ShellCheck ----------

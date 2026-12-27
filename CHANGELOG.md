@@ -5,6 +5,22 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ## [Sin publicar]
 
+### Cambiado
+- Escritorio remoto: en los equipos sin NLA y con xrdp entra con la contraseña que ya se ha dado, sin volver a pedirla en su pantalla de entrada.
+
+### Corregido
+- Al dividir la ventana arrastrando una pestaña, Drakode podía quedarse creyendo que se seguía arrastrando: dejaban de ir los atajos y en otra ventana salía «Suelta para traer…» todo el rato.
+- Lo que se escribe llega siempre a la sesión: después de maximizar, de hacer clic en la pestaña abierta y de dar la contraseña de un escritorio remoto había que volver a hacer clic.
+- Al abrir un script sin ShellCheck instalado salía una pregunta que se comía lo que se estaba escribiendo. Ahora es un aviso con su botón.
+- La miniatura de una pestaña se quita al escribir.
+- Escritorio remoto: con algunos tamaños de ventana la imagen se veía algo borrosa.
+- En una ventana separada, la sesión salía como desconectada y el contador marcaba 0.
+- La ventana sin maximizar ya no se abre con la parte de abajo detrás de la barra de Windows.
+- Con poco sitio, las pestañas enseñan su nombre y no solo «REC».
+- Árbol: el escritorio remoto conectado sale en verde, y repetir una conexión rápida ya no deja filas iguales.
+- Archivos: los errores del servidor salen en español, y las carpetas de compatibilidad de Windows («Configuración local», «Cookies»…) ya no salen si no se enseñan los ocultos.
+- El menú de la terminal ya no promete Ctrl+E, que en la terminal es del equipo.
+
 ## [2.7.1] - 2026-12-26
 
 ### Añadido
