@@ -9,6 +9,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 - Escritorio remoto: en los equipos sin NLA y con xrdp entra con la contraseña que ya se ha dado, sin volver a pedirla en su pantalla de entrada.
 
 ### Corregido
+- Escribiendo muy rápido en una terminal o en un escritorio remoto, alguna letra podía llegar cambiada de orden. Ahora llegan siempre como se teclearon.
 - Al dividir la ventana arrastrando una pestaña, Drakode podía quedarse creyendo que se seguía arrastrando: dejaban de ir los atajos y en otra ventana salía «Suelta para traer…» todo el rato.
 - Lo que se escribe llega siempre a la sesión: después de maximizar, de hacer clic en la pestaña abierta y de dar la contraseña de un escritorio remoto había que volver a hacer clic.
 - Al abrir un script sin ShellCheck instalado salía una pregunta que se comía lo que se estaba escribiendo. Ahora es un aviso con su botón.

@@ -62,6 +62,15 @@ const common = {
     // PowerShell 5 escribe en UTF-16.
     await wait("la orden en la consola", () => existsSync(f) && readFileSync(f).toString("latin1").replace(/\0/g, "").includes("hola"));
   },
+  // Cada tecla es una llamada a Rust: si se adelantan, «largo» llega como «lagro».
+  async "escribir muy rápido no cambia las letras de orden"() {
+    const f = join(home, "orden.txt");
+    const line = "abcdefghijklmnopqrstuvwxyz0123456789".repeat(2);
+    for (let i = 0; i < 20; i++) await d.type(`echo ${line} >> "${f}"\n`);
+    const read = () => (existsSync(f) ? readFileSync(f).toString("latin1").replace(/[^a-z0-9\n]/g, "").split("\n").filter(Boolean) : []);
+    await wait("las 20 líneas", () => read().length >= 20);
+    assert.deepEqual(read().filter((l) => l !== line), []);
+  },
   // Lo que se escribe tiene que llegar a la sesión después de tocar la ventana.
   async "el teclado vuelve a la sesión"() {
     await d.click(".tab.active");
