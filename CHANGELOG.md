@@ -5,6 +5,9 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ## [Sin publicar]
 
+### Añadido
+- PC-Regen de una MX-ONE con un botón: lanza en segundo plano los scripts que genera el PC-Regen de Mitel, baja el zip a la carpeta del cliente y recuerda qué scripts usa cada centralita. Si se corta la conexión, la recogida sigue y se baja al volver.
+
 ## [2.7.1] - 2026-12-26
 
 ### Añadido

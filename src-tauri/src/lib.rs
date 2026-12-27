@@ -18,6 +18,7 @@ mod localfiles;
 mod logs;
 mod material;
 mod ocr;
+mod pcregen;
 mod profiles;
 mod pruebas;
 mod rdm;
@@ -495,6 +496,12 @@ pub fn run() {
             sync::sync_plan,
             sync::sync_apply,
             backup::config_backup,
+            pcregen::pcregen_sets,
+            pcregen::pcregen_add,
+            pcregen::pcregen_look,
+            pcregen::pcregen_start,
+            pcregen::pcregen_stop,
+            pcregen::pcregen_fetch,
             sftp::conn_delete,
             sftp::sftp_test,
             sftp::sftp_connect,
