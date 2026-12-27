@@ -77,6 +77,41 @@ jobs:
           name: ronda-windows
           path: capturas
 
+  # La misma ronda en Linux: ahí están el SSH y los cortes. En la 24.04, donde
+  # funciona su controlador de WebKit.
+  ronda-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: Dependencias
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev xvfb openbox webkit2gtk-driver dbus-x11
+      - name: Servidor SSH de prueba
+        run: bash .github/scripts/sshd-prueba.sh
+      - name: Compilar
+        run: |
+          npm ci
+          npx tauri build --debug --no-bundle
+      - name: Ronda por la app en Linux
+        env:
+          DRAKODE_TEST_LOG: "1"
+        run: xvfb-run -a -s "-screen 0 1400x900x24" dbus-run-session -- bash -c 'openbox & sleep 1; node tests/real/ronda.mjs capturas'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ronda-linux
+          path: capturas
+
   # Prueba SFTP de verdad (antes solo a mano con #[ignore]): se levanta un
   # servidor OpenSSH en Linux con contraseña y con clave ed25519 protegida.
   sftp-real:
@@ -111,23 +146,6 @@ jobs:
         env:
           DRAKODE_TEST_SQL_PASS: Prueba-2026x
         run: xvfb-run -a cargo test --lib -- --ignored --nocapture --test-threads=1 _real
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - name: Ronda por la app en Linux
-        run: |
-          # Cambió de nombre en Ubuntu 26.04.
-          sudo apt-get install -y -q openbox webkitgtk-webdriver || sudo apt-get install -y -q openbox webkit2gtk-driver
-          npm ci
-          npx tauri build --debug --no-bundle
-          xvfb-run -a -s "-screen 0 1400x900x24" bash -c 'openbox & sleep 1; node tests/real/ronda.mjs capturas'
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: ronda-linux
-          path: capturas
 
       # Los tipos de src/bindings salen de Rust (ts-rs): si alguien cambia una
       # estructura y no los regenera con `cargo test`, la CI lo dice.

@@ -1,6 +1,6 @@
 // Maneja el Drakode de verdad (el programa compilado, con Rust detrás), no la
 // interfaz con un backend simulado como tests/ui.
-// - Linux: WebKitWebDriver (paquete webkitgtk-webdriver, antes webkit2gtk-driver).
+// - Linux: WebKitWebDriver (paquete webkit2gtk-driver).
 // - Windows: WebView2 por CDP con Playwright. El puerto lo abre lib.rs con
 //   DRAKODE_TEST_CDP, y solo si se compila con --debug; el publicado no.
 // Los clics y las teclas entran como los de una persona, no con el.click().
@@ -11,6 +11,8 @@ import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/** DRAKODE_TEST_LOG=1: enseña lo que dicen Drakode y su controlador. */
+const E_LOG = process.env.DRAKODE_TEST_LOG ? "inherit" : "ignore";
 const WIN = process.platform === "win32";
 const KEYS = {
   Control: "\uE009", Shift: "\uE008", Alt: "\uE00A", Enter: "\uE007", Escape: "\uE00C", Tab: "\uE004", Backspace: "\uE003", Delete: "\uE017",
@@ -158,12 +160,12 @@ export async function launch(home, { port = 4444 } = {}) {
     throw new Error(`Drakode no abre su ventana en 30 s: ${alive}; páginas: ${list}`);
   }
   const env = { ...process.env, HOME: home, XDG_CONFIG_HOME: join(home, ".config"), XDG_DATA_HOME: join(home, ".local/share"), XDG_CACHE_HOME: join(home, ".cache"), TAURI_AUTOMATION: "true", TAURI_WEBVIEW_AUTOMATION: "true", LANG: "es_ES.UTF-8" };
-  const child = spawn("WebKitWebDriver", [`--port=${port}`], { env, stdio: "ignore", detached: true });
+  const child = spawn("WebKitWebDriver", [`--port=${port}`], { env, stdio: E_LOG, detached: true });
   const stop = () => { try { process.kill(-child.pid); } catch { /* ya no está */ } };
   child.unref();
   const base = `http://127.0.0.1:${port}`;
   for (let i = 0; i < 50; i++) { if (await fetch(`${base}/status`).then((r) => r.ok, () => false)) break; await sleep(100); }
-  const r = await (await fetch(`${base}/session`, { method: "POST", body: JSON.stringify({ capabilities: { alwaysMatch: { "webkitgtk:browserOptions": { binary: exe(), args: [] } } } }) })).json();
+  const r = await (await fetch(`${base}/session`, { method: "POST", signal: AbortSignal.timeout(60000), body: JSON.stringify({ capabilities: { alwaysMatch: { "webkitgtk:browserOptions": { binary: exe(), args: [] } } } }) })).json();
   if (!r.value?.sessionId) { stop(); throw new Error(`Drakode no arranca: ${JSON.stringify(r.value)}`); }
   return new WebKit(base, r.value.sessionId, stop);
 }
