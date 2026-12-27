@@ -1,4 +1,5 @@
 // Llamadas al backend en Rust.
+import { inOrder } from "./enorden";
 import { invoke as rawInvoke } from "@tauri-apps/api/core";
 
 /** Llamadas que tardan más de esto se anotan en el registro de diagnóstico. */
@@ -278,7 +279,7 @@ export const api = {
     invoke<void>("rdp_open", { host, port, user, name, monitor, full }),
   rdpConnect: (connId: string, password: string | null, accept: string | null, opts: { width: number; height: number; scale: number; lowBandwidth?: boolean; sound?: boolean }, frames: import("@tauri-apps/api/core").Channel<ArrayBuffer>, sound: import("@tauri-apps/api/core").Channel<ArrayBuffer>) =>
     invoke<number>("rdp_connect", { connId, password, accept, opts, frames, sound }),
-  rdpInput: (id: number, events: RdpInput[]) => rawInvoke<void>("rdp_input", { id, events }),
+  rdpInput: inOrder<RdpInput[]>((id, events) => rawInvoke<void>("rdp_input", { id, events }), (a, b) => [...a, ...b]),
   rdpResize: (id: number, width: number, height: number, scale: number) => invoke<void>("rdp_resize", { id, width, height, scale }),
   rdpClipboard: (id: number, force = false) => invoke<void>("rdp_clipboard", { id, force }),
   /** 2.5: traer los archivos copiados en el servidor (o parar). */
@@ -317,7 +318,7 @@ export const api = {
   webLoginState: (label: string) => invoke<"form" | "none" | "unknown">("web_login_state", { label }),
   webCapture: (label: string) => invoke<string>("web_capture", { label }),
   webPing: (connId: string, via: string | null, url: string) => rawInvoke<boolean>("web_ping", { connId, via, url }),
-  termWrite: (id: number, data: string) => invoke<void>("term_write", { id, data }),
+  termWrite: inOrder<string>((id, data) => invoke<void>("term_write", { id, data }), (a, b) => a + b),
   termResize: (id: number, cols: number, rows: number) => invoke<void>("term_resize", { id, cols, rows }),
   /** Pausa la salida de la terminal mientras cambia de ventana. */
   termHold: (id: number, on: boolean) => invoke<void>("term_hold", { id, on }),
