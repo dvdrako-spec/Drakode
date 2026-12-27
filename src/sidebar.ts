@@ -1,22 +1,29 @@
 // Barra lateral: explorador de la carpeta local o de la carpeta del servidor.
 import { writeClip } from "./clip";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { api, Entry } from "./api";
+import { api, Conn, Entry } from "./api";
 import { app } from "./app";
 import { refreshChrome } from "./chrome";
 import { I } from "./icons";
 import { addRecent, extra, recents, removeRecent, settings, update } from "./settings";
 import { confirm, contextMenu, iconButton, MenuItem, prompt, toast } from "./ui";
 import { basename, clear, dirname, errMsg, fmtSize, h, joinLocal, joinRemote, remoteParent, svg } from "./util";
+import type { Tab } from "./tabs";
 import { looksLikeLog } from "./workspace";
 import { commands } from "./commands";
 import { fileIcon, folderIcon } from "./fileicon";
+import type { FolderSearchPanel } from "./foldersearch";
+import { displayName } from "./names";
+import { clientName, shortName } from "./route";
+import { chip, sideHead } from "./sidehead";
+import { pieces, treeWords } from "./treefind";
 
 type Root =
   | { kind: "none" }
   | { kind: "local"; path: string }
   | { kind: "remote"; connId: string; connName: string; path: string };
 
+/** «search» es Archivos buscando por contenido. */
 export type SideView = "files" | "search" | "snippets" | "conns";
 
 /** Un panel de la barra lateral que no es el explorador. */
@@ -49,17 +56,37 @@ export class Sidebar {
   private paneHost: HTMLElement;
   private panels = new Map<SideView, SidePanel>();
 
+  /** Archivos: se busca por nombre o por contenido con el mismo campo. */
+  private byContent = false;
+  private content: FolderSearchPanel | null = null;
+  private chips = h("div.side-chips", { role: "group", "aria-label": "Buscar por" });
+  private searchTimer = 0;
+  /**
+   * Con una sesión SSH delante, Archivos enseña su carpeta. Aquí se guarda lo
+   * que había abierto (la carpeta del PC), para volver a ello al cambiar de pestaña.
+   */
+  private own: { root: Root; nodes: Node[] } | null = null;
+  /** Equipo y carpeta que ya se han enseñado: hasta que cambien, manda lo que se navegue a mano. */
+  private seen = "";
+  /** No se ha podido leer la carpeta del equipo. */
+  private trouble = "";
+
   constructor() {
     this.head = h("div.side-head");
     this.sub = h("div.side-sub");
-    this.filterInput = h("input.side-filter", { placeholder: "Filtrar archivos", "aria-label": "Filtrar archivos", style: { display: "none" } }) as HTMLInputElement;
-    this.filterInput.addEventListener("input", () => this.renderTree());
+    this.filterInput = h("input.side-filter", { placeholder: "Buscar en estos archivos", "aria-label": "Buscar en estos archivos", spellcheck: false }) as HTMLInputElement;
+    this.filterInput.addEventListener("input", () => {
+      this.renderChips();
+      if (!this.byContent) return this.renderTree();
+      clearTimeout(this.searchTimer);
+      this.searchTimer = window.setTimeout(() => this.content?.search(), 450);
+    });
     this.filterInput.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") {
-        this.filterInput.value = "";
-        this.filterInput.style.display = "none";
-        this.renderTree();
-      }
+      if (e.key === "Enter" && this.byContent) this.content?.search();
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      this.filterInput.value = "";
+      this.searchBy(false).catch(() => {});
     });
     this.tree = h("nav.tree", { "aria-label": "Explorador" });
     this.tree.addEventListener("contextmenu", (e) => {
@@ -68,7 +95,12 @@ export class Sidebar {
         this.folderMenu(null, e.clientX, e.clientY);
       }
     });
-    this.explorerEl = h("div.side-pane", null, this.head, this.sub, this.filterInput, this.tree);
+    this.explorerEl = h("div.side-pane.files-pane", null,
+      h("div.side-top", null, sideHead(this.filterInput, "Nuevo, abrir…", (x, y) => this.plusMenu(x, y)), this.chips),
+      this.head, this.sub, this.tree);
+    document.addEventListener("drakode-tab", () => this.followSession());
+    // El «cd» de la terminal también se sigue, solo mientras se está viendo.
+    window.setInterval(() => { if (this.own) this.followSession(); }, 2000);
     // Barra de actividad: una columna estrecha de iconos que siempre se ve.
     this.switcher = h("nav.activity", { role: "tablist", "aria-label": "Paneles", "aria-orientation": "vertical" });
     this.paneHost = h("div.side-host", null, this.explorerEl);
@@ -119,6 +151,7 @@ export class Sidebar {
     this.el.classList.toggle("dock", on && app.ws.active?.connKindOf?.() === "web");
     this.renderSwitcher();
     if (on && this.view === "conns") this.connsChanged();
+    if (on) this.followSession();
   }
   /** Lo llama la barra de arriba con cada cambio de pestaña. */
   sync() {
@@ -138,13 +171,19 @@ export class Sidebar {
     this.connsChanged();
   }
 
+  private tunnels = { on: 0, bad: 0 };
+  setTunnels(n: { on: number; bad: number }) {
+    if (n.on === this.tunnels.on && n.bad === this.tunnels.bad) return;
+    this.tunnels = n;
+    this.renderSwitcher();
+  }
+
   private renderSwitcher() {
     clear(this.switcher);
     // 1.6 (opción A): conexiones primero; clic en el icono activo esconde el panel (Ctrl+B).
     const views: [SideView, string, string, string][] = [
       ["conns", I.servers, "Conexiones (clic otra vez: esconder)", "Ctrl+B"],
-      ["files", I.openFile, "Explorador de archivos", "Ctrl+Mayús+E"],
-      ["search", I.folderSearch, "Buscar en la carpeta", "Ctrl+Mayús+F"],
+      ["files", I.openFile, "Archivos y buscar en ellos", "Ctrl+Mayús+E"],
       ["snippets", I.snippet, "Fragmentos y plantillas", "Ctrl+Mayús+I"],
     ];
     for (const [v, icon, label, key] of views) {
@@ -156,6 +195,11 @@ export class Sidebar {
       if (this.view === v) b.classList.add("current");
       this.switcher.appendChild(b);
     }
+    // Abren una pestaña, no un panel: van aparte.
+    const { on, bad } = this.tunnels;
+    const tun = iconButton(I.tunnel, bad ? `Túneles: ${bad} no ${bad === 1 ? "llega" : "llegan"}` : on ? `Túneles: ${on} ${on === 1 ? "encendido" : "encendidos"}` : "Túneles", null, () => import("./tunnelspanel").then((m) => m.openTunnels()), "act");
+    if (on || bad) tun.appendChild(h(`i.act-dot${bad ? ".bad" : ""}`));
+    this.switcher.append(h("div.act-gap"), tun, iconButton(I.trace, "Analizar una traza SIP…", null, () => import("./trazas").then((m) => m.pickTrace()), "act"));
     this.switcher.appendChild(h("div.act-spacer"));
     this.switcher.appendChild(iconButton(I.settings, "Ajustes", "Ctrl+,", () => import("./settingsview").then((m) => m.openSettings()), "act"));
   }
@@ -186,16 +230,19 @@ export class Sidebar {
       this.setVisible(true);
     }
     if (show && this.away) this.peek(true);
+    const find = v === "search";
+    if (find) v = "files";
     this.view = v;
     if (settings.sideView !== v) update({ sideView: v });
     if (v === "files") {
       clear(this.paneHost);
       this.paneHost.appendChild(this.explorerEl);
+      this.followSession();
+      if (find && show) await this.searchBy(true);
     } else {
       let p = this.panels.get(v);
       if (!p) {
-        if (v === "search") p = new (await import("./foldersearch")).FolderSearchPanel();
-        else if (v === "snippets") p = new (await import("./snippets")).SnippetsPanel();
+        if (v === "snippets") p = new (await import("./snippets")).SnippetsPanel();
         else p = new (await import("./connections")).ConnPanel();
         // Si se pidió dos veces mientras se cargaba, vale la primera.
         p = this.panels.get(v) || p;
@@ -234,8 +281,134 @@ export class Sidebar {
     if (this.root.kind === "remote" && this.root.connId === connId) setTimeout(() => this.refresh(), 1500);
   }
 
+  /** La carpeta abierta de este PC, aunque ahora se vea la de un equipo. */
   localRoot(): string | null {
-    return this.root.kind === "local" ? this.root.path : null;
+    const r = this.own ? this.own.root : this.root;
+    return r.kind === "local" ? r.path : null;
+  }
+
+  // ----- buscar: por nombre o por contenido -----
+
+  private async searchBy(content: boolean) {
+    if (content && !this.content) {
+      const m = await import("./foldersearch");
+      this.content ||= new m.FolderSearchPanel(this.filterInput);
+      this.explorerEl.appendChild(this.content.el);
+    }
+    this.byContent = content;
+    this.explorerEl.classList.toggle("by-content", content);
+    this.renderChips();
+    if (content) this.content!.onShow();
+    else this.renderTree();
+    if (content) {
+      this.filterInput.focus();
+      this.filterInput.select();
+    }
+  }
+
+  private renderChips() {
+    clear(this.chips);
+    const c = this.byContent ? this.content : null;
+    this.chips.classList.toggle("on", this.byContent || !!this.filterInput.value);
+    const flip = (k: "opts" | "repl") => { c?.toggle(k); this.renderChips(); };
+    this.chips.append(
+      chip("Nombre", !c, () => { this.searchBy(false); this.filterInput.focus(); }),
+      chip("Contenido", !!c, () => this.searchBy(true), "Dentro de los archivos (Ctrl+Mayús+F)"));
+    if (c) this.chips.append(h("span.grow"), chip("Opciones", c.show.opts || c.tuned(), () => flip("opts")), chip("Reemplazar", c.show.repl, () => flip("repl")));
+  }
+
+  private plusMenu(x: number, y: number) {
+    const open = this.root.kind !== "none";
+    contextMenu(x, y, [
+      ...(open ? [
+        { label: "Nuevo archivo…", action: () => this.newEntry(null, false) },
+        { label: "Nueva carpeta…", action: () => this.newEntry(null, true) },
+        { label: "Plegar todas las carpetas", action: () => this.collapseAll() },
+        { separator: true, label: "" },
+      ] : []),
+      { label: "Abrir archivo…", key: "Ctrl+O", action: () => commands.openFile() },
+      { label: "Abrir carpeta de este PC…", key: "Ctrl+Mayús+O", action: () => this.pickFolder() },
+    ]);
+  }
+
+  // ----- la carpeta del equipo que hay delante -----
+
+  /** La sesión SSH de delante y su carpeta, si está abierta. */
+  private front(): { conn: Conn; dir: string; still: boolean } | null {
+    if (!app.ready) return null;
+    const t = app.ws.active as (Tab & { cwdNow?(): string | null; atPromptLine?(): boolean }) | null | undefined;
+    const dir = t?.cwdNow?.();
+    const conn = dir != null ? t!.tabConn() : null;
+    return conn ? { conn, dir: dir!, still: !!t!.atPromptLine?.() } : null;
+  }
+
+  private followSession() {
+    if (!app.ready || this.view !== "files" || (this.hiddenNow() && !this.el.classList.contains("peek"))) return;
+    const f = this.front();
+    if (!f) {
+      // Un archivo suyo abierto sigue siendo «estar en ese equipo».
+      const t = app.ws.active;
+      const id = t && "source" in t ? (t.source as { connId?: string }).connId : t?.tabConn()?.id;
+      if (this.own && !(this.root.kind === "remote" && id === this.root.connId)) this.leaveSession();
+      return;
+    }
+    const key = `${f.conn.id}|${f.dir}`;
+    if (key === this.seen) return;
+    // A mitad de un comando, lo que parece una ruta puede ser de lo que imprime.
+    if (this.seen.startsWith(`${f.conn.id}|`) && !f.still) return;
+    this.showSession(f.conn, f.dir, key).catch(() => {});
+  }
+
+  private async showSession(c: Conn, dir: string, key: string) {
+    const same = this.seen.startsWith(`${c.id}|`);
+    this.seen = key;
+    this.own ||= { root: this.root, nodes: this.nodes };
+    const who = clientName(c);
+    const r: Root = { kind: "remote", connId: c.id, connName: who ? `${shortName(c)} de ${displayName(who)}` : displayName(c.name), path: dir };
+    this.root = r;
+    this.nodes = [];
+    this.trouble = "Leyendo…";
+    if (!this.byContent && !same) this.filterInput.value = "";
+    const seq = ++this.loadSeq;
+    this.render();
+    const mine = () => seq === this.loadSeq && this.root === r;
+    try {
+      const { home } = await api.sftpConnect(c.id);
+      if (!mine()) return;
+      if (r.path === "~" || r.path.startsWith("~/")) r.path = home.replace(/\/$/, "") + r.path.slice(1) || "/";
+      let list = await this.list(r.path).catch(() => null);
+      if (!list && mine()) {
+        r.path = home || "/";
+        list = await this.list(r.path);
+      }
+      if (!mine()) return;
+      this.trouble = "";
+      this.nodes = (list || []).map((e) => ({ entry: e, children: null, open: false, depth: 0 }));
+    } catch (e) {
+      if (!mine()) return;
+      this.trouble = `No se pueden leer sus archivos: ${errMsg(e)}`;
+    }
+    this.render();
+  }
+
+  /** Vuelve a lo que había abierto antes. */
+  private leaveSession() {
+    if (!this.own) return;
+    this.loadSeq++;
+    this.root = this.own.root;
+    this.nodes = this.own.nodes;
+    this.own = null;
+    this.seen = "";
+    this.trouble = "";
+    if (!this.byContent) this.filterInput.value = "";
+    this.render();
+  }
+
+  /** Se abre otra cosa a mano: lo de antes ya no hace falta. */
+  private take(root: Root) {
+    this.own = null;
+    this.trouble = "";
+    this.root = root;
   }
 
   setVisible(v: boolean) {
@@ -246,14 +419,14 @@ export class Sidebar {
   }
 
   async openLocalFolder(path: string) {
-    this.root = { kind: "local", path };
+    this.take({ kind: "local", path });
     addRecent({ path, kind: "folder" });
     await this.load();
     refreshChrome();
   }
 
   async openRemoteFolder(connId: string, connName: string, path: string) {
-    this.root = { kind: "remote", connId, connName, path };
+    this.take({ kind: "remote", connId, connName, path });
     addRecent({ path, kind: "remote-folder", connId, connName });
     await this.load();
     refreshChrome();
@@ -265,6 +438,7 @@ export class Sidebar {
   }
 
   close() {
+    if (this.own) return this.leaveSession();
     this.loadSeq++;
     this.root = { kind: "none" };
     this.nodes = [];
@@ -293,6 +467,7 @@ export class Sidebar {
     try {
       const list = await this.list(r.path);
       if (seq !== this.loadSeq || this.root !== r) return false;
+      this.trouble = "";
       this.nodes = list.map((e) => ({ entry: e, children: null, open: false, depth: 0 }));
     } catch (e) {
       if (seq !== this.loadSeq || this.root !== r) return false;
@@ -386,30 +561,17 @@ export class Sidebar {
     clear(this.sub);
     const r = this.root;
     if (r.kind === "none") {
-      this.head.appendChild(h("div.side-title", null, "Explorador"));
-      this.head.appendChild(iconButton(I.openFile, "Abrir archivo…", "Ctrl+O", () => commands.openFile(), "icon-btn"));
-      this.head.appendChild(iconButton(I.folder, "Abrir carpeta…", "Ctrl+Mayús+O", () => this.pickFolder(), "icon-btn"));
-      this.filterInput.style.display = "none";
-      this.renderRecents();
+      this.renderChips();
+      this.renderTree();
       return;
     }
     const title = r.kind === "local" ? basename(r.path) || r.path : r.connName;
     this.head.appendChild(h("div.side-title", { title: r.path }, title));
-    this.head.appendChild(iconButton(I.newFile, "Nuevo archivo", null, () => this.newEntry(null, false), "icon-btn.hov"));
-    this.head.appendChild(iconButton(I.newFolder, "Nueva carpeta", null, () => this.newEntry(null, true), "icon-btn.hov"));
     this.head.appendChild(iconButton(I.refresh, "Actualizar", null, () => this.refresh(), "icon-btn"));
-    this.head.appendChild(iconButton(I.collapse, "Plegar todas las carpetas", null, () => this.collapseAll(), "icon-btn"));
-    this.head.appendChild(iconButton(I.filter, "Filtrar archivos", null, () => {
-      this.filterInput.style.display = "";
-      this.filterInput.focus();
-    }, "icon-btn.hov"));
-    // 2.1.1: abrir otra carpeta sin cerrar antes esta.
-    this.head.appendChild(iconButton(I.folder, "Abrir otra carpeta…", "Ctrl+Mayús+O", () => this.pickFolder(), "icon-btn.hov"));
     // 1.5.4: cerrar la carpeta entera a la vista (antes solo en el clic derecho).
-    this.head.appendChild(iconButton(I.x, "Cerrar carpeta", null, () => this.close(), "icon-btn"));
+    if (!this.own) this.head.appendChild(iconButton(I.x, "Cerrar carpeta", null, () => this.close(), "icon-btn"));
     if (r.kind === "remote") {
-      this.sub.appendChild(h("span.dot.on", { "aria-label": "Conectado" }));
-      this.sub.appendChild(h("span", { style: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, `${r.connName} · ${r.path}`));
+      this.sub.appendChild(h("span", { style: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, r.path));
       const up = iconButton(I.up(12), "Carpeta superior", null, () => {
         if (this.root.kind === "remote") {
           this.root.path = remoteParent(this.root.path);
@@ -418,6 +580,7 @@ export class Sidebar {
       }, "icon-btn");
       this.sub.appendChild(up);
     }
+    this.renderChips();
     this.renderTree();
   }
 
@@ -443,7 +606,6 @@ export class Sidebar {
   }
 
   private renderRecents() {
-    clear(this.tree);
     const items = recents.filter((r) => r.kind === "folder" || r.kind === "remote-folder").slice(0, 12);
     const files = recents.filter((r) => r.kind === "file" || r.kind === "remote").slice(0, 8);
     // 2.1.1: acciones grandes y lugares, también sin nada reciente.
@@ -492,9 +654,55 @@ export class Sidebar {
     }
   }
 
+  /** Con otra cosa abierta, cómo volver a los del equipo que hay delante. */
+  private backRow() {
+    const f = this.own ? null : this.front();
+    if (!f) return;
+    this.tree.appendChild(h("button.ex-place.ex-back", { onclick: () => { this.seen = ""; this.followSession(); } }, svg(I.back), h("span", null, `Ver los de ${shortName(f.conn)}`)));
+  }
+
+  private walked: { root: string; at: number; files: string[] } | null = null;
+  /** Por nombre se busca en toda la carpeta, no solo en lo desplegado (en este PC). */
+  private renderFound(root: string, q: string) {
+    const ws = treeWords(q);
+    const w = this.walked;
+    if (!w || w.root !== root || Date.now() - w.at > 60_000) {
+      this.tree.appendChild(h("div.side-note", null, "Buscando…"));
+      api.walkFiles(root, 30000).then((files) => {
+        this.walked = { root, at: Date.now(), files };
+        if (this.root.kind === "local" && this.root.path === root && !this.byContent) this.renderTree();
+      }, (e) => {
+        if (this.filterInput.value.trim() !== q) return;
+        clear(this.tree);
+        this.tree.appendChild(h("div.side-note", null, errMsg(e)));
+      });
+      return;
+    }
+    const hits = w.files.filter((f) => { const x = pieces(f, ws).filter((p) => p.hit).length; return x > 0 && ws.every((k) => pieces(f, [k]).some((p) => p.hit)); });
+    if (!hits.length) this.tree.appendChild(h("div.side-note", null, "Sin coincidencias"));
+    for (const f of hits.slice(0, 200)) {
+      const path = joinLocal(root, f);
+      const dir = f.split(/[\\/]/).slice(0, -1).join("\\");
+      this.tree.appendChild(h("div.node.found", { title: path, tabindex: "-1", "data-path": path,
+        onclick: async (e: MouseEvent) => {
+          const { opensWithSystem } = await import("./filekinds");
+          if (!opensWithSystem(path)) { if (e.detail < 2) app.ws.openLocal(path); }
+          else if (e.detail >= 2) openWithSystem(path);
+        } },
+        fileIcon(basename(f)),
+        h("span.label", null, ...pieces(basename(f), ws).map((p) => (p.hit ? h("mark", null, p.t) : p.t))),
+        dir ? h("span.meta", null, dir) : null));
+    }
+    if (hits.length > 200) this.tree.appendChild(h("div.side-note", null, `Hay ${hits.length}. Escribe algo más para acotar.`));
+  }
+
   renderTree() {
     clear(this.tree);
-    const q = this.filterInput.value.trim().toLowerCase();
+    const raw = this.byContent ? "" : this.filterInput.value.trim();
+    const q = raw.toLowerCase();
+    this.backRow();
+    if (this.root.kind === "none") return this.renderRecents();
+    if (q && this.root.kind === "local") return this.renderFound(this.root.path, raw);
     const rows: HTMLElement[] = [];
     const walk = (ns: Node[]) => {
       for (const n of ns) {
@@ -504,8 +712,13 @@ export class Sidebar {
       }
     };
     walk(this.nodes);
-    if (!rows.length) this.tree.appendChild(h("div.side-note", null, q ? "Sin coincidencias" : "Carpeta vacía"));
+    if (!rows.length) this.tree.appendChild(h("div.side-note", null, this.trouble || (q ? "Sin coincidencias" : "Carpeta vacía")));
     rows.forEach((r) => this.tree.appendChild(r));
+    if (!this.own || q) return;
+    this.tree.appendChild(h("div.side-section", null, "En este PC"));
+    const mine = this.own.root;
+    if (mine.kind === "local") this.tree.appendChild(h("button.ex-place.ex-mine", { title: mine.path, onclick: () => this.openLocalFolder(mine.path) }, svg(I.folderOpen), h("span", null, basename(mine.path) || mine.path)));
+    this.tree.appendChild(this.renderPlaces());
   }
 
   private row(n: Node): HTMLElement {
@@ -679,7 +892,10 @@ export class Sidebar {
       items.push({ label: "Abrir como carpeta raíz", action: () => {
         const r = this.root;
         if (r.kind === "local") this.openLocalFolder(n.entry.path);
-        else if (r.kind === "remote") this.openRemoteFolder(r.connId, r.connName, n.entry.path);
+        else if (r.kind === "remote" && this.own) {
+          r.path = n.entry.path;
+          this.load();
+        } else if (r.kind === "remote") this.openRemoteFolder(r.connId, r.connName, n.entry.path);
       } });
       if (extra("dirCompare")) items.push({ label: "Comparar con otra carpeta…", action: async () => {
         const r = this.root;

@@ -465,6 +465,19 @@ export class TerminalTab extends CustomTab {
       : { id, icon: I.key, tone: "warn", rank: 6, front: this, again: true, tall: 15_000, title: "Hacen falta permisos", sub: where, actions: [["Escribirlo con sudo", () => { islaDrop(id); this.writeCmd(err.command); }, true]] });
   }
 
+  /** Un fragmento: una línea se deja escrita; con varias se pregunta, porque se ejecutarían. */
+  async writeSnippet(text: string) {
+    const t = text.replace(/\r\n?/g, "\n").replace(/\s+$/, "");
+    if (!t) return;
+    // Un comando con su comentario encima sigue siendo un comando.
+    const cmds = t.split("\n").filter((l) => l.trim() && !/^\s*#/.test(l));
+    if (!t.includes("\n")) return this.writeCmd(t);
+    if (cmds.length === 1) return this.writeCmd(cmds[0].trim());
+    if (this.state !== "open" || !this.atPromptLine()) return void toast("Termina antes lo que está corriendo en la terminal");
+    await this.pasteText(t, true);
+  }
+  selection = () => this.term.getSelection();
+
   /** Deja un comando escrito en la línea, sin ejecutarlo. */
   private writeCmd(cmd: string) {
     if (this.state !== "open" || !this.atPromptLine()) return void toast("Termina antes lo que está corriendo en la terminal");
@@ -473,7 +486,7 @@ export class TerminalTab extends CustomTab {
     this.send(cmd);
     this.term.focus();
   }
-  private atPromptLine = () => this.atPrompt() || !!splitPrompt(this.beforeCursor());
+  atPromptLine = () => this.atPrompt() || !!splitPrompt(this.beforeCursor());
 
   /** Otra pestaña se ha quedado esperando un sí o un no, o la contraseña. */
   private lookQuestion(line: string) {
@@ -1375,10 +1388,12 @@ export class TerminalTab extends CustomTab {
       toast("No se pudo leer el portapapeles. Vuelve a intentarlo (Informe de errores guarda el motivo).", "error");
       return;
     }
-    let t = got;
-    if (!t) return;
+    if (got) await this.pasteText(got);
+  }
+
+  private async pasteText(t: string, always = false) {
     const lines = t.replace(/\r\n/g, "\n").replace(/\n+$/, "").split("\n");
-    if (settings.confirmPaste && lines.length > 1 && this.mode !== "local") {
+    if (lines.length > 1 && (always || (settings.confirmPaste && this.mode !== "local"))) {
       const preview = lines.slice(0, 8).join("\n") + (lines.length > 8 ? `\n… (${lines.length - 8} más)` : "");
       const r = await ask(`¿Pegar ${lines.length} líneas en ${this.conn.name}?`, `Cada línea se ejecuta al pegarla:\n\n${preview}`, [
         { label: "Cancelar", value: "no" },

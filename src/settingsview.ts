@@ -254,7 +254,7 @@ class SettingsTab extends CustomTab {
       document.body.classList.toggle("demo", v);
       await app.remote.reloadConns();
     }));
-    this.row("Esconder el árbol al conectar", "La sesión ocupa todo el ancho. El árbol vuelve al acercar el ratón al borde izquierdo, y se deja fijo con su chincheta o con Ctrl+B.", this.toggle(settings.treeAuto !== false, (v) => { update({ treeAuto: v }); app.sidebar.sync(); }));
+    this.row("Esconder el árbol al conectar", "La sesión ocupa todo el ancho. El árbol vuelve al acercar el ratón al borde izquierdo, y se deja fijo desde su menú «+» o con Ctrl+B.", this.toggle(settings.treeAuto !== false, (v) => { update({ treeAuto: v }); app.sidebar.sync(); }));
     this.row("Ruta automática", "Si no se llega directo a un equipo, prueba por los SSH del mismo cliente y recuerda la que funciona.", this.toggle(settings.autoRoute !== false, (v) => update({ autoRoute: v })));
     this.row("Filas del árbol", "Compacta enseña más equipos a la vez.", this.select(settings.rowHeight || "comfy", [["comfy", "Cómoda"], ["compact", "Compacta"]], (v) => update({ rowHeight: v })));
     this.row("Barra lateral", "También con Ctrl+B.", this.toggle(settings.sidebar, (v) => { update({ sidebar: v }); app.sidebar.setVisible(v); }));

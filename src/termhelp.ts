@@ -47,9 +47,10 @@ const TRIVIAL = /^(cd\b.*|(ls|ll|la|pwd|clear|exit|logout|who|w|id|date|history|
 /** Los últimos comandos que ayudan a retomar el trabajo, el más nuevo primero. */
 export function worthRecalling(cmds: string[], risky: (c: string) => unknown, max = 3): string[] {
   const out: string[] = [];
-  for (const c of cmds) {
+  for (const raw of cmds) {
     if (out.length === max) break;
-    if (!TRIVIAL.test(c) && !risky(c) && !out.includes(c)) out.push(c);
+    const c = raw.replace(/[\s;]+$/, "");
+    if (c && !TRIVIAL.test(c) && !risky(c) && !out.includes(c)) out.push(c);
   }
   return out;
 }

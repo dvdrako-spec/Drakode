@@ -8,14 +8,15 @@ import { snippet } from "@codemirror/autocomplete";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { api, Entry } from "./api";
 import { app } from "./app";
-import { I } from "./icons";
 import { settings, update } from "./settings";
 import { SidePanel } from "./sidebar";
-import { confirm, contextMenu, iconButton, prompt, toast } from "./ui";
+import { sideHead } from "./sidehead";
+import { confirm, contextMenu, prompt, toast } from "./ui";
 import { basename, clear, errMsg, h, joinLocal } from "./util";
+import type { TerminalTab } from "./terminal";
 import { TextTab } from "./workspace";
 
-interface Snip { name: string; group: string; path: string }
+interface Snip { name: string; group: string; path: string; size: number; first?: string }
 
 const DEFAULTS: Record<string, Record<string, string>> = {
   Notas: {
@@ -157,7 +158,6 @@ export class SnippetsPanel implements SidePanel {
   el: HTMLElement;
   private list: HTMLElement;
   private filter: HTMLInputElement;
-  private foot: HTMLElement;
   private snips: Snip[] = [];
   private dir = "";
 
@@ -165,14 +165,27 @@ export class SnippetsPanel implements SidePanel {
     this.filter = h("input.side-filter", { placeholder: "Buscar fragmento", "aria-label": "Buscar fragmento", style: { display: "" } }) as HTMLInputElement;
     this.filter.addEventListener("input", () => this.render());
     this.list = h("nav.tree", { "aria-label": "Fragmentos" });
-    this.foot = h("div.side-note");
     this.el = h("div.side-pane", null,
-      h("div.side-head", null, h("div.side-title", null, "Fragmentos"),
-        iconButton(I.refresh, "Actualizar", null, () => this.load(), "icon-btn"),
-        iconButton(I.folder, "Abrir la carpeta de fragmentos", null, () => this.openFolder(), "icon-btn")),
-      this.filter, this.list,
-      h("button.side-action", { onclick: () => saveSelectionAsSnippet() }, h("span", null, "Guardar la selección como fragmento")),
-      this.foot);
+      h("div.side-top", null, sideHead(this.filter, "Guardar o crear fragmentos", (x, y) => this.moreMenu(x, y))),
+      this.list);
+  }
+
+  private moreMenu(x: number, y: number) {
+    contextMenu(x, y, [
+      { label: "Guardar la selección como fragmento…", action: () => saveSelectionAsSnippet() },
+      { label: "Nuevo fragmento…", action: () => newSnippet() },
+      { separator: true, label: "" },
+      { label: "Abrir la carpeta de fragmentos", action: () => this.openFolder() },
+      { label: "Cambiar de carpeta…", action: () => this.changeFolder() },
+      { label: "Actualizar", action: () => this.load() },
+    ]);
+  }
+
+  private async changeFolder() {
+    const d = await openDialog({ directory: true, title: "Carpeta de fragmentos", defaultPath: this.dir });
+    if (typeof d !== "string") return;
+    update({ snippetsDir: d });
+    this.load();
   }
 
   onShow() {
@@ -185,10 +198,13 @@ export class SnippetsPanel implements SidePanel {
       await ensureDefaults(this.dir);
       const groups = (await api.listDir(this.dir)).filter((e) => e.dir);
       const snips: Snip[] = [];
-      const add = (e: Entry, group: string) => snips.push({ name: e.name.replace(/\.[^.]+$/, ""), group, path: e.path });
+      const add = (e: Entry, group: string) => snips.push({ name: e.name.replace(/\.[^.]+$/, ""), group, path: e.path, size: e.size });
       for (const e of await api.listDir(this.dir)) if (!e.dir) add(e, "");
       for (const g of groups) for (const e of await api.listDir(g.path)) if (!e.dir) add(e, g.name);
+      const old = new Map(this.snips.map((s) => [s.path, s.first]));
+      snips.forEach((s) => (s.first = old.get(s.path)));
       this.snips = snips;
+      this.readFirst(snips).catch(() => {});
     } catch (e) {
       this.snips = [];
       toast(errMsg(e), "error");
@@ -196,26 +212,35 @@ export class SnippetsPanel implements SidePanel {
     this.render();
   }
 
+  /** La primera línea de cada uno, para saber qué hace sin abrirlo. */
+  private async readFirst(snips: Snip[]) {
+    await Promise.all(snips.filter((s) => s.size < 64 * 1024).slice(0, 200).map(async (s) => {
+      const doc = await api.readText(s.path).catch(() => null);
+      s.first = doc ? firstLine(doc.text, /\.md$/i.test(s.path)) : "";
+    }));
+    if (this.snips === snips) this.render();
+  }
+
   private render() {
     clear(this.list);
     const q = this.filter.value.trim().toLowerCase();
     const groups = new Map<string, Snip[]>();
     for (const s of this.snips) {
-      if (q && !`${s.name} ${s.group}`.toLowerCase().includes(q)) continue;
+      if (q && !`${s.name} ${s.group} ${s.first || ""}`.toLowerCase().includes(q)) continue;
       if (!groups.has(s.group)) groups.set(s.group, []);
       groups.get(s.group)!.push(s);
     }
     for (const [g, list] of groups) {
       if (g) this.list.appendChild(h("div.side-section", null, g));
       for (const s of list) {
-        this.list.appendChild(h("div.node", {
-          title: `${s.path}\nClic: insertar en el editor`,
+        this.list.appendChild(h("div.node.snip", {
+          title: s.path,
           onclick: () => insertSnippet(s.path),
           oncontextmenu: (e: MouseEvent) => {
             e.preventDefault();
             contextMenu(e.clientX, e.clientY, [
-              { label: "Insertar", action: () => insertSnippet(s.path) },
-              { label: "Nuevo archivo con este fragmento", action: () => { app.ws.newFile(); setTimeout(() => insertSnippet(s.path), 50); } },
+              { label: terminal() ? "Escribir en la terminal" : "Insertar", action: () => insertSnippet(s.path) },
+              { label: "Nuevo archivo con este fragmento", action: () => { app.ws.newFile(); setTimeout(() => insertSnippet(s.path, true), 50); } },
               { label: "Editar el fragmento", action: () => app.ws.openLocal(s.path, { asText: true }) },
               { label: "Borrar", action: async () => {
                 if (await confirm(`¿Borrar «${s.name}»?`, "Se envía a la Papelera de reciclaje.", "Borrar", true)) {
@@ -225,20 +250,10 @@ export class SnippetsPanel implements SidePanel {
               } },
             ]);
           },
-        }, h("span.chev"), h("span.label", null, s.name)));
+        }, h("span.label", null, s.name), s.first ? h("code", null, s.first) : null));
       }
     }
     if (!this.list.childElementCount) this.list.appendChild(h("div.side-note", null, q ? "Sin coincidencias" : "No hay fragmentos"));
-    clear(this.foot);
-    this.foot.append("Guardados en ", h("span.mono", null, this.dir), " (puedes llevarlos a tus VMs). ",
-      h("a", { href: "#", onclick: async (e: Event) => {
-        e.preventDefault();
-        const d = await openDialog({ directory: true, title: "Carpeta de fragmentos", defaultPath: this.dir });
-        if (typeof d === "string") {
-          update({ snippetsDir: d });
-          this.load();
-        }
-      } }, "Cambiar carpeta…"));
   }
 
   private openFolder() {
@@ -246,8 +261,34 @@ export class SnippetsPanel implements SidePanel {
   }
 }
 
-/** Inserta el fragmento en el cursor; Tab va saltando por los huecos. */
-export async function insertSnippet(path: string) {
+/** La primera línea que dice algo: en los comandos se saltan los comentarios. */
+export function firstLine(text: string, prose = false): string {
+  const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const l = (prose ? undefined : lines.find((x) => !/^(#|\/\/|<#|\.[A-Z]+$)/.test(x))) || lines[0] || "";
+  return plainHoles(l).slice(0, 160);
+}
+/** «${1:hueco}» → «hueco»: en la terminal no se puede saltar de uno a otro. */
+export const plainHoles = (text: string) => text.replace(/\$\{\d+:?((?:[^{}\\]|\\.|\{\{[^}]*\}\})*)\}/g, (_m, x: string) => x.replace(/\\(.)/g, "$1"));
+
+/** La terminal de delante, si es una sesión donde se puede escribir. */
+const terminal = () => {
+  const t = app.ws.active as TerminalTab | null;
+  return t && "writeSnippet" in t && t.mode !== "tail" ? t : null;
+};
+
+/**
+ * Con una terminal delante, lo escribe en ella sin ejecutarlo. Si no, lo
+ * inserta en el cursor del editor; Tab va saltando por los huecos.
+ */
+export async function insertSnippet(path: string, file = false) {
+  const term = file ? null : terminal();
+  if (term) {
+    try {
+      return await term.writeSnippet(plainHoles(await expandVars((await api.readText(path)).text)));
+    } catch (e) {
+      return toast(errMsg(e), "error");
+    }
+  }
   let t = app.ws.active;
   if (!(t instanceof TextTab) || t.readonly) {
     app.ws.newFile();
@@ -275,26 +316,43 @@ export async function insertSnippet(path: string) {
 export async function saveSelectionAsSnippet() {
   const v = app.ws.view;
   const t = app.ws.active;
-  if (!v || !(t instanceof TextTab)) return toast("Selecciona texto en el editor primero");
-  const sel = v.state.sliceDoc(v.state.selection.main.from, v.state.selection.main.to);
-  if (!sel.trim()) return toast("Selecciona texto en el editor primero");
+  const text = t instanceof TextTab;
+  const sel = text && v ? v.state.sliceDoc(v.state.selection.main.from, v.state.selection.main.to) : terminal()?.selection() || "";
+  if (!sel.trim()) return toast("Selecciona antes el texto, en la terminal o en el editor");
+  await store(sel, text && t.source.kind !== "untitled" ? t.title().match(/\.[^.]+$/)?.[0] || ".txt" : ".txt");
+}
+
+/** Uno vacío, que se abre para escribirlo. */
+async function newSnippet() {
+  const path = await store("", ".txt");
+  if (path) await app.ws.openLocal(path, { asText: true });
+}
+
+/** Pregunta el grupo y el nombre, y lo guarda. */
+async function store(sel: string, ext: string): Promise<string | null> {
   const dir = await snippetsDir();
   await ensureDefaults(dir);
   const groups = (await api.listDir(dir)).filter((e) => e.dir).map((e) => e.name);
   const group = await prompt("Guardar como fragmento", `Grupo (${groups.join(", ")} u otro nuevo)`, groups.includes("Mis comandos") ? "Mis comandos" : groups[0] || "", { okLabel: "Siguiente" });
-  if (group === null) return;
+  if (group === null) return null;
   const name = await prompt("Guardar como fragmento", "Nombre del fragmento", "", { okLabel: "Guardar" });
-  if (!name) return;
-  const ext = t.source.kind !== "untitled" ? (t.title().match(/\.[^.]+$/)?.[0] || ".txt") : ".txt";
+  if (!name) return null;
   // Solo un nombre de carpeta: nada de «..» ni rutas.
   const safe = group.replace(/[\\/:*?"<>|]/g, "-").replace(/^\.+/, "").trim();
   const gd = safe ? joinLocal(dir, safe) : dir;
   try {
     await api.createDir(gd);
-    await api.writeText(joinLocal(gd, name.replace(/[\\/:*?"<>|]/g, "-") + ext), sel, "utf-8", "CRLF");
-    toast(`Guardado en ${basename(gd)}. Usa \${1:texto} para dejar huecos y {{fecha}} o {{nombre}} para que se pongan solos.`, "info", 6000);
+    const path = joinLocal(gd, name.replace(/[\\/:*?"<>|]/g, "-") + ext);
+    if ((await api.stat(path)).exists) {
+      toast(`Ya hay un fragmento «${name}» en ese grupo`, "error");
+      return null;
+    }
+    await api.writeText(path, sel, "utf-8", "CRLF");
+    if (sel) toast(`Guardado en ${basename(gd)}. Usa \${1:texto} para dejar huecos y {{fecha}} o {{nombre}} para que se pongan solos.`, "info", 6000);
     if (app.sidebar.view === "snippets") app.sidebar.setView("snippets");
+    return path;
   } catch (e) {
     toast(errMsg(e), "error");
+    return null;
   }
 }
