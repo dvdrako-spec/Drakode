@@ -71,7 +71,7 @@ jobs:
         run: |
           node tests/real/web-prueba.mjs &
           node tests/real/ronda.mjs capturas
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: ronda-windows
@@ -106,7 +106,7 @@ jobs:
         env:
           DRAKODE_TEST_LOG: "1"
         run: xvfb-run -a -s "-screen 0 1400x900x24" dbus-run-session -- bash -c 'openbox & sleep 1; node tests/real/ronda.mjs capturas'
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: ronda-linux
@@ -211,7 +211,7 @@ jobs:
         run: node tests/ui/barra.mjs capturas
       - name: Pestañas entre ventanas
         run: node tests/ui/ventanas.mjs capturas
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: capturas
