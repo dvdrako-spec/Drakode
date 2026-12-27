@@ -263,6 +263,9 @@ function render() {
     shown = key;
   }
   root.classList.toggle("rest", !key);
+  // Sin nada abierto ni nada que contar, no ocupa sitio.
+  const tun = tunnelCount();
+  root.classList.toggle("cero", !key && !tun.on && !tun.bad && !notices.length && !sessions().some((t) => t.live() !== null));
   sat.classList.toggle("on", !!second);
   if (second) {
     sat.className = `isl-sat on ${second.t.tone}`;

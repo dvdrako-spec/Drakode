@@ -271,8 +271,13 @@ export class LineFilter {
     this.hooks.close();
     if (i < 0) return toast("Esa línea ya no está en la terminal");
     const y = lines[i].y;
-    this.term.scrollToLine(Math.max(0, y + Math.floor(from / this.term.cols) - Math.floor(this.term.rows / 2)));
-    this.term.select(from % this.term.cols, y + Math.floor(from / this.term.cols), to - from);
+    // Al quitarse la barra crece la terminal y xterm vuelve a donde estaba: se va
+    // a la línea cuando eso ya ha pasado.
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      const at = y + Math.floor(from / this.term.cols);
+      this.term.scrollToLine(Math.max(0, at - Math.floor(this.term.rows / 2)));
+      this.term.select(from % this.term.cols, at, to - from);
+    }));
   }
 
   private text() {

@@ -6,6 +6,11 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 ## [Sin publicar]
 
 ### Cambiado
+- Árbol: el cliente se lee como un título, cada equipo lleva el icono de su tipo y las IP quedan alineadas. El número de equipos va sin texto, con un punto verde si hay alguno conectado.
+- Pestañas: el equipo va en claro y el cliente en gris, y la abierta tiene fondo propio. La isla no sale si no hay nada abierto ni nada que contar.
+- Terminal: margen alrededor del texto, colores más suaves en oscuro y sin la franja «Conectado a…».
+- Fondos: el marco, la sesión y los menús tienen tonos distintos.
+- Inicio, página del cliente, Ajustes y formularios: buscador, equipos y opciones agrupados en bloques, con campos más altos.
 - Escritorio remoto: en los equipos sin NLA y con xrdp entra con la contraseña que ya se ha dado, sin volver a pedirla en su pantalla de entrada.
 
 ### Corregido

@@ -504,6 +504,7 @@ export class ConnPanel implements SidePanel {
     // 2.0: el cliente (primer nivel) queda fijado arriba al desplazar, con
     // cuántos equipos tiene y cuántos están conectados.
     const on = depth === 0 ? this.all(f).filter((c) => connState(c) === "on").length : 0;
+    const said = `${count} ${count === 1 ? "equipo" : "equipos"}${on ? ` · ${on} conectad${on === 1 ? "o" : "os"}` : ""}`;
     const el = h(`div.node.conn-folder${depth === 0 ? ".top" : ""}`, {
       style: depth === 0 ? { paddingLeft: "6px", "--gc": settings.clientColors?.[f.name] || autoColor(f.name) } : { paddingLeft: "6px" },
       title: f.path,
@@ -540,7 +541,8 @@ export class ConnPanel implements SidePanel {
       h("span.chev", null, svg(open ? I.chevronDown : I.chevronRight)),
       folderIcon(open),
       h("span.label", null, displayName(f.name)),
-      h("span.meta", null, depth === 0 ? `${count} ${count === 1 ? "equipo" : "equipos"}${on ? ` · ${on} conectad${on === 1 ? "o" : "os"}` : ""}` : String(count)),
+      // Solo el número; el punto verde dice que hay algo conectado, y el resto se lee con el ratón.
+      h(`span.meta${on ? ".vivo" : ""}`, depth === 0 ? { title: said, "aria-label": said } : null, String(count)),
       h("span.row-actions", null,
         iconButton(I.terminal, "Abrir varias…", null, (e) => { e.stopPropagation(); chooseAndOpen(f.path, this.all(f)); }, "icon-btn")),
     );

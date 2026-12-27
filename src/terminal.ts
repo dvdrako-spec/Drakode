@@ -67,9 +67,9 @@ function theme() {
   // Selección bien visible en los dos temas (en la 1.1 casi no se veía en oscuro).
   return isDark()
     // 1.9: colores de WebStorm (tema Islands oscuro).
-    ? { background: "#202124", foreground: "#bcbec4", cursor: "#ced0d6", cursorAccent: "#202124", selectionBackground: "#214283", selectionForeground: "#ffffff", selectionInactiveBackground: "#2b3a55",
-      black: "#2b2d30", red: "#f0524f", green: "#5fb865", yellow: "#d6b04a", blue: "#3993d4", magenta: "#a771bf", cyan: "#2aacb8", white: "#bcbec4",
-      brightBlack: "#6f737a", brightRed: "#ff6b68", brightGreen: "#6aab73", brightYellow: "#e5c07b", brightBlue: "#56a8f5", brightMagenta: "#c77dbb", brightCyan: "#2fc4cf", brightWhite: "#ffffff" }
+    ? { background: "#1b1c1f", foreground: "#cfd2d7", cursor: "#ced0d6", cursorAccent: "#1b1c1f", selectionBackground: "#214283", selectionForeground: "#ffffff", selectionInactiveBackground: "#2b3a55",
+      black: "#2b2d30", red: "#e8716b", green: "#7fc48a", yellow: "#d9bb70", blue: "#74abe0", magenta: "#bd96cf", cyan: "#66bcc4", white: "#cfd2d7",
+      brightBlack: "#6f737a", brightRed: "#f28b85", brightGreen: "#6aab73", brightYellow: "#e5c07b", brightBlue: "#56a8f5", brightMagenta: "#c77dbb", brightCyan: "#2fc4cf", brightWhite: "#ffffff" }
     // 2.0: modo claro completo (texto #1E1F22, selección #D5E1FF) con los 16 colores legibles sobre blanco.
     : { background: "#ffffff", foreground: "#1e1f22", cursor: "#1e1f22", cursorAccent: "#ffffff", selectionBackground: "#d5e1ff", selectionForeground: "#1e1f22", selectionInactiveBackground: "#e8eaee",
       black: "#1e1f22", red: "#c42b1c", green: "#1a7f4b", yellow: "#946200", blue: "#0a5fcc", magenta: "#8a3fa8", cyan: "#0b7285", white: "#6e6e73",
@@ -789,6 +789,9 @@ export class TerminalTab extends CustomTab {
       if (this.guarded()) {
         // En producción el aviso se queda visible.
         this.setBanner(`${msg} · EQUIPO EN PRODUCCIÓN: se pide confirmación antes de reboot, rm, kill…${this.logFile ? " · se registra la sesión" : ""}`, "error");
+      } else if (this.mode === "ssh" && !back && !this.logFile) {
+        // «Conectado a…» ya lo dicen la isla y la barra.
+        this.setBanner("", "");
       } else {
         this.setBanner(`${msg}${this.logFile ? " · se registra la sesión" : ""}`, "info");
         this.bannerTimer = window.setTimeout(() => {
