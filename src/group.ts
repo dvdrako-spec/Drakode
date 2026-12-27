@@ -17,7 +17,7 @@ import type { Conn } from "./api";
 import { settings, update } from "./settings";
 import { fileIcon } from "./fileicon";
 import { displayName } from "./names";
-import { fitTabs, shortNames } from "./tabfit";
+import { fitTabs, paintName, shortNames } from "./tabfit";
 
 // ---------- grupo (columna de pestañas) ----------
 
@@ -134,6 +134,9 @@ export class Group {
     const name = inGroup ? stripClient(full, this.ws.clientOf(t)) : full;
     const short = this.short.get(t);
     const tip = t instanceof TextTab ? t.displayPath() : `${full}${t.where() ? " · " + t.where() : ""}${badge ? " · " + badge.tip : ""}`;
+    // Las sesiones y lo que cuelga de ellas: el equipo en claro y el cliente en gris.
+    const nameEl = h(`span.tname${t.tabConn() ? ".two" : ""}`, short && short !== name ? { "data-full": name, "data-short": short } : null, name);
+    if (t.tabConn()) paintName(nameEl, name);
     const el = h(`button.tab${t === this.active ? ".active" : ""}${dirty ? ".is-dirty" : ""}${t.pinned ? ".pinned" : ""}${landing.has(t.id) ? ".fx-landing" : ""}${t.isCut() && fxOn() ? ".fx-cut" : ""}`, {
       "data-tab": String(t.id),
       style: inGroup ? tagStyle(t) : tabStyle(t),
@@ -183,7 +186,7 @@ export class Group {
         : t instanceof TextTab
           ? fileIcon(t.title())
           : h("span.ftype", { style: { background: t.color() } }),
-      h("span.tname", short && short !== name ? { "data-full": name, "data-short": short } : null, name),
+      nameEl,
       t.subtitle() ? h("span.tsub", null, t.subtitle()) : null,
       badge ? h("span.trec", { title: badge.tip, "aria-label": badge.tip }, badge.text) : null,
       tunnelMark(t),

@@ -1189,10 +1189,10 @@ body.capturing .fab, body.capturing .term-banner { visibility: hidden !important
   --accent-text: #ffffff;
   --sel-row: #2e436e;
   --sel-row-dim: #2b2d30;
-  --bg: #202124;
-  --bg-chrome: #202124;
-  --bg-toolbar: #202124;
-  --bg-tabs: #202124;
+  --bg: #1b1c1f;
+  --bg-chrome: #1b1c1f;
+  --bg-toolbar: #1b1c1f;
+  --bg-tabs: #1b1c1f;
   --bg-input: #1e1f22;
   --bg-hover: rgba(255, 255, 255, 0.06);
   --bg-pressed: #2b2d30;
@@ -1229,8 +1229,8 @@ body.capturing .fab, body.capturing .term-banner { visibility: hidden !important
   --syn-heading: #56a8f5;
 }
 :root:not(.dark) { --sel-row: #d5e1ff; --sel-row-dim: #e8eaee; --frame: #f2f3f5; }
-:root.mica.dark { --frame: rgba(38, 40, 44, 0.94); --bg-chrome: #202124; }
-:root.dark .term-tab { background: #202124; }
+:root.mica.dark { --frame: rgba(38, 40, 44, 0.94); --bg-chrome: #1b1c1f; }
+:root.dark .term-tab { background: #1b1c1f; }
 
 /* Barra de título: el marco gris; las pestañas, con icono y la activa en gris claro. */
 .titlebar { height: 40px; }

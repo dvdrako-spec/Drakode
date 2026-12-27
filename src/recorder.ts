@@ -118,7 +118,7 @@ class PlayerTab extends CustomTab {
       lineHeight: 1.2,
       disableStdin: true,
       scrollback: 20000,
-      theme: isDark() ? { background: "#202124", foreground: "#bcbec4" } : { background: "#ffffff", foreground: "#1d1d1f" },
+      theme: isDark() ? { background: "#1b1c1f", foreground: "#cfd2d7" } : { background: "#ffffff", foreground: "#1d1d1f" },
     });
     this.term.loadAddon(this.fit);
     this.host = h("div.term-host");

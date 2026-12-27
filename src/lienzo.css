@@ -1,6 +1,6 @@
 /* 2.4 «Lienzo»: sobrio. La navegación se apoya en el marco, sin caja; solo la
    sesión es una superficie y el color queda para lo que informa. Va la última. */
-:root.dark{--bg:#202124;--panel:#161719;--line:#2a2c2f;--line2:#3b3e43;--fill:#292b2e;--sel:#292b2f;--ico:#969ba3;--text:#e6e7ea;--text-2:#c9ccd1;--text-3:#a9adb4;--muted:#8d929a}
+:root.dark{--bg:#1b1c1f;--panel:#161719;--line:#2a2c2f;--line2:#3b3e43;--fill:#292b2e;--sel:#292b2f;--ico:#969ba3;--text:#e6e7ea;--text-2:#c9ccd1;--text-3:#a9adb4;--muted:#8d929a}
 :root:not(.dark){--bg:#fff;--panel:#f3f3f4;--line:#e2e3e5;--line2:#cdd0d4;--fill:#f3f4f5;--sel:#e4e5e8;--ico:#6d727a;--text:#1c1d20;--text-2:#36393e;--text-3:#565a61;--muted:#666b73}
 :root,:root.has-client{--frame:var(--panel)!important;--bg-chrome:var(--panel)!important;--border:var(--line)!important;--accent-soft:var(--fill)!important}
 .titlebar{height:46px}

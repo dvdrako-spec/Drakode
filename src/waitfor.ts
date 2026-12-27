@@ -14,7 +14,7 @@ const LIMIT = 2 * 60 * 60 * 1000;
 export const isWaiting = (id: string) => waiting.has(id);
 export const stopWaiting = (id: string) => waiting.get(id)?.();
 
-async function answers(c: Conn): Promise<boolean> {
+export async function answers(c: Conn): Promise<boolean> {
   const hop = hopOf(c);
   if (!hop) return direct(c, 5000);
   const d = destOf(c);

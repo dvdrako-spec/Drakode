@@ -19,6 +19,8 @@ import { writeClip } from "./clip";
 import { connTile, kindSvg } from "./conntype";
 import { clientHopMenu, connHopMenu, hopConn, hopOf, openHop, shortName } from "./route";
 import { clientTunnels, hasTunnels, openTunnels } from "./tunnelspanel";
+import { cleanPath, inside, matches, pieces, remap, treeWords } from "./treefind";
+import { answers } from "./waitfor";
 import { hideCard, justOpened, leaveSoon, pinSoon, scheduleCard } from "./conncard";
 
 const QUICK_FOLDER = "Conexiones rápidas (sin guardar)";
@@ -295,7 +297,18 @@ export class ConnPanel implements SidePanel {
   el: HTMLElement;
   private list: HTMLElement;
   private filter: HTMLInputElement;
-  private selected = "";
+  /** Las marcadas: una con un clic, varias con Ctrl o Mayús. */
+  private marked = new Set<string>();
+  /** La última en la que se hizo clic: desde ella se cuenta con Mayús. */
+  private anchor = "";
+  /** Las filas de equipos tal como se ven, de arriba abajo. */
+  private order: string[] = [];
+  /** El equipo de la pestaña abierta, y si queda por enseñar su rama. */
+  private here = "";
+  private pending = false;
+  /** Lo que va saliendo de «Comprobar», mientras se ve en las filas. */
+  private checks = new Map<string, CheckKind>();
+  private checkEnd = new Map<string, number>();
   /** 2.1: filtro rápido del árbol (no se guarda: al reiniciar se ven todas). */
   private only: "" | "rdp" | "ssh" | "web" | "mxone" | "on" = "";
   private onlyBtn!: HTMLElement;
@@ -305,7 +318,7 @@ export class ConnPanel implements SidePanel {
     panel = this;
     // 1.6: un solo campo: filtra el árbol y, con «usuario@ip», conecta sin guardar.
     this.filter = h("input.side-filter", { placeholder: "Filtrar o usuario@ip", "aria-label": "Filtrar conexiones o conexión rápida", spellcheck: false }) as HTMLInputElement;
-    this.filter.addEventListener("input", () => this.render());
+    this.filter.addEventListener("input", () => { this.render(); this.reveal(); });
     this.filter.addEventListener("keydown", async (e) => {
       if (e.key === "Escape" && this.filter.value) {
         e.preventDefault();
@@ -329,9 +342,12 @@ export class ConnPanel implements SidePanel {
     this.list = h("nav.tree.conn-tree", { "aria-label": "Conexiones" });
     // 1.6.1: Supr borra la conexión marcada (solo las del árbol personal).
     this.list.addEventListener("keydown", (e) => {
-      if (!this.selected) return;
-      const c = app.remote.conns.find((x) => x.id === this.selected);
-      if (!c) return;
+      const picked = this.picked();
+      if (e.key === "Escape" && picked.length > 1) { e.preventDefault(); this.mark([]); return; }
+      if (e.key === "Delete" && picked.length > 1) { e.preventDefault(); this.deleteConns(picked); return; }
+      if (e.key === "Enter" && picked.length > 1) { e.preventDefault(); openList(picked); return; }
+      const c = picked[0];
+      if (!c || picked.length > 1) return;
       if (e.key === "Enter") { e.preventDefault(); openConn(c); return; }
       if (e.key === "F4" && !c.shared) { e.preventDefault(); app.remote.editConnection(c); return; }
       if (e.ctrlKey && e.key.toLowerCase() === "d" && !c.shared) { e.preventDefault(); this.duplicate(c); return; }
@@ -351,8 +367,8 @@ export class ConnPanel implements SidePanel {
     });
     this.list.addEventListener("drop", (e) => {
       if (e.target !== this.list) return;
-      const id = e.dataTransfer?.getData("text/drakode-conn");
-      if (id) return this.moveTo(id, "");
+      const ids = draggedIds(e);
+      if (ids.length) return this.moveTo(ids, "");
       const from = e.dataTransfer?.getData("text/drakode-folder");
       if (from) this.moveFolder(from, "");
     });
@@ -362,6 +378,9 @@ export class ConnPanel implements SidePanel {
     }, "icon-btn");
     this.pinBtn = iconButton(I.pin, "", null, () => app.sidebar.pin(settings.treeAuto !== false), "icon-btn.pin-btn");
     onConnState(() => this.render());
+    // Con el ratón encima no se mueve nada: se enseña la rama al salir.
+    this.list.addEventListener("pointerleave", () => this.reveal());
+    document.addEventListener("drakode-tab", () => this.follow());
     this.el = h("div.side-pane.conn-pane", null,
       h("div.side-head", null, h("div.side-title", null, "Conexiones"), this.pinBtn, add),
       h("div.filter-wrap", null, this.filter, (this.onlyBtn = iconButton(I.filter, "Mostrar solo…", null, () => {
@@ -396,10 +415,80 @@ export class ConnPanel implements SidePanel {
     }
   }
 
+  /** Las que pueden salir en el árbol, sin filtrar. */
+  private listed(): Conn[] {
+    return app.remote.conns.filter((c) => !c.elevated && !(c.temporary && c.id.startsWith("sql-")));
+  }
+
   /** Conexiones que pasan el filtro. */
   private visible(): Conn[] {
-    const q = this.filter.value.trim().toLowerCase();
-    return app.remote.conns.filter((c) => !c.elevated && !(c.temporary && c.id.startsWith("sql-")) && this.passOnly(c) && (!q || `${c.name} ${c.host} ${c.group} ${c.user} ${c.url} ${c.notes}`.toLowerCase().includes(q)));
+    const ws = treeWords(this.filter.value);
+    return this.listed().filter((c) => this.passOnly(c) && matches(c, ws));
+  }
+
+  private filtering(): boolean {
+    return !!this.filter.value.trim() || !!this.only;
+  }
+
+  /** Las marcadas que siguen a la vista, en el orden del árbol. */
+  private picked(): Conn[] {
+    return this.order.filter((id) => this.marked.has(id)).flatMap((id) => app.remote.conns.find((c) => c.id === id) || []);
+  }
+
+  private mark(ids: string[]) {
+    this.marked = new Set(ids);
+    this.list.querySelectorAll<HTMLElement>(".conn-row").forEach((x) => x.classList.toggle("selected", this.marked.has(x.dataset.id!)));
+  }
+
+  // ----- la rama de la pestaña abierta -----
+
+  /** Al cambiar de pestaña, el árbol va a su equipo. */
+  private follow() {
+    const id = app.ws.active?.tabConn()?.id || "";
+    if (id === this.here) return;
+    this.here = id;
+    this.pending = !!id;
+    this.drawBranch();
+    this.reveal();
+  }
+
+  /** Abre la rama y la trae a la vista; filtrando o con el ratón encima, espera. */
+  private reveal() {
+    const c = this.pending && app.remote.conns.find((x) => x.id === this.here);
+    if (!c || !this.list.isConnected || !this.list.offsetHeight) return;
+    if (this.list.matches(":hover") || this.filtering()) return;
+    // Si ya se ve (también plegada, si está conectada), basta con acercarla.
+    if (!this.rowOf(c.id)) {
+      const pre = c.shared ? "t:" : "";
+      const g = c.temporary ? QUICK_FOLDER : cleanPath(c.group);
+      const shut = new Set([pre + g, pre + g.split("/")[0], c.shared ? "§equipo" : "§personal"]);
+      update({ connFolded: (settings.connFolded || []).filter((k) => !shut.has(k)) });
+      this.render();
+    }
+    this.pending = false;
+    this.rowOf(c.id)?.scrollIntoView({ block: "nearest" });
+  }
+
+  private rowOf(id: string): HTMLElement | null {
+    return this.list.querySelector<HTMLElement>(`.conn-row[data-id="${CSS.escape(id)}"]`);
+  }
+
+  /** La línea del color del cliente, de su nombre al equipo. */
+  private drawBranch() {
+    this.list.querySelectorAll(".rama").forEach((x) => x.remove());
+    this.list.querySelectorAll(".here").forEach((x) => x.classList.remove("here"));
+    const row = this.here && this.rowOf(this.here);
+    if (!row) return;
+    row.classList.add("here");
+    const way: Element[] = [];
+    let top: Element | null = row;
+    while (top && !top.matches(".conn-folder.top,.conn-section")) {
+      way.push(top);
+      top = top.previousElementSibling;
+    }
+    if (!top?.matches(".conn-folder.top")) return;
+    const color = (top as HTMLElement).style.getPropertyValue("--gc");
+    for (const x of way) x.prepend(h(`i.rama${x === row ? ".fin" : ""}`, { "aria-hidden": "true", style: { background: color } }));
   }
 
   onShow() {
@@ -410,19 +499,23 @@ export class ConnPanel implements SidePanel {
     this.pinBtn.setAttribute("aria-label", tip);
     this.pinBtn.setAttribute("aria-pressed", String(pinned));
     this.render();
+    this.follow();
+    this.reveal();
   }
 
-  private tree(conns: Conn[]): Folder {
+  /** `empty`: carpetas creadas a mano, que se ven aunque no tengan nada. */
+  private tree(conns: Conn[], empty: string[] = []): Folder {
     const root: Folder = { name: "", path: "", folders: new Map(), conns: [] };
-    for (const c of conns) {
+    const at = (parts: string[]) => {
       let f = root;
-      const parts = c.temporary ? [QUICK_FOLDER] : (c.group || "").split("/").map((x) => x.trim()).filter(Boolean);
       for (const p of parts) {
         if (!f.folders.has(p)) f.folders.set(p, { name: p, path: f.path ? `${f.path}/${p}` : p, folders: new Map(), conns: [] });
         f = f.folders.get(p)!;
       }
-      f.conns.push(c);
-    }
+      return f;
+    };
+    for (const path of empty) at(path.split("/"));
+    for (const c of conns) at(c.temporary ? [QUICK_FOLDER] : (c.group || "").split("/").map((x) => x.trim()).filter(Boolean)).conns.push(c);
     return root;
   }
 
@@ -431,24 +524,59 @@ export class ConnPanel implements SidePanel {
   }
 
   render() {
+    const focused = this.list.contains(document.activeElement);
     clear(this.list);
-    const q = this.filter.value.trim().toLowerCase();
+    this.order = [];
+    const q = this.filter.value.trim();
+    const ws = treeWords(q);
     const conns = this.visible();
-    if (!app.remote.conns.length) {
+    const filtering = this.filtering();
+    const made = filtering ? [] : settings.connFolders || [];
+    if (!app.remote.conns.length && !(settings.connFolders || []).length) {
       this.list.appendChild(h("div.side-note", null, "Aún no hay conexiones. Pulsa + para crear una o importarlas."));
       this.list.appendChild(h("button.btn.small", { style: { margin: "0 14px" }, onclick: () => app.remote.editConnection() }, "Nueva conexión"));
       return;
     }
     const folded = new Set(settings.connFolded || []);
-    const walk = (f: Folder, depth: number, pre: string) => {
-      const subs = [...f.folders.values()].sort((a, b) => a.name.localeCompare(b.name, "es"));
-      for (const s of subs) {
-        const open = !!q || !!this.only || !folded.has(pre + s.path);
-        const count = this.all(s).length;
-        this.list.appendChild(this.folderRow(s, depth, open, count, pre));
-        if (open) walk(s, depth + 1, pre);
+    const put = (list: Conn[], inClient: boolean) => {
+      for (const c of [...list].sort((a, b) => a.name.localeCompare(b.name, "es", { numeric: true }))) {
+        this.order.push(c.id);
+        this.list.appendChild(this.row(c, inClient, ws));
       }
-      for (const c of [...f.conns].sort((a, b) => a.name.localeCompare(b.name, "es", { numeric: true }))) this.list.appendChild(this.row(c, depth));
+    };
+    const vacia = () => this.list.appendChild(h("div.conn-empty", null, "Vacía. Suelta equipos aquí"));
+    const live = (list: Conn[]) => list.filter((c) => connState(c) === "on");
+    const byName = (f: Folder) => [...f.folders.values()].sort((a, b) => a.name.localeCompare(b.name, "es"));
+    // Las sedes son rótulos dentro del cliente, todos al mismo nivel: una carpeta
+    // dentro de otra lleva los dos nombres.
+    const sedes = (f: Folder, names: string[], pre: string) => {
+      for (const s of byName(f)) {
+        const path = [...names, s.name];
+        if (s.conns.length || !s.folders.size) {
+          const open = filtering || !folded.has(pre + s.path);
+          this.list.appendChild(this.sedeRow(s, path, open, pre, ws));
+          put(open ? s.conns : live(s.conns), true);
+          if (open && !s.conns.length) vacia();
+        }
+        sedes(s, path, pre);
+      }
+    };
+    const walk = (root: Folder, pre: string) => {
+      // Filtrando se dice cuántos hay de cuántos.
+      const whole = filtering ? this.tree(this.listed().filter((c) => !!c.shared === (pre === "t:"))) : root;
+      for (const s of byName(root)) {
+        const open = filtering || !folded.has(pre + s.path);
+        const all = this.all(s);
+        this.list.appendChild(this.folderRow(s, open, all.length, this.all(whole.folders.get(s.name) || s).length, pre, ws));
+        // Plegado, lo que está conectado sigue a la vista.
+        if (!open) put(live(all), true);
+        else {
+          put(s.conns, true);
+          if (!s.conns.length && !s.folders.size) vacia();
+          sedes(s, [], pre);
+        }
+      }
+      put(root.conns, false);
     };
     // 1.6: árbol COMÚN del equipo (solo lectura) arriba y el PERSONAL debajo.
     const team = conns.filter((c) => c.shared);
@@ -456,7 +584,7 @@ export class ConnPanel implements SidePanel {
     const hasTeam = app.remote.conns.some((c) => c.shared) || !!app.remote.teamError;
     if (hasTeam) {
       const section = (key: string, label: string, tip: string, n: number) => {
-        const open = !!q || !!this.only || !folded.has(key);
+        const open = filtering || !folded.has(key);
         this.list.appendChild(h("div.conn-section", {
           "data-tip": tip,
           onclick: () => {
@@ -475,13 +603,16 @@ export class ConnPanel implements SidePanel {
       };
       if (section("§equipo", "Equipo", "Árbol común del equipo: solo lectura. Clic derecho: recargar o copiar a tu árbol.", team.length)) {
         if (app.remote.teamError) this.list.appendChild(app.remote.teamCached ? h("div.side-note", null, app.remote.teamError) : h("div.side-note.err", null, `No se pudo leer el árbol común: ${app.remote.teamError}`));
-        walk(this.tree(team), 0, "t:");
+        walk(this.tree(team), "t:");
       }
-      if (section("§personal", "Personal", "Tus conexiones: solo las ves tú.", mine.length)) walk(this.tree(mine), 0, "");
+      if (section("§personal", "Personal", "Tus conexiones: solo las ves tú.", mine.length)) walk(this.tree(mine, made), "");
     } else {
-      walk(this.tree(mine), 0, "");
+      walk(this.tree(mine, made), "");
     }
-    if (!conns.length) this.list.appendChild(h("div.side-note", null, /@/.test(q) ? "Intro: conectar sin guardar" : "Sin coincidencias"));
+    if (!conns.length && filtering) this.list.appendChild(h("div.side-note", null, /@/.test(q) ? "Intro: conectar sin guardar" : "Sin coincidencias"));
+    this.drawBranch();
+    // Al repintar no se pierde el teclado (Supr, F4…).
+    if (focused && this.marked.size) this.rowOf(this.marked.has(this.anchor) ? this.anchor : [...this.marked][0])?.focus({ preventScroll: true });
   }
 
   /** Menú del árbol común (clic derecho en «Equipo»). */
@@ -494,99 +625,211 @@ export class ConnPanel implements SidePanel {
     ]);
   }
 
-  private folderRow(f: Folder, depth: number, open: boolean, count: number, pre = ""): HTMLElement {
-    const shared = pre === "t:";
-    const toggle = () => {
-      const set = new Set(settings.connFolded || []);
-      open ? set.add(pre + f.path) : set.delete(pre + f.path);
-      update({ connFolded: [...set] });
-      this.render();
-    };
-    // 2.0: el cliente (primer nivel) queda fijado arriba al desplazar, con
-    // cuántos equipos tiene y cuántos están conectados.
-    const on = depth === 0 ? this.all(f).filter((c) => connState(c) === "on").length : 0;
-    const el = h(`div.node.conn-folder${depth === 0 ? ".top" : ""}`, {
-      style: depth === 0 ? { paddingLeft: "6px", "--gc": settings.clientColors?.[f.name] || autoColor(f.name) } : { paddingLeft: "6px" },
+  private toggle(key: string, open: boolean) {
+    const set = new Set(settings.connFolded || []);
+    if (open) set.add(key);
+    else set.delete(key);
+    // Lo que se pliega a mano se queda plegado.
+    this.pending = false;
+    update({ connFolded: [...set] });
+    this.render();
+  }
+
+  /** Lo que comparten el cliente y sus sedes: menú, arrastrar y soltar. */
+  private folderProps(f: Folder, shared: boolean) {
+    const over = (e: DragEvent, on: boolean) => (e.currentTarget as HTMLElement).classList.toggle("drop", on);
+    return {
       title: f.path,
       draggable: shared ? "false" : "true",
       ondragstart: (e: DragEvent) => { if (!shared) e.dataTransfer?.setData("text/drakode-folder", f.path); },
-      // 2.2: clic en el nombre del cliente = su página; doble clic o la flecha pliegan.
-      onclick: (e: MouseEvent) => {
-        const onName = depth === 0 && !!(e.target as HTMLElement).closest(".label");
-        if (onName && e.detail === 1) import("./clientpage").then((m) => m.openClientPage(f.name));
-        else if (!onName || e.detail === 2) toggle();
-      },
       oncontextmenu: (e: MouseEvent) => {
         e.preventDefault();
         this.folderMenu(f, e.clientX, e.clientY, shared);
       },
       ondragover: (e: DragEvent) => {
-        if (!shared && (e.dataTransfer?.types.includes("text/drakode-conn") || e.dataTransfer?.types.includes("text/drakode-folder"))) {
-          e.preventDefault();
-          el.classList.add("drop");
-        }
+        if (shared || !(e.dataTransfer?.types.includes("text/drakode-conn") || e.dataTransfer?.types.includes("text/drakode-folder"))) return;
+        e.preventDefault();
+        over(e, true);
       },
-      ondragleave: () => el.classList.remove("drop"),
+      ondragleave: (e: DragEvent) => over(e, false),
       ondrop: (e: DragEvent) => {
-        el.classList.remove("drop");
+        over(e, false);
         if (shared) return;
+        e.preventDefault();
         e.stopPropagation();
-        const id = e.dataTransfer?.getData("text/drakode-conn");
-        if (id) return this.moveTo(id, f.path);
+        const ids = draggedIds(e);
+        if (ids.length) return this.moveTo(ids, f.path);
         const from = e.dataTransfer?.getData("text/drakode-folder");
         if (from) this.moveFolder(from, f.path);
       },
-    },
-      indent(depth),
-      h("span.chev", null, svg(open ? I.chevronDown : I.chevronRight)),
-      folderIcon(open),
-      h("span.label", null, displayName(f.name)),
-      h("span.meta", null, depth === 0 ? `${count} ${count === 1 ? "equipo" : "equipos"}${on ? ` · ${on} conectad${on === 1 ? "o" : "os"}` : ""}` : String(count)),
-      h("span.row-actions", null,
-        iconButton(I.terminal, "Abrir varias…", null, (e) => { e.stopPropagation(); chooseAndOpen(f.path, this.all(f)); }, "icon-btn")),
-    );
-    return el;
+    };
   }
 
-  private row(c: Conn, depth: number): HTMLElement {
+  private folderRow(f: Folder, open: boolean, count: number, total: number, pre: string, ws: string[]): HTMLElement {
+    const shared = pre === "t:";
+    const quick = f.path === QUICK_FOLDER;
+    // 2.0: el cliente (primer nivel) queda fijado arriba al desplazar, con
+    // cuántos equipos tiene y cuántos están conectados.
+    const on = this.all(f).filter((c) => connState(c) === "on").length;
+    const said = `${count}${count < total ? ` de ${total}` : ""} ${total === 1 ? "equipo" : "equipos"}${on ? ` · ${on} conectad${on === 1 ? "o" : "os"}` : ""}`;
+    const act = (label: string, tip: string, run: () => void) => h("button.fold-act", { type: "button", "data-tip": tip, "aria-label": tip, onclick: (e: MouseEvent) => { e.stopPropagation(); run(); } }, label);
+    return h("div.node.conn-folder.top", {
+      ...this.folderProps(f, shared || quick),
+      style: { paddingLeft: "6px", "--gc": settings.clientColors?.[f.name] || autoColor(f.name) },
+      // 2.2: clic en el nombre del cliente = su página; doble clic o la flecha pliegan.
+      onclick: (e: MouseEvent) => {
+        const onName = !!(e.target as HTMLElement).closest(".label");
+        if (onName && e.detail === 1) import("./clientpage").then((m) => m.openClientPage(f.name));
+        else if (!onName || e.detail === 2) this.toggle(pre + f.path, open);
+      },
+    },
+      h("span.chev", null, svg(open ? I.chevronDown : I.chevronRight)),
+      folderIcon(open),
+      h("span.label", null, ...marked(displayName(f.name), ws)),
+      // Solo el número; el punto verde dice que hay algo conectado, y el resto se lee con el ratón.
+      h(`span.meta${on ? ".vivo" : ""}`, { title: said, "aria-label": said }, count < total ? `${count} de ${total}` : String(count)),
+      h("span.fold-acts", null,
+        count ? act("Comprobar", `Ver qué equipos de ${displayName(f.name)} contestan`, () => this.checkFolder(f, pre)) : null,
+        shared || quick ? null : act("+", `Nueva conexión en ${displayName(f.name)}`, () => app.remote.editConnection(undefined, { group: f.path }))),
+    );
+  }
+
+  /** La sede, como rótulo entre los equipos del cliente. */
+  private sedeRow(f: Folder, names: string[], open: boolean, pre: string, ws: string[]): HTMLElement {
+    return h(`div.node.conn-folder.sede${open ? "" : ".shut"}`, { ...this.folderProps(f, pre === "t:"), onclick: () => this.toggle(pre + f.path, open) },
+      h("span.label", null, ...marked(names.map(displayName).join(" › "), ws)),
+      h("span.chev", null, svg(open ? I.chevronDown : I.chevronRight)),
+      h("span.raya"),
+      open ? null : h("span.meta", null, String(f.conns.length)));
+  }
+
+  /** Clic en una fila: sola, con Ctrl añade o quita, con Mayús todas las de en medio. */
+  private pick(c: Conn, e: MouseEvent): boolean {
+    if (e.shiftKey && this.order.includes(this.anchor)) {
+      const [a, b] = [this.order.indexOf(this.anchor), this.order.indexOf(c.id)].sort((x, y) => x - y);
+      this.mark(this.order.slice(a, b + 1));
+      return true;
+    }
+    this.anchor = c.id;
+    if (!e.ctrlKey) {
+      this.mark([c.id]);
+      return false;
+    }
+    const set = new Set(this.marked);
+    if (!set.delete(c.id)) set.add(c.id);
+    this.mark([...set]);
+    return true;
+  }
+
+  private row(c: Conn, inClient: boolean, ws: string[]): HTMLElement {
     const p = proto(c);
     const meta = p === "cred" ? c.user : p === "web" ? (c.url || c.host).replace(/^https?:\/\//, "") : c.host;
     const state = connState(c);
-    const el = h(`div.node.conn-row${this.selected === c.id ? ".selected" : ""}`, {
-      style: { paddingLeft: "6px" },
+    const check = this.checks.get(c.id);
+    const el = h(`div.node.conn-row${inClient ? ".in" : ""}${this.marked.has(c.id) ? ".selected" : ""}`, {
       title: displayName(c.name),
+      "data-id": c.id,
       draggable: c.shared ? "false" : "true",
       tabindex: "-1",
       onclick: (e: MouseEvent) => {
         el.focus({ preventScroll: true });
-        this.selected = c.id;
-        this.list.querySelectorAll(".conn-row.selected").forEach((x) => x.classList.remove("selected"));
-        el.classList.add("selected");
+        if (this.pick(c, e)) return hideCard();
         // 2.3: un clic fija la ficha; el doble clic conecta (y no la enseña).
         if (e.detail < 2) pinSoon(el, c, (x, y) => this.connMenu(c, x, y));
       },
-      ondblclick: () => {
+      ondblclick: (e: MouseEvent) => {
+        if (e.ctrlKey || e.shiftKey) return;
         justOpened(c.id);
         openConn(c);
       },
-      ondragstart: (e: DragEvent) => e.dataTransfer?.setData("text/drakode-conn", c.id),
+      ondragstart: (e: DragEvent) => this.dragRows(c, e),
+      ondragend: () => this.list.querySelectorAll(".gone").forEach((x) => x.classList.remove("gone")),
       oncontextmenu: (e: MouseEvent) => {
         e.preventDefault();
         hideCard();
-        this.selected = c.id;
+        const many = this.marked.has(c.id) ? this.picked() : [];
+        if (many.length > 1) return this.manyMenu(many, e.clientX, e.clientY);
+        this.anchor = c.id;
+        this.mark([c.id]);
         this.connMenu(c, e.clientX, e.clientY);
       },
       onmouseenter: () => scheduleCard(el, c, (x, y) => this.connMenu(c, x, y)),
       onmouseleave: () => leaveSoon(),
     },
-      indent(depth),
       h("span.chev"),
       tileWithTun(c),
-      h("span.label", null, c.production ? h("b.prod-tag", { "data-tip": "Equipo en producción: se confirman los comandos peligrosos" }, "PROD") : null, shortName(c)),
-      meta ? h("span.cmeta", null, meta) : null,
+      h("span.label", null, c.production ? h("b.prod-tag", { "data-tip": "Equipo en producción: se confirman los comandos peligrosos" }, "PROD") : null, ...marked(shortName(c), ws)),
+      check ? checkLabel(c, check) : meta ? h("span.cmeta", null, ...marked(meta, ws)) : null,
       p === "cred" ? null : h(`span.cstate.${state}`, { "aria-label": STATE_LABEL[state] }),
     );
     return el;
+  }
+
+  /** Se arrastra lo marcado si la fila es una de ellas; si no, solo ella. */
+  private dragRows(c: Conn, e: DragEvent) {
+    const dt = e.dataTransfer;
+    if (!dt || c.shared) return;
+    const list = this.marked.has(c.id) ? this.picked().filter((x) => !x.shared) : [c];
+    dt.setData("text/drakode-conn", c.id);
+    if (list.length < 2) return;
+    dt.setData("text/drakode-conns", JSON.stringify(list.map((x) => x.id)));
+    const ghost = h("div.drag-many", null, `Mover ${list.length} equipos`);
+    document.body.appendChild(ghost);
+    dt.setDragImage(ghost, -12, -8);
+    setTimeout(() => {
+      ghost.remove();
+      list.forEach((x) => this.rowOf(x.id)?.classList.add("gone"));
+    });
+  }
+
+  private manyMenu(list: Conn[], x: number, y: number) {
+    const mine = list.filter((c) => !c.shared);
+    contextMenu(x, y, [
+      { title: true, label: `${list.length} equipos marcados` },
+      { label: `Abrir los ${list.length}`, key: "Intro", action: () => openList(list) },
+      { label: "Comprobar si contestan", action: () => this.check(list) },
+      ...(mine.length === list.length ? [{ separator: true, label: "" }, { label: `Borrar los ${list.length}…`, key: "Supr", action: () => this.deleteConns(mine) }] : []),
+    ]);
+  }
+
+  // ----- comprobar desde el árbol -----
+
+  private checkFolder(f: Folder, pre: string) {
+    // Plegado no se vería: se despliega.
+    const shut = (settings.connFolded || []).filter((k) => !k.startsWith(pre) || !inside(k.slice(pre.length), f.path));
+    if (shut.length !== (settings.connFolded || []).length) update({ connFolded: shut });
+    return this.check(this.all(f));
+  }
+
+  /** Solo si se llega a su puerto; las contraseñas se comprueban en la página del cliente. */
+  private async check(list: Conn[]) {
+    const run = Date.now() + Math.random();
+    const todo = list.filter((c) => proto(c) !== "cred");
+    if (!todo.length) return;
+    for (const c of todo) {
+      this.checks.set(c.id, "wait");
+      this.checkEnd.set(c.id, run);
+    }
+    this.render();
+    const queue = [...todo];
+    const worker = async () => {
+      for (let c = queue.shift(); c; c = queue.shift()) {
+        // Pasa por otro equipo que no está abierto: desde aquí no se puede saber.
+        const hop = hopOf(c);
+        const r: CheckKind = hop && !app.remote.connected.has(hop) ? "hop" : (await answers(c).catch(() => false)) ? "ok" : "no";
+        if (this.checkEnd.get(c.id) !== run) continue;
+        this.checks.set(c.id, r);
+        this.rowOf(c.id)?.querySelector(".cres")?.replaceWith(checkLabel(c, r));
+      }
+    };
+    await Promise.all(Array.from({ length: 6 }, worker));
+    setTimeout(() => {
+      for (const c of todo) if (this.checkEnd.get(c.id) === run) {
+        this.checks.delete(c.id);
+        this.checkEnd.delete(c.id);
+      }
+      this.render();
+    }, 12000);
   }
 
   connMenu(c: Conn, x: number, y: number) {
@@ -703,7 +946,7 @@ export class ConnPanel implements SidePanel {
       // 2.0: la copia es personal: no la borra volver a cargar Bitwarden.
       const saved = await api.connSave({ ...c, id: "", name: `${c.name} (copia)`, personal: true, shared: false });
       await app.remote.reloadConns();
-      this.selected = saved.id;
+      this.marked = new Set([saved.id]);
       this.render();
       const fresh = app.remote.conns.find((x) => x.id === saved.id);
       if (fresh) app.remote.editConnection(fresh);
@@ -741,15 +984,19 @@ export class ConnPanel implements SidePanel {
         return;
       }
     }
+    // Una carpeta dentro de otra no tiene fila propia para la de encima.
+    const up = f?.path.split("/").slice(0, -1).join("/") || "";
+    if (f && up.includes("/")) {
+      const parent = up.split("/").reduce<Folder | undefined>((x, n) => x?.folders.get(n), this.tree(this.listed().filter((c) => !c.shared), settings.connFolders || []));
+      if (parent) items.push({ label: `Carpeta «${parent.name}»…`, action: () => this.folderMenu(parent, x, y) });
+    }
     items.push({ label: "Nueva conexión aquí", action: () => app.remote.editConnection(undefined, { group: f?.path || "" }) });
     items.push({ label: "Nuevo enlace web aquí…", action: () => app.remote.editConnection(undefined, { group: f?.path || "", protocol: "web" }) });
     const webs = f ? this.all(f).filter((c) => proto(c) === "web") : [];
     if (webs.length) items.push({ label: `Abrir sus webs (${webs.length})`, action: () => webs.forEach((c) => openConn(c)) });
     items.push({ label: "Nueva carpeta…", action: async () => {
       const n = await prompt("Nueva carpeta", f ? `Dentro de «${f.path}»` : "Nombre (p. ej. el cliente)", "", { okLabel: "Crear" });
-      if (!n) return;
-      toast("Crea la primera conexión de la carpeta para que aparezca");
-      app.remote.editConnection(undefined, { group: f ? `${f.path}/${n.trim()}` : n.trim() });
+      if (n) this.newFolder(n, f?.path);
     } });
     if (f && !f.path.includes("/")) {
       // 1.7: color del cliente (raya fina en sus pestañas) y reconectar todo el cliente.
@@ -793,10 +1040,23 @@ export class ConnPanel implements SidePanel {
   /** Borra conexiones del árbol personal (una, o todas las de una carpeta). */
   private async deleteConns(list: Conn[], folder = "") {
     const mine = list.filter((c) => !c.shared);
-    if (!mine.length) return;
-    const title = folder ? `¿Borrar la carpeta «${folder}»?` : `¿Borrar la conexión «${mine[0].name}»?`;
+    const forget = () => update({
+      connFolders: remap(settings.connFolders || [], folder, ""),
+      connFolded: remap(settings.connFolded || [], folder, ""),
+    });
+    if (!mine.length) {
+      // Una carpeta vacía se quita sin más.
+      if (folder) {
+        forget();
+        this.render();
+      }
+      return;
+    }
+    const many = !folder && mine.length > 1;
+    const title = many ? `¿Borrar ${mine.length} conexiones?` : folder ? `¿Borrar la carpeta «${folder}»?` : `¿Borrar la conexión «${mine[0].name}»?`;
     const text = folder
       ? `Se borran sus ${mine.length} ${mine.length === 1 ? "conexión" : "conexiones"} (también las de sus subcarpetas). No afecta a los servidores ni a Bitwarden.`
+      : many ? `${mine.slice(0, 6).map((c) => displayName(c.name)).join(", ")}${mine.length > 6 ? ` y ${mine.length - 6} más` : ""}. No afecta a los servidores ni a Bitwarden.`
       : "Se quita de tu árbol. No afecta al servidor ni a Bitwarden.";
     if (!(await confirm(title, text.replace("No afecta", "Va a la papelera 30 días (menú ⋯ › Papelera). No afecta"), "Borrar", true))) return;
     try {
@@ -810,15 +1070,12 @@ export class ConnPanel implements SidePanel {
       await api.connDelete(c.id).catch(() => fail++);
       if (app.remote.current?.id === c.id) app.remote.current = null;
     }
-    if (folder) {
-      const set = new Set((settings.connFolded || []).filter((k) => k !== folder && !k.startsWith(folder + "/")));
-      update({ connFolded: [...set] });
-    }
-    this.selected = "";
+    if (folder && !fail) forget();
+    this.marked.clear();
     await app.remote.reloadConns();
     this.render();
     const ok = mine.length - fail;
-    toast(fail ? `Borradas ${ok}; ${fail} no se pudieron borrar` : folder ? `Carpeta borrada (${ok} ${ok === 1 ? "conexión" : "conexiones"})` : `«${mine[0].name}» borrada`, fail ? "error" : "info");
+    toast(fail ? `Borradas ${ok}; ${fail} no se pudieron borrar` : folder ? `Carpeta borrada (${ok} ${ok === 1 ? "conexión" : "conexiones"})` : many ? `Borradas ${ok} conexiones` : `«${mine[0].name}» borrada`, fail ? "error" : "info");
   }
 
   /** Copia una conexión del árbol común al personal (editable). */
@@ -844,6 +1101,7 @@ export class ConnPanel implements SidePanel {
       const g = c.group.split("/").map((x) => x.trim()).filter(Boolean).join("/");
       await api.connSave({ ...c, group: to + g.slice(f.path.length) }).catch((e) => toast(errMsg(e), "error"));
     }
+    this.moveMade(f.path, to);
     await app.remote.reloadConns();
     this.render();
   }
@@ -857,22 +1115,41 @@ export class ConnPanel implements SidePanel {
       const g = c.group.split("/").map((x) => x.trim()).filter(Boolean).join("/");
       return g === from || g.startsWith(from + "/");
     });
-    if (!list.length) return;
+    if (!list.length && !(settings.connFolders || []).some((p) => inside(p, from))) return;
     for (const c of list) {
       const g = c.group.split("/").map((x) => x.trim()).filter(Boolean).join("/");
       await api.connSave({ ...c, group: to + g.slice(from.length) }).catch((e) => toast(errMsg(e), "error"));
     }
+    this.moveMade(from, to);
     await app.remote.reloadConns();
     this.render();
-    toast(`«${name}» movida${into ? ` a ${into.split("/").join(" › ")}` : " a la raíz"} (${list.length} ${list.length === 1 ? "conexión" : "conexiones"})`);
+    toast(`«${name}» movida${into ? ` a ${into.split("/").join(" › ")}` : " a la raíz"}${list.length ? ` (${list.length} ${list.length === 1 ? "conexión" : "conexiones"})` : ""}`);
   }
 
-  private async moveTo(id: string, folder: string) {
-    const c = app.remote.conns.find((x) => x.id === id);
-    if (!c || c.group === folder) return;
-    await api.connSave({ ...c, group: folder }).catch((e) => toast(errMsg(e), "error"));
-    await app.remote.reloadConns();
-    this.render();
+  /** Las carpetas creadas a mano y las plegadas siguen a la que se mueve o cambia de nombre. */
+  private moveMade(from: string, to: string) {
+    update({ connFolders: remap(settings.connFolders || [], from, to), connFolded: remap(settings.connFolded || [], from, to) });
+  }
+
+  /** Lleva una o varias a otra carpeta. */
+  private async moveTo(ids: string[], folder: string) {
+    const list = ids.flatMap((id) => app.remote.conns.find((x) => x.id === id && !x.shared && cleanPath(x.group) !== folder) || []);
+    if (!list.length) return;
+    const before = new Map(list.map((c) => [c.id, c.group]));
+    const put = async (where: (c: Conn) => string) => {
+      const done: Conn[] = [];
+      let why = "";
+      for (const { id } of list) {
+        const c = app.remote.conns.find((x) => x.id === id);
+        if (c) await api.connSave({ ...c, group: where(c) }).then(() => done.push(c), (e) => (why = errMsg(e)));
+      }
+      await app.remote.reloadConns();
+      this.render();
+      if (why) toast(`No se han podido mover ${list.length - done.length} de ${list.length}: ${why}`, "error");
+      return done.length;
+    };
+    const n = await put(() => folder);
+    if (n) toast(`${n === 1 ? `«${shortName(list[0])}» movida` : `Movidos ${n} equipos`} ${folder ? `a ${folder.split("/").map(displayName).join(" › ")}` : "fuera de las carpetas"}`, "info", 6000, ["Deshacer", () => void put((c) => before.get(c.id) || "")]);
   }
 
   private moreMenu(x: number, y: number) {
@@ -897,8 +1174,20 @@ export class ConnPanel implements SidePanel {
   private async folderMenuNew() {
     const n = await prompt("Nueva carpeta", "Nombre (p. ej. el cliente)", "", { okLabel: "Crear" });
     if (!n) return;
-    toast("Crea la primera conexión de la carpeta para que aparezca");
-    app.remote.editConnection(undefined, { group: n.trim() });
+    this.newFolder(n);
+  }
+
+  /** Una carpeta vacía: se recuerda en los ajustes hasta que se borre. */
+  private newFolder(name: string, into = "") {
+    const clean = name.replace(/\s*\/\s*/g, "-").trim();
+    if (!clean) return;
+    const path = into ? `${into}/${clean}` : clean;
+    const pre = (settings.connFolded || []).filter((k) => !inside(path, k) && k !== "§personal");
+    update({ connFolders: [...new Set([...(settings.connFolders || []), path])], connFolded: pre });
+    // Con el filtro puesto no se vería.
+    this.filter.value = "";
+    this.render();
+    this.list.querySelectorAll<HTMLElement>(".conn-folder").forEach((x) => { if (x.title === path) x.scrollIntoView({ block: "nearest" }); });
   }
 }
 
@@ -1099,11 +1388,25 @@ export async function importRdm() {
 }
 
 /** Sangría con guías finas (como el árbol de WebStorm). */
-function indent(depth: number): HTMLElement | null {
-  if (!depth) return null;
-  const el = h("span.indent");
-  for (let i = 0; i < depth; i++) el.appendChild(h("i"));
-  return el;
+/** Lo que se está arrastrando: varias marcadas, o una. */
+function draggedIds(e: DragEvent): string[] {
+  const many = e.dataTransfer?.getData("text/drakode-conns");
+  const one = e.dataTransfer?.getData("text/drakode-conn");
+  try {
+    if (many) return JSON.parse(many) as string[];
+  } catch { /* vale la primera */ }
+  return one ? [one] : [];
+}
+
+/** El texto, con lo que coincide con el filtro marcado. */
+function marked(text: string, ws: string[]): (string | HTMLElement)[] {
+  return ws.length ? pieces(text, ws).map((p) => (p.hit ? h("mark", null, p.t) : p.t)) : [text];
+}
+
+type CheckKind = "wait" | "ok" | "no" | "hop";
+function checkLabel(c: Conn, k: CheckKind): HTMLElement {
+  const via = k === "hop" ? hopConn(c) : null;
+  return h(`span.cres.${k}`, via ? { "data-tip": `Se llega por ${displayName(via.name)}, que no está abierto` } : null, { wait: "probando…", ok: "contesta", no: "no contesta", hop: "sin probar" }[k]);
 }
 
 type ConnStateKind = "on" | "fail" | "never" | "idle";
