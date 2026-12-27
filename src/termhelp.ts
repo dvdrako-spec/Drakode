@@ -65,3 +65,7 @@ export function cdTo(dir: string): string {
 export function failedUnits(out: string): string[] {
   return out.split("\n").map((l) => /^\W*([\w@.:\\-]+\.(?:service|mount|socket|timer))\s+\S+\s+failed\b/.exec(l.trim())?.[1] || "").filter(Boolean).slice(0, 3);
 }
+
+/** «${1:hueco}» → «hueco»: en la terminal no se puede saltar de uno a otro.
+ *  Solo se quitan las barras de las llaves: `C:\Temp` se queda como está. */
+export const plainHoles = (text: string) => text.replace(/\$\{\d+:?((?:[^{}\\]|\\.|\{\{[^}]*\}\})*)\}/g, (_m, x: string) => x.replace(/\\([{}])/g, "$1"));

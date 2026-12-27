@@ -10,6 +10,7 @@ import { api, Entry } from "./api";
 import { app } from "./app";
 import { settings, update } from "./settings";
 import { SidePanel } from "./sidebar";
+import { plainHoles } from "./termhelp";
 import { sideHead } from "./sidehead";
 import { confirm, contextMenu, prompt, toast } from "./ui";
 import { basename, clear, errMsg, h, joinLocal } from "./util";
@@ -267,8 +268,6 @@ export function firstLine(text: string, prose = false): string {
   const l = (prose ? undefined : lines.find((x) => !/^(#|\/\/|<#|\.[A-Z]+$)/.test(x))) || lines[0] || "";
   return plainHoles(l).slice(0, 160);
 }
-/** «${1:hueco}» → «hueco»: en la terminal no se puede saltar de uno a otro. */
-export const plainHoles = (text: string) => text.replace(/\$\{\d+:?((?:[^{}\\]|\\.|\{\{[^}]*\}\})*)\}/g, (_m, x: string) => x.replace(/\\(.)/g, "$1"));
 
 /** La terminal de delante, si es una sesión donde se puede escribir. */
 const terminal = () => {

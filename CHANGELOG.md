@@ -5,6 +5,8 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ## [Sin publicar]
 
+## [2.8.0] - 2026-12-27
+
 ### Añadido
 - Avisos: si una sesión de otra pestaña pregunta `[y/N]`, se contesta desde el aviso con un clic. Si pide una contraseña o es un equipo en producción, el aviso solo lleva a ella.
 - Avisos: al acabar en otra pestaña un comando de más de un minuto, dice cuánto ha tardado y su última línea, y deja copiar la salida. Se quita en Ajustes.

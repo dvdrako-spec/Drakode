@@ -1,7 +1,7 @@
 // Lo que lee la terminal para ayudar: cada regla con un caso que salta y otro parecido que no.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { cdTo, commandName, failedUnits, knownError, worthRecalling, yesNo } from "../../src/termhelp.ts";
+import { cdTo, commandName, failedUnits, knownError, plainHoles, worthRecalling, yesNo } from "../../src/termhelp.ts";
 
 test("preguntas de sí o no", () => {
   assert.deepEqual(yesNo("Restart snmpd.service now? [y/N]"), { yes: "y", no: "N" });
@@ -41,4 +41,9 @@ test("lo último que ayuda a seguir", () => {
 test("servicios caídos", () => {
   assert.deepEqual(failedUnits("● snmpd.service loaded failed failed SNMP Daemon\nntp.service loaded failed failed NTP\n"), ["snmpd.service", "ntp.service"]);
   assert.deepEqual(failedUnits("bash: systemctl: command not found\n0 loaded units listed."), []);
+});
+
+test("un fragmento se escribe en la terminal sin huecos y con sus rutas enteras", () => {
+  assert.equal(plainHoles('$log = "${1:C:\\Temp\\registro.log}"'), '$log = "C:\\Temp\\registro.log"');
+  assert.equal(plainHoles("echo ${1:a\\}b} ${2}fin"), "echo a}b fin");
 });
