@@ -5,8 +5,16 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ## [Sin publicar]
 
+### Añadido
+- PC-Regen de una MX-ONE con un botón: lanza en segundo plano los scripts que genera el PC-Regen de Mitel, baja el zip a la carpeta del cliente y recuerda qué scripts usa cada centralita. Si se corta la conexión, la recogida sigue y se baja al volver.
+- Markdown: botón «Código | Dividido | Vista» arriba a la derecha de los `.md`. Se abren como los dejaste la última vez, y Ctrl+Mayús+V pasa de uno a otro.
+- Markdown: el código y la vista previa se desplazan a la par, y al cambiar de vista se sigue por el mismo sitio.
+- Markdown: colores en los bloques de código, avisos (`[!NOTE]`, `[!WARNING]`…), notas al pie, imágenes de la carpeta del documento y enlaces entre apartados y a otros archivos, también en los del servidor.
+
 ### Cambiado
 - Escritorio remoto: en los equipos sin NLA y con xrdp entra con la contraseña que ya se ha dado, sin volver a pedirla en su pantalla de entrada.
+- Markdown: las líneas largas se parten por defecto; Alt+Z en un `.md` cambia solo los `.md`.
+- Markdown: las imágenes de internet no se cargan solas, sale su nombre con el enlace.
 
 ### Corregido
 - Escribiendo muy rápido en una terminal o en un escritorio remoto, alguna letra podía llegar cambiada de orden. Ahora llegan siempre como se teclearon.
@@ -22,18 +30,6 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 - Árbol: una sede llamada «Sede A» ya no sale como «Sede a».
 - Archivos: los errores del servidor salen en español, y las carpetas de compatibilidad de Windows («Configuración local», «Cookies»…) ya no salen si no se enseñan los ocultos.
 - El menú de la terminal ya no promete Ctrl+E, que en la terminal es del equipo.
-### Añadido
-- PC-Regen de una MX-ONE con un botón: lanza en segundo plano los scripts que genera el PC-Regen de Mitel, baja el zip a la carpeta del cliente y recuerda qué scripts usa cada centralita. Si se corta la conexión, la recogida sigue y se baja al volver.
-### Añadido
-- Markdown: botón «Código | Dividido | Vista» arriba a la derecha de los `.md`. Se abren como los dejaste la última vez, y Ctrl+Mayús+V pasa de uno a otro.
-- Markdown: el código y la vista previa se desplazan a la par, y al cambiar de vista se sigue por el mismo sitio.
-- Markdown: colores en los bloques de código, avisos (`[!NOTE]`, `[!WARNING]`…), notas al pie, imágenes de la carpeta del documento y enlaces entre apartados y a otros archivos, también en los del servidor.
-
-### Cambiado
-- Markdown: las líneas largas se parten por defecto; Alt+Z en un `.md` cambia solo los `.md`.
-- Markdown: las imágenes de internet no se cargan solas, sale su nombre con el enlace.
-
-### Corregido
 - Markdown: con líneas largas, la vista previa se quedaba fuera de la ventana y no se veía.
 - Markdown: las tablas anchas ya no descolocan la página y respetan la alineación, y los datos del principio (`---`) ya no salen como un título.
 
