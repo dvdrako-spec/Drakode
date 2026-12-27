@@ -1,8 +1,8 @@
 // Maneja el Drakode de verdad (el programa compilado, con Rust detrás), no la
 // interfaz con un backend simulado como tests/ui.
 // - Linux: WebKitWebDriver (paquete webkitgtk-webdriver, antes webkit2gtk-driver).
-// - Windows: WebView2 por CDP con Playwright (puerto de depuración por variable
-//   de entorno; el programa que se publica no lo abre).
+// - Windows: WebView2 por CDP con Playwright. El puerto lo abre lib.rs con
+//   DRAKODE_TEST_CDP, y solo si se compila con --debug; el publicado no.
 // Los clics y las teclas entran como los de una persona, no con el.click().
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -143,7 +143,7 @@ export async function launch(home, { port = 4444 } = {}) {
     // Modo portable: los datos van junto al programa y no se tocan los del usuario.
     await copyFile(exe(), join(home, "drakode.exe"));
     await writeFile(join(home, "portable.txt"), "");
-    const child = spawn(join(home, "drakode.exe"), [], { env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}` }, stdio: "inherit" });
+    const child = spawn(join(home, "drakode.exe"), [], { env: { ...process.env, DRAKODE_TEST_CDP: String(port) }, stdio: "inherit" });
     const stop = () => child.kill();
     for (let i = 0; i < 100; i++) {
       await sleep(300);
@@ -152,8 +152,10 @@ export async function launch(home, { port = 4444 } = {}) {
       if (page) return Object.assign(new Edge(browser, page, stop), { child });
       await browser?.close().catch(() => {});
     }
+    const list = await fetch(`http://127.0.0.1:${port}/json`).then((r) => r.text(), (e) => String(e.cause || e));
+    const alive = child.exitCode === null ? "sigue en marcha" : `terminó con ${child.exitCode}`;
     stop();
-    throw new Error("Drakode no abre su ventana en 30 s");
+    throw new Error(`Drakode no abre su ventana en 30 s: ${alive}; páginas: ${list}`);
   }
   const env = { ...process.env, HOME: home, XDG_CONFIG_HOME: join(home, ".config"), XDG_DATA_HOME: join(home, ".local/share"), XDG_CACHE_HOME: join(home, ".cache"), TAURI_AUTOMATION: "true", TAURI_WEBVIEW_AUTOMATION: "true", LANG: "es_ES.UTF-8" };
   const child = spawn("WebKitWebDriver", [`--port=${port}`], { env, stdio: "ignore", detached: true });

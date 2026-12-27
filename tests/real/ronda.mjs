@@ -133,12 +133,12 @@ const windows = {
   },
   async "web en una pestaña"() {
     await quick("http://127.0.0.1:8088");
-    const page = await wait("la web", () => d.browser.contexts().flatMap((c) => c.pages()).find((p) => p.url().startsWith("http://127.0.0.1:8088")), 30000);
-    await page.fill("[name=u]", "admin");
-    await page.fill("[name=p]", "prueba");
-    await page.click("button");
-    await page.waitForSelector("#dentro", { timeout: 10000 });
-    await d.see(".tab", "Panel");
+    // Va en su propio WebView2: aquí se ve el título, que solo llega si ha cargado.
+    await d.see(".tab", "Entrada", 30000);
+    // Lo de abajo no puede quedar debajo de la web: con un menú abierto se esconde.
+    await d.menu(".tab.active");
+    await d.see(".menu button");
+    await d.key("Escape");
   },
 };
 

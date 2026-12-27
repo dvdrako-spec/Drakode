@@ -48,12 +48,27 @@ jobs:
           DRAKODE_TEST_MANIFEST: "1"
         run: cargo test
 
-      # El programa de verdad, manejado con ratón y teclado (tests/real).
+  # El programa de verdad, manejado con ratón y teclado (tests/real).
+  ronda-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: Compilar
+        run: |
+          npm ci
+          npx tauri build --debug --no-bundle
+          npm i --no-save playwright
       - name: Ronda por la app en Windows
         shell: bash
         run: |
-          npx tauri build --debug --no-bundle
-          npm i --no-save playwright
           node tests/real/web-prueba.mjs &
           node tests/real/ronda.mjs capturas
       - uses: actions/upload-artifact@v4

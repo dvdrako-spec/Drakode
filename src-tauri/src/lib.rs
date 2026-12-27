@@ -370,6 +370,12 @@ pub fn run() {
                 if let Some(dir) = store::webview_dir() {
                     b = b.data_directory(dir);
                 }
+                // Solo al compilar para pruebas: por aquí la maneja tests/real en Windows.
+                #[cfg(debug_assertions)]
+                if let Some(port) = std::env::var("DRAKODE_TEST_CDP").ok().and_then(|p| p.parse::<u16>().ok()) {
+                    let args = cfg.additional_browser_args.clone().unwrap_or_default();
+                    b = b.additional_browser_args(&format!("{args} --remote-debugging-port={port}"));
+                }
                 let w = b.build()?;
                 mark("ventana creada");
                 std::thread::spawn(move || {
