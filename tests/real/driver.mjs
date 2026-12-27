@@ -1,6 +1,6 @@
 // Maneja el Drakode de verdad (el programa compilado, con Rust detrás), no la
 // interfaz con un backend simulado como tests/ui.
-// - Linux: WebKitWebDriver (paquete webkit2gtk-driver).
+// - Linux: WebKitWebDriver (paquete webkitgtk-webdriver, antes webkit2gtk-driver).
 // - Windows: WebView2 por CDP con Playwright (puerto de depuración por variable
 //   de entorno; el programa que se publica no lo abre).
 // Los clics y las teclas entran como los de una persona, no con el.click().

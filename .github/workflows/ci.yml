@@ -103,7 +103,8 @@ jobs:
           cache: npm
       - name: Ronda por la app en Linux
         run: |
-          sudo apt-get install -y -q webkit2gtk-driver openbox
+          # Cambió de nombre en Ubuntu 26.04.
+          sudo apt-get install -y -q openbox webkitgtk-webdriver || sudo apt-get install -y -q openbox webkit2gtk-driver
           npm ci
           npx tauri build --debug --no-bundle
           xvfb-run -a -s "-screen 0 1400x900x24" bash -c 'openbox & sleep 1; node tests/real/ronda.mjs capturas'
