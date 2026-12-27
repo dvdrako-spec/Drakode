@@ -44,6 +44,8 @@ export interface Settings {
   userByKind: Record<string, string>;
   /** Carpetas plegadas del árbol de conexiones */
   connFolded: string[];
+  /** Carpetas del árbol personal creadas a mano: se ven aunque estén vacías. */
+  connFolders: string[];
   /** Sincronizar carpetas: patrones que se dejan fuera (separados por comas) */
   syncExclude: string;
   /** Equipos en producción: comandos que piden confirmación (expresiones regulares, una por línea) */
@@ -234,6 +236,7 @@ export const defaults: Settings = {
   confirmPaste: true,
   userByKind: {},
   connFolded: [],
+  connFolders: [],
   syncExclude: "",
   dangerousCommands: "",
   backupDir: "",

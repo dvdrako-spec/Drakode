@@ -79,6 +79,8 @@ async function main() {
     // solo se queda, fina, mientras se edita un archivo de texto.
     statusSlot.style.display = ws.active instanceof TextTab && !filesActive() ? "" : "none";
     if (ws.isEmpty()) renderClosed();
+    // El árbol va a la rama de la pestaña abierta.
+    document.dispatchEvent(new Event("drakode-tab"));
   };
   onRefreshChrome(() => {
     syncChrome();

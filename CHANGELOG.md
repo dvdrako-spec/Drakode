@@ -14,9 +14,15 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 - Terminal: «Mirar el equipo al entrar» (apagado, en Ajustes): avisa de discos casi llenos y servicios caídos con dos órdenes que solo leen.
 - Conexión: si un equipo no contesta, prueba los demás de ese cliente y dice si parece el equipo o la red.
 - Terminal: con «No queda sitio en el disco» ofrece ver qué lo llena, y con «Permiso denegado», escribir el mismo comando con `sudo`.
+- Árbol: al cambiar de pestaña abre la rama de ese equipo y una línea del color del cliente lleva hasta él.
+- Árbol: el filtro entiende palabras sueltas en cualquier orden («mx norte»), marca lo que coincide y dice cuántos equipos quedan de cada cliente.
+- Árbol: con Ctrl y Mayús se marcan varios equipos para moverlos, abrirlos o borrarlos a la vez. Al mover se puede deshacer.
+- Árbol: «Nueva carpeta» crea la carpeta vacía y se queda hasta que se borre.
+- Árbol: «Comprobar» y «+» al pasar por un cliente: qué equipos contestan, sin abrir su página, y conexión nueva ahí mismo.
 
 ### Cambiado
 - Árbol: el cliente se lee como un título, cada equipo lleva el icono de su tipo y las IP quedan alineadas. El número de equipos va sin texto, con un punto verde si hay alguno conectado.
+- Árbol: las sedes son rótulos y todos los equipos quedan en la misma columna. Al plegar un cliente siguen a la vista los equipos conectados.
 - Pestañas: el equipo va en claro y el cliente en gris, y la abierta tiene fondo propio. La isla no sale si no hay nada abierto ni nada que contar.
 - Terminal: margen alrededor del texto, colores más suaves en oscuro y sin la franja «Conectado a…».
 - Fondos: el marco, la sesión y los menús tienen tonos distintos.

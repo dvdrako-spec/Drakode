@@ -199,6 +199,8 @@ jobs:
         run: node tests/ui/isla.mjs capturas
       - name: Avisos que ayudan y ayuda al conectar
         run: node tests/ui/ayuda.mjs capturas
+      - name: Árbol de conexiones
+        run: node tests/ui/arbol.mjs capturas
       - name: Trazas (lista, flujo, diagnóstico y cancelar)
         run: node tests/ui/trazas.mjs capturas
       - name: Barra de pestañas
