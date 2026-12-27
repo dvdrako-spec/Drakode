@@ -84,9 +84,9 @@ const linux = {
     if (await d.has(".dialog")) await d.click(".dialog .btn.primary, .dialog button", "Aceptar");
     await d.see("input[type=password]");
     await d.type(`${E.DRAKODE_TEST_PASS}\n`);
-    // La terminal tiene el teclado antes de estar conectada, y lo que se escribe
-    // hasta entonces no llega: en un equipo lento no basta con una espera fija.
-    await d.until("la sesión abierta", () => !!document.querySelector(".tab.active .tlive.on"), [], 30000);
+    // Hasta que conecta sigue delante la consola, y la terminal nueva tiene el
+    // teclado antes de abrirse: lo que se escriba entonces no llega.
+    await d.until("la sesión abierta", () => !!document.querySelector('.tab.active[aria-label*="127.0.0.1"] .tlive.on'), [], 30000);
     await inTerm();
     await sleep(800);
     await d.type("echo ssh-ok > /tmp/ronda-ssh.txt\n");
