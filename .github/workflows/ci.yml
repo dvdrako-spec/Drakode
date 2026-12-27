@@ -48,6 +48,70 @@ jobs:
           DRAKODE_TEST_MANIFEST: "1"
         run: cargo test
 
+  # El programa de verdad, manejado con ratón y teclado (tests/real).
+  ronda-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: Compilar
+        run: |
+          npm ci
+          npx tauri build --debug --no-bundle
+          npm i --no-save playwright
+      - name: Ronda por la app en Windows
+        shell: bash
+        run: |
+          node tests/real/web-prueba.mjs &
+          node tests/real/ronda.mjs capturas
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ronda-windows
+          path: capturas
+
+  # La misma ronda en Linux: ahí están el SSH y los cortes. En la 24.04, porque la
+  # 26.04 cambia de nombre el controlador de WebKit.
+  ronda-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: Dependencias
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev xvfb openbox webkit2gtk-driver dbus-x11 libayatana-appindicator3-1
+      - name: Servidor SSH de prueba
+        run: bash .github/scripts/sshd-prueba.sh
+      - name: Compilar
+        run: |
+          npm ci
+          npx tauri build --debug --no-bundle
+      - name: Ronda por la app en Linux
+        env:
+          DRAKODE_TEST_LOG: "1"
+        run: xvfb-run -a -s "-screen 0 1400x900x24" dbus-run-session -- bash -c 'openbox & sleep 1; node tests/real/ronda.mjs capturas'
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ronda-linux
+          path: capturas
+
   # Prueba SFTP de verdad (antes solo a mano con #[ignore]): se levanta un
   # servidor OpenSSH en Linux con contraseña y con clave ed25519 protegida.
   sftp-real:
@@ -123,6 +187,8 @@ jobs:
         run: node tests/ui/guardar.mjs capturas
       - name: Editor y registros (buscar, marcar líneas, selección, barras)
         run: node tests/ui/editor.mjs capturas
+      - name: Vista previa de Markdown
+        run: node tests/ui/markdown.mjs capturas
       - name: Ajustes y Bitwarden (dos ventanas, fallo de disco, permiso)
         run: node tests/ui/ajustes.mjs
       - name: Efectos animados (salen, se limpian y se apagan en PCs flojos)
@@ -133,6 +199,12 @@ jobs:
         run: node tests/ui/funciones.mjs capturas
       - name: La isla (conectar, subir, cortes, avisos y Bitwarden)
         run: node tests/ui/isla.mjs capturas
+      - name: Avisos que ayudan y ayuda al conectar
+        run: node tests/ui/ayuda.mjs capturas
+      - name: Árbol de conexiones
+        run: node tests/ui/arbol.mjs capturas
+      - name: Menú de la izquierda
+        run: node tests/ui/menu.mjs capturas
       - name: Trazas (lista, flujo, diagnóstico y cancelar)
         run: node tests/ui/trazas.mjs capturas
       - name: Barra de pestañas

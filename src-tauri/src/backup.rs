@@ -432,17 +432,41 @@ async fn publish(dir: PathBuf) -> PathBuf {
     dir
 }
 
+/// La carpeta de las copias (Documentos\Drakode\copias si no se ha elegido otra).
+pub fn base_or_default(dir: &str) -> PathBuf {
+    match dir.trim() {
+        "" => dirs::document_dir().unwrap_or_else(std::env::temp_dir).join("Drakode").join("copias"),
+        d => PathBuf::from(d),
+    }
+}
+
+/// Baja un solo archivo a una carpeta nueva «<fecha> <what>» del equipo.
+/// Devuelve la carpeta y los bytes. Si falla, no deja nada.
+#[allow(clippy::too_many_arguments)]
+pub async fn fetch_one(l: &Live, remote: &str, size: u64, max: u64, base: &Path, client: &str, host: &str, what: &str) -> CmdResult<(PathBuf, u64)> {
+    let stamp = format!("{} {what}", chrono::Local::now().format("%Y-%m-%d_%H%M"));
+    let dir = reserve(base, client, host, &stamp)?;
+    let name = crate::fsops::local_name(remote.rsplit('/').next().unwrap_or(remote));
+    match fetch(l.sftp()?, remote, &dir.join(name), size, &mut 0, max).await {
+        Ok((bytes, _)) => Ok((publish(dir).await, bytes)),
+        Err(f) => {
+            let _ = std::fs::remove_dir_all(&dir);
+            Err(E::msg(match f {
+                Fail::Missing => format!("«{remote}» ya no está en el servidor"),
+                Fail::Limit => format!("«{remote}» pasa de {} MB", max / 1024 / 1024),
+                Fail::Stop(why) | Fail::Other(why) => why,
+            }))
+        }
+    }
+}
+
 #[tauri::command]
 pub async fn config_backup(state: tauri::State<'_, Sftp>, req: BackupReq) -> CmdResult<BackupReport> {
     let l = state.get(&req.conn_id).await?;
     if req.paths.iter().all(|p| p.trim().is_empty()) && req.commands.iter().all(|c| c.trim().is_empty()) {
         return Err(E::msg("No hay nada que copiar: añade rutas o comandos para este tipo de equipo en Ajustes › Conexiones"));
     }
-    let base = if req.base_dir.trim().is_empty() {
-        dirs::document_dir().unwrap_or_else(std::env::temp_dir).join("Drakode").join("copias")
-    } else {
-        PathBuf::from(req.base_dir.trim())
-    };
+    let base = base_or_default(&req.base_dir);
     let stamp = chrono::Local::now().format("%Y-%m-%d_%H%M").to_string();
     let dir = reserve(&base, &req.client, &req.host, &stamp)?;
     let mut rep = run(&l, &req, &dir).await.map_err(|e| E::code(&e.code, format!("{} Lo copiado hasta ahí está en «{}»", e.message, dir.display())))?;

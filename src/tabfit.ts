@@ -34,10 +34,22 @@ export function capFor(widths: number[], room: number): number | null {
   return null;
 }
 
+/**
+ * Pinta el nombre de una sesión con el equipo delante y el cliente en gris. El
+ * separador sigue en el texto (sin sitio), para leerlo y copiarlo entero.
+ */
+export function paintName(el: HTMLElement, text: string, full = text) {
+  const who = /^(.+?)\s+[-–—]\s+\S/.exec(full)?.[1];
+  const m = who && text.startsWith(who) ? /^(\s+(?:[-–—·]\s+)?)(.+)$/.exec(text.slice(who.length)) : null;
+  if (!who || !m) return void (el.textContent = text);
+  const part = (tag: string, t: string) => Object.assign(document.createElement(tag), { textContent: t });
+  el.replaceChildren(part("b", who), part("s", m[1]), part("i", m[2]));
+}
+
 function naming(bar: HTMLElement, which: "full" | "short") {
   for (const n of bar.querySelectorAll<HTMLElement>(".tname[data-short]")) {
     const text = n.dataset[which]!;
-    if (n.textContent !== text) n.textContent = text;
+    if (n.textContent !== text) n.classList.contains("two") ? paintName(n, text, n.dataset.full) : (n.textContent = text);
   }
 }
 

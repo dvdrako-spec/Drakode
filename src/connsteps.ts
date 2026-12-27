@@ -65,6 +65,8 @@ export class ConnSteps {
     this.steps.set("auth", step("wait", this.conn.user ? `${this.conn.user}${this.conn.auth === "key" ? ", con la clave" : this.conn.auth === "agent" ? ", con el agente SSH" : this.conn.secretSource === "bitwarden" ? ", desde Bitwarden" : ""}` : ""));
     this.steps.set("ready", step("wait", ""));
     clear(this.diag);
+    this.near = null;
+    this.run++;
     this.render();
     this.tell();
   }
@@ -130,6 +132,7 @@ export class ConnSteps {
       if (reason) s.text = reason;
       this.why = code;
       this.render();
+      if (at === "host") this.compare();
       return;
     }
     if (code === "auth_failed" || code === "need_secret" || code === "locked") at = "auth";
@@ -141,6 +144,21 @@ export class ConnSteps {
     s.state = "fail";
     s.text = reason || "No se ha conectado";
     this.render();
+    if (at === "host") this.compare();
+  }
+
+  /** Si no contesta, se prueban los demás equipos del cliente: ¿es este o es la red? */
+  private near: HTMLElement | null = null;
+  private run = 0;
+  private async compare() {
+    if (!/^(timeout|connect|unreachable|via_dest)$/.test(this.why)) return;
+    const run = this.run;
+    const el = await import("./reach").then((m) => m.compare(this.conn)).catch(() => null);
+    if (!el || run !== this.run || !this.el.isConnected) return;
+    this.near = el;
+    const hint = this.after.querySelector(".cs-hint");
+    if (hint) hint.replaceWith(el);
+    else this.after.querySelector(".cs-why")?.after(el);
   }
 
   /** Conectado: se quita. */
@@ -225,7 +243,7 @@ export class ConnSteps {
     }
     const bad = [...this.steps].find(([, s]) => s.state === "fail");
     const failed = !!bad;
-    if (bad) this.after.append(h("p.cs-why", { role: "alert" }, bad[1].text), this.hint(bad[0]) ? h("p.cs-hint", null, this.hint(bad[0])) : "", this.actions);
+    if (bad) this.after.append(h("p.cs-why", { role: "alert" }, bad[1].text), this.near || (this.hint(bad[0]) ? h("p.cs-hint", null, this.hint(bad[0])) : ""), this.actions);
     else if (this.opts.onCancel) this.after.append(h("button.btn", { type: "button", onclick: () => this.opts.onCancel!() }, "Cancelar"));
     if (failed) {
       this.actions.append(...[

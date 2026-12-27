@@ -7,7 +7,8 @@ const failed = new Map<string, string>();
 const listeners: (() => void)[] = [];
 let timer: number | undefined;
 
-function changed() {
+/** Repinta el punto de estado (árbol y ficha de cliente): algo se ha conectado o cerrado. */
+export function changed() {
   clearTimeout(timer);
   timer = window.setTimeout(() => listeners.forEach((f) => f()), 120);
 }

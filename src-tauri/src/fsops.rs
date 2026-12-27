@@ -310,9 +310,12 @@ pub async fn list_dir(path: String) -> CmdResult<Vec<Entry>> {
             Ok(m) => m,
             Err(_) => continue,
         };
+        // Los atributos son los del propio enlace: los de compatibilidad de Windows
+        // («Configuración local», «Cookies»…) están ocultos aunque su destino no.
+        let own = ent.metadata();
         let link = ent.file_type().is_ok_and(|t| t.is_symlink());
         out.push(Entry {
-            hidden: is_hidden(&name, &meta),
+            hidden: is_hidden(&name, own.as_ref().unwrap_or(&meta)),
             name,
             path: p.to_string_lossy().to_string(),
             dir: meta.is_dir(),

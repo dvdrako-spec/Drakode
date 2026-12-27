@@ -102,6 +102,9 @@ function finish(e: MouseEvent, drop: boolean) {
   else if (d.over) fire("dragleave", d.over, e, d.dt);
   cancelled = !drop;
   fire("dragend", d.src, e, d.dt);
+  // Si la barra se ha vuelto a pintar mientras tanto, lo arrastrado ya no está en
+  // la página y el aviso no sube: sin él, Drakode seguiría creyendo que se arrastra.
+  if (!d.src.isConnected) fire("dragend", document.body, e, d.dt);
   // Que el clic al soltar no abra lo que hay debajo.
   const stop = (ev: Event) => {
     ev.stopPropagation();

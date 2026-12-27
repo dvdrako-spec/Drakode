@@ -1,4 +1,5 @@
 // Llamadas al backend en Rust.
+import { inOrder } from "./enorden";
 import { invoke as rawInvoke } from "@tauri-apps/api/core";
 
 /** Llamadas que tardan más de esto se anotan en el registro de diagnóstico. */
@@ -43,6 +44,9 @@ import type { Overwritten } from "./bindings/Overwritten";
 import type { RdmImport } from "./bindings/RdmImport";
 import type { BackupReq } from "./bindings/BackupReq";
 import type { BackupReport } from "./bindings/BackupReport";
+import type { RegenLook } from "./bindings/RegenLook";
+import type { RegenSet } from "./bindings/RegenSet";
+import type { RegenZip } from "./bindings/RegenZip";
 import type { ToolStatus } from "./bindings/ToolStatus";
 import type { ScDiag } from "./bindings/ScDiag";
 import type { Side } from "./bindings/Side";
@@ -79,7 +83,7 @@ import type { Perms } from "./bindings/Perms";
 import type { KnownHost } from "./bindings/KnownHost";
 export type { Perms, KnownHost };
 export type { ToolStatus, ScDiag, Side, CmpItem, CmpResult, HexChunk };
-export type { Conn, Entry, Tunnel, TunnelState, Material, MaterialPeek, Routes, BwAccount, BwSaved, ExecOut, Progress, TransferReq, Connected, SyncPlan, SyncAction, SyncProgress, RdmImport, BackupReq, BackupReport };
+export type { Conn, Entry, Tunnel, TunnelState, Material, MaterialPeek, Routes, BwAccount, BwSaved, ExecOut, Progress, TransferReq, Connected, SyncPlan, SyncAction, SyncProgress, RdmImport, BackupReq, BackupReport, RegenLook, RegenSet, RegenZip };
 export type Protocol = Conn["protocol"];
 /** Evento de ratón/teclado para el escritorio remoto (rdp.rs: InputEv). */
 export type RdpInput =
@@ -278,7 +282,7 @@ export const api = {
     invoke<void>("rdp_open", { host, port, user, name, monitor, full }),
   rdpConnect: (connId: string, password: string | null, accept: string | null, opts: { width: number; height: number; scale: number; lowBandwidth?: boolean; sound?: boolean }, frames: import("@tauri-apps/api/core").Channel<ArrayBuffer>, sound: import("@tauri-apps/api/core").Channel<ArrayBuffer>) =>
     invoke<number>("rdp_connect", { connId, password, accept, opts, frames, sound }),
-  rdpInput: (id: number, events: RdpInput[]) => rawInvoke<void>("rdp_input", { id, events }),
+  rdpInput: inOrder<RdpInput[]>((id, events) => rawInvoke<void>("rdp_input", { id, events }), (a, b) => [...a, ...b]),
   rdpResize: (id: number, width: number, height: number, scale: number) => invoke<void>("rdp_resize", { id, width, height, scale }),
   rdpClipboard: (id: number, force = false) => invoke<void>("rdp_clipboard", { id, force }),
   /** 2.5: traer los archivos copiados en el servidor (o parar). */
@@ -317,7 +321,7 @@ export const api = {
   webLoginState: (label: string) => invoke<"form" | "none" | "unknown">("web_login_state", { label }),
   webCapture: (label: string) => invoke<string>("web_capture", { label }),
   webPing: (connId: string, via: string | null, url: string) => rawInvoke<boolean>("web_ping", { connId, via, url }),
-  termWrite: (id: number, data: string) => invoke<void>("term_write", { id, data }),
+  termWrite: inOrder<string>((id, data) => invoke<void>("term_write", { id, data }), (a, b) => a + b),
   termResize: (id: number, cols: number, rows: number) => invoke<void>("term_resize", { id, cols, rows }),
   /** Pausa la salida de la terminal mientras cambia de ventana. */
   termHold: (id: number, on: boolean) => invoke<void>("term_hold", { id, on }),
@@ -354,6 +358,13 @@ export const api = {
   /** `chosen`: posiciones en `actions` del plan. Cómo va llega con el evento «sync». */
   syncApply: (planId: string, chosen: number[]) => invoke<SyncProgress>("sync_apply", { planId, chosen }),
   configBackup: (req: BackupReq) => invoke<BackupReport>("config_backup", { req }),
+  // PC-Regen de una MX-ONE (pcregen.rs).
+  pcregenSets: () => invoke<RegenSet[]>("pcregen_sets"),
+  pcregenAdd: (name: string, folder: string) => invoke<RegenSet>("pcregen_add", { name, folder }),
+  pcregenLook: (id: string, version: boolean) => invoke<RegenLook>("pcregen_look", { id, version }),
+  pcregenStart: (id: string, set: string) => invoke<void>("pcregen_start", { id, set }),
+  pcregenStop: (id: string) => invoke<void>("pcregen_stop", { id }),
+  pcregenFetch: (id: string, baseDir: string, client: string, host: string) => invoke<RegenZip>("pcregen_fetch", { id, baseDir, client, host }),
   connDelete: (id: string) => {
     if (document.body.classList.contains("demo")) return Promise.reject(new Error("En modo demo no se borran conexiones. Quítalo en Ajustes › General."));
     return invoke<void>("conn_delete", { id });

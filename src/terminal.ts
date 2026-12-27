@@ -2,9 +2,10 @@
 // - SSH: usa la misma sesión que los archivos (Ctrl+Tab cambia y sigue viva).
 // - Local: PowerShell de este equipo.
 // - En directo: «tail -F» de un log del servidor, sin descargarlo.
+import { isMxOne, pcRegen } from "./pcregen";
 import { adminLabel } from "./adminshell";
 import { writeClip, readClip } from "./clip";
-import { Terminal } from "@xterm/xterm";
+import { type IMarker, Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { SearchAddon } from "@xterm/addon-search";
 import { SerializeAddon } from "@xterm/addon-serialize";
@@ -24,14 +25,18 @@ import type { SessionRef } from "./tabs";
 import { previewText } from "./tabs";
 import { dangerous, stripPrompt } from "./danger";
 import { colorCommand, MORE_RE, OutputHighlighter, palette, splitPrompt } from "./termcolor";
-import { markFailed, markOk } from "./connstate";
+import { hhmm, markFailed, markOk } from "./connstate";
 import { accessHost } from "./access";
 import { hopConn } from "./route";
 import { lasted, plain, tell, TextWatch, Watch } from "./notify";
+import { commandName, knownError, yesNo } from "./termhelp";
+import { noteAway, isAway, updateAway } from "./away";
+import { pend, unpend } from "./pending";
+import { rememberDir } from "./lasttime";
 import { EXPIRED_RE } from "./passchange";
 import { CutStrip, cutTitle } from "./cutstrip";
 import { kindSvg } from "./conntype";
-import { islaCut, islaUncut } from "./isla";
+import { islaCut, islaDrop, islaFlash, islaPut, islaUncut } from "./isla";
 import { stripClient } from "./group";
 import { displayName } from "./names";
 import { Blocks } from "./termblocks";
@@ -67,9 +72,9 @@ function theme() {
   // Selección bien visible en los dos temas (en la 1.1 casi no se veía en oscuro).
   return isDark()
     // 1.9: colores de WebStorm (tema Islands oscuro).
-    ? { background: "#202124", foreground: "#bcbec4", cursor: "#ced0d6", cursorAccent: "#202124", selectionBackground: "#214283", selectionForeground: "#ffffff", selectionInactiveBackground: "#2b3a55",
-      black: "#2b2d30", red: "#f0524f", green: "#5fb865", yellow: "#d6b04a", blue: "#3993d4", magenta: "#a771bf", cyan: "#2aacb8", white: "#bcbec4",
-      brightBlack: "#6f737a", brightRed: "#ff6b68", brightGreen: "#6aab73", brightYellow: "#e5c07b", brightBlue: "#56a8f5", brightMagenta: "#c77dbb", brightCyan: "#2fc4cf", brightWhite: "#ffffff" }
+    ? { background: "#1b1c1f", foreground: "#cfd2d7", cursor: "#ced0d6", cursorAccent: "#1b1c1f", selectionBackground: "#214283", selectionForeground: "#ffffff", selectionInactiveBackground: "#2b3a55",
+      black: "#2b2d30", red: "#e8716b", green: "#7fc48a", yellow: "#d9bb70", blue: "#74abe0", magenta: "#bd96cf", cyan: "#66bcc4", white: "#cfd2d7",
+      brightBlack: "#6f737a", brightRed: "#f28b85", brightGreen: "#6aab73", brightYellow: "#e5c07b", brightBlue: "#56a8f5", brightMagenta: "#c77dbb", brightCyan: "#2fc4cf", brightWhite: "#ffffff" }
     // 2.0: modo claro completo (texto #1E1F22, selección #D5E1FF) con los 16 colores legibles sobre blanco.
     : { background: "#ffffff", foreground: "#1e1f22", cursor: "#1e1f22", cursorAccent: "#ffffff", selectionBackground: "#d5e1ff", selectionForeground: "#1e1f22", selectionInactiveBackground: "#e8eaee",
       black: "#1e1f22", red: "#c42b1c", green: "#1a7f4b", yellow: "#946200", blue: "#0a5fcc", magenta: "#8a3fa8", cyan: "#0b7285", white: "#6e6e73",
@@ -89,6 +94,9 @@ export async function sessionLogDir(): Promise<string> {
 }
 
 export const LOCAL_CONN: Conn = { id: "", name: "PowerShell", host: "este equipo", port: 0, user: "", auth: "password", keyPath: "", remoteDir: "", kind: "generic", group: "", commands: [], protocol: "ssh", tunnels: [], jump: "", via: "", url: "", notes: "", production: false };
+
+/** Un comando es largo si pasa de aquí. */
+const LONG_MS = 60_000;
 
 /** 2.1: salida que marca la pestaña en rojo si no se está viendo. */
 const ERR_RE = /\b(error|failed|fail|denied|refused|fatal|critical|panic|alarm)\b|fall[oó]|denegad/i;
@@ -110,11 +118,9 @@ export class TerminalTab extends CustomTab {
   termId = 0;
   state: "connecting" | "open" | "closed" = "connecting";
   private ro: ResizeObserver;
-  private n: number;
   private logFile = "";
   /** Mientras se pega algo que ya se confirmó, no se vuelve a preguntar. */
   private guardOff = false;
-  private static count = 0;
   private hl = new OutputHighlighter(palette(isDark()));
   private decoder = new TextDecoder("utf-8");
   private flushTimer: number | undefined;
@@ -146,7 +152,6 @@ export class TerminalTab extends CustomTab {
 
   constructor(public conn: Conn, public mode: TermMode = "ssh", public tailPath = "", private cwd = "", readonly admin = false) {
     super();
-    this.n = ++TerminalTab.count;
     this.term = new Terminal({
       fontFamily: '"JetBrains Mono Variable", "JetBrains Mono", "Cascadia Mono", Consolas, monospace',
       fontSize: termFont(),
@@ -303,7 +308,10 @@ export class TerminalTab extends CustomTab {
   }
 
   title() {
-    if (this.mode === "local") return `PowerShell${this.n > 1 ? ` (${this.n})` : ""}`;
+    if (this.mode === "local") {
+      const i = app.ws.allTabs().filter((t) => t instanceof TerminalTab && t.mode === "local").indexOf(this);
+      return `PowerShell${i > 0 ? ` (${i + 1})` : ""}`;
+    }
     if (this.mode === "tail") return `En directo · ${basename(this.tailPath)}`;
     const same = app.ws.allTabs().filter((t) => t instanceof TerminalTab && t.mode === "ssh" && t.conn.id === this.conn.id);
     const i = same.indexOf(this);
@@ -346,20 +354,36 @@ export class TerminalTab extends CustomTab {
     if (on && !this.cut) this.cutAt = Date.now();
     this.cut = on;
     this.el.classList.toggle("is-cut", on);
+    const id = `corte:${this.id}`;
+    if (on) {
+      pend({ id, icon: kindSvg("ssh"), tone: "bad", title: `${this.shortName()} sigue cortada`, sub: [this.clientName(), `desde las ${hhmm(this.cutAt)}`].filter(Boolean).join(", "), label: "Reconectar", run: () => { app.ws.activate(this); this.restart(); } });
+      noteAway({ key: id, icon: kindSvg("ssh"), tone: "bad", title: `${this.shortName()} se ha cortado`, sub: this.clientName(), action: ["Ver", () => app.ws.activate(this)] });
+    } else {
+      unpend(id, `${this.longName()} ha vuelto`);
+      updateAway(id, (e) => ({ tone: "ok", title: `${this.shortName()} se cortó y ha vuelto`, sub: `estuvo ${lasted(Date.now() - e.at)} fuera` }));
+    }
     if (!on) {
       this.strip = null;
       islaUncut(this, this.shortName());
     }
   }
+  private clientName = () => displayName((this.conn.group || "").split("/")[0].trim());
+  /** «MX-ONE de Hospital Norte». */
+  private longName = () => (this.mode === "local" ? "PowerShell" : [this.shortName(), this.clientName()].filter(Boolean).join(" de "));
   private shortName = () => stripClient(displayName(this.conn.name), displayName((this.conn.group || "").split("/")[0].trim()));
   quick(): QuickAction[] {
     const out: QuickAction[] = [];
     if (this.mode === "ssh") out.push({ icon: I.bolt, label: "Comandos guardados", run: (b) => this.cmdsPopover(b) });
+    if (this.mode === "ssh" && isMxOne(this.conn)) out.push({ icon: I.download, label: "PC-Regen: recoger los datos y bajar el zip", run: () => this.regen() });
     out.push({ icon: I.search, label: "Buscar en la terminal", key: "Ctrl+F", run: () => this.openFind() });
     out.push({ icon: I.camera, label: "Captura (solo la sesión): copia y guarda en Documentos\\Drakode\\capturas", run: () => import("./capture").then((m) => m.captureSession(this.conn, { kind: "element", el: this.host })) });
     out.push({ icon: I.split, label: "Dividir la sesión", key: "Ctrl+\\", pressed: app.ws.groups.length > 1, run: () => this.splitView() });
     out.push({ icon: I.focus, label: "Pantalla completa", key: "F11", pressed: isFull(), run: () => setFull(!isFull()) });
     return out;
+  }
+  private regen(other = false) {
+    pcRegen(this.conn, other);
+    this.term.focus();
   }
   // ----- 2.5: «Avísame» y cambio de contraseña -----
   /** Quien quiera leer la salida según llega (cambio de contraseña). */
@@ -396,7 +420,161 @@ export class TerminalTab extends CustomTab {
       } },
     ];
   }
+  // ----- lo que está corriendo, preguntas y errores conocidos -----
+  private run: { cmd: string; t0: number; at: IMarker | undefined } | null = null;
+  private settleTimer = 0;
+  private question = "";
+  private front = () => this.group?.active === this;
+
+  /** La salida se ha parado un momento: ¿ha acabado, pregunta algo? */
+  private settled() {
+    if (this.disposed || this.state !== "open") return;
+    const alt = this.term.buffer.active.type === "alternate";
+    const r = this.run;
+    if (r && !alt && this.atPrompt()) {
+      this.run = null;
+      this.finished(r);
+      r.at?.dispose();
+    }
+    this.lookQuestion(alt ? "" : this.beforeCursor().trimEnd());
+  }
+
+  private finished(r: NonNullable<TerminalTab["run"]>) {
+    const took = Date.now() - r.t0 - 700;
+    const out = this.blocks.since(r.at && r.at.line >= 0 ? r.at.line + 1 : 0);
+    if (this.mode === "ssh") rememberDir(this.conn, this.promptDir());
+    const lastLine = out.filter((l) => l.trim()).pop()?.trim().slice(0, 120) || "";
+    const name = commandName(r.cmd);
+    if (took >= LONG_MS) {
+      noteAway({ key: `fin:${this.id}:${r.t0}`, icon: I.check, tone: "ok", title: `${name} terminó en ${this.shortName()}`, sub: [this.clientName(), lastLine].filter(Boolean).join(", "), action: ["Ver", () => app.ws.activate(this)] });
+      if (settings.longDone !== false && !this.front() && !this.watch) {
+        const id = `fin:${this.id}`;
+        islaPut({ id, icon: I.check, tone: "ok", rank: 5, behind: this, again: true, tall: 12_000, title: `${name} ha terminado en ${this.longName()}`, short: `${name}, terminado`,
+          sub: `${lasted(took)}.${lastLine ? ` Última línea: ${lastLine}` : " Sin salida"}`,
+          actions: [["Ver", () => app.ws.activate(this), true], ...(out.length ? [["Copiar salida", () => { writeClip(out.join("\n")).then(() => { islaDrop(id); islaFlash({ icon: I.check, tone: "ok", title: "Salida copiada" }); }).catch((e) => toast(errMsg(e), "error")); }] as [string, () => void]] : [])] });
+        return;
+      }
+    }
+    if (this.mode !== "ssh" || !this.front()) return;
+    const err = knownError(r.cmd, out, this.conn.user);
+    if (!err) return;
+    const id = `error:${this.id}`;
+    const where = [this.shortName(), this.clientName()].filter(Boolean).join(", ");
+    islaPut(err.kind === "disk"
+      ? { id, icon: I.servers, tone: "bad", rank: 6, front: this, again: true, tall: 15_000, title: "No queda sitio en el disco", sub: where, actions: [["Ver qué lo llena", () => { islaDrop(id); import("./diskview").then((m) => m.openDisk(this.conn)); }, true]] }
+      : { id, icon: I.key, tone: "warn", rank: 6, front: this, again: true, tall: 15_000, title: "Hacen falta permisos", sub: where, actions: [["Escribirlo con sudo", () => { islaDrop(id); this.writeCmd(err.command); }, true]] });
+  }
+
+  /** Un fragmento: una línea se deja escrita; con varias se pregunta, porque se ejecutarían. */
+  async writeSnippet(text: string) {
+    const t = text.replace(/\r\n?/g, "\n").replace(/\s+$/, "");
+    if (!t) return;
+    // Un comando con su comentario encima sigue siendo un comando.
+    const cmds = t.split("\n").filter((l) => l.trim() && !/^\s*#/.test(l));
+    if (!t.includes("\n")) return this.writeCmd(t);
+    if (cmds.length === 1) return this.writeCmd(cmds[0].trim());
+    if (this.state !== "open" || !this.atPromptLine()) return void toast("Termina antes lo que está corriendo en la terminal");
+    await this.pasteText(t, true);
+  }
+  selection = () => this.term.getSelection();
+
+  /** Deja un comando escrito en la línea, sin ejecutarlo. */
+  private writeCmd(cmd: string) {
+    if (this.state !== "open" || !this.atPromptLine()) return void toast("Termina antes lo que está corriendo en la terminal");
+    if (this.currentLine().length) this.send("\x15"); // Ctrl+U: vacía la línea
+    this.typingAt = Date.now();
+    this.send(cmd);
+    this.term.focus();
+  }
+  atPromptLine = () => this.atPrompt() || !!splitPrompt(this.beforeCursor());
+
+  /** Otra pestaña se ha quedado esperando un sí o un no, o la contraseña. */
+  private lookQuestion(line: string) {
+    const id = `pregunta:${this.id}`;
+    const yn = this.mode === "tail" ? null : yesNo(line);
+    const pass = !yn && this.mode === "ssh" && ASKS_RE.test(line);
+    const q = yn || pass ? line : "";
+    if (q === this.question) return;
+    this.question = q;
+    if (!q) return islaDrop(id);
+    const see: [string, () => void, boolean?] = ["Ver", () => app.ws.activate(this)];
+    const say = (text: string) => () => {
+      // Solo se contesta a lo que se ha leído: si la línea ya es otra, se va a verla.
+      if (this.state !== "open" || this.beforeCursor().trimEnd() !== q) {
+        app.ws.activate(this);
+        return toast("La pregunta ha cambiado: mírala antes de contestar");
+      }
+      islaDrop(id);
+      this.question = "";
+      this.raw(`${text}\r`);
+    };
+    islaPut({ id, icon: kindSvg("ssh"), tone: "warn", rank: 8, behind: this, again: true, tall: 20_000, short: `${this.shortName()} espera`,
+      title: yn ? `${this.longName()} espera respuesta` : `${this.longName()} pide la contraseña`, sub: line.trim().slice(-160),
+      // En producción se contesta delante de la sesión.
+      actions: yn && !this.guarded() ? [[`Responder ${yn.yes}`, say(yn.yes)], [`Responder ${yn.no}`, say(yn.no)], see] : [see] });
+  }
+
+  /** Mientras no se está: el primer error que sale en cada sesión, con su línea. */
+  private awayError() {
+    const key = `error:${this.id}`;
+    this.term.write("", () => {
+      const b = this.term.buffer.active;
+      if (this.disposed || b.type === "alternate") return;
+      const cur = b.baseY + b.cursorY;
+      for (let y = cur; y >= Math.max(0, cur - 200); y--) {
+        const text = b.getLine(y)?.translateToString(true).trim() || "";
+        if (!ERR_RE.test(text)) continue;
+        const at = this.term.registerMarker(y - cur);
+        noteAway({ key, icon: I.alert, tone: "bad", title: `Un error nuevo en ${this.shortName()}`, sub: text.slice(0, 120), action: ["Ir a la línea", () => {
+          app.ws.activate(this);
+          if (at && at.line >= 0) setTimeout(() => this.term.scrollToLine(Math.max(0, at.line - 3)), 80);
+        }] });
+        return;
+      }
+    });
+  }
+
+  /** Al entrar: la última vez y, si se ha pedido, lo que hay que mirar. */
+  private dock: HTMLElement | null = null;
+  /** Ya se ha empezado a escribir (las respuestas automáticas de la terminal no cuentan). */
+  private typed = false;
+  private closeDock() {
+    this.dock?.remove();
+    this.dock = null;
+  }
+  private async showDock() {
+    const id = this.termId;
+    this.typed = false;
+    const other = app.ws.allTabs().some((t) => t !== this && t instanceof TerminalTab && t.mode === "ssh" && t.conn.id === this.conn.id && t.live());
+    if (other || P.quiet || settings.demoMode) return;
+    const m = await import("./lasttime");
+    const ok = () => this.termId === id && this.state === "open" && !this.disposed && !this.typed && !this.sawExpired;
+    const last = await m.lastTime(this.conn);
+    // Espera a que el equipo pida órdenes: antes puede salir un aviso o una pregunta.
+    for (let i = 0; i < 20 && ok() && !this.atPrompt(); i++) await new Promise((r) => setTimeout(r, 250));
+    if (!ok() || !this.atPrompt()) return;
+    const paint = (finds: import("./lasttime").Find[]) => {
+      this.closeDock();
+      if (!last && !finds.length) return;
+      this.dock = m.dockEl(last, finds, {
+        type: (cmd) => { this.closeDock(); this.writeCmd(cmd); },
+        disk: () => { this.closeDock(); import("./diskview").then((d) => d.openDisk(this.conn)); },
+        close: () => { this.closeDock(); this.term.focus(); },
+      });
+      this.el.append(this.dock);
+    };
+    paint([]);
+    const finds = await m.lookAround(this.conn);
+    if (finds.length && ok()) paint(finds);
+  }
+
   private watchOutput(text: string) {
+    if (this.mode !== "tail") {
+      clearTimeout(this.settleTimer);
+      this.settleTimer = window.setTimeout(() => this.settled(), 700);
+    }
+    // Un momento después, cuando la línea ya está pintada.
+    if (isAway() && ERR_RE.test(text)) window.setTimeout(() => { if (!this.disposed) this.awayError(); }, 150);
     this.onText?.(plain(text));
     const w = this.watch;
     if (!w) return;
@@ -452,8 +630,9 @@ export class TerminalTab extends CustomTab {
       items.push({ separator: true, label: "" });
       items.push({ label: "Comandos guardados…", action: () => this.cmdsPopover(null) });
       items.push({ label: "Escribir la contraseña (Bitwarden)", key: "Ctrl+Mayús+P", action: () => this.typeSecret() });
-      items.push({ label: "Abrir SFTP de esta conexión", key: "Ctrl+E", action: () => import("./filestab").then((m) => m.openFiles(this.conn.id)) });
+      items.push({ label: "Abrir SFTP de esta conexión", action: () => import("./filestab").then((m) => m.openFiles(this.conn.id)) });
       items.push({ label: "Túneles…", action: () => import("./tunnelspanel").then((m) => m.openTunnels(this.conn)) });
+      if (isMxOne(this.conn)) items.push({ label: "PC-Regen", items: [{ label: "Recoger y bajar el zip", action: () => this.regen() }, { label: "Con otros scripts…", action: () => this.regen(true) }] });
     }
     items.push(...this.watchItems());
     if (this.mode === "ssh") {
@@ -598,6 +777,8 @@ export class TerminalTab extends CustomTab {
       api.termResize(this.termId, this.term.cols, this.term.rows).catch(() => {});
     });
     this.group?.renderTabs();
+    // La barra de arriba se pintó antes de tener la sesión: la daba por desconectada.
+    app.ws.changed();
   }
 
   /** 1.7: escribe la contraseña de la conexión (Bitwarden o la escrita al conectar) sin enseñarla. */
@@ -781,12 +962,16 @@ export class TerminalTab extends CustomTab {
       const back = this.cut;
       this.setCut(false);
       if (this.mode === "ssh") markOk(this.conn.id);
+      if (this.mode === "ssh" && !back) this.showDock();
       if (this.backTo) this.goBack();
       this.pollTunnels();
       const msg = this.admin ? "PowerShell como administrador" : this.mode === "local" ? "PowerShell de este equipo" : this.mode === "tail" ? `Siguiendo ${this.tailPath} en directo (no se descarga). Ctrl+C lo para.` : `${back ? "Conexión recuperada" : "Conectado"} a ${this.conn.host}:${this.conn.port}`.replace("recuperada a", "recuperada con");
       if (this.guarded()) {
         // En producción el aviso se queda visible.
         this.setBanner(`${msg} · EQUIPO EN PRODUCCIÓN: se pide confirmación antes de reboot, rm, kill…${this.logFile ? " · se registra la sesión" : ""}`, "error");
+      } else if (this.mode === "ssh" && !back && !this.logFile) {
+        // «Conectado a…» ya lo dicen la isla y la barra.
+        this.setBanner("", "");
       } else {
         this.setBanner(`${msg}${this.logFile ? " · se registra la sesión" : ""}`, "info");
         this.bannerTimer = window.setTimeout(() => {
@@ -859,6 +1044,9 @@ export class TerminalTab extends CustomTab {
       this.term.write(this.hl.flush());
       live.delete(ev.id);
       this.state = "closed";
+      this.run = null;
+      this.lookQuestion("");
+      this.closeDock();
       if (this.watch) {
         this.setWatch(null);
         tell(this, `Se ha cerrado la sesión de ${displayName(this.conn.name)}`, "Estaba pendiente de avisarte.");
@@ -1073,8 +1261,14 @@ export class TerminalTab extends CustomTab {
       if (d.includes("\r")) this.restart();
       return;
     }
+    if (!/^\x1b\[[?>\d;]*[cRnIO]$/.test(d)) {
+      this.typed = true;
+      this.closeDock();
+    }
     if (d.includes("\r")) {
-      this.blocks.mark();
+      const cmd = this.blocks.mark();
+      islaDrop(`error:${this.id}`);
+      if (cmd && this.mode !== "tail") this.run = { cmd, t0: Date.now(), at: this.term.registerMarker(0) };
       if (this.watch?.kind === "end" && !this.watch.busy) Object.assign(this.watch, { busy: true, t0: Date.now() });
     }
     if (d === "\r") this.paintCommand();
@@ -1194,10 +1388,12 @@ export class TerminalTab extends CustomTab {
       toast("No se pudo leer el portapapeles. Vuelve a intentarlo (Informe de errores guarda el motivo).", "error");
       return;
     }
-    let t = got;
-    if (!t) return;
+    if (got) await this.pasteText(got);
+  }
+
+  private async pasteText(t: string, always = false) {
     const lines = t.replace(/\r\n/g, "\n").replace(/\n+$/, "").split("\n");
-    if (settings.confirmPaste && lines.length > 1 && this.mode !== "local") {
+    if (lines.length > 1 && (always || (settings.confirmPaste && this.mode !== "local"))) {
       const preview = lines.slice(0, 8).join("\n") + (lines.length > 8 ? `\n… (${lines.length - 8} más)` : "");
       const r = await ask(`¿Pegar ${lines.length} líneas en ${this.conn.name}?`, `Cada línea se ejecuta al pegarla:\n\n${preview}`, [
         { label: "Cancelar", value: "no" },
@@ -1409,7 +1605,7 @@ export class TerminalTab extends CustomTab {
   tabMenuTop(): MenuItem[] {
     if (this.mode !== "ssh") return [];
     return [
-      { label: "Abrir en Archivos (SFTP)", key: "Ctrl+E", action: () => import("./filestab").then((m) => m.openFiles(this.conn.id)) },
+      { label: "Abrir en Archivos (SFTP)", action: () => import("./filestab").then((m) => m.openFiles(this.conn.id)) },
       { label: this.conn.tunnels?.length ? `Túneles (${this.conn.tunnels.length})…` : "Túneles…", action: () => import("./tunnelspanel").then((m) => m.openTunnels(this.conn)) },
       { label: "Abrir la web de gestión", action: () => import("./connections").then((m) => m.mgmtWebItem(this.conn).action?.()) },
     ];
@@ -1539,6 +1735,7 @@ export class TerminalTab extends CustomTab {
   // ----- pestaña -----
 
   onShow() {
+    islaDrop(`fin:${this.id}`);
     requestAnimationFrame(() => {
       this.onResize();
       if (this.filter.visible) this.findInput.focus();
@@ -1572,6 +1769,9 @@ export class TerminalTab extends CustomTab {
 
   dispose() {
     islaUncut(this);
+    for (const k of ["fin", "error", "pregunta"]) islaDrop(`${k}:${this.id}`);
+    unpend(`corte:${this.id}`);
+    clearTimeout(this.settleTimer);
     this.disposed = true;
     this.unhost();
     clearTimeout(this.askTimer);

@@ -1,6 +1,6 @@
 /* 2.4 «Lienzo»: sobrio. La navegación se apoya en el marco, sin caja; solo la
    sesión es una superficie y el color queda para lo que informa. Va la última. */
-:root.dark{--bg:#202124;--panel:#161719;--line:#2a2c2f;--line2:#3b3e43;--fill:#292b2e;--sel:#292b2f;--ico:#969ba3;--text:#e6e7ea;--text-2:#c9ccd1;--text-3:#a9adb4;--muted:#8d929a}
+:root.dark{--bg:#1b1c1f;--panel:#161719;--line:#2a2c2f;--line2:#3b3e43;--fill:#292b2e;--sel:#292b2f;--ico:#969ba3;--text:#e6e7ea;--text-2:#c9ccd1;--text-3:#a9adb4;--muted:#8d929a}
 :root:not(.dark){--bg:#fff;--panel:#f3f3f4;--line:#e2e3e5;--line2:#cdd0d4;--fill:#f3f4f5;--sel:#e4e5e8;--ico:#6d727a;--text:#1c1d20;--text-2:#36393e;--text-3:#565a61;--muted:#666b73}
 :root,:root.has-client{--frame:var(--panel)!important;--bg-chrome:var(--panel)!important;--border:var(--line)!important;--accent-soft:var(--fill)!important}
 .titlebar{height:46px}
@@ -350,6 +350,10 @@ body:not(.pres) .tb-present{display:none}
 .tb-more.show{display:flex}.tb-more:hover{background:var(--bg-hover)}.tb-more[aria-expanded=true]{background:var(--sel);color:var(--text)}
 .titlebar.crowded .tb-where{display:none}
 .tabbar.tight .tab.tab:not(.active){max-width:var(--tab-cap)}
+/* Con poco sitio, antes el nombre que «REC» o de qué servidor es. */
+.tabbar.tight .tab:not(.active) .tsub{display:none}
+.tabbar.tight .tab:not(.active) .trec{font-size:0;gap:0;padding:0;background:none}
+.tabbar.tight .tab:not(.active) .trec::before{background:var(--danger)}
 /* La × de las de fondo no ocupa sitio: sale encima al pasar el ratón. */
 .tb-tabs .tab:not(.active):not(.pinned){padding-right:9px}
 .tb-tabs .tab:not(.active):not(.pinned) .tclose{position:absolute;right:4px;top:50%;translate:0 -50%;display:none;visibility:visible;background:var(--panel)}
@@ -370,3 +374,6 @@ body:not(.pres) .tb-present{display:none}
 .tl-dot{flex:none;width:7px;height:7px;border-radius:50%}.tl-dot.on{background:var(--ok)}.tl-dot.bad{background:var(--danger)}
 .tl-x,.tl-pin{flex:none;width:22px;height:22px;display:grid;place-items:center;padding:0;border:0;border-radius:5px;background:none;color:var(--muted)}.tl-x:hover{background:var(--bg-pressed);color:var(--text)}.tl-x svg{width:11px;height:11px}
 .tl-foot{display:flex;flex-wrap:wrap;gap:6px;flex:none;margin-top:6px;padding:8px 2px 2px;border-top:1px solid var(--line2)}
+
+/* El foco va al diálogo entero cuando no tiene nada mejor: sin marco. */
+.dialog:focus { outline: none; }

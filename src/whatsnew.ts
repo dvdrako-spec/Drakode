@@ -11,6 +11,11 @@ import { h } from "./util";
 
 /** Tres líneas por versión: lo que más se nota. */
 const NOTES: Record<string, string[]> = {
+  "2.8.0": [
+    "Muchos fallos corregidos: escribiendo rápido ya no se cambian letras de orden, dividir la ventana arrastrando no deja los atajos sin funcionar, y el teclado vuelve solo a la sesión.",
+    "Aspecto y árbol nuevos. Archivos enseña la carpeta de la terminal, y un clic en Fragmentos escribe el comando en ella sin ejecutarlo.",
+    "La isla avisa si otra sesión espera respuesta, si termina un comando largo o si algo se corta. PC-Regen de una MX-ONE con un botón, aún sin probar en una centralita real.",
+  ],
   "2.7.1": [
     "Trazas: el botón «Avanzado» enseña la captura trama a trama, con filtro, desglose, bytes y la gráfica del audio. Con las llamadas en G.711 también puedes escuchar a cada lado.",
     "Trazas dice mejor por qué no contesta un equipo, y «Comprobar por SSH» lo prueba desde el servidor con un ping y una pregunta SIP.",

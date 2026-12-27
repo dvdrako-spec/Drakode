@@ -24,7 +24,7 @@ export function startIdle() {
   if (!min) return;
   timer = window.setInterval(() => {
     // Una copia en marcha cuenta como actividad: cerrar la sesión la cortaría.
-    if (allTasks().some((t) => t.id === "transfers")) touch();
+    if (allTasks().some((t) => t.id === "transfers" || t.id.startsWith("pcregen-"))) touch();
     if (Date.now() - last >= min * 60_000) {
       touch();
       closeForIdle(min);

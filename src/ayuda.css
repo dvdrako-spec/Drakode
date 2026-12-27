@@ -1,0 +1,37 @@
+/* Avisos que ayudan y ayuda al entrar en un equipo (2026-12-27). */
+.isl-pend{display:inline-flex;align-items:center;gap:4px;color:#ff8d87}.isl-pend svg{width:14px;height:14px}
+.isl-pan .isl-do{display:flex;align-items:center;gap:12px;padding:7px 10px}
+.isl-do .isl-i{width:32px;height:32px;flex:none}.isl-do .isl-i svg{width:16px;height:16px}
+.isl-do .isl-t{flex:1;min-width:0;font-size:14px;line-height:1.35}.isl-do .isl-t b{font-weight:550;display:block}
+.isl-do .isl-t small{display:block;font-size:13px;color:#a7acb3;overflow-wrap:anywhere}
+.isl-do .btn{flex:none;background:#2d3035;color:#fff;border:0}.isl-do .btn:hover{background:#3a3e44}
+.isl-ok{display:flex;justify-content:space-between;gap:16px;padding:3px 10px;font-size:13px;color:#a7acb3}
+.isl-r.away{display:block;width:min(460px,calc(100vw - 40px));padding:14px 8px 12px;position:relative}
+.isl-r.away h3,.isl-pan.away h3{margin:0 40px 6px 10px;font-size:13px;font-weight:500;color:#a7acb3}
+.isl-r.away .t-x{position:absolute;top:8px;right:10px}
+.isl-r.away .isl-do{display:flex;align-items:center;gap:12px;padding:7px 10px}
+.away-end{margin:8px 10px 0;padding-top:10px;border-top:1px solid #2a2c30;font-size:13px;color:#a7acb3}
+
+.dock{position:absolute;left:24px;right:24px;bottom:22px;z-index:20;max-width:720px;padding:14px 18px 10px;border-radius:12px;background:var(--up);color:var(--text-2);box-shadow:0 0 0 1px var(--line2),0 20px 50px -12px #0009;font:13.5px var(--font-ui)}
+.dock-h{display:block;margin:0 28px 4px 0;font-size:14px;font-weight:570;color:var(--text)}
+.dock-r+.dock-h{margin-top:10px;padding-top:12px;border-top:1px solid var(--line2);margin-right:0}
+.dock-x{position:absolute;top:8px;right:8px}
+.dock-r{display:flex;align-items:center;gap:8px;min-height:36px}
+.dock-k{width:72px;flex:none;color:var(--muted)}
+.dock code{font:12.5px var(--font-mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dock .btn{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
+.dock .btn.mono{font:12.5px var(--font-mono)}
+.dock-dot{width:8px;height:8px;flex:none;border-radius:50%;background:var(--warn);margin-right:3px}.dock-dot.bad{background:var(--danger)}
+.dock-t{flex:1;min-width:0;color:var(--muted)}.dock-t b{font-weight:550;color:var(--text);margin-right:9px}
+/* La contraseña que pide el equipo va antes que la ficha. */
+.term-tab:has(.ask-pass) .dock{display:none}
+
+.cs-near{max-width:620px;margin:12px 0 0;font-size:14.5px;color:var(--text-3)}
+.cs-near p{margin:0 0 12px;line-height:1.5}.cs-near p b{color:var(--text);font-weight:570}
+.cs-near ul{list-style:none;margin:0;padding:0}
+.cs-near li{display:flex;align-items:center;gap:10px;height:34px;border-top:1px solid var(--line);font-size:13.5px}
+.cs-near li b{width:130px;font-weight:550;color:var(--text-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cs-near li span{flex:1;font-variant-numeric:tabular-nums}
+.cs-near li em{font-style:normal;color:var(--danger)}.cs-near li.ok em{color:var(--ok)}
+.cs-near li i{width:8px;height:8px;border-radius:50%;border:1.5px solid var(--danger)}.cs-near li.ok i{border-color:var(--ok);background:var(--ok)}
+.isl-c:has(.isl-b>:nth-child(3)){max-width:min(720px,calc(100vw - 24px))}

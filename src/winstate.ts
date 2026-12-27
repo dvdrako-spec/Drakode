@@ -28,7 +28,13 @@ export async function restoreBounds() {
   });
   if (!visible) return;
   await win.setPosition(new PhysicalPosition(b.x, b.y)).catch(() => {});
-  await win.setSize(new PhysicalSize(b.w, b.h)).catch(() => {});
+  // Sin meterse debajo de la barra de tareas (p. ej. guardada con otra resolución).
+  const area = mons.find((m) => {
+    const p = m.position;
+    return b.x + 80 >= p.x && b.x + 80 < p.x + m.size.width && b.y + 10 >= p.y && b.y + 10 < p.y + m.size.height;
+  })?.workArea;
+  const h = area ? Math.max(200, Math.min(b.h, area.position.y + area.size.height - b.y)) : b.h;
+  await win.setSize(new PhysicalSize(b.w, h)).catch(() => {});
   if (b.max) await win.maximize().catch(() => {});
 }
 
@@ -52,7 +58,9 @@ export async function trackWindow() {
         b = { x: m.position.x + 60, y: m.position.y + 60, w, h, max, monitor: m.name || undefined };
       } else {
         const p = await win.outerPosition();
-        const s = await win.outerSize();
+        // El de dentro: es el que pone setSize al volver a abrir. Con el de fuera la
+        // ventana crecía un poco en cada arranque.
+        const s = await win.innerSize();
         // Windows «aparca» en -32000 las ventanas que se están minimizando.
         if (p.x <= -30000 || p.y <= -30000 || s.width < 300) return;
         b = { x: p.x, y: p.y, w: s.width, h: s.height, max, monitor: m?.name || undefined };

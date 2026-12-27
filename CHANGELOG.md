@@ -5,6 +5,61 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ## [Sin publicar]
 
+## [2.8.0] - 2026-12-27
+
+### Añadido
+- Avisos: si una sesión de otra pestaña pregunta `[y/N]`, se contesta desde el aviso con un clic. Si pide una contraseña o es un equipo en producción, el aviso solo lleva a ella.
+- Avisos: al acabar en otra pestaña un comando de más de un minuto, dice cuánto ha tardado y su última línea, y deja copiar la salida. Se quita en Ajustes.
+- Avisos: «Por resolver», al pulsar la isla: las subidas que fallan, las sesiones cortadas y lo que falta por guardar en Bitwarden se quedan con el botón que lo arregla.
+- Avisos: «Mientras no estabas»: tras 15 minutos sin tocar Drakode, resume lo que terminó, se cortó o dio error en las sesiones abiertas.
+- Terminal: «La última vez», al entrar por SSH: la carpeta y los últimos comandos en ese equipo. Un clic los escribe sin ejecutarlos. Se quita en Ajustes.
+- Terminal: «Mirar el equipo al entrar» (apagado, en Ajustes): avisa de discos casi llenos y servicios caídos con dos órdenes que solo leen.
+- Conexión: si un equipo no contesta, prueba los demás de ese cliente y dice si parece el equipo o la red.
+- Terminal: con «No queda sitio en el disco» ofrece ver qué lo llena, y con «Permiso denegado», escribir el mismo comando con `sudo`.
+- Árbol: al cambiar de pestaña abre la rama de ese equipo y una línea del color del cliente lleva hasta él.
+- Árbol: el filtro entiende palabras sueltas en cualquier orden («mx norte»), marca lo que coincide y dice cuántos equipos quedan de cada cliente.
+- Árbol: con Ctrl y Mayús se marcan varios equipos para moverlos, abrirlos o borrarlos a la vez. Al mover se puede deshacer.
+- Árbol: «Nueva carpeta» crea la carpeta vacía y se queda hasta que se borre.
+- Árbol: «Comprobar» y «+» al pasar por un cliente: qué equipos contestan, sin abrir su página, y conexión nueva ahí mismo.
+- Archivos: con una sesión SSH delante enseña la carpeta en la que está la terminal. Al cambiar de pestaña vuelve lo que hubiera abierto de este PC.
+- Archivos: el campo de arriba busca por nombre en toda la carpeta de este PC, también en lo que no está desplegado. En un servidor, por ahora, solo en lo que ya se ve.
+- Fragmentos: con una terminal delante, un clic escribe el comando en ella sin ejecutarlo; si tiene varias líneas, pregunta antes. Cada uno enseña su primera línea, y también se guarda lo seleccionado en la terminal.
+- Columna de la izquierda: botones de Túneles, con un punto verde o rojo según estén, y de Trazas SIP.
+- PC-Regen de una MX-ONE con un botón: lanza en segundo plano los scripts que genera el PC-Regen de Mitel, baja el zip a la carpeta del cliente y recuerda qué scripts usa cada centralita. Si se corta la conexión, la recogida sigue y se baja al volver.
+- Markdown: botón «Código | Dividido | Vista» arriba a la derecha de los `.md`. Se abren como los dejaste la última vez, y Ctrl+Mayús+V pasa de uno a otro.
+- Markdown: el código y la vista previa se desplazan a la par, y al cambiar de vista se sigue por el mismo sitio.
+- Markdown: colores en los bloques de código, avisos (`[!NOTE]`, `[!WARNING]`…), notas al pie, imágenes de la carpeta del documento y enlaces entre apartados y a otros archivos, también en los del servidor.
+
+### Cambiado
+- Árbol: el cliente se lee como un título, cada equipo lleva el icono de su tipo y las IP quedan alineadas. El número de equipos va sin texto, con un punto verde si hay alguno conectado.
+- Árbol: las sedes son rótulos y todos los equipos quedan en la misma columna. Al plegar un cliente siguen a la vista los equipos conectados.
+- Conexiones, Archivos y Fragmentos: el buscador y «+» van en una línea. En Conexiones, los filtros (abiertas, SSH, RDP, web y MX-ONE) salen al pulsar en el buscador, y dejar el árbol fijo pasa al menú «+».
+- «Buscar en la carpeta» ya no es un panel aparte: es «Contenido», dentro de Archivos. Ctrl+Mayús+F sigue llevando ahí.
+- Pestañas: el equipo va en claro y el cliente en gris, y la abierta tiene fondo propio. La isla no sale si no hay nada abierto ni nada que contar.
+- Terminal: margen alrededor del texto, colores más suaves en oscuro y sin la franja «Conectado a…».
+- Fondos: el marco, la sesión y los menús tienen tonos distintos.
+- Inicio, página del cliente, Ajustes y formularios: buscador, equipos y opciones agrupados en bloques, con campos más altos.
+- Escritorio remoto: en los equipos sin NLA y con xrdp entra con la contraseña que ya se ha dado, sin volver a pedirla en su pantalla de entrada.
+- Markdown: las líneas largas se parten por defecto; Alt+Z en un `.md` cambia solo los `.md`.
+- Markdown: las imágenes de internet no se cargan solas, sale su nombre con el enlace.
+
+### Corregido
+- Escribiendo muy rápido en una terminal o en un escritorio remoto, alguna letra podía llegar cambiada de orden. Ahora llegan siempre como se teclearon.
+- Al dividir la ventana arrastrando una pestaña, Drakode podía quedarse creyendo que se seguía arrastrando: dejaban de ir los atajos y en otra ventana salía «Suelta para traer…» todo el rato.
+- Lo que se escribe llega siempre a la sesión: después de maximizar, de cerrar un aviso con pregunta, de hacer clic en la pestaña abierta y de dar la contraseña de un escritorio remoto había que volver a hacer clic.
+- Al abrir un script sin ShellCheck instalado salía una pregunta que se comía lo que se estaba escribiendo. Ahora es un aviso con su botón.
+- La miniatura de una pestaña se quita al escribir.
+- Escritorio remoto: con algunos tamaños de ventana la imagen se veía algo borrosa.
+- En una ventana separada, la sesión salía como desconectada y el contador marcaba 0.
+- La ventana sin maximizar ya no se abre con la parte de abajo detrás de la barra de Windows.
+- Con poco sitio, las pestañas enseñan su nombre y no solo «REC».
+- Árbol: el escritorio remoto conectado sale en verde, y repetir una conexión rápida ya no deja filas iguales.
+- Árbol: una sede llamada «Sede A» ya no sale como «Sede a».
+- Archivos: los errores del servidor salen en español, y las carpetas de compatibilidad de Windows («Configuración local», «Cookies»…) ya no salen si no se enseñan los ocultos.
+- El menú de la terminal ya no promete Ctrl+E, que en la terminal es del equipo.
+- Markdown: con líneas largas, la vista previa se quedaba fuera de la ventana y no se veía.
+- Markdown: las tablas anchas ya no descolocan la página y respetan la alineación, y los datos del principio (`---`) ya no salen como un título.
+
 ## [2.7.1] - 2026-12-26
 
 ### Añadido

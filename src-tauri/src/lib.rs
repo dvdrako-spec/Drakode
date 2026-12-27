@@ -18,6 +18,7 @@ mod localfiles;
 mod logs;
 mod material;
 mod ocr;
+mod pcregen;
 mod profiles;
 mod pruebas;
 mod rdm;
@@ -370,6 +371,12 @@ pub fn run() {
                 if let Some(dir) = store::webview_dir() {
                     b = b.data_directory(dir);
                 }
+                // Solo al compilar para pruebas: por aquí la maneja tests/real en Windows.
+                #[cfg(debug_assertions)]
+                if let Some(port) = std::env::var("DRAKODE_TEST_CDP").ok().and_then(|p| p.parse::<u16>().ok()) {
+                    let args = cfg.additional_browser_args.clone().unwrap_or_default();
+                    b = b.additional_browser_args(&format!("{args} --remote-debugging-port={port}"));
+                }
                 let w = b.build()?;
                 mark("ventana creada");
                 std::thread::spawn(move || {
@@ -495,6 +502,12 @@ pub fn run() {
             sync::sync_plan,
             sync::sync_apply,
             backup::config_backup,
+            pcregen::pcregen_sets,
+            pcregen::pcregen_add,
+            pcregen::pcregen_look,
+            pcregen::pcregen_start,
+            pcregen::pcregen_stop,
+            pcregen::pcregen_fetch,
             sftp::conn_delete,
             sftp::sftp_test,
             sftp::sftp_connect,

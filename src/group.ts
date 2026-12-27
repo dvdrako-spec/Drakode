@@ -8,16 +8,16 @@ import { EditorView } from "@codemirror/view";
 import { FindPanel } from "./find";
 import { renderStructure, STRUCTURED } from "./lint";
 import { I } from "./icons";
-import { renderMarkdown, taskLine } from "./markdown";
-import { iconButton, toast } from "./ui";
-import { clear, debounce, dirname, h, isWin, svg } from "./util";
+import { editorTopLine, MdPreview } from "./mdview";
+import { iconButton } from "./ui";
+import { clear, debounce, h, svg } from "./util";
 import type { Workspace } from "./workspace";
-import { CustomTab, Tab, TextTab } from "./tabs";
+import { CustomTab, type MdMode, Tab, TextTab } from "./tabs";
 import type { Conn } from "./api";
 import { settings, update } from "./settings";
 import { fileIcon } from "./fileicon";
 import { displayName } from "./names";
-import { fitTabs, shortNames } from "./tabfit";
+import { fitTabs, paintName, shortNames } from "./tabfit";
 
 // ---------- grupo (columna de pestañas) ----------
 
@@ -29,7 +29,7 @@ export class Group {
   content: HTMLElement;
   view: EditorView | null = null;
   find: FindPanel | null = null;
-  private previewEl: HTMLElement | null = null;
+  private preview: MdPreview | null = null;
   private short = new Map<Tab, string>();
   structureEl: HTMLElement | null = null;
 
@@ -134,6 +134,9 @@ export class Group {
     const name = inGroup ? stripClient(full, this.ws.clientOf(t)) : full;
     const short = this.short.get(t);
     const tip = t instanceof TextTab ? t.displayPath() : `${full}${t.where() ? " · " + t.where() : ""}${badge ? " · " + badge.tip : ""}`;
+    // Las sesiones y lo que cuelga de ellas: el equipo en claro y el cliente en gris.
+    const nameEl = h(`span.tname${t.tabConn() ? ".two" : ""}`, short && short !== name ? { "data-full": name, "data-short": short } : null, name);
+    if (t.tabConn()) paintName(nameEl, name);
     const el = h(`button.tab${t === this.active ? ".active" : ""}${dirty ? ".is-dirty" : ""}${t.pinned ? ".pinned" : ""}${landing.has(t.id) ? ".fx-landing" : ""}${t.isCut() && fxOn() ? ".fx-cut" : ""}`, {
       "data-tab": String(t.id),
       style: inGroup ? tagStyle(t) : tabStyle(t),
@@ -183,7 +186,7 @@ export class Group {
         : t instanceof TextTab
           ? fileIcon(t.title())
           : h("span.ftype", { style: { background: t.color() } }),
-      h("span.tname", short && short !== name ? { "data-full": name, "data-short": short } : null, name),
+      nameEl,
       t.subtitle() ? h("span.tsub", null, t.subtitle()) : null,
       badge ? h("span.trec", { title: badge.tip, "aria-label": badge.tip }, badge.text) : null,
       tunnelMark(t),
@@ -198,7 +201,8 @@ export class Group {
   /** Monta el contenido de la pestaña activa. */
   renderContent() {
     clear(this.content);
-    this.previewEl = null;
+    this.preview?.destroy();
+    this.preview = null;
     this.structureEl = null;
     const t = this.active;
     if (!t) {
@@ -249,12 +253,12 @@ export class Group {
     const showPreview = tt.lang.id === "markdown" && tt.mdMode !== "editor";
     if (showEditor && showPreview) {
       const split = h("div.split-md");
-      this.previewEl = h("div.md-preview");
-      split.append(view.dom, mdSplitter(split, () => view.requestMeasure()), this.previewEl);
+      this.preview = new MdPreview(tt, this.ws, view, true);
+      split.append(view.dom, mdSplitter(split, () => view.requestMeasure()), this.preview.el);
       host.appendChild(split);
     } else if (showPreview) {
-      this.previewEl = h("div.md-preview.alone");
-      host.appendChild(h("div", { style: { flexGrow: "1", overflow: "auto", display: "flex" } }, this.previewEl));
+      this.preview = new MdPreview(tt, this.ws, view, false);
+      host.appendChild(this.preview.el);
     } else if (tt.structureOpen && STRUCTURED.has(tt.lang.id)) {
       this.structureEl = h("aside.structure", { "aria-label": "Estructura" });
       host.appendChild(h("div.with-structure", null, view.dom, this.structureEl));
@@ -262,11 +266,11 @@ export class Group {
     } else {
       host.appendChild(view.dom);
     }
+    if (tt.lang.id === "markdown") this.content.appendChild(this.mdBar(tt));
     this.content.appendChild(host);
-    if (this.previewEl) {
-      this.previewEl.addEventListener("click", (e) => this.onPreviewClick(e, tt));
-      this.updatePreview();
-    }
+    this.preview?.render();
+    // Al volver a la pestaña se sigue leyendo por donde iba.
+    if (tt.mdMode === "preview") this.preview?.scrollToLine(tt.mdLine);
     if (this.find) this.content.appendChild(this.find.el);
     if (tt.historyOpen) this.ws.historyPanel?.(tt, this.content);
     this.addQuick(tt);
@@ -294,43 +298,25 @@ export class Group {
     if (this.structureEl && t instanceof TextTab) renderStructure(t, this.structureEl);
   }, 500);
 
-  updatePreview = debounce(() => {
-    const t = this.active;
-    if (this.previewEl && t instanceof TextTab) {
-      const scroll = this.previewEl.scrollTop;
-      this.previewEl.innerHTML = renderMarkdown(t.state.doc.toString());
-      this.previewEl.scrollTop = scroll;
-    }
-  }, 150);
+  updatePreview = debounce(() => this.preview?.render(), 150);
 
-  private onPreviewClick(e: MouseEvent, tt: TextTab) {
-    const target = e.target as HTMLElement;
-    if (target instanceof HTMLInputElement && target.dataset.task !== undefined && this.previewEl) {
-      const boxes = Array.from(this.previewEl.querySelectorAll("input[data-task]"));
-      const n = boxes.indexOf(target);
-      const line = taskLine(tt.state.doc.toString(), n);
-      const view = this.view;
-      if (line >= 0 && view && !tt.readonly) {
-        const l = view.state.doc.line(line + 1);
-        const m = /\[([ xX])\]/.exec(l.text);
-        if (m) {
-          const pos = l.from + m.index + 1;
-          view.dispatch({ changes: { from: pos, to: pos + 1, insert: m[1] === " " ? "x" : " " } });
-        }
-      }
-      return;
-    }
-    const a = target.closest("a");
-    if (a) {
-      e.preventDefault();
-      const href = a.getAttribute("href") || "";
-      if (/^https?:/i.test(href)) {
-        import("@tauri-apps/plugin-opener").then(({ openUrl }) => openUrl(href)).catch(() => toast(href));
-      } else if (href && tt.source.kind === "local" && !href.startsWith("#")) {
-        const p = dirname(tt.source.path) + (isWin ? "\\" : "/") + safeDecode(href).replace(/\//g, isWin ? "\\" : "/");
-        this.ws.openLocal(p);
-      }
-    }
+  /** Código | Dividido | Vista: siempre a la vista en los .md. */
+  private mdBar(tt: TextTab): HTMLElement {
+    const b = (mode: MdMode, label: string, tip: string) =>
+      h("button", { role: "radio", "aria-checked": String(tt.mdMode === mode), title: `${tip} · Ctrl+Mayús+V: cambiar`, onclick: () => { this.ws.focusGroup(this); this.ws.setMdMode(mode, true); } }, label);
+    return h("div.md-bar", null, h("div.segmented", { role: "radiogroup", "aria-label": "Cómo ver el Markdown" },
+      b("editor", "Código", "Solo el texto"), b("split", "Dividido", "Texto y vista previa"), b("preview", "Vista", "Solo la vista previa")));
+  }
+
+  /** Línea que está arriba, para no perder el sitio al cambiar de vista. */
+  mdTop(): number {
+    if (this.preview && !this.view?.dom.isConnected) return this.preview.topLine();
+    return this.view ? editorTopLine(this.view) : 0;
+  }
+  mdScrollTo(line: number) {
+    const v = this.view;
+    if (v?.dom.isConnected) v.dispatch({ effects: EditorView.scrollIntoView(v.state.doc.line(Math.min(v.state.doc.lines, Math.floor(line) + 1)).from, { y: "start", yMargin: 0 }) });
+    this.preview?.scrollToLine(line);
   }
 }
 
@@ -387,15 +373,6 @@ function mdSplitter(split: HTMLElement, measure: () => void): HTMLElement {
     update({ mdSplit: ratio });
   });
   return sp;
-}
-
-/** «100%.md» no es una dirección codificada: se deja como está. */
-function safeDecode(s: string): string {
-  try {
-    return decodeURIComponent(s);
-  } catch {
-    return s;
-  }
 }
 
 /** 2.0: grupos de pestañas plegados (por nombre de cliente; dura mientras Drakode está abierto). */
@@ -501,6 +478,8 @@ function schedulePeek(tabEl: HTMLElement, t: Tab, active: Tab | null) {
     peekEl.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - 316))}px`;
     peekEl.style.top = `${r.bottom + 6}px`;
     document.body.appendChild(peekEl);
+    // Al ponerse a escribir estorba: taparía lo de debajo hasta mover el ratón.
+    window.addEventListener("keydown", hidePeek, { capture: true, once: true });
   }, 550);
 }
 function hidePeek() {

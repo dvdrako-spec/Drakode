@@ -69,7 +69,7 @@ pub fn safe_name(s: &str) -> String {
 /// Carpeta de descargas del cliente (la de Ajustes, o Descargas\\Drakode).
 pub fn downloads_for(app: &AppHandle, downloads: &str, conn: &crate::sftp::Conn) -> CmdResult<PathBuf> {
     let base = if downloads.trim().is_empty() {
-        app.path().download_dir().map_err(|e| E::msg(e.to_string()))?.join("Drakode")
+        app.path().download_dir().or_else(|_| app.path().home_dir()).map_err(|e| E::msg(e.to_string()))?.join("Drakode")
     } else {
         PathBuf::from(downloads.trim())
     };

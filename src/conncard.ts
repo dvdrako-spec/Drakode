@@ -63,7 +63,7 @@ export function scheduleCard(row: HTMLElement, c: Conn, menu: Menu) {
   if (pinned || (opened.id === c.id && Date.now() - opened.at < 6000)) return;
   hideCard();
   timer = window.setTimeout(() => {
-    if (row.isConnected && row.matches(":hover")) show(row.getBoundingClientRect(), c, menu, false);
+    if (row.isConnected && row.matches(":hover") && !covered()) show(row.getBoundingClientRect(), c, menu, false);
   }, 550);
 }
 

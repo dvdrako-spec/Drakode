@@ -254,7 +254,7 @@ class SettingsTab extends CustomTab {
       document.body.classList.toggle("demo", v);
       await app.remote.reloadConns();
     }));
-    this.row("Esconder el árbol al conectar", "La sesión ocupa todo el ancho. El árbol vuelve al acercar el ratón al borde izquierdo, y se deja fijo con su chincheta o con Ctrl+B.", this.toggle(settings.treeAuto !== false, (v) => { update({ treeAuto: v }); app.sidebar.sync(); }));
+    this.row("Esconder el árbol al conectar", "La sesión ocupa todo el ancho. El árbol vuelve al acercar el ratón al borde izquierdo, y se deja fijo desde su menú «+» o con Ctrl+B.", this.toggle(settings.treeAuto !== false, (v) => { update({ treeAuto: v }); app.sidebar.sync(); }));
     this.row("Ruta automática", "Si no se llega directo a un equipo, prueba por los SSH del mismo cliente y recuerda la que funciona.", this.toggle(settings.autoRoute !== false, (v) => update({ autoRoute: v })));
     this.row("Filas del árbol", "Compacta enseña más equipos a la vez.", this.select(settings.rowHeight || "comfy", [["comfy", "Cómoda"], ["compact", "Compacta"]], (v) => update({ rowHeight: v })));
     this.row("Barra lateral", "También con Ctrl+B.", this.toggle(settings.sidebar, (v) => { update({ sidebar: v }); app.sidebar.setVisible(v); }));
@@ -300,7 +300,7 @@ class SettingsTab extends CustomTab {
   private editorSection() {
     this.body.append(h("h2", null, "Editor"), h("p.desc", null, "Se aplica a todas las pestañas."));
     this.row("Tamaño de letra", "También con Ctrl+más y Ctrl+menos.", this.select(settings.fontSize, [11, 12, 13, 14, 15, 16, 18, 20].map((n) => [n, `${n} px`] as [number, string]), (v) => { update({ fontSize: v }); app.ws.applySettings(); }));
-    this.row("Ajuste de línea", "Parte las líneas largas (Alt+Z).", this.toggle(settings.wrap, (v) => { update({ wrap: v }); app.ws.applySettings(); }));
+    this.row("Ajuste de línea", "Parte las líneas largas (Alt+Z). Los .md van aparte: ahí Alt+Z cambia solo los suyos.", this.toggle(settings.wrap, (v) => { update({ wrap: v }); app.ws.applySettings(); }));
     this.row("Mostrar espacios y tabulaciones", "Puntos y flechas donde hay espacios y tabulaciones; los espacios al final de la línea se marcan en rojo.", this.toggle(settings.showWhitespace, (v) => { update({ showWhitespace: v }); app.ws.applySettings(); }));
     this.row("Sangría", "Al pulsar Tab.", this.select(settings.insertSpaces ? "spaces" : "tabs", [["spaces", "Espacios"], ["tabs", "Tabulaciones"]], (v) => { update({ insertSpaces: v === "spaces" }); app.ws.applySettings(); }));
     this.row("Tamaño de la sangría", "", this.select(settings.tabSize, [[2, "2"], [4, "4"], [8, "8"]], (v) => { update({ tabSize: v }); app.ws.applySettings(); }));
@@ -433,6 +433,9 @@ class SettingsTab extends CustomTab {
     this.row("Si falla el escritorio integrado, abrir mstsc", "Avisa del motivo y abre el Escritorio remoto de Windows por el mismo camino (túnel incluido).", this.toggle(settings.rdpFallback !== false, (v) => update({ rdpFallback: v })));
     this.row("Escritorio remoto con poco ancho de banda", "Para VPN lentas: sin fondo de escritorio, temas ni animaciones y sin HiDPI; el equipo remoto manda mucho menos. También se puede activar en cada sesión (menú ⋯).", this.toggle(!!settings.rdpLowBandwidth, (v) => update({ rdpLowBandwidth: v })));
     this.row("Quién más está dentro", "Al entrar por SSH, dice si hay otra persona conectada a ese equipo y desde dónde.", this.toggle(settings.whoInside !== false, (v) => update({ whoInside: v })));
+    this.row("La última vez en este equipo", "Al entrar por SSH, enseña abajo la carpeta donde estabas y tus últimos comandos. Se va al empezar a escribir.", this.toggle(settings.lastTime !== false, (v) => update({ lastTime: v })));
+    this.row("Mirar el equipo al entrar", "Mira una vez si hay un disco casi lleno o un servicio caído, y solo lo dice si encuentra algo. Ejecuta en el equipo dos órdenes que solo leen: df y systemctl --failed.", this.toggle(!!settings.lookAround, (v) => update({ lookAround: v })));
+    this.row("Avisar cuando acaba un comando largo", "Si ha tardado más de un minuto y estás en otra pestaña.", this.toggle(settings.longDone !== false, (v) => update({ longDone: v })));
     this.row("Sonido del escritorio remoto", "Lo que suena en el equipo remoto se oye aquí. Se puede quitar en cada sesión (menú ⋯). Con poco ancho de banda no se manda.", this.toggle(settings.rdpSound !== false, (v) => update({ rdpSound: v })));
     this.row("Escritorio remoto nítido en pantallas HiDPI", "Pide la resolución real de la pantalla y la escala de Windows (125 %, 150 %…). Desactívalo si la conexión es lenta.", this.toggle(settings.rdpHiDpi, (v) => update({ rdpHiDpi: v })));
     this.row("Webs de los equipos", "En una pestaña de Drakode (por el SSH del cliente, cookies separadas por cliente, certificados recordados) o en el navegador de Windows.", this.select(settings.webMode, [["tab", "En una pestaña"], ["browser", "En el navegador"]], (v) => update({ webMode: v })));
@@ -608,7 +611,7 @@ class SettingsTab extends CustomTab {
             ["Ctrl+Alt+D", "Insertar fecha y hora"], ["Alt+J", "Seleccionar la siguiente igual (varios cursores)"],
             ["Ctrl+/", "Comentar / descomentar"], ["Mayús+Alt+↓ / Alt+↑↓", "Duplicar / mover la línea"],
             ["Ctrl + rueda", "Tamaño de letra"], ["Clic derecho (editor)", "Menú de edición"],
-            ["Ctrl+\\", "Dividir el editor"], ["Ctrl+Mayús+V", "Vista previa de Markdown"], ["Ctrl+Mayús+L", "Filtrar líneas (registros)"],
+            ["Ctrl+\\", "Dividir el editor"], ["Ctrl+Mayús+V", "Markdown: código, dividido o vista"], ["Ctrl+Mayús+L", "Filtrar líneas (registros)"],
             ["F8", "Buscar fallos (registros)"], ["Alt+Z", "Ajuste de línea"], ["Ctrl+G", "Ir a la línea"],
             ["F5 / F6 / F7 / F2 / Supr", "Subir / bajar / carpeta / renombrar / eliminar (archivos remotos)"],
             ["F5 / Mayús+F5 / Ctrl+J", "Ejecutar script / detener / panel de salida"],

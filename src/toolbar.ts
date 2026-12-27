@@ -6,6 +6,7 @@ import { app } from "./app";
 import { hasMacro, isRecording } from "./npp";
 import { colorMenus } from "./linemarks";
 import { I } from "./icons";
+import { wrapOn } from "./editorext";
 import { isDark, settings, update } from "./settings";
 import { contextMenu, iconButton, MenuItem } from "./ui";
 import { mountIsla } from "./isla";
@@ -76,6 +77,9 @@ export function titlebar(): { el: HTMLElement; tabs: HTMLElement; renderWhere: (
       h("button.close", { "aria-label": "Cerrar", onclick: () => win.close() }, svg(I.close)),
     ),
   );
+  // Como en cualquier ventana, sus botones no se quedan con el teclado: si no, lo que
+  // se escribe después de maximizar no llega a la sesión y Intro la vuelve a encoger.
+  el.querySelector(".winbtns")!.addEventListener("mousedown", (e) => e.preventDefault());
   el.addEventListener("dblclick", (e) => {
     if ((e.target as HTMLElement).hasAttribute("data-tauri-drag-region") || (e.target as HTMLElement).classList.contains("tabbar")) toggleMaximizeSafe();
   });
@@ -284,10 +288,10 @@ export class Toolbar {
     // ----- Ver
     cur = view;
     if (text) {
-      M(I.wrap, "Ajuste de línea", "Alt+Z", () => commands.toggleWrap(), settings.wrap);
+      M(I.wrap, "Ajuste de línea", "Alt+Z", () => commands.toggleWrap(), wrapOn(text));
       M(I.eye, "Mostrar espacios y tabulaciones", null, () => commands.toggleWhitespace(), settings.showWhitespace);
       M(I.eye, "Mostrar el fin de línea (CR LF)", null, () => import("./npp").then((m) => m.toggleEol()), !!settings.showEol);
-      if (text.lang.id === "markdown") B(I.eye, "Vista previa de Markdown", "Ctrl+Mayús+V", () => commands.toggleMdPreview(), text.mdMode !== "editor");
+      if (text.lang.id === "markdown") B(I.eye, "Markdown: código, dividido o vista", "Ctrl+Mayús+V", () => commands.toggleMdPreview());
       if (STRUCTURED.has(text.lang.id) && (text.lang.id === "json" || text.lang.id === "yaml" || text.lang.id === "xml")) B(I.structure, "Vista de estructura", null, () => app.ws.toggleStructure(text), text.structureOpen);
     }
     if (text || log) M(I.panel, "Panel de salida", "Ctrl+J", () => toggleOutput(), outputVisible());

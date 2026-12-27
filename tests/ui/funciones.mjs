@@ -241,6 +241,63 @@ const tests = {
     await p.context().close();
   },
 
+  // PC-Regen: sin scripts los pide, los recuerda, sigue tras un corte y baja el zip.
+  async pcregen() {
+    const p = await open("pcregen", `
+      const w = window, k = (state, o = {}) => ({ state, secs: 42, files: 118, empty: 0, zip: 0, errors: 0, tail: "", version: "MX-ONE 7.2 SP1", ...o });
+      w.__sets ||= [];
+      if (c === "plugin:dialog|open") return "C:\\\\regen\\\\source";
+      if (c === "pcregen_sets") return w.__sets;
+      if (c === "pcregen_add") { const s = { name: a.name, files: ["data_gen.batch"] }; w.__sets.push(s); return s; }
+      if (c === "pcregen_start") { w.__run = 1; return null; }
+      if (c === "pcregen_stop") { w.__run = 0; return null; }
+      if (c === "pcregen_look") { if (w.__down) { w.__down = false; throw { code: "not_connected", message: "La conexión no está abierta" }; } return k(["none", "running", "done"][w.__run || 0], w.__run === 2 ? { zip: 240000 } : {}); }
+      if (c === "pcregen_fetch") { w.__run = 0; return { dir: "C:\\\\copias\\\\PC-Regen", path: "C:\\\\copias\\\\PC-Regen\\\\pcregenSource.zip", bytes: 240000, cleaned: true }; }`);
+    await ssh(p);
+    const go = async () => { await p.locator(".term-host").first().hover(); await p.getByRole("button", { name: /^PC-Regen/ }).first().click(); };
+    // Recogida, la isla no enseña el detalle: se abre.
+    const panel = async () => {
+      await p.waitForTimeout(3500);
+      await p.locator(".isl .isl-r").first().click();
+      await p.locator(".isl-pan").waitFor();
+    };
+    await go();
+    await has(p, ".dialog", "Faltan los scripts");
+    await p.getByRole("button", { name: "Elegir carpeta…" }).click();
+    const name = p.locator(".dialog input");
+    await name.waitFor();
+    assert.equal(await name.inputValue(), "7.2");
+    await p.getByRole("button", { name: "Guardar", exact: true }).click();
+    await has(p, ".dialog.pcregen", "MX-ONE 7.2 SP1");
+    await p.waitForTimeout(500);
+    await p.shot("elegir");
+    await p.getByRole("button", { name: "Recoger", exact: true }).click();
+    await p.waitForFunction(() => window.__calls.filter((x) => x[0] === "pcregen_look").length > 1);
+    await has(p, "body", "118 archivos de datos");
+    await p.waitForTimeout(400);
+    await p.shot("en-marcha");
+    await panel();
+    await p.evaluate(() => { window.__down = true; });
+    await has(p, ".isl-pan", "Sigue en la centralita");
+    await p.keyboard.press("Escape");
+    await p.evaluate(() => { window.__run = 2; });
+    await p.toast("PC-Regen de").filter({ hasText: "listo" }).waitFor();
+    await p.shot("listo");
+    assert.deepEqual((await p.calls("pcregen_start")).map((x) => x.set), ["7.2"]);
+    const f = (await p.calls("pcregen_fetch"))[0];
+    assert.equal(f.client, "Cliente Ejemplo");
+    // La segunda vez no pregunta nada, y se puede parar.
+    await go();
+    await p.waitForFunction(() => window.__calls.filter((x) => x[0] === "pcregen_start").length === 2);
+    await has(p, "body", "118 archivos de datos");
+    assert.equal(await p.locator(".dialog").count(), 0);
+    await panel();
+    await p.locator(".isl-pan button", { hasText: "Cancelar" }).click();
+    await p.locator(".dialog").getByRole("button", { name: "Parar" }).click();
+    await p.waitForFunction(() => window.__calls.some((x) => x[0] === "pcregen_stop"));
+    await p.context().close();
+  },
+
   async sql() {
     const p = await open("sql", `
       if (c === "sql_open") return { id: 3, server: "MICC", database: "CCMData", version: "SQL Server 2019", user: "sa", databases: ["CCMData", "master"] };

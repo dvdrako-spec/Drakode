@@ -56,12 +56,21 @@ export class Blocks {
     return settings.termBlocks && this.buf.type === "normal" && this.term.modes.mouseTrackingMode === "none";
   }
 
-  /** Se va a mandar un Intro: si la línea es un comando, se aprende su prompt. */
-  mark() {
-    if (this.buf.type !== "normal") return;
+  /** Se va a mandar un Intro: si la línea es un comando, se aprende su prompt y se devuelve. */
+  mark(): string {
+    if (this.buf.type !== "normal") return "";
     const sp = splitPrompt(this.text(this.lineStart(this.buf.baseY + this.buf.cursorY)));
-    if (!sp?.command.trim()) return;
+    if (!sp?.command.trim()) return "";
     this.learn(sp.prompt);
+    return sp.command.trim();
+  }
+
+  /** Lo que ha salido desde la fila `from` hasta el cursor, sin la línea del cursor. */
+  since(from: number): string[] {
+    const end = this.lineStart(this.buf.baseY + this.buf.cursorY);
+    const out: string[] = [];
+    for (let y = Math.max(from, end - 5000); y < end; y++) if (!this.buf.getLine(y)?.isWrapped) out.push(this.text(y));
+    return out;
   }
 
   private learn(prompt: string) {

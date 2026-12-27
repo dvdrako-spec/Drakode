@@ -72,7 +72,8 @@ const tests = {
   // Conectar: los pasos de verdad, «dentro» y a reposo. En reposo cabe en la barra.
   async conectar() {
     const p = await open("conectar", slow + ids);
-    await rest(p, "Sin sesiones");
+    // Sin nada abierto no ocupa sitio; al conectar, sale.
+    await p.locator(".isl.cero").waitFor({ state: "hidden" });
     await p.conn("10.40.0.10").dblclick();
     await has(p, ".isla", "Conectando con MX-ONE");
     await wait(700);

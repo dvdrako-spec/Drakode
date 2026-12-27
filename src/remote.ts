@@ -8,6 +8,8 @@ import { app } from "./app";
 import { setMode } from "./chrome";
 import { I } from "./icons";
 import { islaFlash } from "./isla";
+import { noteAway, updateAway } from "./away";
+import { pend, unpend } from "./pending";
 import { extra, settings, update } from "./settings";
 import { ask, confirm, contextMenu, iconButton, MenuItem, modal, prompt, toast } from "./ui";
 import { fileIcon, folderIcon } from "./fileicon";
@@ -1556,6 +1558,26 @@ export class RemoteView {
       if (p.direction === "s2s") this.reloadSoon(this.local, this.remote);
     }
     if (p.state === "error") toast(`${p.name}: ${p.message}`, "error");
+    if (before !== p.state) this.keepFailed(p);
+  }
+
+  /** Lo que no ha llegado se queda en «Por resolver» hasta que llega o se cancela. */
+  private keepFailed(p: Progress) {
+    const id = `envio:${p.id}`;
+    const did = p.direction === "up" ? "subido" : p.direction === "down" ? "bajado" : "copiado";
+    if (p.state === "error") {
+      const pct = p.total && p.done ? ` Se quedó al ${Math.floor((p.done / p.total) * 100)} %.` : "";
+      // Si el servidor no deja sustituirlo, reintentar daría lo mismo: se decide en la cola.
+      pend({ id, icon: p.direction === "down" ? I.download : I.upload, tone: "bad", title: `${p.name} no se ha ${did}`, sub: `${p.message}${pct}`, label: p.canOverwrite ? "Ver" : "Reintentar",
+        run: () => (p.canOverwrite ? import("./filestab").then((m) => m.openFiles(this.current?.id || "")) : api.transferResume(p.id)).catch((e) => toast(errMsg(e), "error")) });
+      noteAway({ key: id, icon: I.alert, tone: "bad", title: `${p.name} no se ha ${did}`, sub: p.message });
+    } else if (p.state === "done") {
+      unpend(id, `${p.name} ${did}`);
+      // Mil archivos son una sola línea al volver.
+      let n = 0;
+      updateAway(`envios:${did}`, (e) => ({ title: `${(n = (parseInt(e.sub) || 1) + 1)} archivos, el último ${p.name}`, sub: `${n} ${did}s` }));
+      if (!n) noteAway({ key: `envios:${did}`, icon: I.check, tone: "ok", title: `${p.name} ${did}`, sub: "" });
+    } else if (p.state === "cancelled") unpend(id);
   }
 
   /** Las de esta tanda, para saber al final si han llegado todas. */
