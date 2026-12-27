@@ -153,7 +153,7 @@ select.input{appearance:none;-webkit-appearance:none;height:32px;padding:0 30px 
 .side-plus.icon-btn:hover{background:color-mix(in srgb,var(--text) 13%,transparent)}
 .side-chips{display:none;gap:2px;padding:0 10px 8px;align-items:center}
 .side-chips.on,.side-top:has(.side-filter:focus) .side-chips,.side-chips:focus-within{display:flex}
-.side-chip{height:26px;padding:0 7px;border:0;border-radius:7px;background:none;color:var(--muted);font:500 12px var(--font-ui);white-space:nowrap;cursor:pointer}
+.side-chip{height:26px;padding:0 6px;border:0;border-radius:7px;background:none;color:var(--muted);font:500 12px var(--font-ui);white-space:nowrap;cursor:pointer}
 .side-chip:hover{color:var(--text)}
 .side-chip[aria-pressed=true]{background:color-mix(in srgb,var(--text) 10%,transparent);color:var(--text)}
 .files-pane .side-head{min-height:28px;padding:2px 8px 0 14px}

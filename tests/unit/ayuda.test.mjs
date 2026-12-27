@@ -30,6 +30,7 @@ test("errores con un siguiente paso", () => {
 
 test("lo último que ayuda a seguir", () => {
   const risky = (c) => /\breboot\b/.test(c);
+  assert.deepEqual(worthRecalling(["clear;", "ls ;", "df -h;"], () => null), ["df -h"]);
   assert.deepEqual(worthRecalling(["ls", "cd /var", "reboot", "tail -f a.log", "tail -f a.log", "ls -l /opt", "df -h", "uptime"], risky), ["tail -f a.log", "ls -l /opt", "df -h"]);
   assert.equal(cdTo("/var/log/mxone"), "cd /var/log/mxone");
   assert.equal(cdTo("~/mis cosas"), "cd ~/'mis cosas'");

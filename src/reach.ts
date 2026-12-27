@@ -26,7 +26,7 @@ function neighbours(c: Conn): Conn[] {
 export function verdict(client: string, others: number, up: number): [string, string] {
   if (!up) return [`No contesta ninguno de los ${others + 1} equipos de ${client}.`, "Lo más probable es que sea la VPN o la red, no este equipo."];
   if (up === others) return [others === 1 ? `El otro equipo de ${client} sí contesta.` : `Los otros ${others} equipos de ${client} sí contestan.`, "Lo más probable es que sea este equipo: apagado, reiniciando o con otra IP."];
-  return [`Contestan ${up} de los otros ${others} equipos de ${client}.`, "La red llega, al menos a una parte. Puede ser este equipo o su tramo de red."];
+  return [`${up === 1 ? "Contesta" : "Contestan"} ${up} de los otros ${others} equipos de ${client}.`, "La red llega, al menos a una parte. Puede ser este equipo o su tramo de red."];
 }
 
 /** El recuadro con el resultado, o null si no hay con quién comparar. */

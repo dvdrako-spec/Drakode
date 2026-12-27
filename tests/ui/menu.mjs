@@ -67,7 +67,7 @@ const FILES = String.raw`
     throw { code: "io", message: "Permiso denegado" };
   }
   if (c === "walk_files") return ["Logs\\2026\\trunk-norte.log", "mxone-config.txt", "Capturas\\trunk.png"];
-  if (c === "folder_search") return { files: [], total: 0, truncated: false, skipped: 0 };`;
+  if (c === "folder_search") return { files: [], total: 0, truncated: false, skipped: [], scanned: 12, ms: 3 };`;
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const say = (p, id, text) => p.evaluate(([i, t]) => window.__say(i, t), [id, text]);
 const wrote = (p) => p.evaluate(() => (window.__typed || []).join(""));

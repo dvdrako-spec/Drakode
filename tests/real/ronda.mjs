@@ -53,6 +53,13 @@ const common = {
     await d.click(".dialog button", "No volver a enseñar");
     await d.gone(".dialog");
   },
+  // El simulador acepta cualquier almacén; el programa, solo los de su lista.
+  async "se guarda «La última vez»"() {
+    const value = { prueba: { dir: "/var/log", at: 1 } };
+    const w = await d.evalAsync("save_store", { name: "ultima-vez", value });
+    assert.ok(!w.err, JSON.stringify(w.err));
+    assert.deepEqual((await d.evalAsync("load_store", { name: "ultima-vez" })).ok, value);
+  },
   async "consola de este equipo"() {
     await d.key("Control+Alt+t");
     await inTerm();
