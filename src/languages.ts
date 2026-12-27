@@ -1,6 +1,6 @@
 // Lenguajes y resaltado de sintaxis.
 import { Extension } from "@codemirror/state";
-import { HighlightStyle, LanguageSupport, StreamLanguage, syntaxHighlighting } from "@codemirror/language";
+import { HighlightStyle, Language, LanguageSupport, StreamLanguage, syntaxHighlighting } from "@codemirror/language";
 import { tags as t } from "@lezer/highlight";
 import { python } from "@codemirror/lang-python";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
@@ -146,7 +146,7 @@ const batchMode = StreamLanguage.define<{ start: boolean }>({
 
 const L: Lang[] = [
   { id: "python", label: "Python", color: "#3572a5", load: () => python() },
-  { id: "markdown", label: "Markdown", color: "#0a5fcc", load: () => markdown({ base: markdownLanguage }) },
+  { id: "markdown", label: "Markdown", color: "#0a5fcc", load: () => markdown({ base: markdownLanguage, codeLanguages: fenceLanguage }) },
   { id: "text", label: "Texto", color: "#9a9aa0", load: () => plainComments },
   { id: "powershell", label: "PowerShell", color: "#2f6fc2", load: () => StreamLanguage.define(powerShell) },
   { id: "javascript", label: "JavaScript", color: "#d4a017", load: () => javascript() },
@@ -444,24 +444,38 @@ export function byId(id: string): Lang {
   return L.find((l) => l.id === id) || L[2];
 }
 
+const FENCE: Record<string, string> = { bash: "shell", console: "shell", "shell-session": "shell", zsh: "shell", ksh: "shell", pwsh: "powershell", conf: "ini", cfg: "ini", ssh: "sshconfig", docker: "dockerfile", "c++": "cpp", "c#": "csharp" };
+const fences = new Map<string, Language | null>();
+
+/** Lenguaje de un bloque de Markdown por el nombre que lleva tras las comillas («```bash»). */
+export function fenceLanguage(info: string): Language | null {
+  const name = /^[^\s{,]*/.exec(info.trim().toLowerCase())![0];
+  const id = L.some((l) => l.id === name) ? name : FENCE[name] || BY_EXT[name] || "";
+  if (!id || id === "markdown") return null;
+  if (!fences.has(id)) {
+    const e = byId(id).load();
+    fences.set(id, e instanceof LanguageSupport ? e.language : e instanceof Language ? e : null);
+  }
+  return fences.get(id)!;
+}
+
 /** Colores de las maquetas (claro: estilo Xcode; oscuro: tonos suaves). */
-export const highlight = syntaxHighlighting(
-  HighlightStyle.define([
-    { tag: [t.keyword, t.controlKeyword, t.moduleKeyword, t.operatorKeyword, t.definitionKeyword], color: "var(--syn-keyword)" },
-    { tag: [t.string, t.special(t.string), t.regexp, t.character], color: "var(--syn-string)" },
-    { tag: [t.number, t.bool, t.null, t.atom], color: "var(--syn-number)" },
-    { tag: [t.comment, t.lineComment, t.blockComment, t.docComment], color: "var(--syn-comment)", fontStyle: "italic" },
-    { tag: [t.function(t.variableName), t.function(t.propertyName), t.macroName], color: "var(--syn-func)" },
-    { tag: [t.typeName, t.className, t.namespace, t.tagName, t.heading], color: "var(--syn-type)", fontWeight: "600" },
-    { tag: [t.variableName, t.special(t.variableName), t.self], color: "inherit" },
-    { tag: [t.propertyName, t.attributeName], color: "var(--syn-func)" },
-    { tag: [t.definition(t.variableName)], color: "var(--syn-var)" },
-    { tag: [t.heading1, t.heading2, t.heading3, t.heading4], color: "var(--syn-heading)", fontWeight: "700" },
-    { tag: t.strong, fontWeight: "700" },
-    { tag: t.emphasis, fontStyle: "italic" },
-    { tag: t.link, color: "var(--accent)", textDecoration: "underline" },
-    { tag: [t.url], color: "var(--accent)" },
-    { tag: [t.processingInstruction, t.meta, t.annotation], color: "var(--syn-comment)" },
-    { tag: t.invalid, color: "var(--danger)" },
-  ]),
-);
+export const highlightStyle = HighlightStyle.define([
+  { tag: [t.keyword, t.controlKeyword, t.moduleKeyword, t.operatorKeyword, t.definitionKeyword], color: "var(--syn-keyword)" },
+  { tag: [t.string, t.special(t.string), t.regexp, t.character], color: "var(--syn-string)" },
+  { tag: [t.number, t.bool, t.null, t.atom], color: "var(--syn-number)" },
+  { tag: [t.comment, t.lineComment, t.blockComment, t.docComment], color: "var(--syn-comment)", fontStyle: "italic" },
+  { tag: [t.function(t.variableName), t.function(t.propertyName), t.macroName], color: "var(--syn-func)" },
+  { tag: [t.typeName, t.className, t.namespace, t.tagName, t.heading], color: "var(--syn-type)", fontWeight: "600" },
+  { tag: [t.variableName, t.special(t.variableName), t.self], color: "inherit" },
+  { tag: [t.propertyName, t.attributeName], color: "var(--syn-func)" },
+  { tag: [t.definition(t.variableName)], color: "var(--syn-var)" },
+  { tag: [t.heading1, t.heading2, t.heading3, t.heading4], color: "var(--syn-heading)", fontWeight: "700" },
+  { tag: t.strong, fontWeight: "700" },
+  { tag: t.emphasis, fontStyle: "italic" },
+  { tag: t.link, color: "var(--accent)", textDecoration: "underline" },
+  { tag: [t.url], color: "var(--accent)" },
+  { tag: [t.processingInstruction, t.meta, t.annotation], color: "var(--syn-comment)" },
+  { tag: t.invalid, color: "var(--danger)" },
+]);
+export const highlight = syntaxHighlighting(highlightStyle);

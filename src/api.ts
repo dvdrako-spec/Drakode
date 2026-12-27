@@ -44,6 +44,9 @@ import type { Overwritten } from "./bindings/Overwritten";
 import type { RdmImport } from "./bindings/RdmImport";
 import type { BackupReq } from "./bindings/BackupReq";
 import type { BackupReport } from "./bindings/BackupReport";
+import type { RegenLook } from "./bindings/RegenLook";
+import type { RegenSet } from "./bindings/RegenSet";
+import type { RegenZip } from "./bindings/RegenZip";
 import type { ToolStatus } from "./bindings/ToolStatus";
 import type { ScDiag } from "./bindings/ScDiag";
 import type { Side } from "./bindings/Side";
@@ -80,7 +83,7 @@ import type { Perms } from "./bindings/Perms";
 import type { KnownHost } from "./bindings/KnownHost";
 export type { Perms, KnownHost };
 export type { ToolStatus, ScDiag, Side, CmpItem, CmpResult, HexChunk };
-export type { Conn, Entry, Tunnel, TunnelState, Material, MaterialPeek, Routes, BwAccount, BwSaved, ExecOut, Progress, TransferReq, Connected, SyncPlan, SyncAction, SyncProgress, RdmImport, BackupReq, BackupReport };
+export type { Conn, Entry, Tunnel, TunnelState, Material, MaterialPeek, Routes, BwAccount, BwSaved, ExecOut, Progress, TransferReq, Connected, SyncPlan, SyncAction, SyncProgress, RdmImport, BackupReq, BackupReport, RegenLook, RegenSet, RegenZip };
 export type Protocol = Conn["protocol"];
 /** Evento de ratón/teclado para el escritorio remoto (rdp.rs: InputEv). */
 export type RdpInput =
@@ -355,6 +358,13 @@ export const api = {
   /** `chosen`: posiciones en `actions` del plan. Cómo va llega con el evento «sync». */
   syncApply: (planId: string, chosen: number[]) => invoke<SyncProgress>("sync_apply", { planId, chosen }),
   configBackup: (req: BackupReq) => invoke<BackupReport>("config_backup", { req }),
+  // PC-Regen de una MX-ONE (pcregen.rs).
+  pcregenSets: () => invoke<RegenSet[]>("pcregen_sets"),
+  pcregenAdd: (name: string, folder: string) => invoke<RegenSet>("pcregen_add", { name, folder }),
+  pcregenLook: (id: string, version: boolean) => invoke<RegenLook>("pcregen_look", { id, version }),
+  pcregenStart: (id: string, set: string) => invoke<void>("pcregen_start", { id, set }),
+  pcregenStop: (id: string) => invoke<void>("pcregen_stop", { id }),
+  pcregenFetch: (id: string, baseDir: string, client: string, host: string) => invoke<RegenZip>("pcregen_fetch", { id, baseDir, client, host }),
   connDelete: (id: string) => {
     if (document.body.classList.contains("demo")) return Promise.reject(new Error("En modo demo no se borran conexiones. Quítalo en Ajustes › General."));
     return invoke<void>("conn_delete", { id });

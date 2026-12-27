@@ -393,6 +393,9 @@ function place() {
 
 // ---------- abrir y cerrar ----------
 
+/** Cierra el panel: taparía un diálogo. */
+export const closeIsla = () => open && setOpen(false);
+
 export function openIsla() {
   setOpen(true);
 }
@@ -423,6 +426,7 @@ let back: HTMLElement | null = null;
 function taskIcon(t: Task): string {
   if (t.id === "transfers") return /^Bajando/.test(t.label) ? I.download : I.upload;
   if (t.id === "bitwarden" || t.id === "bw-equipo") return I.key;
+  if (t.id.startsWith("pcregen-")) return I.download;
   if (t.id.startsWith("sftp-cmd")) return I.terminal;
   return I.retry;
 }
