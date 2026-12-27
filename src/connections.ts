@@ -1,6 +1,7 @@
 // Panel «Conexiones» (1.2): árbol de carpetas por cliente como en RDM, con
 // iconos por tipo (SSH, túnel, Escritorio remoto, web, credencial).
 // La contraseña se pide al conectar y no se guarda en disco.
+import { isMxOne, pcRegen } from "./pcregen";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { api, Conn, normConn } from "./api";
 import { app } from "./app";
@@ -618,6 +619,7 @@ export class ConnPanel implements SidePanel {
       openMore.push({ label: "Qué llena el disco", action: () => import("./diskview").then((m) => m.openDisk(c)) });
       more.push({ label: "Reiniciar y volver a entrar…", action: () => import("./admin").then((m) => m.rebootAndBack(c)) });
       more.push({ label: "Copia de configuración", action: () => import("./backupcfg").then((m) => m.configBackup(c)) });
+      if (isMxOne(c)) more.push({ label: "PC-Regen: recoger y bajar el zip", action: () => pcRegen(c) });
       more.push({ label: "Túneles…", action: () => openTunnels(c) });
       more.push({ label: "Instalar mi clave pública en el servidor…", action: () => import("./conndialog").then((m) => m.installPublicKey(c)) });
     } else {

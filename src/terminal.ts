@@ -2,6 +2,7 @@
 // - SSH: usa la misma sesión que los archivos (Ctrl+Tab cambia y sigue viva).
 // - Local: PowerShell de este equipo.
 // - En directo: «tail -F» de un log del servidor, sin descargarlo.
+import { isMxOne, pcRegen } from "./pcregen";
 import { adminLabel } from "./adminshell";
 import { writeClip, readClip } from "./clip";
 import { Terminal } from "@xterm/xterm";
@@ -355,11 +356,16 @@ export class TerminalTab extends CustomTab {
   quick(): QuickAction[] {
     const out: QuickAction[] = [];
     if (this.mode === "ssh") out.push({ icon: I.bolt, label: "Comandos guardados", run: (b) => this.cmdsPopover(b) });
+    if (this.mode === "ssh" && isMxOne(this.conn)) out.push({ icon: I.download, label: "PC-Regen: recoger los datos y bajar el zip", run: () => this.regen() });
     out.push({ icon: I.search, label: "Buscar en la terminal", key: "Ctrl+F", run: () => this.openFind() });
     out.push({ icon: I.camera, label: "Captura (solo la sesión): copia y guarda en Documentos\\Drakode\\capturas", run: () => import("./capture").then((m) => m.captureSession(this.conn, { kind: "element", el: this.host })) });
     out.push({ icon: I.split, label: "Dividir la sesión", key: "Ctrl+\\", pressed: app.ws.groups.length > 1, run: () => this.splitView() });
     out.push({ icon: I.focus, label: "Pantalla completa", key: "F11", pressed: isFull(), run: () => setFull(!isFull()) });
     return out;
+  }
+  private regen(other = false) {
+    pcRegen(this.conn, other);
+    this.term.focus();
   }
   // ----- 2.5: «Avísame» y cambio de contraseña -----
   /** Quien quiera leer la salida según llega (cambio de contraseña). */
@@ -454,6 +460,7 @@ export class TerminalTab extends CustomTab {
       items.push({ label: "Escribir la contraseña (Bitwarden)", key: "Ctrl+Mayús+P", action: () => this.typeSecret() });
       items.push({ label: "Abrir SFTP de esta conexión", action: () => import("./filestab").then((m) => m.openFiles(this.conn.id)) });
       items.push({ label: "Túneles…", action: () => import("./tunnelspanel").then((m) => m.openTunnels(this.conn)) });
+      if (isMxOne(this.conn)) items.push({ label: "PC-Regen", items: [{ label: "Recoger y bajar el zip", action: () => this.regen() }, { label: "Con otros scripts…", action: () => this.regen(true) }] });
     }
     items.push(...this.watchItems());
     if (this.mode === "ssh") {

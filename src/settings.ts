@@ -52,6 +52,8 @@ export interface Settings {
   backupDir: string;
   /** Copia de configuración por tipo de equipo: rutas y comandos */
   backupByKind: Record<string, { paths: string[]; commands: string[] }>;
+  /** PC-Regen: con qué scripts se recogió cada centralita, y qué versión decía ser. */
+  pcregen: Record<string, { set: string; version: string }>;
   /** Buscar versiones nuevas al arrancar */
   autoUpdate: boolean;
   /** Versión nueva que se decidió saltar */
@@ -232,6 +234,7 @@ export const defaults: Settings = {
   dangerousCommands: "",
   backupDir: "",
   backupByKind: {},
+  pcregen: {},
   autoUpdate: true,
   skipVersion: "",
   webVia: {},
