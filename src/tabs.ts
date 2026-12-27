@@ -156,6 +156,9 @@ export abstract class Tab {
   }
 }
 
+/** Markdown: solo el texto, los dos o solo la vista previa. */
+export type MdMode = "editor" | "split" | "preview";
+
 export class TextTab extends Tab {
   kind = "text" as const;
   state!: EditorState;
@@ -169,7 +172,9 @@ export class TextTab extends Tab {
     return lines.join("").trim() ? previewText(lines.join("\n")) : null;
   }
   lang: Lang = byId("text");
-  mdMode: "editor" | "split" | "preview" = "editor";
+  mdMode: MdMode = "editor";
+  /** Línea de arriba en la vista previa sola. */
+  mdLine = 0;
   readonly = false;
   mtime = 0;
   /** 2.3.1: archivo del servidor en el que ya se ha elegido escribir encima (no admite reemplazo seguro). */

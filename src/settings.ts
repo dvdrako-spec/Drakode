@@ -4,6 +4,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { api } from "./api";
 import { debounce, errCode, errMsg } from "./util";
 import { P } from "./presentstate";
+import type { MdMode } from "./tabs";
 
 export interface Settings {
   theme: "light" | "dark" | "system";
@@ -20,6 +21,10 @@ export interface Settings {
   wrap: boolean;
   /** 2.3: Markdown, parte del ancho para el código (el resto, la vista previa). */
   mdSplit: number;
+  /** Cómo se abren los .md: como se dejó la última vez. */
+  mdView: MdMode;
+  /** Los .md llevan su propio ajuste de línea: son párrafos, no código. */
+  mdWrap: boolean;
   tabSize: number;
   insertSpaces: boolean;
   sidebar: boolean;
@@ -215,6 +220,8 @@ export const defaults: Settings = {
   bigFont: false,
   wrap: false,
   mdSplit: 0.5,
+  mdView: "split",
+  mdWrap: true,
   tabSize: 4,
   insertSpaces: true,
   sidebar: true,
@@ -321,7 +328,7 @@ export const settingsError = () => lastError;
  * guardar no se deshace (se cerraría una carpeta en la cara, o los datos
  * ficticios pasarían a reales): queda para la próxima vez.
  */
-const AUTOMATIC = new Set<keyof Settings>(["sidebar", "sideView", "connFolded", "mdSplit", "demoMode", "connLastUsed", "openSets", "lastVersion"]);
+const AUTOMATIC = new Set<keyof Settings>(["sidebar", "sideView", "connFolded", "mdSplit", "mdView", "demoMode", "connLastUsed", "openSets", "lastVersion"]);
 /** Cada ventana tiene lo suyo: no cambia porque cambie en otra. */
 const PER_WINDOW = new Set<keyof Settings>(["sidebar", "sideView", "connFolded", "mdSplit", "demoMode"]);
 

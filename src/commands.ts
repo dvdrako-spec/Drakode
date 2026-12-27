@@ -34,12 +34,14 @@ export const commands = {
     setTimeout(() => v?.focus(), 0);
   },
   toggleWrap() {
-    update({ wrap: !settings.wrap });
+    const t = app.ws.active;
+    if (t instanceof TextTab && t.lang.id === "markdown") update({ mdWrap: !settings.mdWrap });
+    else update({ wrap: !settings.wrap });
     app.ws.applySettings();
   },
   toggleMdPreview() {
     const t = app.ws.active;
-    if (t instanceof TextTab && t.lang.id === "markdown") app.ws.setMdMode(t.mdMode === "editor" ? "split" : "editor");
+    if (t instanceof TextTab && t.lang.id === "markdown") app.ws.setMdMode(t.mdMode === "editor" ? "split" : t.mdMode === "split" ? "preview" : "editor", true);
   },
   setFontSize(n: number) {
     update({ fontSize: Math.max(9, Math.min(32, n)) });
