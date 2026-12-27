@@ -5,6 +5,16 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ## [Sin publicar]
 
+### Añadido
+- Avisos: si una sesión de otra pestaña pregunta `[y/N]`, se contesta desde el aviso con un clic. Si pide una contraseña o es un equipo en producción, el aviso solo lleva a ella.
+- Avisos: al acabar en otra pestaña un comando de más de un minuto, dice cuánto ha tardado y su última línea, y deja copiar la salida. Se quita en Ajustes.
+- Avisos: «Por resolver», al pulsar la isla: las subidas que fallan, las sesiones cortadas y lo que falta por guardar en Bitwarden se quedan con el botón que lo arregla.
+- Avisos: «Mientras no estabas»: tras 15 minutos sin tocar Drakode, resume lo que terminó, se cortó o dio error en las sesiones abiertas.
+- Terminal: «La última vez», al entrar por SSH: la carpeta y los últimos comandos en ese equipo. Un clic los escribe sin ejecutarlos. Se quita en Ajustes.
+- Terminal: «Mirar el equipo al entrar» (apagado, en Ajustes): avisa de discos casi llenos y servicios caídos con dos órdenes que solo leen.
+- Conexión: si un equipo no contesta, prueba los demás de ese cliente y dice si parece el equipo o la red.
+- Terminal: con «No queda sitio en el disco» ofrece ver qué lo llena, y con «Permiso denegado», escribir el mismo comando con `sudo`.
+
 ### Cambiado
 - Árbol: el cliente se lee como un título, cada equipo lleva el icono de su tipo y las IP quedan alineadas. El número de equipos va sin texto, con un punto verde si hay alguno conectado.
 - Pestañas: el equipo va en claro y el cliente en gris, y la abierta tiene fondo propio. La isla no sale si no hay nada abierto ni nada que contar.

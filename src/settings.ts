@@ -94,6 +94,12 @@ export interface Settings {
   globalKey?: string;
   /** 2.5: al entrar por SSH, decir quién más está dentro (por defecto, sí). */
   whoInside?: boolean;
+  /** Al entrar por SSH, la carpeta y los comandos de la última vez (por defecto, sí). */
+  lastTime?: boolean;
+  /** Al entrar por SSH, mirar si hay discos casi llenos o servicios caídos (por defecto, no). */
+  lookAround?: boolean;
+  /** Avisar solo cuando acaba un comando largo en otra pestaña (por defecto, sí). */
+  longDone?: boolean;
   /** 2.0: minutos sin tocar Drakode tras los que se bloquea Bitwarden y se cierran las sesiones (0 = nunca). */
   idleMinutes?: number;
   /** 2.1: modo demo: clientes, IP, equipos y usuarios ficticios (para vídeos). */

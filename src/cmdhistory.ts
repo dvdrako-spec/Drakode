@@ -155,6 +155,12 @@ export async function lastCommands(c: Conn, n: number): Promise<string[]> {
   return (d[clientKey(c)] || []).filter((e) => e.host === c.name).slice(0, n).map((e) => e.cmd).reverse();
 }
 
+/** Los últimos comandos de un equipo, el más nuevo primero. */
+export async function recentOf(c: Conn, n: number): Promise<CmdEntry[]> {
+  const d = await load();
+  return (d[clientKey(c)] || []).filter((e) => e.host === c.name).slice(0, n);
+}
+
 /** 2.2: comandos del cliente escritos desde `at` (más nuevos primero). */
 export async function since(client: string, at: number): Promise<CmdEntry[]> {
   const d = await load();

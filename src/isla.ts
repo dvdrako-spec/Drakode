@@ -8,18 +8,20 @@
 //   solo crece a lo ancho.
 // - Si pasan dos cosas a la vez, la segunda sale en una burbuja al lado.
 import { app } from "./app";
-import { bwState, onBwChange, unlock } from "./bwkey";
+import { Away, initAway, noteAway } from "./away";
+import { bwState, onBwChange, sync, unlock } from "./bwkey";
 import { connKind, kindSvg } from "./conntype";
 import { hhmm } from "./connstate";
 import { fxOn } from "./effects";
 import { I } from "./icons";
 import { displayName } from "./names";
+import { onPending, pend, pendingList, solvedToday, unpend } from "./pending";
 import { P } from "./presentstate";
 import { settings } from "./settings";
 import type { Tab } from "./tabs";
 import { allTasks, onTasks, type Task } from "./tasks";
 import { onTunnels, openTunnels, tunnelCount } from "./tunnelspanel";
-import { markNoticesSeen, noticeBadge, notices, noticesPanel, onNotices, setToastView, type ToastSpec } from "./ui";
+import { markNoticesSeen, noticeBadge, notices, noticesPanel, onNotices, setToastView, toast, type ToastSpec } from "./ui";
 import { h, svg } from "./util";
 
 type Tone = "ok" | "warn" | "bad" | "plain";
@@ -40,6 +42,12 @@ export interface Thing {
   actions?: Action[];
   /** La pestaña de la que habla: si se tiene delante, no hace falta decirlo. */
   behind?: Tab;
+  /** Al contrario: solo importa mientras se tiene delante. */
+  front?: Tab;
+  /** Espera una decisión: recogida, al tocarla vuelve a crecer con sus botones. */
+  again?: boolean;
+  /** Cuánto se queda grande (ms). */
+  tall?: number;
   /** Va delante de lo demás. */
   rank: number;
 }
@@ -55,6 +63,9 @@ const notes: Note[] = [];
 let flash: { t: Thing; timer: number } | null = null;
 let serial = 0;
 let open = false;
+/** Abierta para contar lo que pasó mientras no se estaba. */
+let showAway = false;
+let away: Away | null = null;
 let root: HTMLElement | null = null;
 let isla: HTMLElement;
 let sat: HTMLElement;
@@ -190,15 +201,60 @@ function restEl(): HTMLElement {
   const text = [
     live ? plural(live, "sesión", "sesiones") : "Sin sesiones",
     tun.bad ? plural(tun.bad, "túnel no llega", "túneles no llegan") : "",
+    pendingList().length ? plural(pendingList().length, "cosa por resolver", "cosas por resolver") : "",
     b.n ? plural(b.n, "aviso", "avisos") : "",
   ].filter(Boolean).join(", ");
   return h("button.isl-r.low.rest", { type: "button", "aria-expanded": "false", title: text, "aria-label": `${text}. Ver lo que está en marcha`, onclick: () => setOpen(true) },
     // 2.7: en reposo, solo los números; lo demás se dice al tocarla o con el ratón encima.
     h(`i.isl-dot${tun.bad || b.error ? ".bad" : live ? ".on" : ""}`), String(live),
+    pendingList().length ? h("span.isl-pend", null, svg(I.alert), String(pendingList().length)) : null,
     b.n ? h("span.isl-bell", null, svg(I.bell), String(b.n)) : null);
 }
 
+const doRow = (icon: string, tone: Tone, title: string, sub: string, act?: [string, () => void]) => h("div.isl-do", null, badge(icon, tone), h("span.isl-t", null, h("b", null, title), sub ? h("small", null, sub) : null),
+  act ? h("button.btn.small", { type: "button", onclick: () => { setOpen(false); closeAway(); act[1](); } }, act[0]) : null);
+
+/** «Por resolver» y lo que ya se ha arreglado hoy. */
+function pendingEl(): HTMLElement[] {
+  const asks = [...things.values()].map((x) => x.t).filter((t) => t.again && !(t.behind && inFront(t.behind)) && !t.front);
+  const list = pendingList();
+  const ok = solvedToday();
+  return [
+    ...(asks.length || list.length ? [h("h3", null, "Por resolver"), h("div.isl-list", null,
+      ...asks.map((t) => doRow(t.icon, t.tone, t.title, t.sub || "", ["Ver", () => t.behind && app.ws.activate(t.behind)])),
+      ...list.map((x) => doRow(x.icon, x.tone, x.title, x.sub, [x.label, x.run])))] : []),
+    ...(ok.length ? [h("h3", null, "Resuelto hoy"), h("div.isl-list", null, ...ok.slice(0, 4).map((x) => h("div.isl-ok", null, h("span", null, x.text), h("small", null, hhmm(x.at)))))] : []),
+  ];
+}
+
+function awayRows(a: Away): HTMLElement[] {
+  const live = sessions().filter((t) => t.live()).length;
+  return [h("h3", null, `Mientras no estabas, de ${hhmm(a.from)} a ${hhmm(a.to)}`),
+    ...a.events.slice(-6).map((e) => doRow(e.icon, e.tone, e.title, [hhmm(e.at), e.sub].filter(Boolean).join(", "), e.action)),
+    h("div.away-end", null, [a.events.length > 6 ? `Y ${plural(a.events.length - 6, "cosa", "cosas")} más antes.` : "", live ? `${plural(live, "sesión sigue conectada", "sesiones siguen conectadas")}.` : "No queda ninguna sesión conectada."].filter(Boolean).join(" "))];
+}
+
+let closeAway = () => {};
+/** Se ha vuelto y ha pasado algo: se cuenta sin quitar el teclado a la sesión. */
+function tellAway(a: Away) {
+  if (P.quiet || !root) return;
+  away = a;
+  if (flat()) return toast(`Mientras no estabas: ${plural(a.events.length, "cosa", "cosas")}`, "info", 15_000, ["Ver", () => { showAway = true; setOpen(true); }]);
+  const n = ++serial;
+  closeAway = () => {
+    const i = notes.findIndex((x) => x.n === n);
+    if (i < 0) return;
+    clearTimeout(notes[i].timer);
+    notes.splice(i, 1);
+    render();
+  };
+  pauseTop();
+  notes.push({ n, el: h("div.isl-r.away", { role: "status" }, ...awayRows(a), h("button.t-x", { type: "button", "aria-label": "Cerrar", onclick: () => closeAway() }, svg(I.x))), left: 25_000, from: 0, timer: 0 });
+  render();
+}
+
 function panelEl(): HTMLElement {
+  if (showAway && away) return h("div.isl-pan.away", { role: "dialog", "aria-label": "Mientras no estabas" }, ...awayRows(away));
   const row = (icon: string, name: string, side: string, run?: () => void, dot = "") => h("button.isl-f", { type: "button", onclick: () => { setOpen(false); run?.(); } },
     svg(icon), h("span", null, name), dot ? h(`i.isl-dot.${dot}`) : null, h("small", null, side));
   const tabs = sessions().filter((t) => t.live() !== null);
@@ -215,6 +271,8 @@ function panelEl(): HTMLElement {
   ];
   const last = notices.slice(0, 4);
   return h("div.isl-pan", { role: "dialog", "aria-label": "Lo que está en marcha" },
+    ...pendingEl(),
+    ...(away ? [h("div.isl-list", null, h("button.isl-f", { type: "button", onclick: () => { setOpen(false); showAway = true; setOpen(true); } }, svg(I.bell), h("span", null, "Mientras no estabas"), h("small", null, `${hhmm(away.from)} a ${hhmm(away.to)}`)))] : []),
     h("h3", null, "Sesiones"),
     tabs.length ? h("div.isl-list", null, ...tabs.map((t) => {
       const c = t.tabConn();
@@ -232,7 +290,7 @@ const bwMenu = () => import("./bwkey").then((m) => m.keyMenu(Math.max(8, innerWi
 /** Lo que toca enseñar: primero lo que acaba de pasar y luego lo que sigue en marcha. */
 function current(): Live[] {
   if (P.quiet) return [];
-  const list = [...things.values()].filter((x) => !(x.t.behind && inFront(x.t.behind))).sort((a, b) => b.t.rank - a.t.rank || a.since - b.since);
+  const list = [...things.values()].filter((x) => !(x.t.behind && inFront(x.t.behind)) && !(x.t.front && !inFront(x.t.front))).sort((a, b) => b.t.rank - a.t.rank || a.since - b.since);
   if (flash) list.unshift({ t: flash.t, since: Date.now() });
   return list;
 }
@@ -251,8 +309,9 @@ function render() {
   const main = note || open ? undefined : list[0];
   const second = open ? undefined : note ? list[0] : list[1];
   const age = main ? Date.now() - main.since : 0;
-  const tall = !!main && !low && age < TALL_MS;
-  if (tall && main.t !== flash?.t) shrinkTimer = window.setTimeout(render, TALL_MS - age + 20);
+  const max = main?.t.tall || TALL_MS;
+  const tall = !!main && !low && age < max;
+  if (tall && main.t !== flash?.t) shrinkTimer = window.setTimeout(render, max - age + 20);
   const key = open ? "panel" : note ? `n${note.n}` : main ? `${main.t.id}|${tall}|${main.t.title}|${main.t.icon}|${main.t.ring === null}|${main.t.bar === undefined}|${main.t.sub === undefined}` : "";
   if (key && key === shown && body && !open) update(body, main?.t || ({} as Thing), tall);
   else {
@@ -265,7 +324,7 @@ function render() {
   root.classList.toggle("rest", !key);
   // Sin nada abierto ni nada que contar, no ocupa sitio.
   const tun = tunnelCount();
-  root.classList.toggle("cero", !key && !tun.on && !tun.bad && !notices.length && !sessions().some((t) => t.live() !== null));
+  root.classList.toggle("cero", !key && !tun.on && !tun.bad && !notices.length && !pendingList().length && !sessions().some((t) => t.live() !== null));
   sat.classList.toggle("on", !!second);
   if (second) {
     sat.className = `isl-sat on ${second.t.tone}`;
@@ -343,6 +402,7 @@ function setOpen(on: boolean) {
   const had = root.contains(document.activeElement);
   if (on) pauseTop();
   open = on;
+  if (!on) showAway = false;
   root.classList.toggle("open", on);
   render();
   if (on) {
@@ -391,6 +451,10 @@ function watchBw() {
   let was = false;
   onBwChange(() => {
     const now = bwState().unlocked;
+    if (was && !now) noteAway({ key: "bw", icon: I.key, tone: "warn", title: "Bitwarden se ha bloqueado", sub: "", action: ["Desbloquear", () => unlock()] });
+    const { pending, unlocked } = bwState();
+    if (pending) pend({ id: "bw", icon: I.key, tone: "warn", title: plural(pending, "cambio sin guardar en Bitwarden", "cambios sin guardar en Bitwarden"), sub: unlocked ? "Esperan a que vuelva la red" : "Está bloqueado", label: unlocked ? "Reintentar" : "Desbloquear", run: () => void (unlocked ? sync() : unlock()) });
+    else unpend("bw", "Cambios guardados en Bitwarden");
     if (was && !now) islaFlash({ icon: I.key, tone: "warn", title: "Bitwarden bloqueado", actions: [["Desbloquear", () => unlock(), true]] }, 8000);
     was = now;
   });
@@ -408,6 +472,11 @@ export function mountIsla(): { gap: HTMLElement; sync: () => void } {
   isla.addEventListener("click", (e) => {
     // Los botones hacen lo suyo; en el resto, se abre (salvo si se está copiando el texto).
     if (open || (e.target as HTMLElement).closest("button") || String(getSelection())) return;
+    const top = notes.length ? undefined : current()[0];
+    if (top?.t.again && body?.classList.contains("low") && !flat()) {
+      top.since = Date.now();
+      return render();
+    }
     setOpen(true);
   });
   root.addEventListener("pointerdown", () => {
@@ -440,6 +509,8 @@ export function mountIsla(): { gap: HTMLElement; sync: () => void } {
   onTasks(syncTasks);
   onNotices(render);
   onTunnels(render);
+  onPending(render);
+  initAway(tellAway);
   watchBw();
   setToastView(pushNote);
   render();
