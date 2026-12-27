@@ -77,8 +77,8 @@ jobs:
           name: ronda-windows
           path: capturas
 
-  # La misma ronda en Linux: ahí están el SSH y los cortes. En la 24.04, donde
-  # funciona su controlador de WebKit.
+  # La misma ronda en Linux: ahí están el SSH y los cortes. En la 24.04, porque la
+  # 26.04 cambia de nombre el controlador de WebKit.
   ronda-linux:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -95,7 +95,7 @@ jobs:
       - name: Dependencias
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev xvfb openbox webkit2gtk-driver dbus-x11
+          sudo apt-get install -y -q libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev xvfb openbox webkit2gtk-driver dbus-x11 libayatana-appindicator3-1
       - name: Servidor SSH de prueba
         run: bash .github/scripts/sshd-prueba.sh
       - name: Compilar
