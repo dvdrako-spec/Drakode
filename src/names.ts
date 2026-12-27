@@ -30,7 +30,7 @@ function userKeep(): Map<string, string> {
   return keepSet;
 }
 
-function word(w: string, first: boolean): string {
+function word(w: string, first: boolean, last = false): string {
   if (!w) return w;
   const up = w.toUpperCase();
   const keep = userKeep().get(up) || FIXED[up];
@@ -42,7 +42,8 @@ function word(w: string, first: boolean): string {
   // Con guion: cada parte por separado (VITORIA-GASTEIZ → Vitoria-Gasteiz).
   if (w.includes("-")) return w.split("-").map((p, i) => word(p, first && i === 0)).join("-");
   const low = w.toLocaleLowerCase("es");
-  if (!first && SMALL.has(low)) return low;
+  // Una letra suelta al final es un nombre: «SEDE A» es «Sede A».
+  if (!first && SMALL.has(low) && !(last && w.length === 1)) return low;
   // L'HOSPITALET → L'Hospitalet
   const ap = /^([a-zà-ÿ]')(.+)$/i.exec(low);
   if (ap) return ap[1].toLocaleUpperCase("es") + ap[2].charAt(0).toLocaleUpperCase("es") + ap[2].slice(1);
@@ -53,8 +54,8 @@ function word(w: string, first: boolean): string {
 export function displayName(name: string): string {
   if (!settings.titleCase || !name) return name;
   let first = true;
-  return name.replace(/[^\s()[\]«»"\\>›]+/g, (w) => {
-    const r = word(w, first);
+  return name.replace(/[^\s()[\]«»"\\>›]+/g, (w, at: number) => {
+    const r = word(w, first, /^\s*([)>›\]]|$)/.test(name.slice(at + w.length)));
     first = /[-–>]$/.test(w) || w === "-" || w === ">" || w === "›";
     return r;
   });

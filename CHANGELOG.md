@@ -11,7 +11,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 ### Corregido
 - Escribiendo muy rápido en una terminal o en un escritorio remoto, alguna letra podía llegar cambiada de orden. Ahora llegan siempre como se teclearon.
 - Al dividir la ventana arrastrando una pestaña, Drakode podía quedarse creyendo que se seguía arrastrando: dejaban de ir los atajos y en otra ventana salía «Suelta para traer…» todo el rato.
-- Lo que se escribe llega siempre a la sesión: después de maximizar, de hacer clic en la pestaña abierta y de dar la contraseña de un escritorio remoto había que volver a hacer clic.
+- Lo que se escribe llega siempre a la sesión: después de maximizar, de cerrar un aviso con pregunta, de hacer clic en la pestaña abierta y de dar la contraseña de un escritorio remoto había que volver a hacer clic.
 - Al abrir un script sin ShellCheck instalado salía una pregunta que se comía lo que se estaba escribiendo. Ahora es un aviso con su botón.
 - La miniatura de una pestaña se quita al escribir.
 - Escritorio remoto: con algunos tamaños de ventana la imagen se veía algo borrosa.
@@ -19,6 +19,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 - La ventana sin maximizar ya no se abre con la parte de abajo detrás de la barra de Windows.
 - Con poco sitio, las pestañas enseñan su nombre y no solo «REC».
 - Árbol: el escritorio remoto conectado sale en verde, y repetir una conexión rápida ya no deja filas iguales.
+- Árbol: una sede llamada «Sede A» ya no sale como «Sede a».
 - Archivos: los errores del servidor salen en español, y las carpetas de compatibilidad de Windows («Configuración local», «Cookies»…) ya no salen si no se enseñan los ocultos.
 - El menú de la terminal ya no promete Ctrl+E, que en la terminal es del equipo.
 

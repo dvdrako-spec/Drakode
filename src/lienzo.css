@@ -374,3 +374,6 @@ body:not(.pres) .tb-present{display:none}
 .tl-dot{flex:none;width:7px;height:7px;border-radius:50%}.tl-dot.on{background:var(--ok)}.tl-dot.bad{background:var(--danger)}
 .tl-x,.tl-pin{flex:none;width:22px;height:22px;display:grid;place-items:center;padding:0;border:0;border-radius:5px;background:none;color:var(--muted)}.tl-x:hover{background:var(--bg-pressed);color:var(--text)}.tl-x svg{width:11px;height:11px}
 .tl-foot{display:flex;flex-wrap:wrap;gap:6px;flex:none;margin-top:6px;padding:8px 2px 2px;border-top:1px solid var(--line2)}
+
+/* El foco va al diálogo entero cuando no tiene nada mejor: sin marco. */
+.dialog:focus { outline: none; }

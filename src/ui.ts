@@ -139,6 +139,13 @@ new MutationObserver((muts) => {
   if (muts.some((m) => [...m.addedNodes, ...m.removedNodes].some(hit))) document.dispatchEvent(new Event("drakode-overlay"));
 }).observe(document.body, { childList: true });
 
+/** Lo último donde se escribía: una terminal, un archivo, un escritorio remoto. */
+let typing: HTMLElement | null = null;
+document.addEventListener("focusin", (e) => {
+  const t = e.target as HTMLElement;
+  if (t.matches("textarea, canvas, [contenteditable=true]") && !t.closest(".scrim")) typing = t;
+});
+
 /** Abre un diálogo modal y devuelve una función para cerrarlo. */
 export function modal(content: HTMLElement, onEscape?: () => void, opts: { side?: boolean } = {}): () => void {
   // 2.0: diálogos tipo hoja (bajan desde la barra de arriba) o, con «side», un
@@ -153,10 +160,18 @@ export function modal(content: HTMLElement, onEscape?: () => void, opts: { side?
       }
     });
   }
+  // Al cerrar, el teclado vuelve a donde se escribía, salvo que lo que se ha
+  // elegido lo haya llevado a otro sitio.
+  const now = document.activeElement as HTMLElement | null;
+  const before = !now || now === document.body || now.matches("button") ? typing : now;
   const close = () => {
     scrim.remove();
     const i = openDialogs.indexOf(scrim);
     if (i >= 0) openDialogs.splice(i, 1);
+    setTimeout(() => {
+      const at = document.activeElement;
+      if (!openDialogs.length && (at === document.body || at === now) && before?.isConnected) before.focus();
+    });
     document.removeEventListener("keydown", onKey, true);
     document.dispatchEvent(new Event("drakode-overlay"));
   };
@@ -185,7 +200,12 @@ export function modal(content: HTMLElement, onEscape?: () => void, opts: { side?
   document.dispatchEvent(new Event("drakode-overlay"));
   setTimeout(() => {
     const f = content.querySelector<HTMLElement>("[autofocus], input, .btn.primary");
-    f?.focus();
+    if (f) f.focus();
+    // Sin nada que enfocar, Intro volvería a pulsar el botón que lo ha abierto.
+    else if (!opts.side) {
+      content.tabIndex = -1;
+      content.focus();
+    }
   }, 0);
   return close;
 }

@@ -220,6 +220,12 @@ const tests = {
     await inTerm();
     await p.locator(".winbtns button").nth(1).click();
     await inTerm();
+    // Al cerrar un diálogo se sigue escribiendo donde se estaba.
+    await tab(p, "Hospital").getByRole("button").click();
+    await p.locator(".scrim", { hasText: "¿Cerrar la terminal?" }).waitFor();
+    await p.keyboard.press("Escape");
+    await p.locator(".scrim").waitFor({ state: "detached" });
+    await inTerm();
   },
 
   // Si la otra ventana se cierra justo al soltar, la sesión se queda donde estaba.
