@@ -43,6 +43,8 @@
 .tb-tabs .tab.active{background:color-mix(in srgb,var(--text) 10%,transparent)!important}
 .tb-tabs .tab.active .tname b{color:var(--text);font-weight:550}.tb-tabs .tab.active .tname i{color:var(--text-3)}
 .tb-tabs .tab.active::after{left:10px;right:10px;bottom:0;height:2px;border-radius:2px 2px 0 0}
+/* Con poco sitio, el nombre va antes que el icono. */
+.tb-tabs .tabbar.tight .tab:not(.active) .ktile{display:none!important}
 .isl.cero{display:none}
 .isl{top:8px}
 
