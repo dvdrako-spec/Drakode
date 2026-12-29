@@ -43,11 +43,10 @@ export async function quickOpen(global = false) {
   const ph = global ? "Buscar equipo y cliente: mxone de…  (o usuario@ip)" : "Buscar archivo, carpeta o conexión";
   const input = h("input", { placeholder: ph, "aria-label": ph, spellcheck: false }) as HTMLInputElement;
   const list = h("div.ql", { role: "listbox" });
-  const side = h("aside.ficha", { "aria-live": "polite", hidden: !global });
   const box = h(`div.qo${global ? ".wide" : ""}`, { role: "dialog", "aria-label": global ? "Búsqueda global" : "Abrir rápido" },
     h("div.qi", null, input, h("span.k", null, global ? "Ctrl K" : "Ctrl P")),
-    list, side,
-    h("div.qf", null, h("span", null, h("b", null, "↑ ↓"), " moverse"), h("span", null, h("b", null, "Intro"), " abrir"), h("span", null, h("b", null, global ? "Ctrl C" : "Ctrl Intro"), global ? " copiar IP" : " abrir al lado"), global ? h("span", null, h("b", null, "Ctrl E"), " archivos") : null, h("span", null, h("b", null, "Esc"), " cerrar")),
+    list,
+    h("div.qf", null, h("span", null, h("b", null, "↑ ↓"), " moverse"), h("span", null, h("b", null, "Intro"), " abrir"), h("span", null, h("b", null, global ? "Ctrl C" : "Ctrl Intro"), global ? " copiar IP" : " abrir al lado"), global ? h("span", null, h("b", null, "Ctrl E"), " archivos") : null, global ? h("span", null, h("b", null, "→"), " ficha") : null, h("span", null, h("b", null, "Esc"), " cerrar")),
   );
   const scrim = h("div.qo-scrim", null, box);
   const close = () => {
@@ -186,6 +185,8 @@ export async function quickOpen(global = false) {
 
   let items: Item[] = [];
   let active = 0;
+  /** El resultado que enseña sus datos: el primero, o al que se llega con las flechas. */
+  let opened = 0;
 
   const render = () => {
     const q = input.value.trim();
@@ -252,7 +253,7 @@ export async function quickOpen(global = false) {
       for (const s of arr.slice(0, found ? 40 : q ? 12 : 6)) {
         const idx = items.length;
         items.push(s.it);
-        list.appendChild(h(`button.qrow${idx === active ? ".active" : ""}${found?.color && !idx ? ".best" : ""}${s.it.icon ? ".act" : ""}`, {
+        list.appendChild(h(`button.qrow${idx === active ? ".active" : ""}${s.it.icon ? ".act" : ""}`, {
           role: "option",
           onmousemove: () => {
             if (active !== idx) {
@@ -262,7 +263,7 @@ export async function quickOpen(global = false) {
           },
           onclick: (e: MouseEvent) => s.it.run(e.ctrlKey),
         },
-          s.it.tile ? kindTile(s.it.tile, found?.color && !idx ? "lg" : "") : null,
+          s.it.tile ? kindTile(s.it.tile) : null,
           s.it.icon ? h("span.qic", null, svg(s.it.icon)) : null,
           s.it.dot ? h(`span.dot${s.it.dot === "on" ? ".on" : ""}`) : null,
           h("span.qn", null, marked(s.it.name, s.marks)),
@@ -272,45 +273,45 @@ export async function quickOpen(global = false) {
     }
     if (!items.length) list.appendChild(h("div.side-note", { style: { padding: "16px" } }, q ? "Sin resultados" : "Abre archivos o carpetas y aparecerán aquí."));
     active = Math.min(active, Math.max(0, items.length - 1));
+    opened = active;
     highlightActive();
   };
 
-  /** 2.4: lo que se sabe del equipo antes de abrirlo. */
-  const ficha = (it?: Item) => {
-    clear(side);
-    const c = it?.conn;
-    if (!c) return void side.append(h("p", null, it ? it.name : ""));
+  /** 2.4: lo que se sabe del equipo antes de abrirlo. 2.9: dentro del propio resultado. */
+  const details = (c: Conn, right: string): HTMLElement => {
     const via = hopConn(c);
     const fail = failReason(c.id);
     const on = app.remote.connected.has(c.id) || app.ws.allTabs().some((t) => t.tabConn()?.id === c.id && t.live());
-    const row = (k: string, ...v: (string | HTMLElement | null)[]) => [h("dt", null, k), h("dd", null, ...v)];
-    side.append(h("h2", null, shortName(c)), h("p", null, (c.group || "").split("/").map((x) => displayName(x.trim())).filter(Boolean).join(", ")),
-      h("dl", null,
-        ...row("Dirección", c.protocol === "web" ? (c.url || c.host).replace(/^https?:\/\//, "") : `${c.host}${c.port ? `:${c.port}` : ""}`),
-        ...row("Usuario", c.user || "Sin usuario"),
-        ...(c.protocol === "cred" ? [] : row("Contraseña", c.protocol !== "web" && c.auth === "key" ? "Clave SSH" : c.auth === "agent" && (c.protocol || "ssh") === "ssh" ? "Agente SSH" : c.secretSource === "bitwarden" ? "En Bitwarden" : "Se pide al entrar")),
-        ...(via ? row("Pasa por", shortName(via)) : []),
-        ...row("Estado", h(`i.${on ? "on" : fail !== null ? "bad" : "off"}`), on ? "Conectado" : fail !== null ? "Falló la última vez" : "Sin conectar"),
-        ...row("Última vez", lastUsed(c.id) ? whenText(lastUsed(c.id)) : "Nunca")),
-      h("div", null, h("b", null, "Intro"), " abrir"),
-      (c.protocol || "ssh") === "ssh" ? h("div", null, h("b", null, "Ctrl E"), " sus archivos") : "",
-      h("div", null, h("b", null, "→"), " ficha completa"));
+    const item = (k: string, ...v: (string | HTMLElement)[]) => h("span", null, h("small", null, k), ...v);
+    const site = (c.group || "").split("/").slice(1).map((x) => displayName(x.trim())).filter(Boolean).join(", ");
+    return h("span.qd", null,
+      site ? item("Sede", site) : null,
+      c.protocol === "web" ? item("Dirección", (c.url || c.host).replace(/^https?:\/\//, "")) : item(...(right === c.host ? ["Puerto", String(c.port || "")] : ["Dirección", `${c.host}${c.port ? `:${c.port}` : ""}`]) as [string, string]),
+      item("Usuario", c.user || "Sin usuario"),
+      c.protocol === "cred" ? null : item("Contraseña", c.protocol !== "web" && c.auth === "key" ? "Clave SSH" : c.auth === "agent" && (c.protocol || "ssh") === "ssh" ? "Agente SSH" : c.secretSource === "bitwarden" ? "En Bitwarden" : "Se pide al entrar"),
+      via ? item("Pasa por", shortName(via)) : null,
+      item("Estado", h(`i.${on ? "on" : fail !== null ? "bad" : "off"}`), on ? "Conectado" : fail !== null ? "Falló la última vez" : "Sin conectar"),
+      item("Última vez", lastUsed(c.id) ? whenText(lastUsed(c.id)) : "Nunca"));
   };
 
   const highlightActive = () => {
     list.querySelectorAll(".qrow").forEach((el, i) => el.classList.toggle("active", i === active));
+    if (global) list.querySelectorAll(".qrow").forEach((el, i) => {
+      const c = i === opened ? items[i]?.conn : undefined;
+      el.classList.toggle("open", !!c);
+      if (c && !el.querySelector(".qd")) el.append(details(c, items[i].right));
+    });
     list.querySelectorAll(".qrow")[active]?.scrollIntoView({ block: "nearest" });
-    if (global) ficha(items[active]);
   };
 
   const onKey = (e: KeyboardEvent) => {
     if (e.key === "Escape") {
       close();
     } else if (e.key === "ArrowDown") {
-      active = Math.min(items.length - 1, active + 1);
+      opened = active = Math.min(items.length - 1, active + 1);
       highlightActive();
     } else if (e.key === "ArrowUp") {
-      active = Math.max(0, active - 1);
+      opened = active = Math.max(0, active - 1);
       highlightActive();
     } else if (e.key === "Enter") {
       items[active]?.run(e.ctrlKey);

@@ -1437,9 +1437,7 @@ body.term-full .main:focus-within { border-color: transparent; }
 .fhead .fs.sortable, .fhead .fm.sortable { justify-content: flex-end; }
 .fhead .sortable:hover, .fhead .sortable.on { color: var(--text); }
 .fhead .sort-arrow { font-style: normal; font-size: 8px; opacity: .8; }
-.frow .ft { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
 .frow.dim .fn { opacity: .6; }
-.pane.focused .frow.sel .ft { color: inherit; }
 .panes-row .fpreview { width: 300px; flex: none; border-left: 1px solid var(--border); display: flex; flex-direction: column; gap: 8px; padding: 10px; overflow: hidden; min-height: 0; }
 .fpreview .pv-head { display: flex; align-items: center; gap: 8px; font-weight: 600; }
 .fpreview .pv-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1671,7 +1669,7 @@ body.demo .titlebar .tb-drag { display: flex; align-items: center; }
 /* 2.1: archivos en cuadrícula con miniaturas */
 .fgrid { display: grid !important; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 6px; padding: 8px; align-content: start; }
 .fgrid .frow.ftile { display: flex; flex-direction: column; align-items: center; gap: 6px; height: auto; padding: 8px 6px; border-radius: 10px; text-align: center; }
-.fgrid .frow.ftile .ft, .fgrid .frow.ftile .fs, .fgrid .frow.ftile .fm { display: none; }
+.fgrid .frow.ftile .fs, .fgrid .frow.ftile .fm { display: none; }
 .fgrid .frow.ftile .fn { display: block; width: 100%; font-size: 12px; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fgrid .frow.ftile .fn > .ficon, .fgrid .frow.ftile .fn > .foicon { display: none; }
 .fgrid .fthumb { width: 64px; height: 64px; display: grid; place-items: center; border-radius: 8px; overflow: hidden; }
@@ -1834,8 +1832,6 @@ body.term-full.has-client .main, :root.has-client body.term-full .main { border:
 .qo .qdot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
 .qo .qic { width: 24px; display: grid; place-items: center; color: var(--muted); flex: none; }
 .qo .qic svg { width: 15px; height: 15px; }
-.qo .qrow.best { height: 48px; }
-.qo .qrow.best .qn { font-size: 14.5px; font-weight: 600; }
 
 /* 2.3: lista del cliente */
 .cp-body.listed { grid-template-columns: minmax(0, 1fr); }

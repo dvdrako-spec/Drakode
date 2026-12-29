@@ -119,7 +119,7 @@ export class RemoteView {
   constructor() {
     this.toolbarEl = h("div.toolbar", { role: "toolbar", "aria-label": "Herramientas de transferencia" });
     this.panesEl = h("div.panes");
-    this.previewEl = h("aside.fpreview", { "aria-label": "Vista previa" });
+    this.previewEl = h("aside.fpreview", { "aria-label": "Vista previa", hidden: true });
     this.queueEl = h("section.queue", { "aria-label": "Transferencias" });
     this.statusEl = h("div.statusbar");
     this.el = h("div.remote", null, this.panesEl);
@@ -660,19 +660,17 @@ export class RemoteView {
       list = list.filter((e) => match(e.name));
     }
     const { key, desc } = settings.sftpSort;
-    const ext = (n: string) => (n.includes(".") ? n.slice(n.lastIndexOf(".") + 1).toLowerCase() : "");
     const cmp = (a: Entry, b: Entry) => {
       let r = 0;
       if (key === "size") r = a.size - b.size;
       else if (key === "modified") r = a.modified - b.modified;
-      else if (key === "type") r = ext(a.name).localeCompare(ext(b.name));
       if (r === 0) r = a.name.localeCompare(b.name, "es", { numeric: true, sensitivity: "base" });
       return desc ? -r : r;
     };
     return list.sort((a, b) => (a.dir !== b.dir ? (a.dir ? -1 : 1) : cmp(a, b)));
   }
 
-  private sortBy(key: "name" | "size" | "modified" | "type") {
+  private sortBy(key: "name" | "size" | "modified") {
     const s = settings.sftpSort;
     update({ sftpSort: { key, desc: s.key === key ? !s.desc : key === "modified" } });
     this.renderPane(this.local);
@@ -688,13 +686,13 @@ export class RemoteView {
     p.list.classList.toggle("fgrid", !!settings.sftpGrid);
     p.el.querySelectorAll<HTMLElement>(".pfav").forEach((b) => b.classList.toggle("on", samePath(p.path, b.title)));
     const s = settings.sftpSort;
-    const col = (key: "name" | "size" | "modified" | "type", label: string, cls: string) =>
+    const col = (key: "name" | "size" | "modified", label: string, cls: string) =>
       h(`span.${cls}.sortable${s.key === key ? ".on" : ""}`, { onclick: () => this.sortBy(key), title: `Ordenar por ${label.toLowerCase()}` }, label, s.key === key ? h("i.sort-arrow", null, s.desc ? "▼" : "▲") : null);
-    if (!settings.sftpGrid) p.list.appendChild(h("div.fhead", null, col("name", "Nombre", "fname"), col("type", "Tipo", "ft"), col("size", "Tamaño", "fs"), col("modified", "Modificado", "fm")));
+    if (!settings.sftpGrid) p.list.appendChild(h("div.fhead", null, col("name", "Nombre", "fname"), col("size", "Tamaño", "fs"), col("modified", "Modificado", "fm")));
     const parent = this.parent(p);
     if (parent && parent !== p.path) {
       const up = h("div.frow.up", { "data-dir": "1", ondblclick: () => this.go(p, parent) },
-        h("span.fn", null, folderIcon(false), h("span", null, "..")), h("span.ft"), h("span.fs"), h("span.fm"));
+        h("span.fn", null, folderIcon(false), h("span", null, "..")), h("span.fs"), h("span.fm"));
       this.dropOnFolder(up, p, parent);
       if (settings.sftpGrid) {
         up.classList.add("ftile");
@@ -704,7 +702,10 @@ export class RemoteView {
       p.list.appendChild(up);
     }
     const rows = this.visible(p);
+    // La barra compara cada archivo con el más grande de los que se ven.
+    const max = Math.max(1, ...rows.map((e) => (e.dir ? 0 : e.size)));
     for (const e of rows) {
+      const ext = e.dir ? "" : /.((?:\.tar)?\.[^.]+)$/.exec(e.name)?.[1] || "";
       const row = h(`div.frow${p.sel.has(e.path) ? ".sel" : ""}${e.hidden || e.name.startsWith(".") ? ".dim" : ""}`, {
         draggable: "true",
         "data-dir": e.dir ? "1" : undefined,
@@ -723,9 +724,8 @@ export class RemoteView {
         },
         ondragend: () => (this.dragging = false),
       },
-        h("span.fn", null, e.dir ? folderIcon(false) : fileIcon(e.name), h("span", null, e.name)),
-        h("span.ft", null, e.dir ? "Carpeta" : e.name.includes(".") ? e.name.slice(e.name.lastIndexOf(".") + 1).toLowerCase() : ""),
-        h("span.fs", null, e.dir ? "" : fmtSize(e.size)),
+        h("span.fn", null, e.dir ? folderIcon(false) : fileIcon(e.name), h("span", { title: e.name }, e.name.slice(0, e.name.length - ext.length), ext ? h("span", null, ext) : null)),
+        h("span.fs", null, e.dir ? "" : fmtSize(e.size), e.dir ? null : h("span.fbar", { "aria-hidden": "true" }, h("i", { style: { width: `${e.size ? Math.max(4, (100 * e.size) / max) : 0}%` } }))),
         h("span.fm", null, fmtDate(e.modified)),
       );
       if (e.dir) this.dropOnFolder(row, p, e.path);
@@ -1200,7 +1200,8 @@ export class RemoteView {
   private schedulePreview() {
     clearTimeout(this.previewTimer);
     if (!settings.sftpPreview) return;
-    this.previewTimer = window.setTimeout(() => this.renderPreview(), 180);
+    // Al aparecer estrecha los paneles: se espera a que pase un posible doble clic.
+    this.previewTimer = window.setTimeout(() => this.renderPreview(), this.previewEl.hidden ? 500 : 180);
   }
 
   private async renderPreview() {
@@ -1213,13 +1214,11 @@ export class RemoteView {
     if (key === this.previewFor) return;
     this.previewFor = key;
     clear(box);
-    if (!e) {
-      box.appendChild(h("div.pv-empty", null, sel.length ? `${sel.length} elementos · ${fmtSize(sel.reduce((a, x) => a + x.size, 0))}` : "Elige un archivo para verlo aquí"));
-      return;
-    }
-    box.appendChild(h("div.pv-head", null, e.dir ? folderIcon(false) : fileIcon(e.name), h("span.pv-name", null, e.name)));
-    box.appendChild(h("div.pv-meta", null, `${e.dir ? "Carpeta" : fmtSize(e.size)} · ${fmtDate(e.modified)}`));
-    if (e.dir) return;
+    // Solo ocupa sitio cuando hay un archivo que enseñar.
+    box.hidden = !e || e.dir;
+    if (!e || e.dir) return;
+    box.appendChild(h("div.pv-head", null, fileIcon(e.name), h("span.pv-name", null, e.name)));
+    box.appendChild(h("div.pv-meta", null, `${fmtSize(e.size)} · ${fmtDate(e.modified)}`));
     const cid = this.connOf(p);
     const n = e.name.toLowerCase();
     const img = /\.(png|jpe?g|gif|bmp|webp|svg|ico)$/.exec(n);
@@ -1793,7 +1792,7 @@ export class RemoteView {
       update({ sftpGrid: !settings.sftpGrid });
       this.render();
     });
-    B(I.panel, settings.sftpPreview ? "Ocultar la vista previa" : "Ver la vista previa", null, () => this.togglePreview(), `tb${settings.sftpPreview ? ".on" : ""}`);
+    B(I.panel, settings.sftpPreview ? "No enseñar la vista previa al elegir un archivo" : "Enseñar la vista previa al elegir un archivo", null, () => this.togglePreview(), `tb${settings.sftpPreview ? ".on" : ""}`);
   }
 
   renderStatus() {

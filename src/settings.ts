@@ -164,7 +164,7 @@ export interface Settings {
   /** 1.9: última vez que se abrió cada conexión (id → milisegundos). */
   connLastUsed: Record<string, number>;
   /** 1.9: archivos (SFTP): orden de las columnas, vista previa y seguir a la terminal. */
-  sftpSort: { key: "name" | "size" | "modified" | "type"; desc: boolean };
+  sftpSort: { key: "name" | "size" | "modified"; desc: boolean };
   sftpPreview: boolean;
   /** 2.1: archivos en lista o en cuadrícula con miniaturas. */
   sftpGrid: boolean;

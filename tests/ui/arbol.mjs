@@ -90,6 +90,24 @@ const tests = {
     await row(p, "c8").waitFor();
     assert.equal(await p.locator(".conn-row.here").getAttribute("data-id"), "c8");
   },
+  // 2.9: Ctrl+K enseña los datos dentro del resultado; con las flechas pasan al siguiente y con el ratón no saltan.
+  async datos() {
+    const p = await open("datos");
+    await p.keyboard.press("Control+k");
+    await p.locator(".qo input").fill("hospital norte");
+    const open1 = p.locator(".qrow.open");
+    await open1.locator(".qd", { hasText: "Usuario" }).waitFor();
+    assert.equal(await open1.count(), 1);
+    assert.match(await open1.innerText(), /10\.40\.0\.\d+/);
+    const first = await open1.locator(".qn").innerText();
+    await p.shot("ctrl-k");
+    await p.locator(".qrow").nth(2).hover();
+    assert.equal(await open1.locator(".qn").innerText(), first);
+    await p.locator(".qo input").fill("hospital nort");
+    await p.keyboard.press("ArrowDown");
+    assert.notEqual(await open1.locator(".qn").innerText(), first);
+    await p.keyboard.press("Escape");
+  },
   // Las sedes son rótulos y todos los equipos quedan en la misma columna.
   async sedes() {
     const p = await open("sedes", `if (c === "conn_list" && !window.__more) { window.__more = 1; const l = window.__DRAKODE_MOCK__.conns; l.push({ ...l[4], id: "z1", name: "SBC", host: "10.40.0.90", group: "Hospital Norte/Torre/Planta 2" }, { ...l[4], id: "z2", name: "DNS", host: "10.40.0.91", group: "Hospital Norte/Sur/Baja" }); }`);

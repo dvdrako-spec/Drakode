@@ -90,6 +90,14 @@ const tests = {
     await has(p, ".side-note", "Nada coincide con «*.zip»");
     await box.press("Escape");
     assert.equal((await names()).length, 4);
+    // 2.9: la barra compara los tamaños, y la vista previa solo ocupa sitio con un archivo elegido.
+    const bars = await pane.locator(".fbar i").evaluateAll((l) => l.map((e) => parseFloat(e.style.width)));
+    assert.equal(Math.max(...bars), 100, `barras: ${bars}`);
+    const prev = p.locator(".fpreview");
+    assert.equal(await prev.isVisible(), false);
+    await row.click();
+    await prev.locator(".pv-name", { hasText: "messages.log" }).waitFor();
+    await p.shot("vista-previa");
     await p.context().close();
   },
   // Sin permiso: se ofrece entrar como administrador, se pide la de sudo y no ensucia el árbol.

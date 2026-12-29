@@ -83,6 +83,14 @@ await change(b, { sidebar: true });
 
 // Falla el disco: se avisa, vuelve lo anterior (también el interruptor) y se puede reintentar.
 await a.keyboard.press("Control+Comma");
+// 2.9: el tema y la letra se eligen viéndolos, y se guardan.
+await a.getByRole("radio", { name: "Claro" }).check();
+await a.waitForFunction(() => !document.documentElement.classList.contains("dark"));
+await a.getByRole("radio", { name: "Oscuro" }).check();
+await a.waitForFunction(() => document.documentElement.classList.contains("dark"));
+await a.getByRole("radio", { name: "20 px" }).check();
+assert.equal(await get(a, "termFontSize"), 20);
+await shot(a, "ajustes-elegir");
 const mica = a.locator(".srow", { hasText: "Efecto Mica" }).locator("input");
 await mica.waitFor();
 disk.fail = "Sin permiso para «settings.json»";

@@ -13,6 +13,10 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 ### Cambiado
 - Al conectar, los pasos van en una bandeja del armario, con un piloto por paso: apagado, en curso, bien o parado.
 - Inicio: los tres últimos equipos salen en bandejas del armario, con su frontal y cuándo entraste.
+- Archivos: lista más limpia, con la extensión en gris y una barra que compara los tamaños. La columna Tipo desaparece y la vista previa sale solo al elegir un archivo.
+- Markdown: la vista se lee como una hoja, y los datos del principio del archivo salen como ficha.
+- Ajustes: el tema se elige por su dibujo y la letra de la terminal por su tamaño real.
+- Ctrl+K: buscador más grande, con los datos del equipo dentro del resultado.
 - Letra nueva en la app y en la terminal, Atkinson Hyperlegible: distingue mejor 0 y O, y 1, l e I.
 - La pestaña abierta queda unida a la sesión, y la fila de pestañas empieza donde empieza la sesión.
 - La ficha de acceso del cliente ya no es un bloque claro con el tema oscuro.

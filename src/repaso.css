@@ -106,11 +106,9 @@ select.input{appearance:none;-webkit-appearance:none;height:32px;padding:0 30px 
 .conn-dialog .badge-ic{display:none}.conn-dialog h2{font-size:20px;font-weight:600;letter-spacing:-.018em}
 .conn-dialog .smart{height:44px;font-size:14.5px}
 .conn-dialog input[type=checkbox]{accent-color:var(--text)}
-.qo .qi input{font-size:18px;height:40px}.qo.wide{border-radius:14px;min-height:380px}
+.qo .qi input{font-size:18px;height:40px}
 .qo .qrow{height:44px;border-radius:8px}.qo .qrow .qn{font-size:14px!important}
-.ficha{padding:24px}
 .menu{border-radius:10px!important;padding:6px!important}
-.qo.wide{min-height:0}.ficha{padding-bottom:16px}
 .pane-head{overflow:hidden}.pane-head .pane-src{flex:0 1 auto;min-width:70px;text-overflow:ellipsis}.pane-head .pane-tools{min-width:0;flex:0 1 auto}.pane-head .pfilter{min-width:0;flex:0 1 84px;width:84px}
 .pane-path .ppath{font-family:var(--font-ui)}
 

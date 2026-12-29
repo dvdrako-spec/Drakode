@@ -165,10 +165,10 @@ body.detached .tb-present { display: none; }
 /* ---------- archivos ---------- */
 .frow, .fhead { height: 34px; }
 .frow { font-size: 14px; border-radius: 8px; margin: 0 4px; padding: 0 8px; }
-.frow .fs, .frow .fm, .frow .ft { font-size: 13px; }
+.frow .fs, .frow .fm { font-size: 13px; }
 .frow .ficon svg, .frow .foicon svg { width: 18px; height: 18px; }
 .frow.sel, .pane.focused .frow.sel, :root.dark .pane.focused .frow.sel { background: color-mix(in srgb, var(--c) 28%, var(--bg)); color: var(--text); }
-.pane.focused .frow.sel .fs, .pane.focused .frow.sel .fm, .pane.focused .frow.sel .ft { color: var(--text-2); }
+.pane.focused .frow.sel .fs, .pane.focused .frow.sel .fm { color: var(--text-2); }
 .pane.focused .pane-head { box-shadow: inset 0 -2px 0 var(--c); }
 .pane-head { height: 42px; font-size: 14.5px; }
 .pane-path .ppath { font-size: 13px; }
@@ -286,7 +286,6 @@ body.pres .pres-start { display: none; }
 .pane-tools { min-width: 0; flex-shrink: 3; }
 .pane-tools .icon-btn { flex: none; }
 .pane-tools input { min-width: 56px; flex: 0 1 110px; width: 110px; }
-.fpreview:empty::before { content: "Elige un archivo para verlo aquí"; margin: auto; color: var(--muted); font-size: 13px; text-align: center; }
 @container (max-width: 1150px) { .fpreview { width: 210px !important; } }
 /* Ventana pequeña: en Ajustes el control va debajo del texto. */
 @media (max-width: 1000px) {
