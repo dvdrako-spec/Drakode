@@ -230,18 +230,19 @@ kbd,.home kbd{font:450 12px var(--font-ui);background:none;color:var(--muted);pa
 .mat-page h2{font-size:14.5px;font-weight:550;margin:0 0 11px}.mat-page .mat-sheet{grid-template-columns:repeat(auto-fill,minmax(300px,1fr));margin-bottom:28px}
 .mat-none{color:var(--muted);font-size:14px}
 
-/* ---------- pase de acceso: claro en los dos temas ---------- */
-.pass{display:flex;flex:none;margin:0 48px 34px;color:#2b2d31;border-radius:14px;overflow:hidden}
-.pass-data{flex:1;min-width:0;padding:26px 34px 28px;background:#e6e7ea}
-.pass-data>p{margin:0;font-size:14px;color:#5d6269}.pass h2{margin:0;font-size:34px;line-height:1.15;font-weight:600;letter-spacing:-.035em;color:#17181a;overflow-wrap:anywhere}
-.pass dl{display:flex;flex-wrap:wrap;gap:20px 44px;margin:24px 0 0}.pass dt{font-size:13px;color:#5d6269;margin-bottom:2px}
-.pass dd{display:flex;align-items:center;gap:6px;margin:0;font-size:17px;font-weight:550;color:#17181a}.pass dd span{overflow-wrap:anywhere}
-.pass dd button{width:28px;height:28px;flex:none;border:0;border-radius:6px;background:none;color:#5d6269;display:grid;place-items:center;cursor:pointer}.pass dd button:hover{background:#d2d4d9;color:#17181a}.pass dd svg{width:16px;height:16px}
-.pass-how{width:min(330px,36%);flex:none;display:flex;flex-direction:column;padding:28px 30px;background:#d5d7db;border-left:2px dashed var(--bg)}
-.pass h3{margin:0 0 12px;font-size:15.5px;font-weight:600;color:#17181a}.pass ol{margin:0 0 14px;padding-left:19px;font-size:14px;line-height:1.45;max-height:190px;overflow:auto}.pass li{margin-bottom:7px;padding-left:4px;overflow-wrap:anywhere}
-.pass-btns{display:flex;gap:16px;margin-top:12px}.pass-btns:empty{display:none}.pass-btns button{border:0;padding:0;background:none;font:13px var(--font-ui);color:#44484f;text-decoration:underline;text-underline-offset:3px;cursor:pointer}.pass-btns button:hover{color:#17181a}
-.pass button:focus-visible{outline:2px solid #17181a;outline-offset:2px}
-.pass-more{margin-top:18px;--text:#17181a;--text-2:#2b2d31;--text-3:#44484f;--muted:#5d6269;--border:#c6c9cf;--line:#c6c9cf;--line2:#b4b8bf;--fill:#d5d7db;--bg-hover:#d2d4d9;color:#2b2d31}
+/* ---------- pase de acceso: un tono por encima del fondo ---------- */
+.pass{--pa:#292b2f;--pb:#232529}:root:not(.dark) .pass{--pa:#ecedef;--pb:#e2e4e7}
+.pass{display:flex;flex:none;margin:0 48px 34px;color:var(--text-2);border-radius:14px;overflow:hidden}
+.pass-data{flex:1;min-width:0;padding:26px 34px 28px;background:var(--pa)}
+.pass-data>p{margin:0;font-size:14px;color:var(--text-3)}.pass h2{margin:0;font-size:34px;line-height:1.15;font-weight:600;letter-spacing:-.035em;color:var(--text);overflow-wrap:anywhere}
+.pass dl{display:flex;flex-wrap:wrap;gap:20px 44px;margin:24px 0 0}.pass dt{font-size:13px;color:var(--text-3);margin-bottom:2px}
+.pass dd{display:flex;align-items:center;gap:6px;margin:0;font-size:17px;font-weight:550;color:var(--text)}.pass dd span{overflow-wrap:anywhere}
+.pass dd button{width:28px;height:28px;flex:none;border:0;border-radius:6px;background:none;color:var(--text-3);display:grid;place-items:center;cursor:pointer}.pass dd button:hover{background:var(--bg-hover);color:var(--text)}.pass dd svg{width:16px;height:16px}
+.pass-how{width:min(330px,36%);flex:none;display:flex;flex-direction:column;padding:28px 30px;background:var(--pb);border-left:2px dashed var(--bg)}
+.pass h3{margin:0 0 12px;font-size:15.5px;font-weight:600;color:var(--text)}.pass ol{margin:0 0 14px;padding-left:19px;font-size:14px;line-height:1.45;max-height:190px;overflow:auto}.pass li{margin-bottom:7px;padding-left:4px;overflow-wrap:anywhere}
+.pass-btns{display:flex;gap:16px;margin-top:12px}.pass-btns:empty{display:none}.pass-btns button{border:0;padding:0;background:none;font:13px var(--font-ui);color:var(--text-2);text-decoration:underline;text-underline-offset:3px;cursor:pointer}.pass-btns button:hover{color:var(--text)}
+.pass button:focus-visible{outline:2px solid var(--text);outline-offset:2px}
+.pass-more{margin-top:18px}
 @media (max-width:900px){.pass{flex-direction:column}.pass-how{width:auto;border-left:0;border-top:2px dashed var(--bg)}}
 
 /* ---------- conectar: los pasos sobre una línea ---------- */

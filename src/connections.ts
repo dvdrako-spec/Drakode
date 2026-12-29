@@ -7,6 +7,7 @@ import { api, Conn, normConn } from "./api";
 import { app } from "./app";
 import { addConns, replaceConns } from "./connstore";
 import { I } from "./icons";
+import { syncCable } from "./cable";
 import { settings, update } from "./settings";
 import { SidePanel } from "./sidebar";
 import { chip, sideHead } from "./sidehead";
@@ -465,6 +466,7 @@ export class ConnPanel implements SidePanel {
 
   /** La línea del color del cliente, de su nombre al equipo. */
   private drawBranch() {
+    syncCable();
     this.list.querySelectorAll(".rama").forEach((x) => x.remove());
     this.list.querySelectorAll(".here").forEach((x) => x.classList.remove("here"));
     const row = this.here && this.rowOf(this.here);

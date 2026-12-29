@@ -106,9 +106,17 @@ export async function renderHome() {
     const color = clientColor(l[0]) || autoColor(name);
     return h("button.hm-client", { style: { "--gc": color, "--gi": inkOn(color) }, onclick: () => import("./clientpage").then((m) => m.openClientPage(name)) },
       h("span.hm-mono", null, initials(name)),
-      h("span.hm-name", null, h("b", null, displayName(name)), h("small", null, `${l.length} ${l.length === 1 ? "equipo" : "equipos"}`)));
+      h("span.hm-name", null, h("b", null, displayName(name)), leds(l)));
   })));
   if (list.length > MAX_CLIENTS) clients.append(h("button.btn.hm-all", { onclick: () => { allClients = !allClients; renderHome(); } }, allClients ? "Ver menos" : `Ver los ${list.length} clientes`));
+}
+
+/** Un hueco por equipo (hasta 8), encendido si está conectado, y cuántos son. */
+function leds(l: Conn[]): HTMLElement {
+  const live = new Set(app.ws.allTabs().filter((t) => t.live()).map((t) => t.tabConn()?.id));
+  const on = l.filter((c) => live.has(c.id) || app.remote.connected.has(c.id)).length;
+  const text = `${l.length} ${l.length === 1 ? "equipo" : "equipos"}${on ? `, ${on} ${on === 1 ? "conectado" : "conectados"}` : ""}`;
+  return h("span.hm-leds", { role: "img", "aria-label": text, title: text }, ...Array.from({ length: Math.min(8, l.length) }, (_, i) => h(`i${i < on ? ".on" : ""}`)), h("small", null, String(l.length)));
 }
 
 export function initials(name: string): string {

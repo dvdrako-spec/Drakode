@@ -7,10 +7,14 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ### Añadido
 - Página del cliente: vista «Armario», con los equipos montados en un rack, un frontal distinto para SSH, escritorio remoto y web, y el piloto según su estado. Se elige junto a «Tarjetas» y «Lista».
+- Ajustes › Conexiones: «Cable hasta la pestaña», un cable del color del cliente que une el equipo del árbol con su pestaña. Si la sesión se corta, queda gris y suelto. Viene apagado.
+- Inicio: cada cliente enseña un piloto por equipo, encendido si está conectado.
+- Terminal: con el tema oscuro, el cursor lleva el color del cliente.
 
 ### Cambiado
 - Letra nueva en la app y en la terminal, Atkinson Hyperlegible: distingue mejor 0 y O, y 1, l e I.
 - La pestaña abierta queda unida a la sesión, y la fila de pestañas empieza donde empieza la sesión.
+- La ficha de acceso del cliente ya no es un bloque claro con el tema oscuro.
 
 ### Corregido
 - Al presentar, los nombres de las pestañas y los botones de arriba no se leían: salían en oscuro sobre oscuro.

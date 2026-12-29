@@ -38,7 +38,7 @@ import { EXPIRED_RE } from "./passchange";
 import { CutStrip, cutTitle } from "./cutstrip";
 import { kindSvg } from "./conntype";
 import { islaCut, islaDrop, islaFlash, islaPut, islaUncut } from "./isla";
-import { stripClient } from "./group";
+import { autoColor, clientColor, inkOn, stripClient } from "./group";
 import { displayName } from "./names";
 import { Blocks } from "./termblocks";
 import { findRegex, loosePattern } from "./termfind";
@@ -162,7 +162,7 @@ export class TerminalTab extends CustomTab {
       allowProposedApi: true,
       // 2.1: marcas de búsqueda en la barra de desplazamiento (decorations del buscador).
       overviewRulerWidth: 8,
-      theme: theme(),
+      theme: this.colors(),
       wordSeparator: " ()[]{}',\"`;|<>",
       rightClickSelectsWord: false,
     });
@@ -217,7 +217,7 @@ export class TerminalTab extends CustomTab {
     this.ro.observe(this.host);
     this.offSettings = onSettingsChange(() => {
       if (this.disposed) return;
-      this.term.options.theme = theme();
+      this.term.options.theme = this.colors();
       this.hl.palette = palette(isDark());
       this.applyFont();
     });
@@ -336,6 +336,14 @@ export class TerminalTab extends CustomTab {
     }
     while (out.length && !out[0].trim()) out.shift();
     return out.length ? previewText(out.join("\n")) : null;
+  }
+  /** 2.9: en oscuro, el cursor lleva el color del cliente: dice en cuál estás escribiendo. */
+  private colors() {
+    const base = theme();
+    const client = (this.conn.group || "").split("/")[0].trim();
+    if (!client || !isDark()) return base;
+    const cursor = clientColor(this.conn) || autoColor(client);
+    return { ...base, cursor, cursorAccent: inkOn(cursor) };
   }
   live() {
     return this.state === "open";

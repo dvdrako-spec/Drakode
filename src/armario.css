@@ -33,3 +33,20 @@
 @container (max-width:560px){.rack .cp-card{grid-template-columns:minmax(0,1fr) auto 96px;gap:12px}.rack .cp-face,.rack .cp-chips{display:none}.rack .cp-addr{grid-column:2}.rack .cp-state{grid-column:3}}
 /* El rack necesita ancho: la guía y los accesos bajan antes que con las tarjetas. */
 @media (max-width:1500px){.cp-body:has(.rack){grid-template-columns:minmax(0,1fr)}}
+
+/* El cable (src/cable.ts): sustituye a la rama del árbol y a la marca de la pestaña. */
+.cable{position:fixed;inset:0;z-index:5;pointer-events:none}
+.cable path{fill:none}
+.cb-edge{stroke:#000a;stroke-width:6}.cb-wire{stroke:var(--client-line);stroke-width:4}.cb-band{stroke:#f3f1ea;stroke-width:4;stroke-dasharray:4 14}
+.cb-plug{fill:#e8ebea;stroke:#0009}
+:root:not(.dark) .cb-edge{stroke:#0005}
+.cable.suelto .cb-wire{stroke:#7d8587}.cable.suelto .cb-band{stroke:#a9afb0}
+:root.con-cable .rama{display:none}
+:root.con-cable .tb-tabs .tab.active[aria-label]:has(.tname.two)::after{display:none}
+body:is(.term-full,.focus-mode,.pres) .cable{display:none}
+
+/* Inicio: un hueco por equipo, encendido si está conectado. */
+.hm-leds{display:flex;align-items:center;gap:3px;align-self:center}
+.hm-leds i{width:5px;height:11px;border-radius:1.5px;background:color-mix(in srgb,var(--text) 17%,transparent)}
+.hm-leds i.on{background:var(--ok)}
+.hm-leds small{margin-left:6px;min-width:1.2em;text-align:right;font-variant-numeric:tabular-nums}
