@@ -1,6 +1,5 @@
 // Barra de título propia y fila de iconos con tooltip y atajo.
 import { adminLabel } from "./adminshell";
-import { syncCable } from "./cable";
 import { fxOn } from "./effects";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { app } from "./app";
@@ -88,7 +87,6 @@ export function titlebar(): { el: HTMLElement; tabs: HTMLElement; renderWhere: (
     island.sync();
     app.sidebar?.sync();
     clear(where);
-    syncCable();
     const t = app.ws.active;
     // 2.1: línea fina arriba con el color del cliente de la pestaña activa.
     // 2.3: también en la página del cliente y en los archivos de su servidor.
@@ -126,7 +124,6 @@ export function titlebar(): { el: HTMLElement; tabs: HTMLElement; renderWhere: (
     cancelAnimationFrame(asked);
     asked = requestAnimationFrame(() => {
       const bars = [...tabs.querySelectorAll<HTMLElement>(".tabbar")];
-      syncCable();
       align(true);
       bars.forEach(fitTabs);
       // Si hay que recortar nombres, usan también el sitio de encima del árbol, sueltas.

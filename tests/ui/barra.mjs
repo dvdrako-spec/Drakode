@@ -199,42 +199,6 @@ const tests = {
     // La letra de la terminal está cargada, no la de recambio.
     assert.ok(await p.evaluate(() => document.fonts.check('15px "Atkinson Hyperlegible Mono Variable"') && [...document.fonts].some((f) => /Mono/.test(f.family) && f.status === "loaded")));
   },
-
-  // 2.9: el cable une el equipo con su pestaña, sigue al cambiar y no estorba.
-  async cable() {
-    const p = await open("cable", files, { settings: { treeAuto: false, cable: true } });
-    const ends = () => p.evaluate(() => {
-      const c = document.querySelector(".cable");
-      if (!c) return null;
-      const box = (e) => { const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; };
-      const plugs = [...c.querySelectorAll(".cb-plug")].map(box);
-      const row = document.querySelector(".conn-row.here").getBoundingClientRect(), tab = document.querySelector(".tb-tabs .tab.active").getBoundingClientRect();
-      return { row: Math.abs(plugs[0][1] - row.top - row.height / 2), tab: plugs[1][0] > tab.left && plugs[1][0] < tab.right && plugs[1][1] > tab.top && plugs[1][1] < tab.bottom, suelto: c.classList.contains("suelto") };
-    });
-    assert.equal(await ends(), null, "en Inicio no hay");
-    for (const ip of ["172.30.101.10", "10.40.0.10"]) {
-      await conn(p, ip);
-      await wait(500);
-      const e = await ends();
-      assert.ok(e.row < 2 && e.tab && !e.suelto, `${ip}: ${JSON.stringify(e)}`);
-    }
-    await wait(4500);
-    await p.shot("dos");
-    await tabs(p).first().click();
-    await wait(300);
-    assert.ok((await ends()).tab);
-    await p.keyboard.press("Control+b");
-    await wait(400);
-    await p.shot("sin-arbol");
-    assert.equal(await p.locator(".cable .cb-plug").count(), 2, "sale del icono");
-    await p.keyboard.press("Control+b");
-    await p.evaluate(() => { for (let id = 1; id < 40; id++) window.__DRAKODE_MOCK__.emit("term", { id, kind: "closed", dropped: true }); });
-    await p.locator(".cable.suelto").waitFor();
-    await p.shot("cortada");
-    await file(p, "notas.md");
-    await wait(300);
-    assert.equal(await p.locator(".cable").count(), 0, "en un archivo del PC no hay");
-  },
 };
 const only = process.env.ONLY?.split(",");
 const bad = [];

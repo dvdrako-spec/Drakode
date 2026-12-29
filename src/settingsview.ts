@@ -1,5 +1,4 @@
 // Ajustes (Ctrl+,) y editor de perfiles de logs (maqueta 13).
-import { syncCable } from "./cable";
 import { clientLabel } from "./route";
 import { open as openDialog, save as saveDialog } from "@tauri-apps/plugin-dialog";
 import { DEFAULT_DANGEROUS } from "./danger";
@@ -257,7 +256,6 @@ class SettingsTab extends CustomTab {
     }));
     this.row("Esconder el árbol al conectar", "La sesión ocupa todo el ancho. El árbol vuelve al acercar el ratón al borde izquierdo, y se deja fijo desde su menú «+» o con Ctrl+B.", this.toggle(settings.treeAuto !== false, (v) => { update({ treeAuto: v }); app.sidebar.sync(); }));
     this.row("Ruta automática", "Si no se llega directo a un equipo, prueba por los SSH del mismo cliente y recuerda la que funciona.", this.toggle(settings.autoRoute !== false, (v) => update({ autoRoute: v })));
-    this.row("Cable hasta la pestaña", "Une el equipo del árbol con su pestaña con un cable del color del cliente. Si la sesión se corta, queda gris y suelto.", this.toggle(!!settings.cable, (v) => { update({ cable: v }); syncCable(); }));
     this.row("Filas del árbol", "Compacta enseña más equipos a la vez.", this.select(settings.rowHeight || "comfy", [["comfy", "Cómoda"], ["compact", "Compacta"]], (v) => update({ rowHeight: v })));
     this.row("Barra lateral", "También con Ctrl+B.", this.toggle(settings.sidebar, (v) => { update({ sidebar: v }); app.sidebar.setVisible(v); }));
     this.row("Mostrar archivos ocultos", "Archivos ocultos y de sistema en el explorador.", this.toggle(settings.showHidden, (v) => { update({ showHidden: v }); app.sidebar.refresh(); }));
