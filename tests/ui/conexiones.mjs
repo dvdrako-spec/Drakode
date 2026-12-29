@@ -49,6 +49,33 @@ const has = (p, sel, text) => p.locator(sel, { hasText: text }).first().waitFor(
 const unlocked = { before: "window.__DRAKODE_UNLOCKED__ = true" };
 
 const tests = {
+  // 2.9: la vista «Armario» se elige, se recuerda y abre, añade y cambia el piloto.
+  async armario() {
+    const p = await open("armario", `if (c === "test_probe") return { ok: a.host !== "10.129.10.20", ms: 12, error: "" };`, { settings: { clientView: "rack" } });
+    await p.locator(".hm-client", { hasText: "Cliente Ejemplo" }).click();
+    const cards = p.locator(".cp-grid.rack .cp-card");
+    await cards.first().waitFor();
+    assert.equal(await cards.count(), 4);
+    assert.equal(await p.getByRole("radio", { name: "Armario" }).getAttribute("aria-checked"), "true");
+    await p.getByRole("button", { name: "Comprobar todos" }).click();
+    await p.locator(".rack .cp-card.fail", { hasText: "10.129.10.20" }).waitFor();
+    await p.shot("rack");
+    const mx = cards.filter({ hasText: "10.129.10.10" });
+    await mx.hover();
+    await mx.locator(".cp-chip", { hasText: "SFTP" }).click({ trial: true });
+    await p.shot("rack-botones");
+    await p.setViewportSize({ width: 820, height: 700 });
+    await p.shot("rack-estrecho");
+    assert.ok(await p.evaluate(() => [...document.querySelectorAll(".rack .cp-card")].every((c) => c.scrollWidth <= c.clientWidth + 1)));
+    await p.setViewportSize({ width: 1280, height: 800 });
+    await p.getByRole("radio", { name: "Tarjetas" }).click();
+    assert.equal(await p.locator(".cp-grid.rack").count(), 0);
+    assert.equal(await p.locator(".cp-card .cp-chip").first().isVisible(), true);
+    await p.getByRole("radio", { name: "Armario" }).click();
+    await p.locator(".cp-slot").click();
+    await p.locator(".conn-dialog").waitFor();
+  },
+
   // 2.5: ya no se pasa por la máquina virtual de la 2.4: su conexión va a la
   // papelera y lo que pasaba por ella abre como siempre.
   async retirada() {

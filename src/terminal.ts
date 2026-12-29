@@ -2,6 +2,7 @@
 // - SSH: usa la misma sesión que los archivos (Ctrl+Tab cambia y sigue viva).
 // - Local: PowerShell de este equipo.
 // - En directo: «tail -F» de un log del servidor, sin descargarlo.
+import { MONO } from "./fuentes";
 import { isMxOne, pcRegen } from "./pcregen";
 import { adminLabel } from "./adminshell";
 import { writeClip, readClip } from "./clip";
@@ -153,7 +154,7 @@ export class TerminalTab extends CustomTab {
   constructor(public conn: Conn, public mode: TermMode = "ssh", public tailPath = "", private cwd = "", readonly admin = false) {
     super();
     this.term = new Terminal({
-      fontFamily: '"JetBrains Mono Variable", "JetBrains Mono", "Cascadia Mono", Consolas, monospace',
+      fontFamily: MONO,
       fontSize: termFont(),
       lineHeight: 1.35,
       cursorBlink: mode !== "tail",

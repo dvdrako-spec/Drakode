@@ -1,5 +1,5 @@
-@import "@fontsource-variable/inter";
-@import "@fontsource-variable/jetbrains-mono";
+@import "@fontsource-variable/atkinson-hyperlegible-next";
+@import "@fontsource-variable/atkinson-hyperlegible-mono";
 
 /* ---------- colores (claro por defecto, como las maquetas) ---------- */
 :root {
@@ -54,8 +54,8 @@
   --syn-type: #0b4f79;
   --syn-var: #6c36a9;
   --syn-heading: #0b4f79;
-  --font-ui: "Inter Variable", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
-  --font-mono: "JetBrains Mono Variable", "Cascadia Mono", Consolas, monospace;
+  --font-ui: "Atkinson Hyperlegible Next Variable", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "Atkinson Hyperlegible Mono Variable", "Cascadia Mono", Consolas, monospace;
   --editor-size: 13px;
   color-scheme: light;
 }
@@ -850,7 +850,7 @@ textarea.input { resize: vertical; line-height: 1.45; }
 
 /* ---------- 1.5: visor hexadecimal ---------- */
 .hex-tab, .dc-tab { flex-grow: 1; display: flex; flex-direction: column; min-height: 0; }
-.hex-head, .hex-row { display: flex; gap: 18px; padding: 0 16px; font: 13px/20px "JetBrains Mono Variable", Consolas, monospace; white-space: pre; }
+.hex-head, .hex-row { display: flex; gap: 18px; padding: 0 16px; font: 13px/20px var(--font-mono); white-space: pre; }
 .hex-head { color: var(--muted); border-bottom: 1px solid var(--border); }
 .hex-scroll { flex-grow: 1; overflow: auto; position: relative; outline: none; }
 .hex-spacer { position: relative; min-height: 100%; }
@@ -869,7 +869,7 @@ textarea.input { resize: vertical; line-height: 1.45; }
 .dc-list { flex-grow: 1; overflow: auto; }
 .dc-row { height: 26px; font-size: 13px; border-bottom: 1px solid var(--border); cursor: default; }
 .dc-row:hover { background: var(--hover, rgba(127,127,127,.08)); }
-.dc-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: "JetBrains Mono Variable", Consolas, monospace; font-size: 12px; }
+.dc-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); font-size: 12px; }
 .dc-cell { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dc-diff .dc-state { color: #c47a00; }
 .dc-left .dc-state { color: #c4302b; }
@@ -1025,7 +1025,7 @@ body.focus-mode .titlebar .toolbar { display: flex !important; }
 .bw-kv span { width: 90px; flex: none; color: var(--muted); }
 .bw-kv b { font-weight: 500; overflow-wrap: anywhere; user-select: text; }
 .bw-parsed { display: flex; flex-direction: column; gap: 3px; margin: 8px 0 16px; font-size: 12.5px; }
-.bw-note { width: 100%; min-height: 160px; resize: vertical; font-family: var(--mono, "JetBrains Mono Variable", monospace); font-size: 12px; line-height: 1.5; padding: 8px 10px; }
+.bw-note { width: 100%; min-height: 160px; resize: vertical; font-family: var(--font-mono); font-size: 12px; line-height: 1.5; padding: 8px 10px; }
 .bw-tree { display: flex; flex-direction: column; gap: 10px; margin: 10px 0 24px; font-size: 12.5px; }
 .bw-sec { border: 1px solid var(--border); border-radius: 10px; padding: 8px 12px; display: flex; flex-direction: column; gap: 8px; }
 .bw-sec-title { font-weight: 700; color: var(--accent); }
@@ -1039,7 +1039,7 @@ summary.bw-sec-title { cursor: pointer; }
 .bw-tag { font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 4px; background: var(--warn-soft); color: var(--warn); }
 .bw-line { display: flex; align-items: center; gap: 6px; overflow-wrap: anywhere; user-select: text; }
 .bw-line svg { width: 12px; height: 12px; flex: none; color: var(--warn); }
-.bw-line.mono, .bw-line .mono { font-family: var(--mono, "JetBrains Mono Variable", monospace); font-size: 12px; }
+.bw-line.mono, .bw-line .mono { font-family: var(--font-mono); font-size: 12px; }
 .bw-tree .ok, .bw-parsed .ok, .srow .ok { color: var(--ok); }
 
 /* ---------- 1.6: una sola cabecera (opción A) y la sesión ocupa todo ---------- */
@@ -1055,7 +1055,7 @@ summary.bw-sec-title { cursor: pointer; }
 .tb-btn { width: 34px; }
 .tb-plus:hover, .tb-btn:hover { background: var(--bg-hover); color: var(--text); }
 .tb-drag { flex: 1 1 24px; align-self: stretch; min-width: 24px; }
-.tb-where { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 340px; padding: 0 8px; color: var(--muted); font: 12px var(--mono, "JetBrains Mono Variable", monospace); white-space: nowrap; }
+.tb-where { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 340px; padding: 0 8px; color: var(--muted); font: 12px var(--font-mono); white-space: nowrap; }
 .tb-where:empty { display: none; }
 .tb-where .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--border-strong); flex: none; }
 .tb-where .dot.on { background: var(--ok); }
@@ -1096,7 +1096,7 @@ body.term-full .body { padding: 0; }
 .conn-row { height: 30px; }
 .conn-row .label { display: flex; flex-direction: row; align-items: center; gap: 6px; line-height: normal; }
 .conn-row .label { flex: 1 1 auto; min-width: 0; }
-.conn-row .cmeta { font: 11.5px var(--mono, "JetBrains Mono Variable", monospace); color: var(--muted); white-space: nowrap; flex: 0 100 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; margin-left: 6px; }
+.conn-row .cmeta { font: 11.5px var(--font-mono); color: var(--muted); white-space: nowrap; flex: 0 100 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; margin-left: 6px; }
 .conn-row .dot.on { width: 6px; height: 6px; }
 .conn-row:hover .cmeta, .conn-row:focus-within .cmeta { display: none; }
 .conn-section { display: flex; align-items: center; gap: 6px; height: 26px; margin: 6px 8px 2px; padding: 0 6px; border-radius: 6px; font-size: 11px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); cursor: default; }
@@ -1111,7 +1111,7 @@ body.term-full .body { padding: 0; }
 .pick-list { display: flex; flex-direction: column; gap: 1px; max-height: 50vh; overflow: auto; border: 1px solid var(--border); border-radius: 10px; padding: 4px; }
 .pick-row { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px; cursor: pointer; }
 .pick-row:hover { background: var(--bg-hover); }
-.pick-row .meta { font: 11.5px var(--mono, "JetBrains Mono Variable", monospace); color: var(--muted); }
+.pick-row .meta { font: 11.5px var(--font-mono); color: var(--muted); }
 .pick-row.opt { padding-left: 2px; color: var(--text-3); }
 .muted { color: var(--muted); }
 .side-main { width: var(--sidebar-w, 290px); }
@@ -1159,7 +1159,7 @@ body.term-full .body { padding: 0; }
 .dialog.help { width: 560px; }
 .help-keys { display: flex; flex-direction: column; gap: 6px; }
 .help-row { display: grid; grid-template-columns: 130px 1fr; gap: 10px; align-items: baseline; font-size: 13px; }
-.help-row kbd { font-family: var(--mono, monospace); font-size: 12px; padding: 1px 6px; border-radius: 5px; background: var(--bg-hover); justify-self: start; }
+.help-row kbd { font-family: var(--font-mono); font-size: 12px; padding: 1px 6px; border-radius: 5px; background: var(--bg-hover); justify-self: start; }
 /* Importar conexiones (1.7). */
 .dialog.import-screen { width: 640px; }
 .import-sum { display: flex; gap: 10px; margin: 4px 0 8px; }

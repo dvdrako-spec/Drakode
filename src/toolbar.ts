@@ -107,9 +107,30 @@ export function titlebar(): { el: HTMLElement; tabs: HTMLElement; renderWhere: (
   // Las pestañas se ajustan cuando cambia el sitio libre: al mover la ventana, al
   // crecer la isla… El hueco para arrastrar la ventana es el que lo nota.
   let asked = 0;
+  // 2.9: la fila empieza donde empieza la sesión, que es a lo que va unida la abierta.
+  let main: HTMLElement | null = null;
+  const align = (join: boolean) => {
+    if (!main) {
+      main = document.querySelector<HTMLElement>(".main");
+      if (!main) return;
+      room.observe(main);
+    }
+    el.classList.toggle("loose", !join);
+    const free = tabs.getBoundingClientRect().left - (parseFloat(tabs.style.marginLeft) || 0);
+    const gap = `${join ? Math.max(0, Math.round(main.getBoundingClientRect().left + 4 - free)) : 0}px`;
+    if (tabs.style.marginLeft !== gap) tabs.style.marginLeft = gap;
+  };
   const refit = () => {
     cancelAnimationFrame(asked);
-    asked = requestAnimationFrame(() => tabs.querySelectorAll<HTMLElement>(".tabbar").forEach(fitTabs));
+    asked = requestAnimationFrame(() => {
+      const bars = [...tabs.querySelectorAll<HTMLElement>(".tabbar")];
+      align(true);
+      bars.forEach(fitTabs);
+      // Si hay que recortar nombres, usan también el sitio de encima del árbol, sueltas.
+      if (!bars.some((b) => b.classList.contains("tight")) || !parseFloat(tabs.style.marginLeft)) return;
+      align(false);
+      bars.forEach(fitTabs);
+    });
   };
   const room = new ResizeObserver(refit);
   room.observe(el);
@@ -119,7 +140,10 @@ export function titlebar(): { el: HTMLElement; tabs: HTMLElement; renderWhere: (
   const recount = () => {
     const n = app.ws ? app.ws.allTabs().length : 0;
     allTabs.classList.toggle("show", n > 1);
-    if (count.textContent !== String(n)) count.textContent = String(n);
+    if (count.textContent !== String(n)) {
+      count.textContent = String(n);
+      refit();
+    }
   };
   new MutationObserver(recount).observe(tabs, { childList: true, subtree: true });
   return {

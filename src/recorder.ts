@@ -4,6 +4,7 @@
 // (la salida): lo que se teclea no, así una contraseña escrita nunca queda.
 // Al guardar se pide el número de incidencia o el proyecto, que va en el
 // nombre del archivo: Documentos\Drakode\grabaciones\CLIENTE\INC_equipo_fecha.cast
+import { MONO } from "./fuentes";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { api, Conn } from "./api";
@@ -113,7 +114,7 @@ class PlayerTab extends CustomTab {
     this.term = new Terminal({
       cols: head.width || 120,
       rows: head.height || 32,
-      fontFamily: '"JetBrains Mono Variable", "JetBrains Mono", Consolas, monospace',
+      fontFamily: MONO,
       fontSize: settings.termFontSize || 15,
       lineHeight: 1.2,
       disableStdin: true,
