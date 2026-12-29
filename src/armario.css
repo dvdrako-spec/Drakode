@@ -39,3 +39,6 @@
 .hm-leds i{width:5px;height:11px;border-radius:1.5px;background:color-mix(in srgb,var(--text) 17%,transparent)}
 .hm-leds i.on{background:var(--ok)}
 .hm-leds small{margin-left:6px;min-width:1.2em;text-align:right;font-variant-numeric:tabular-nums}
+/* En ventanas estrechas manda el nombre: queda solo el número. */
+.hm-client .hm-name{gap:10px}
+@media (max-width:1100px){.hm-leds i{display:none}}
