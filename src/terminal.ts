@@ -37,7 +37,7 @@ import { rememberDir } from "./lasttime";
 import { EXPIRED_RE } from "./passchange";
 import { CutStrip, cutTitle } from "./cutstrip";
 import { kindSvg } from "./conntype";
-import { islaCut, islaDrop, islaFlash, islaPut, islaUncut } from "./isla";
+import { islaCut, islaDrop, islaFlash, islaPut, islaUncut, islaUnsay } from "./isla";
 import { autoColor, clientColor, inkOn, stripClient } from "./group";
 import { displayName } from "./names";
 import { Blocks } from "./termblocks";
@@ -1812,6 +1812,7 @@ function gpuInfo() {
 
 // ----- pantalla completa (F11) -----
 
+const FULL_HINT = "Modo enfoque: acerca el ratón arriba para ver las pestañas. Esc o F11 para salir.";
 let hideTimer = 0;
 export function isFull() {
   return document.body.classList.contains("term-full");
@@ -1827,11 +1828,12 @@ export function setFull(on: boolean) {
   if (on) {
     document.addEventListener("mousemove", onFullMove);
     document.addEventListener("keydown", onFullKey, true);
-    toast("Modo enfoque: acerca el ratón arriba para ver las pestañas. Esc o F11 para salir.");
+    toast(FULL_HINT);
   } else {
     document.removeEventListener("mousemove", onFullMove);
     document.removeEventListener("keydown", onFullKey, true);
     document.body.classList.remove("show-tabs");
+    islaUnsay(FULL_HINT);
   }
   document.dispatchEvent(new Event("drakode-view-change"));
   setTimeout(() => app.ws.groups.forEach((g) => (g.active as any)?.onResize?.()), 100);

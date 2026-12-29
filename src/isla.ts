@@ -57,7 +57,7 @@ export interface Thing {
 const TALL_MS = 5000;
 
 interface Live { t: Thing; since: number }
-interface Note { n: number; el: HTMLElement; left: number; from: number; timer: number }
+interface Note { n: number; msg?: string; el: HTMLElement; left: number; from: number; timer: number }
 
 const things = new Map<string, Live>();
 const notes: Note[] = [];
@@ -136,8 +136,17 @@ function pushNote(s: ToastSpec) {
     s.actions.length ? h("span.isl-b", null, ...s.actions.map(([label, fn], i) => h(`button.btn.small${i ? "" : ".primary"}`, { type: "button", onclick: () => { gone(); fn(); } }, label))) : null,
     h("button.t-x", { type: "button", "aria-label": "Cerrar aviso", onclick: gone }, svg(I.x)));
   pauseTop();
-  notes.push({ n, el, left: s.ms, from: 0, timer: 0 });
+  notes.push({ n, msg: s.msg, el, left: s.ms, from: 0, timer: 0 });
   while (notes.length > 3) clearTimeout(notes.shift()!.timer);
+  render();
+}
+
+/** Quita un aviso que ya no viene a cuento, sin esperar a que se vaya solo. */
+export function islaUnsay(msg: string) {
+  const i = notes.findIndex((x) => x.msg === msg);
+  if (i < 0) return;
+  clearTimeout(notes[i].timer);
+  notes.splice(i, 1);
   render();
 }
 
