@@ -1,4 +1,5 @@
 // Archivos remotos: conexiones SFTP, dos paneles tipo WinSCP y cola de transferencias.
+import { migas } from "./migas";
 import { writeClip } from "./clip";
 import { setTransferFrac } from "./transferprog";
 import { listen } from "@tauri-apps/api/event";
@@ -31,6 +32,7 @@ interface PaneState {
   el: HTMLElement;
   list: HTMLElement;
   pathInput: HTMLInputElement;
+  crumbs: HTMLElement;
   filterInput: HTMLInputElement;
   /** Filtro por nombre (en minúsculas). */
   filter: string;
@@ -512,7 +514,7 @@ export class RemoteView {
     const pathInput = h("input.ppath", { spellcheck: false, "aria-label": "Ruta", "data-tip": "Escribe una ruta · Tab completa el nombre de la carpeta" }) as HTMLInputElement;
     const filterInput = h("input.pfilter", { spellcheck: false, placeholder: "Filtrar", "data-tip": "Parte del nombre, o con comodines: *.pcap", "aria-label": "Filtrar por nombre" }) as HTMLInputElement;
     const el = h("section.pane", { "aria-label": side === "local" ? "Este equipo" : "Servidor" });
-    const p: PaneState = { side, path: "", entries: [], sel: new Set(), anchor: "", el, list, pathInput, filterInput, filter: "", sig: "", gen: 0, okPath: "", okConn: null, shown: "" };
+    const p: PaneState = { side, path: "", entries: [], sel: new Set(), anchor: "", el, list, pathInput, crumbs: h("nav.migas", { "aria-label": "Partes de la ruta" }), filterInput, filter: "", sig: "", gen: 0, okPath: "", okConn: null, shown: "" };
     pathInput.addEventListener("keydown", (e) => {
       if (e.key === "Enter") {
         p.path = pathInput.value.trim();
@@ -679,6 +681,11 @@ export class RemoteView {
 
   private renderPane(p: PaneState) {
     if (document.activeElement !== p.pathInput) p.pathInput.value = p.path;
+    const parts = migas(p.path);
+    p.crumbs.replaceChildren(...parts.flatMap(([label, path], i) => [
+      i ? h("i", { "aria-hidden": "true" }, "/") : null,
+      h("button", { type: "button", tabindex: "-1", title: path, "aria-current": i === parts.length - 1 ? "true" : null, onclick: () => (i === parts.length - 1 ? p.pathInput.focus() : void this.go(p, path)) }, label),
+    ]).filter((x): x is HTMLElement => !!x));
     const shown = `${this.connOf(p)}|${p.path}`;
     const top = p.shown === shown ? p.list.scrollTop : 0;
     p.shown = shown;
@@ -1736,7 +1743,7 @@ export class RemoteView {
       p.filterInput);
     const pathRow = (p: PaneState, extraBtn?: HTMLElement | null) => {
       const dd = iconButton(I.chevronDown, "Carpetas", null, () => this.foldersMenu(p, dd), "icon-btn");
-      return h("div.pane-path", null, p.pathInput, dd, extraBtn || null);
+      return h("div.pane-path", null, h("div.ppbox", null, p.pathInput, p.crumbs), dd, extraBtn || null);
     };
     const localHead = h("div.pane-head", null, svg(this.leftConn ? I.servers : I.pc), leftSel, h("span.grow"), tools(this.local));
     const localPath = pathRow(this.local, this.leftConn ? null : iconButton(I.folder, "Elegir carpeta de Windows", null, async () => {

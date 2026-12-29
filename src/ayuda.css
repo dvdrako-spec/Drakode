@@ -12,7 +12,7 @@
 .isl-r.away .isl-do{display:flex;align-items:center;gap:12px;padding:7px 10px}
 .away-end{margin:8px 10px 0;padding-top:10px;border-top:1px solid #2a2c30;font-size:13px;color:#a7acb3}
 
-.dock{position:absolute;left:24px;right:24px;bottom:22px;z-index:20;max-width:720px;padding:14px 18px 10px;border-radius:12px;background:var(--up);color:var(--text-2);box-shadow:0 0 0 1px var(--line2),0 20px 50px -12px #0009;font:13.5px var(--font-ui)}
+.dock{position:absolute;left:24px;right:24px;bottom:22px;z-index:20;max-width:720px;padding:14px 18px 10px;border-radius:4px;background:var(--up);color:var(--text-2);box-shadow:0 0 0 1px var(--line2),0 20px 50px -12px #0009;font:13.5px var(--font-ui)}
 .dock-h{display:block;margin:0 28px 4px 0;font-size:14px;font-weight:570;color:var(--text)}
 .dock-r+.dock-h{margin-top:10px;padding-top:12px;border-top:1px solid var(--line2);margin-right:0}
 .dock-x{position:absolute;top:8px;right:8px}

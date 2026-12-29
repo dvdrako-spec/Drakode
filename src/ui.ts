@@ -345,7 +345,7 @@ function buildMenu(items: MenuItem[], level: number): HTMLElement {
             openSub(b, sub, level);
           } else closeSubs(level);
         },
-      }, it.swatch ? h("span.swatch", { style: { background: it.swatch } }) : null, ic, h("span", null, it.label), it.dot ? h(`i.md.${it.dot}`, { "aria-label": it.dot === "on" ? "Conectada" : it.dot === "busy" ? "Conectando" : "Con problemas" }) : null, it.key ? h("span.k", null, it.key) : null);
+      }, it.swatch ? h("span.swatch", { style: { background: it.swatch } }) : null, ic, h("span", null, it.label), it.dot ? h(`i.md.${it.dot}`, { "aria-label": it.dot === "on" ? "Conectada" : it.dot === "busy" ? "Conectando" : "Con problemas" }) : null, it.key ? h("span.k", { "aria-label": it.key }, ...it.key.split(/\+(?=.)/).map((x) => h("kbd", null, x))) : null);
       if (sub) {
         const a = h("span.sub-arrow");
         a.innerHTML = ARROW;

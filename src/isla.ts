@@ -12,6 +12,7 @@ import { Away, initAway, noteAway } from "./away";
 import { bwState, onBwChange, sync, unlock } from "./bwkey";
 import { connKind, kindSvg } from "./conntype";
 import { hhmm } from "./connstate";
+import { stripClient } from "./group";
 import { fxOn } from "./effects";
 import { I } from "./icons";
 import { displayName } from "./names";
@@ -132,7 +133,7 @@ function pushNote(s: ToastSpec) {
   const el = h(`div.isl-r.toast${s.kind === "error" ? ".error" : ""}${s.actions.length > 1 ? ".many" : ""}`, { role: s.kind === "error" ? "alert" : "status" },
     badge(s.kind === "error" ? I.alert : rest.length ? I.bell : I.info, s.kind === "error" ? "bad" : "plain"),
     h("span.isl-t", null, rest.length ? h("b", null, first) : first, rest.length ? h("small", null, `\n${rest.join("\n")}`) : null),
-    s.actions.length ? h("span.isl-b", null, ...s.actions.map(([label, fn]) => h("button.btn.small", { type: "button", onclick: () => { gone(); fn(); } }, label))) : null,
+    s.actions.length ? h("span.isl-b", null, ...s.actions.map(([label, fn], i) => h(`button.btn.small${i ? "" : ".primary"}`, { type: "button", onclick: () => { gone(); fn(); } }, label))) : null,
     h("button.t-x", { type: "button", "aria-label": "Cerrar aviso", onclick: gone }, svg(I.x)));
   pauseTop();
   notes.push({ n, el, left: s.ms, from: 0, timer: 0 });
@@ -278,7 +279,8 @@ function panelEl(): HTMLElement {
       const c = t.tabConn();
       const side = [t.isCut() ? "cortada" : t.connecting() ? "conectando" : "", displayName(app.ws.clientOf(t))].filter(Boolean).join(", ");
       const kind = t.connKindOf() || (c && connKind(c));
-      return row(kind ? kindSvg(kind) : t.icon(), t.title(), side, () => app.ws.activate(t), t.isCut() ? "bad" : t.live() ? "on" : "off");
+      const client = displayName(app.ws.clientOf(t));
+      return row(kind ? kindSvg(kind) : t.icon(), c && client ? stripClient(displayName(t.title()), client) : t.title(), side, () => app.ws.activate(t), t.isCut() ? "bad" : t.live() ? "on" : "off");
     })) : h("p", null, "Ninguna abierta"),
     h("h3", null, "En marcha"), h("div.isl-list", null, ...going),
     ...(last.length ? [h("h3", null, "Hace un rato"),

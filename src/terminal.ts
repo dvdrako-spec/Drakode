@@ -520,7 +520,7 @@ export class TerminalTab extends CustomTab {
     islaPut({ id, icon: kindSvg("ssh"), tone: "warn", rank: 8, behind: this, again: true, tall: 20_000, short: `${this.shortName()} espera`,
       title: yn ? `${this.longName()} espera respuesta` : `${this.longName()} pide la contraseña`, sub: line.trim().slice(-160),
       // En producción se contesta delante de la sesión.
-      actions: yn && !this.guarded() ? [[`Responder ${yn.yes}`, say(yn.yes)], [`Responder ${yn.no}`, say(yn.no)], see] : [see] });
+      actions: yn && !this.guarded() ? [[`Sí, ${yn.yes}`, say(yn.yes), true], [`No, ${yn.no}`, say(yn.no)], see] : [[see[0], see[1], true]] });
   }
 
   /** Mientras no se está: el primer error que sale en cada sesión, con su línea. */

@@ -14,6 +14,7 @@ import { Bookmark, detectProfile, follow, levelOf, loadBookmarks, loadProfiles, 
 import { followNumber } from "./logfollow";
 import { foldPattern } from "./foldtext";
 import { MARK_COLORS } from "./npp";
+import { stampOf } from "./migas";
 
 // Se siguen pudiendo importar desde aquí.
 export { detectProfile, invalidateProfiles, loadProfiles } from "./logshared";
@@ -862,6 +863,14 @@ export class LogTab extends CustomTab {
     if (i >= 0) this.longest = Math.max(this.longest, Math.min(line.text.length, 20_000));
     const lvl = levelOf(line.text);
     const lt = h("span.lt");
+    // El día va muy apagado y la hora algo menos, para que resalte el mensaje.
+    const [day, time] = stampOf(line.text);
+    const put = (from: number, to: number) => {
+      for (const [a, b, tag] of [[0, day, "span.ld"], [day, time, "span.lh"], [time, Infinity, ""]] as const) {
+        const x = line.text.slice(Math.max(from, a), Math.min(to, b));
+        if (x && Math.max(from, a) < Math.min(to, b)) lt.append(tag ? h(tag, null, x) : x);
+      }
+    };
     const followRe = follow().re;
     const re = this.hl || followRe;
     if (re && line.text.length < 4000) {
@@ -875,12 +884,13 @@ export class LogTab extends CustomTab {
           this.hl.lastIndex++;
           continue;
         }
-        lt.append(line.text.slice(last, m.index), h("mark", null, m[0]));
+        put(last, m.index);
+        lt.append(h("mark", null, m[0]));
         last = m.index + m[0].length;
       }
-      lt.append(line.text.slice(last));
+      put(last, line.text.length);
       if (this.hl === followRe && re !== this.hl) this.hl = null;
-    } else lt.textContent = line.text;
+    } else put(0, line.text.length);
     if (re === followRe && this.hl === followRe) this.hl = this.realHl;
     const bm = this.bookmarks.find((b) => b.n === line.n);
     const mk = this.marks.get(line.n);

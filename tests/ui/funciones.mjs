@@ -98,6 +98,18 @@ const tests = {
     await row.click();
     await prev.locator(".pv-name", { hasText: "messages.log" }).waitFor();
     await p.shot("vista-previa");
+    // 2.9: la ruta va por partes; cada una lleva a su carpeta y en el hueco se escribe como siempre.
+    const path = pane.locator(".ppath");
+    await path.fill("/var/log");
+    await path.press("Enter");
+    await pane.locator(".migas button[aria-current]", { hasText: "log" }).waitFor();
+    await pane.locator(".migas button", { hasText: "var" }).click();
+    await p.waitForFunction(() => window.__calls.some((x) => x[0] === "sftp_list" && x[1].path === "/var"));
+    await pane.locator(".migas button[aria-current]", { hasText: "var" }).waitFor();
+    const gap = await pane.locator(".ppbox").boundingBox();
+    await p.mouse.click(gap.x + gap.width - 12, gap.y + gap.height / 2);
+    assert.equal(await path.evaluate((e) => document.activeElement === e && getComputedStyle(e).opacity), "1");
+    assert.equal(await path.inputValue(), "/var");
     await p.context().close();
   },
   // Sin permiso: se ofrece entrar como administrador, se pide la de sudo y no ensucia el árbol.

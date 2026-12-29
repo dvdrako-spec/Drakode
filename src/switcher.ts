@@ -2,7 +2,7 @@
 // si se mantiene Ctrl, se ven las pestañas del cliente y se entra al soltar.
 // Con las flechas arriba y abajo se pasa a otro cliente.
 import { app } from "./app";
-import { stripClient } from "./group";
+import { autoColor, clientColor, stripClient } from "./group";
 import { displayName } from "./names";
 import { settings } from "./settings";
 import { paintShot, shootWeb } from "./shots";
@@ -85,11 +85,13 @@ function paint() {
     }
   }
   const name = (t: Tab) => (t.tabConn() ? stripClient(displayName(t.title()), displayName(app.ws.clientOf(t))) : t.title());
+  const c0 = tabs[0]?.tabConn();
+  const gc = client && c0 ? clientColor(c0) || autoColor(client) : "var(--ok)";
   const card = (k: number) => {
     const t = tabs[k];
     const box = h("div.th");
     paintShot(box, t);
-    return h(`button.sw-card${k === i ? ".on" : ""}${t.isCut() ? ".cut" : ""}`, { type: "button", tabindex: "-1", onclick: () => { i = k; commit(); } }, box, h("b", null, name(t)));
+    return h(`button.sw-card${k === i ? ".on" : ""}${t.isCut() ? ".cut" : ""}`, { type: "button", tabindex: "-1", style: { "--gc": gc }, onclick: () => { i = k; commit(); } }, box, h("b", null, name(t)));
   };
   const next = rows.length > 1 ? rows[wrap(r + 1, rows.length)] : null;
   el.replaceChildren(

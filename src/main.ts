@@ -8,6 +8,7 @@ import "./repaso.css";
 import "./ayuda.css";
 import "./armario.css";
 import "./paginas.css";
+import "./detalles.css";
 import "./fuentes";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getCurrentWebview } from "@tauri-apps/api/webview";

@@ -11,6 +11,11 @@ import { h } from "./util";
 
 /** Tres líneas por versión: lo que más se nota. */
 const NOTES: Record<string, string[]> = {
+  "2.9.0": [
+    "Aspecto nuevo en toda la app: letra Atkinson, más fácil de leer, esquinas rectas, menús con los atajos en teclas, avisos más claros y la pestaña abierta unida a su sesión.",
+    "Página del cliente: vista «Armario», con cada equipo y su piloto. Los pilotos salen también en Inicio, en el árbol y al conectar.",
+    "Archivos: barra que compara tamaños, ruta que se puede pulsar por partes y miniaturas grandes. Markdown se lee como una hoja y Ctrl+K enseña los datos del equipo.",
+  ],
   "2.8.0": [
     "Muchos fallos corregidos: escribiendo rápido ya no se cambian letras de orden, dividir la ventana arrastrando no deja los atajos sin funcionar, y el teclado vuelve solo a la sesión.",
     "Aspecto y árbol nuevos. Archivos enseña la carpeta de la terminal, y un clic en Fragmentos escribe el comando en ella sin ejecutarlo.",
