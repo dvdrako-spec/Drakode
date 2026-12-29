@@ -2,6 +2,7 @@
 // - SSH: usa la misma sesión que los archivos (Ctrl+Tab cambia y sigue viva).
 // - Local: PowerShell de este equipo.
 // - En directo: «tail -F» de un log del servidor, sin descargarlo.
+import { MONO } from "./fuentes";
 import { isMxOne, pcRegen } from "./pcregen";
 import { adminLabel } from "./adminshell";
 import { writeClip, readClip } from "./clip";
@@ -36,8 +37,8 @@ import { rememberDir } from "./lasttime";
 import { EXPIRED_RE } from "./passchange";
 import { CutStrip, cutTitle } from "./cutstrip";
 import { kindSvg } from "./conntype";
-import { islaCut, islaDrop, islaFlash, islaPut, islaUncut } from "./isla";
-import { stripClient } from "./group";
+import { islaCut, islaDrop, islaFlash, islaPut, islaUncut, islaUnsay } from "./isla";
+import { autoColor, clientColor, inkOn, stripClient } from "./group";
 import { displayName } from "./names";
 import { Blocks } from "./termblocks";
 import { findRegex, loosePattern } from "./termfind";
@@ -153,7 +154,7 @@ export class TerminalTab extends CustomTab {
   constructor(public conn: Conn, public mode: TermMode = "ssh", public tailPath = "", private cwd = "", readonly admin = false) {
     super();
     this.term = new Terminal({
-      fontFamily: '"JetBrains Mono Variable", "JetBrains Mono", "Cascadia Mono", Consolas, monospace',
+      fontFamily: MONO,
       fontSize: termFont(),
       lineHeight: 1.35,
       cursorBlink: mode !== "tail",
@@ -161,7 +162,7 @@ export class TerminalTab extends CustomTab {
       allowProposedApi: true,
       // 2.1: marcas de búsqueda en la barra de desplazamiento (decorations del buscador).
       overviewRulerWidth: 8,
-      theme: theme(),
+      theme: this.colors(),
       wordSeparator: " ()[]{}',\"`;|<>",
       rightClickSelectsWord: false,
     });
@@ -216,7 +217,7 @@ export class TerminalTab extends CustomTab {
     this.ro.observe(this.host);
     this.offSettings = onSettingsChange(() => {
       if (this.disposed) return;
-      this.term.options.theme = theme();
+      this.term.options.theme = this.colors();
       this.hl.palette = palette(isDark());
       this.applyFont();
     });
@@ -335,6 +336,14 @@ export class TerminalTab extends CustomTab {
     }
     while (out.length && !out[0].trim()) out.shift();
     return out.length ? previewText(out.join("\n")) : null;
+  }
+  /** 2.9: en oscuro, el cursor lleva el color del cliente: dice en cuál estás escribiendo. */
+  private colors() {
+    const base = theme();
+    const client = (this.conn.group || "").split("/")[0].trim();
+    if (!client || !isDark()) return base;
+    const cursor = clientColor(this.conn) || autoColor(client);
+    return { ...base, cursor, cursorAccent: inkOn(cursor) };
   }
   live() {
     return this.state === "open";
@@ -511,7 +520,7 @@ export class TerminalTab extends CustomTab {
     islaPut({ id, icon: kindSvg("ssh"), tone: "warn", rank: 8, behind: this, again: true, tall: 20_000, short: `${this.shortName()} espera`,
       title: yn ? `${this.longName()} espera respuesta` : `${this.longName()} pide la contraseña`, sub: line.trim().slice(-160),
       // En producción se contesta delante de la sesión.
-      actions: yn && !this.guarded() ? [[`Responder ${yn.yes}`, say(yn.yes)], [`Responder ${yn.no}`, say(yn.no)], see] : [see] });
+      actions: yn && !this.guarded() ? [[`Sí, ${yn.yes}`, say(yn.yes), true], [`No, ${yn.no}`, say(yn.no)], see] : [[see[0], see[1], true]] });
   }
 
   /** Mientras no se está: el primer error que sale en cada sesión, con su línea. */
@@ -1803,6 +1812,7 @@ function gpuInfo() {
 
 // ----- pantalla completa (F11) -----
 
+const FULL_HINT = "Modo enfoque: acerca el ratón arriba para ver las pestañas. Esc o F11 para salir.";
 let hideTimer = 0;
 export function isFull() {
   return document.body.classList.contains("term-full");
@@ -1818,11 +1828,12 @@ export function setFull(on: boolean) {
   if (on) {
     document.addEventListener("mousemove", onFullMove);
     document.addEventListener("keydown", onFullKey, true);
-    toast("Modo enfoque: acerca el ratón arriba para ver las pestañas. Esc o F11 para salir.");
+    toast(FULL_HINT);
   } else {
     document.removeEventListener("mousemove", onFullMove);
     document.removeEventListener("keydown", onFullKey, true);
     document.body.classList.remove("show-tabs");
+    islaUnsay(FULL_HINT);
   }
   document.dispatchEvent(new Event("drakode-view-change"));
   setTimeout(() => app.ws.groups.forEach((g) => (g.active as any)?.onResize?.()), 100);

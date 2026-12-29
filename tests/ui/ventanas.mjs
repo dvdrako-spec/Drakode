@@ -202,6 +202,8 @@ const tests = {
     await p.waitForFunction(() => document.body.classList.contains("term-full"));
     await p.keyboard.press("F11");
     await p.waitForFunction(() => !document.body.classList.contains("term-full"));
+    // El aviso de cómo salir se va al salir: si no, tapa las pestañas.
+    await until(async () => (await p.locator(".toast", { hasText: "Modo enfoque" }).count()) === 0, "que se vaya el aviso");
     // Y juntas otra vez, para lo que sigue.
     const all = p.locator(".tab");
     const b = await all.filter({ hasText: "Cliente Ejemplo" }).boundingBox();

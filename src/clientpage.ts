@@ -85,6 +85,7 @@ export class ClientTab extends CustomTab {
     // Se está corrigiendo un dato en la lista: al terminar se repinta.
     if (this.el.querySelector(".inline-edit:focus")) return;
     const listed = settings.clientView === "list";
+    const rack = settings.clientView === "rack";
     const conns = this.conns().sort((a, b) => a.name.localeCompare(b.name, "es", { numeric: true }));
     const state = (c: Conn) => (app.remote.connected.has(c.id) || app.ws.allTabs().some((t) => t.tabConn()?.id === c.id && t.live()) ? "on" : "");
     const on = conns.filter((c) => state(c) === "on").length;
@@ -93,7 +94,7 @@ export class ClientTab extends CustomTab {
     const acc = accessCached(this.client);
 
     const review = conns.filter((c) => missing(c).length).length;
-    const view = (v: "cards" | "list", label: string) => h("button", { type: "button", role: "radio", "aria-checked": String(settings.clientView === v), onclick: () => { update({ clientView: v }); this.render(); } }, label);
+    const view = (v: "cards" | "rack" | "list", label: string) => h("button", { type: "button", role: "radio", "aria-checked": String(settings.clientView === v), onclick: () => { update({ clientView: v }); this.render(); } }, label);
 
     const btn = (label: string, icon: string, fn: (e: MouseEvent) => void, cls = "") => h(`button.cp-btn${cls}`, { onclick: fn }, svg(icon), h("span", null, label));
     // 2.3: cabecera entera del color del cliente, con el logo de fondo.
@@ -105,7 +106,7 @@ export class ClientTab extends CustomTab {
         h("h1", null, displayName(this.client)),
         h("div.cp-sub", null, `${conns.length} ${conns.length === 1 ? "equipo" : "equipos"}`, on ? h("span.cp-on", null, ` · ● ${on} conectad${on === 1 ? "o" : "os"}`) : null, sedes.length ? ` · Sede ${sedes.join(", ")}` : "", review && listed ? h("span.cp-review", null, ` · ${review} por revisar`) : null)),
       h("span.grow"),
-      h("div.segmented", { role: "radiogroup", "aria-label": "Vista de los equipos" }, view("cards", "Tarjetas"), view("list", "Lista")),
+      h("div.segmented", { role: "radiogroup", "aria-label": "Vista de los equipos" }, view("cards", "Tarjetas"), view("rack", "Armario"), view("list", "Lista")),
       btn("Añadir equipo", I.plus, () => app.remote.editConnection(undefined, { group: this.client })),
       btn(this.checking ? "Comprobando…" : "Comprobar todos", I.check, () => this.checkAll()),
       btn(hopName ? `Por ${hopName}` : "Pasar por…", I.tunnel, (e) => {
@@ -133,11 +134,12 @@ export class ClientTab extends CustomTab {
       else if (k === "vpn") chip("VPN");
       const via = hopConn(c);
       if (via) chips.push(h("span.cp-chip.muted", null, `por ${stripClient(displayName(via.name), this.client)}`));
-      return h("div.cp-card", { role: "button", tabindex: "0", onclick: open, title: `${c.name} · ${KIND_LABEL[k]}`, onkeydown: (e: KeyboardEvent) => e.key === "Enter" && open() },
+      return h(`div.cp-card${rack && st.cls ? `.${st.cls}` : ""}`, { role: "button", tabindex: "0", onclick: open, title: `${c.name} · ${KIND_LABEL[k]}`, onkeydown: (e: KeyboardEvent) => e.key === "Enter" && open() },
         h("div.cp-card-top", null, connTile(c, "lg"),
           h("div.cp-card-name", null, h("b", null, stripClient(displayName(c.name), this.client)), h("span", null, [KIND_LABEL[k].split(" · ").pop(), ...parts].join(" · "))),
           h(`span.cp-state.${st.cls}`, { title: st.text }, st.text)),
-        h("div.cp-addr", null, k === "web" ? c.url || c.host : c.host),
+        h("div.cp-addr", null, k === "web" ? (rack ? (c.url || c.host).replace(/^https?:\/\//i, "") : c.url || c.host) : c.host),
+        rack ? h(`i.cp-face.${k === "rdp" || k === "web" ? k : "ssh"}`, { "aria-hidden": "true" }) : null,
         h("div.cp-chips", null, ...chips));
     };
 
@@ -169,7 +171,7 @@ export class ClientTab extends CustomTab {
     const recent = conns.filter((c) => lastUsed(c.id)).sort((a, b) => lastUsed(b.id) - lastUsed(a.id)).slice(0, 6);
     const left = h("div.cp-main", null,
       h("div.cp-sec", null, "Equipos"),
-      conns.length ? (listed ? table() : h("div.cp-grid", null, ...conns.map(card))) : h("div.side-note", null, "Este cliente aún no tiene equipos."),
+      conns.length ? (listed ? table() : h(`div.cp-grid${rack ? ".rack" : ""}`, null, ...conns.map(card), rack ? h("button.cp-slot", { type: "button", onclick: () => app.remote.editConnection(undefined, { group: this.client }) }, "Añadir equipo") : null)) : h("div.side-note", null, "Este cliente aún no tiene equipos."),
       recent.length ? h("div.cp-sec", null, "Actividad reciente") : null,
       recent.length ? h("div.cp-activity", null, ...recent.map((c) => h("div.cp-act", null, h("span.when", null, whenText(lastUsed(c.id))), h("span", null, `${stripClient(displayName(c.name), this.client)} · ${KIND_LABEL[connKind(c)].split(" · ")[0]}`)))) : null,
       this.mats);

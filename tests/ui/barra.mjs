@@ -88,6 +88,7 @@ const tests = {
     await wait(300);
     m = await measure(p);
     await p.shot("estrecha");
+    assert.equal(await p.locator(".titlebar.loose").count(), 1, "con muchas, también encima del árbol");
     assert.ok(m.every((t) => t.seen), JSON.stringify(m));
     assert.ok(m.some((t) => t.name === "MX-ONE Hospital"), "nombres cortos");
     assert.ok(m.find((t) => t.name === "auditoria.html").whole, "la activa, entera");
@@ -171,6 +172,32 @@ const tests = {
     await p.keyboard.press("Escape");
     await list(p).waitFor({ state: "detached" });
     assert.equal(await more.isVisible(), false);
+  },
+
+  // 2.9: la abierta llega hasta la sesión y la fila empieza donde ella; también sin árbol.
+  async unida() {
+    const p = await open("unida", files, { settings: { treeAuto: false, termFontSize: 15 } });
+    await conn(p, "172.30.101.10");
+    await conn(p, "10.40.0.10");
+    await file(p, "notas.md");
+    const at = () => p.evaluate(() => {
+      const r = (s) => document.querySelector(s).getBoundingClientRect();
+      const t = r(".tb-tabs .tab.active"), m = r(".main"), f = r(".tb-tabs .tab");
+      return { hueco: Math.abs(t.bottom - m.top), sale: f.left - m.left };
+    });
+    const ok = async (n) => {
+      await wait(500);
+      const x = await at();
+      await p.shot(n);
+      assert.ok(x.hueco < 1 && x.sale >= 12 && x.sale < 70, `${n}: ${JSON.stringify(x)}`);
+    };
+    await ok("arbol");
+    await tabs(p).filter({ hasText: "Hospital" }).click();
+    await ok("sesion");
+    await p.keyboard.press("Control+b");
+    await ok("sin-arbol");
+    // La letra de la terminal está cargada, no la de recambio.
+    assert.ok(await p.evaluate(() => document.fonts.check('15px "Atkinson Hyperlegible Mono Variable"') && [...document.fonts].some((f) => /Mono/.test(f.family) && f.status === "loaded")));
   },
 };
 const only = process.env.ONLY?.split(",");

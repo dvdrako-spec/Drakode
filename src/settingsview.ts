@@ -215,6 +215,23 @@ class SettingsTab extends CustomTab {
     return s;
   }
 
+  /** 2.9: el tema se elige por su dibujo. */
+  private themePicker() {
+    const win = (side: string, main: string) => h("span.tw", { "aria-hidden": "true" }, ...[side, main].map((c) => h(`i.${c}`, null, h("u"), h("u"), h("u"))));
+    const one = (v: typeof settings.theme, label: string, side: string, main: string) =>
+      h("label", null, h("input", { type: "radio", name: "tema", value: v, checked: settings.theme === v, onchange: () => update({ theme: v }) }), win(side, main), label);
+    return h("div.pick-theme", { role: "radiogroup", "aria-label": "Tema" }, one("dark", "Oscuro", "d1", "d2"), one("light", "Claro", "l1", "l2"), one("system", "Como Windows", "d1", "l2"));
+  }
+
+  /** 2.9: la letra de la terminal, a su tamaño de verdad. */
+  private sizePicker() {
+    const sizes = [...new Set([12, 13, 14, 15, 16, 18, 20, 24, settings.termFontSize])].sort((a, b) => a - b);
+    return h("div.pick-size", { role: "radiogroup", "aria-label": "Letra de la terminal" }, ...sizes.map((n) => {
+      const name = n === 15 ? "15 px (normal)" : `${n} px`;
+      return h("label", { title: name }, h("input", { type: "radio", name: "letra", value: String(n), "aria-label": name, checked: settings.termFontSize === n, onchange: () => update({ termFontSize: n }) }), h("span", { "aria-hidden": "true", style: { fontSize: `${n}px` } }, "Ag"));
+    }));
+  }
+
   private toggle(value: boolean, onChange: (v: boolean) => void) {
     const c = h("input", { type: "checkbox", checked: value, role: "switch" }) as HTMLInputElement;
     c.onchange = () => onChange(c.checked);
@@ -239,14 +256,15 @@ class SettingsTab extends CustomTab {
   private general() {
     this.body.append(h("h2", null, "General"), h("p.desc", null, "Aspecto de Drakode."));
     this.row("Atajo para traer Drakode", "Desde cualquier programa de Windows, trae Drakode y abre el buscador de Ctrl K. Pulsa en el recuadro y luego las teclas; Supr lo quita.", this.keyField());
-    this.row("Tema", "Claro, oscuro o el de Windows.", this.select(settings.theme, [["system", "Automático (como Windows)"], ["light", "Claro"], ["dark", "Oscuro"]], (v) => update({ theme: v })));
+    this.row("Tema", "Claro, oscuro o el de Windows.", this.themePicker());
+    this.body.lastElementChild!.classList.add("wide");
+    this.row("Letra de la terminal", "También con Ctrl + y Ctrl − dentro de la terminal; Ctrl 0 vuelve a la normal.", this.sizePicker());
     this.row("Efecto Mica", "Fondo translúcido de Windows 11 en el marco de la ventana. En Windows 10, en máquinas virtuales o sin tarjeta gráfica se queda el color sólido.", this.toggle(settings.mica, (v) => update({ mica: v })));
     this.row("Efectos animados", "El logo al arrancar, al conectar y si se corta la sesión, la llave de Bitwarden, el ✓ de las subidas y el movimiento de la isla de arriba. «Automático» los quita solo en máquinas virtuales, en PCs justos y si Windows tiene las animaciones desactivadas.", this.select(settings.effects || "auto", [["auto", "Automático"], ["on", "Siempre"], ["off", "Nunca"]], (v) => update({ effects: v })));
     const sudo = h("span.meta", null, "…");
     api.sudoInline().then((on) => (sudo.textContent = on ? "En una pestaña" : "En una ventana aparte")).catch(() => (sudo.textContent = "En una ventana aparte"));
     this.row("PowerShell como administrador", "Se abre en una pestaña si activas el sudo de Windows 11 en modo «En línea» (versión 24H2 o posterior; está en la configuración de Windows, buscando «sudo»). Windows sigue pidiendo confirmación cada vez. Si no, va en una ventana aparte.",
       h("div", { style: { display: "flex", gap: "8px", alignItems: "center" } }, sudo, h("button.btn.small", { onclick: () => api.openDevSettings().catch((e) => toast(errMsg(e), "error")) }, "Abrir en Windows")));
-    this.row("Letra de la terminal", "También con Ctrl + y Ctrl − dentro de la terminal; Ctrl 0 vuelve a la normal.", this.select(settings.termFontSize, [...new Set([12, 13, 14, 15, 16, 17, 18, 20, 22, 24, settings.termFontSize])].sort((a, b) => a - b).map((n) => [n, n === 15 ? "15 px (normal)" : `${n} px`] as [number, string]), (v) => update({ termFontSize: v })));
     this.row("Destacar comandos con un clic", "Un clic en un comando de la terminal lo destaca con su salida y apaga el resto; Esc vuelve.", this.toggle(settings.termBlocks, (v) => update({ termBlocks: v })));
     this.row("Terminal acelerado por la tarjeta gráfica", "Dibuja la terminal con la GPU (más fluido con mucha salida). «Automático» lo quita solo en máquinas virtuales y PCs sin tarjeta. Se aplica a las terminales nuevas.", this.select(settings.termGpu || "auto", [["auto", "Automático"], ["on", "Siempre"], ["off", "Nunca"]], (v) => update({ termGpu: v })));
     this.row("Modo demo (para vídeos)", "Enseña clientes, IP, equipos y usuarios ficticios en el árbol, las fichas y la salida de la terminal. Las conexiones de verdad siguen funcionando, pero no se pueden editar mientras está activo. Abre las pestañas después de activarlo.", this.toggle(!!settings.demoMode, async (v) => {

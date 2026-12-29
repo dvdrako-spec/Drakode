@@ -42,13 +42,13 @@ export function splitFrontMatter(src: string): { meta: string; body: string; lin
 }
 
 // Sin estilos ni formularios del documento: podrían cambiar el aspecto de Drakode.
-const CLEAN = { ADD_ATTR: ["data-task", "data-line", "data-foot", "data-lang"], FORBID_TAGS: ["style", "form", "button", "textarea", "select", "dialog"], FORBID_ATTR: ["style", "class"] };
+const CLEAN = { ADD_ATTR: ["data-task", "data-line", "data-foot", "data-lang", "data-meta"], FORBID_TAGS: ["style", "form", "button", "textarea", "select", "dialog"], FORBID_ATTR: ["style", "class"] };
 
 /** HTML limpio. Con `lines`, delante de cada bloque va una marca vacía con su línea (desde 0). */
 export function renderMarkdown(src: string, lines = false): string {
   const { meta, body, lines: skip } = splitFrontMatter(src.replace(/\r\n?/g, "\n"));
   let raw = "";
-  if (meta) raw += `<pre data-lang="yaml"${lines ? ` data-line="0"` : ""}><code>${escapeHtml(meta)}</code></pre>`;
+  if (meta) raw += `<pre data-lang="yaml" data-meta${lines ? ` data-line="0"` : ""}><code>${escapeHtml(meta)}</code></pre>`;
   const tokens = marked.lexer(body);
   if (lines) {
     let n = skip;

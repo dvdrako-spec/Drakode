@@ -99,19 +99,19 @@ const tests = {
     await say(p, 2, " ");
     await p.waitForTimeout(100);
     await p.evaluate(() => dispatchEvent(new Event("resize")));
-    await p.locator(".isla").getByRole("button", { name: "Responder y" }).click();
+    await p.locator(".isla").getByRole("button", { name: "Sí, y" }).click();
     await p.waitForFunction(() => window.__typed.join("").endsWith("y\r"));
     assert.ok(await p.evaluate(() => window.__calls.some(([c, a]) => c === "term_write" && a.id === 1 && a.data === "y\r")), "va a la sesión que preguntaba");
     await say(p, 1, "\r\nPassword: ");
     await isla(p, "pide la contraseña");
-    assert.equal(await p.locator(".isla").getByRole("button", { name: /Responder/ }).count(), 0);
+    assert.equal(await p.locator(".isla").getByRole("button", { name: /^(Sí|No), / }).count(), 0);
     // La pregunta cambia justo antes del clic: no se contesta.
     await say(p, 1, "\r\nBorrar A? [y/N] ");
     await isla(p, "Borrar A?");
     await say(p, 1, "\r\nBorrar todo? [y/N] ");
     await wait(80);
     const n = (await wrote(p)).length;
-    await p.locator(".isla").getByRole("button", { name: "Responder y" }).click();
+    await p.locator(".isla").getByRole("button", { name: "Sí, y" }).click();
     await has(p, ".isla", "La pregunta ha cambiado");
     assert.equal((await wrote(p)).slice(n).includes("y\r"), false);
   },

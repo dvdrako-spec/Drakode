@@ -119,7 +119,7 @@ for (const theme of ["dark", "light"]) {
   const page = p.locator(".md-page");
   assert.ok(!(await page.textContent()).includes("[!WARNING]"));
   assert.equal(await page.locator(".md-note-title").textContent(), "Atención");
-  assert.equal(await page.locator('pre[data-lang="yaml"]').count(), 1, "los datos del principio van aparte");
+  assert.deepEqual(await page.locator(".md-meta div").allInnerTexts(), ["Título\nCambio programado", "Cliente\nCLIENTE EJEMPLO"], "los datos del principio van aparte");
   assert.ok(await page.locator('pre[data-lang="bash"] span').count() > 3, "código con colores");
   assert.ok(await page.locator('td[align="right"]').first().evaluate((e) => getComputedStyle(e).textAlign.includes("right")));
   assert.ok(await p.evaluate(() => { const v = document.querySelector(".md-preview"); return v.scrollWidth <= v.clientWidth; }), "la tabla ancha se desplaza sola");

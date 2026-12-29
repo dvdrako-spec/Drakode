@@ -49,6 +49,48 @@ const has = (p, sel, text) => p.locator(sel, { hasText: text }).first().waitFor(
 const unlocked = { before: "window.__DRAKODE_UNLOCKED__ = true" };
 
 const tests = {
+  // 2.9: Inicio enseña los tres últimos equipos en bandejas, y un clic conecta.
+  async bandejas() {
+    const now = Date.now();
+    const p = await open("bandejas", "", { settings: { connLastUsed: { c5: now, c2: now - 1e6, x4: now - 2e6, c7: now - 3e6 } } });
+    const trays = p.locator(".hm-cards.rack .hm-card");
+    await trays.first().waitFor();
+    assert.equal(await trays.count(), 3);
+    assert.deepEqual(await trays.first().locator("b, small").allInnerTexts(), ["MX-ONE", "Hospital Norte"]);
+    await has(p, ".hm-when", "Hoy a las");
+    await p.shot("inicio");
+    await trays.first().click();
+    await has(p, ".tb-tabs .tab.active", "MX-ONE");
+    await p.context().close();
+  },
+
+  // 2.9: la vista «Armario» se elige, se recuerda y abre, añade y cambia el piloto.
+  async armario() {
+    const p = await open("armario", `if (c === "test_probe") return { ok: a.host !== "10.129.10.20", ms: 12, error: "" };`, { settings: { clientView: "rack" } });
+    await p.locator(".hm-client", { hasText: "Cliente Ejemplo" }).click();
+    const cards = p.locator(".cp-grid.rack .cp-card");
+    await cards.first().waitFor();
+    assert.equal(await cards.count(), 4);
+    assert.equal(await p.getByRole("radio", { name: "Armario" }).getAttribute("aria-checked"), "true");
+    await p.getByRole("button", { name: "Comprobar todos" }).click();
+    await p.locator(".rack .cp-card.fail", { hasText: "10.129.10.20" }).waitFor();
+    await p.shot("rack");
+    const mx = cards.filter({ hasText: "10.129.10.10" });
+    await mx.hover();
+    await mx.locator(".cp-chip", { hasText: "SFTP" }).click({ trial: true });
+    await p.shot("rack-botones");
+    await p.setViewportSize({ width: 820, height: 700 });
+    await p.shot("rack-estrecho");
+    assert.ok(await p.evaluate(() => [...document.querySelectorAll(".rack .cp-card")].every((c) => c.scrollWidth <= c.clientWidth + 1)));
+    await p.setViewportSize({ width: 1280, height: 800 });
+    await p.getByRole("radio", { name: "Tarjetas" }).click();
+    assert.equal(await p.locator(".cp-grid.rack").count(), 0);
+    assert.equal(await p.locator(".cp-card .cp-chip").first().isVisible(), true);
+    await p.getByRole("radio", { name: "Armario" }).click();
+    await p.locator(".cp-slot").click();
+    await p.locator(".conn-dialog").waitFor();
+  },
+
   // 2.5: ya no se pasa por la máquina virtual de la 2.4: su conexión va a la
   // papelera y lo que pasaba por ella abre como siempre.
   async retirada() {
@@ -312,7 +354,7 @@ const tests = {
     await p.context().close();
   },
 
-  // 2.5: los pasos en una línea, Ctrl+Tab con miniaturas y la franja del corte.
+  // 2.5: los pasos en una fila, Ctrl+Tab con miniaturas y la franja del corte.
   async cambiar() {
     const p = await open("cambiar", `if (c === "rdp_connect") return 7; if (c === "sftp_connect" && window.__hold) await window.__hold;
       if (c === "sftp_connect" && window.__off) throw { code: "timeout", message: "sin respuesta" }`);
@@ -322,6 +364,9 @@ const tests = {
     await has(p, ".cs-step.run b", "MX-ONE");
     await p.waitForTimeout(250);
     await p.shot("pasos");
+    const led = (sel) => p.locator(`${sel} i`).first().evaluate((e) => getComputedStyle(e).backgroundColor);
+    const [ok, run, off] = [await led(".cs-step.ok"), await led(".cs-step.run"), await led(".cs-step.wait")];
+    assert.equal(new Set([ok, run, off]).size, 3, `un piloto distinto por estado: ${ok} ${run} ${off}`);
     const tops = await p.locator(".cs-step").evaluateAll((l) => l.map((e) => e.getBoundingClientRect().top));
     assert.equal(new Set(tops).size, 1, "todos en la misma línea");
     await p.evaluate(() => { window.__hold = null; window.__go(); });

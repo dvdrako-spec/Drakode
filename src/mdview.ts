@@ -12,6 +12,7 @@ import { dirname, errMsg, h, isWin } from "./util";
 import type { Workspace } from "./workspace";
 
 const NOTES: Record<string, string> = { note: "Nota", tip: "Consejo", important: "Importante", warning: "Atención", caution: "Cuidado" };
+const META: Record<string, string> = { title: "Título", author: "Autor", date: "Fecha", tags: "Etiquetas", description: "Descripción", version: "Versión" };
 const MIME: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", bmp: "image/bmp", webp: "image/webp", svg: "image/svg+xml", ico: "image/x-icon" };
 const MAX_IMG = 8 * 1024 * 1024;
 const MAX_CODE = 60_000;
@@ -49,6 +50,7 @@ export class MdPreview {
       if (next && !next.dataset.line) next.dataset.line = m.dataset.line;
       m.remove();
     }
+    this.meta(page);
     this.anchors(page);
     this.notes(page);
     this.code(page);
@@ -81,6 +83,16 @@ export class MdPreview {
       seen.set(s, n + 1);
       e.dataset.slug = n ? `${s}-${n}` : s;
     });
+  }
+
+  /** Los datos del principio, como ficha. Si no son todos «clave: valor», se quedan como código. */
+  private meta(page: HTMLElement) {
+    const pre = page.querySelector<HTMLElement>(":scope > pre[data-meta]");
+    if (!pre) return;
+    const rows = (pre.textContent || "").split("\n").filter((l) => l.trim()).map((l) => /^([\w-]+)[ \t]*:[ \t]+(.+?)[ \t]*$/.exec(l));
+    if (!rows.length || !rows.every((m) => m && !/^[|>&*!{]/.test(m[2]))) return;
+    pre.replaceWith(h("dl.md-meta", pre.dataset.line ? { "data-line": pre.dataset.line } : null, ...rows.map((m) =>
+      h("div", null, h("dt", null, META[m![1].toLowerCase()] || m![1].charAt(0).toUpperCase() + m![1].slice(1)), h("dd", null, m![2].replace(/^(["'])(.*)\1$/, "$2"))))));
   }
 
   /** «> [!WARNING]» de GitHub. */

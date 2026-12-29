@@ -77,7 +77,9 @@ const tests = {
     await away(p);
     await wait(300);
     assert.deepEqual((await ids(p)).filter((x) => ["c5", "c6", "c7"].includes(x)), ["c5"]);
-    assert.match(await at(p, "Hospital Norte").locator(".meta").innerText(), /3/);
+    const luz = at(p, "Hospital Norte").locator(".hm-leds");
+    assert.equal(await luz.getAttribute("aria-label"), "3 equipos, 1 conectado");
+    assert.deepEqual([await luz.locator("i").count(), await luz.locator("i.on").count()], [3, 1]);
     await p.shot("plegada");
     // Con el ratón encima no se mueve: al salir, sí.
     await p.locator(".conn-tree .conn-folder.top").first().hover();
@@ -87,6 +89,24 @@ const tests = {
     await away(p);
     await row(p, "c8").waitFor();
     assert.equal(await p.locator(".conn-row.here").getAttribute("data-id"), "c8");
+  },
+  // 2.9: Ctrl+K enseña los datos dentro del resultado; con las flechas pasan al siguiente y con el ratón no saltan.
+  async datos() {
+    const p = await open("datos");
+    await p.keyboard.press("Control+k");
+    await p.locator(".qo input").fill("hospital norte");
+    const open1 = p.locator(".qrow.open");
+    await open1.locator(".qd", { hasText: "Usuario" }).waitFor();
+    assert.equal(await open1.count(), 1);
+    assert.match(await open1.innerText(), /10\.40\.0\.\d+/);
+    const first = await open1.locator(".qn").innerText();
+    await p.shot("ctrl-k");
+    await p.locator(".qrow").nth(2).hover();
+    assert.equal(await open1.locator(".qn").innerText(), first);
+    await p.locator(".qo input").fill("hospital nort");
+    await p.keyboard.press("ArrowDown");
+    assert.notEqual(await open1.locator(".qn").innerText(), first);
+    await p.keyboard.press("Escape");
   },
   // Las sedes son rótulos y todos los equipos quedan en la misma columna.
   async sedes() {

@@ -150,7 +150,7 @@ export interface Settings {
   /** 1.7: al abrir Drakode, volver a abrir las sesiones de la última vez: preguntar, siempre o nunca. */
   restoreTabs: "ask" | "always" | "never";
   /** 2.3: página del cliente en tarjetas o en lista (para revisar y corregir). */
-  clientView: "cards" | "list";
+  clientView: "cards" | "rack" | "list";
   /** 1.7: carpeta compartida entre el PC y la máquina virtual para sincronizar la configuración (vacía = no). */
   syncDir: string;
   /** 1.7: última versión que se abrió (para enseñar las novedades tras actualizar). */
@@ -164,7 +164,7 @@ export interface Settings {
   /** 1.9: última vez que se abrió cada conexión (id → milisegundos). */
   connLastUsed: Record<string, number>;
   /** 1.9: archivos (SFTP): orden de las columnas, vista previa y seguir a la terminal. */
-  sftpSort: { key: "name" | "size" | "modified" | "type"; desc: boolean };
+  sftpSort: { key: "name" | "size" | "modified"; desc: boolean };
   sftpPreview: boolean;
   /** 2.1: archivos en lista o en cuadrícula con miniaturas. */
   sftpGrid: boolean;

@@ -1,0 +1,73 @@
+/* 2.9: Archivos, vista de Markdown, Ajustes y Ctrl+K. */
+
+/* ---------- Archivos ---------- */
+.frow,.fhead{grid-template-columns:minmax(0,1fr) 128px 104px;gap:14px}
+.flist:not(.fgrid) .frow{height:36px;padding:0 14px;font-size:14.5px}
+.fhead{height:30px;padding:0 18px;border:0;font-weight:450;font-size:12.5px}
+.pane-path{border-bottom:0}
+.frow[data-dir] .fn>span:last-child{font-weight:570}
+.frow .fn>span:last-child span{color:var(--muted)}
+.frow .fs{display:flex;align-items:center;justify-content:flex-end;gap:9px;color:var(--text-2)}
+.fbar{flex:none;width:48px;height:4px;border-radius:2px;background:color-mix(in srgb,var(--text) 9%,transparent);overflow:hidden}
+.fbar i{display:block;height:100%;background:color-mix(in srgb,var(--text) 62%,transparent)}
+.fpreview[hidden]{display:none!important}
+.pane{container-type:inline-size}
+@container (max-width:400px){.frow,.fhead{grid-template-columns:minmax(0,1fr) 72px 96px;gap:8px}.fbar{display:none}}
+
+/* ---------- Markdown: el documento, como una hoja ---------- */
+.md-preview{container-type:inline-size;background:color-mix(in srgb,var(--bg) 55%,#000);padding:34px 40px 80px}
+:root:not(.dark) .md-preview{background:#e6e8ea}
+.md-page{padding:54px 68px 64px;border-radius:4px;background:var(--bg);box-shadow:0 0 0 1px color-mix(in srgb,var(--text) 8%,transparent),0 24px 50px -20px #000a;font-size:16px;line-height:1.62}
+:root:not(.dark) .md-page{box-shadow:0 0 0 1px #00000010,0 18px 40px -22px #0006}
+.md-page h1{margin-bottom:18px;padding:0;border:0;font-size:38px;line-height:1.1;letter-spacing:-.025em;font-weight:640;text-wrap:balance}
+.md-page h2{margin:1.7em 0 .5em;font-size:23px}.md-page h3{font-size:18.5px}.md-page h4{font-size:16px}
+.md-page pre{border:0;padding:16px 18px;background:color-mix(in srgb,var(--bg) 45%,#000)}:root:not(.dark) .md-page pre{background:#f1f2f4}
+.md-page pre code{font-size:14px}
+.md-page table{width:100%;font-size:15px}
+.md-page :is(th,td){border:0;border-bottom:1px solid var(--line2);padding:9px 18px 9px 0}.md-page :is(th,td):last-child{padding-right:0}
+.md-page th{background:none;color:var(--muted);font-weight:450;font-size:13px}
+.md-page .md-note{border:0;border-radius:3px;padding:12px 16px;background:color-mix(in srgb,var(--note) 13%,transparent)}
+.md-meta{display:flex;flex-wrap:wrap;gap:12px 28px;margin:0 0 30px;font-size:14px}
+.md-meta dt{color:var(--muted);font-size:12.5px}.md-meta dd{margin:0;overflow-wrap:anywhere}
+.split-md>.md-preview{padding:20px 20px 80px}
+@container (max-width:760px){.md-page{padding:34px 36px 44px;font-size:15px}.md-page h1{font-size:30px}}
+@container (max-width:420px){.md-page{padding:24px 20px 32px}}
+
+/* ---------- Ajustes: sin caja, y se elige viendo ---------- */
+.settings .srow{padding:20px 0;background:none}
+.settings .srow+.srow::before{left:0}
+.settings :not(.srow)+.srow,.settings .srow:has(+:not(.srow)),.settings .srow:last-child,.settings :not(.srow)+.srow:has(+:not(.srow)){border-radius:0}
+.settings .srow .sl b{font-size:15.5px}
+.settings .sbody>h2{font-size:34px;letter-spacing:-.025em}
+.srow.wide{display:block}
+.pick-theme{display:grid;grid-template-columns:repeat(3,minmax(0,220px));gap:16px;margin-top:16px}
+.pick-theme label,.pick-size label{position:relative;cursor:pointer}
+.pick-theme input,.pick-size input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer}
+.pick-theme label{color:var(--text-2);font-size:14px}
+.pick-theme label:has(:checked){color:var(--text);font-weight:570}
+.tw{display:grid;grid-template-columns:30% 1fr;height:112px;margin-bottom:9px;border-radius:3px;overflow:hidden;box-shadow:0 0 0 1px var(--line2)}
+.pick-theme :hover+.tw{box-shadow:0 0 0 1px var(--muted)}
+.pick-theme :checked+.tw{box-shadow:0 0 0 2px var(--bg),0 0 0 4px var(--text)}
+.pick-theme :focus-visible+.tw{box-shadow:0 0 0 2px var(--bg),0 0 0 5px var(--accent)}
+.tw>i{display:grid;gap:6px;align-content:start;padding:12px 10px}
+.tw u{display:block;width:65%;height:5px;border-radius:2px;background:currentColor;opacity:.35}.tw u:nth-child(1){width:55%;opacity:.9}.tw u:nth-child(2){width:80%}
+.tw .d1{background:#0e0f11;color:#eceef0}.tw .d2{background:#1b1c1f;color:#eceef0}.tw .l1{background:#e9ebed;color:#17191c}.tw .l2{background:#fff;color:#17191c}
+.pick-size{display:flex;align-items:baseline;flex:none}
+.pick-size span{display:block;padding:6px 8px;border-radius:3px;color:var(--muted);font-family:var(--font-mono);line-height:1.1}
+.pick-size :hover+span{color:var(--text)}.pick-size :checked+span{background:var(--sel);color:var(--text)}.pick-size :focus-visible+span{outline:2px solid var(--accent)}
+
+/* ---------- Ctrl+K: grande, con los datos dentro del resultado ---------- */
+.qo-scrim:has(.wide){background:#0009;padding-top:clamp(24px,12vh,110px)}:root:not(.dark) .qo-scrim:has(.wide){background:#0005}
+.qo.wide{width:min(720px,94vw);padding-right:0;border-radius:4px;max-height:min(640px,82vh)}
+.wide .qi{height:74px;padding:0 26px;flex:none}.wide .qi input{min-width:0;height:60px;font-size:27px;letter-spacing:-.015em}
+.wide .ql{padding:10px}.wide .qsec{padding:12px 16px 6px;font-size:13px}
+.wide .qrow{height:50px;padding:0 16px}.wide .qrow .qn{font-size:16px!important}.wide .qrow :is(.qm,.qr){font-size:14px}
+.wide .qf{flex:none;flex-wrap:wrap;padding:12px 26px}
+.qrow .qd{display:none}
+.qrow.open{flex-wrap:wrap;height:auto;min-height:50px;padding:14px 16px}
+.qrow.open .qn{font-size:23px!important;font-weight:600;letter-spacing:-.015em;overflow:hidden;text-overflow:ellipsis}
+.qrow.open .qm{visibility:hidden;flex:1 1 0}.qrow.open .qr{color:var(--text)!important;font-size:16px}
+.qrow.open .qd{display:flex;flex-wrap:wrap;gap:8px 26px;flex:0 0 100%;padding-left:34px;font-size:14px;white-space:normal}
+.qd small{display:block;color:var(--muted);font-size:12.5px}.qd>span{overflow-wrap:anywhere}
+.qd i{display:inline-block;width:7px;height:7px;margin-right:7px;border-radius:50%;box-shadow:inset 0 0 0 1px var(--muted);vertical-align:1px}
+.qd i.on{background:var(--ok);box-shadow:none}.qd i.bad{background:var(--danger);box-shadow:none}

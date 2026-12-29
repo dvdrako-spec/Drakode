@@ -1,7 +1,7 @@
 {
   "name": "drakode",
   "private": true,
-  "version": "2.8.0",
+  "version": "2.9.0",
   "license": "MIT",
   "type": "module",
   "scripts": {
@@ -27,8 +27,8 @@
     "@codemirror/search": "^6.5.10",
     "@codemirror/state": "^6.5.2",
     "@codemirror/view": "^6.36.0",
-    "@fontsource-variable/inter": "^5.3.0",
-    "@fontsource-variable/jetbrains-mono": "^5.3.0",
+    "@fontsource-variable/atkinson-hyperlegible-mono": "^6.0.0",
+    "@fontsource-variable/atkinson-hyperlegible-next": "^6.0.0",
     "@lezer/highlight": "^1.2.1",
     "@tauri-apps/api": "^2.5.0",
     "@tauri-apps/plugin-dialog": "^2.2.2",

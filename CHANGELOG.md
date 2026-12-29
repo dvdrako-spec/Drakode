@@ -5,6 +5,37 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ## [Sin publicar]
 
+## [2.9.0] - 2026-12-30
+
+### Añadido
+- Página del cliente: vista «Armario», con los equipos montados en un rack, un frontal distinto para SSH, escritorio remoto y web, y el piloto según su estado. Se elige junto a «Tarjetas» y «Lista».
+- Inicio y árbol de conexiones: cada cliente enseña un piloto por equipo, encendido si está conectado.
+- Terminal: con el tema oscuro, el cursor lleva el color del cliente.
+
+### Cambiado
+- Esquinas casi rectas en toda la app, y el campo activo se marca con un fondo más claro y una línea, sin marco. Interruptores más pequeños: verdes encendidos y vacíos apagados.
+- Menús: filas más altas y los atajos dibujados como teclas. La lista de pestañas y la isla abierta enseñan el equipo en grande y su cliente aparte.
+- Al arrastrar una pestaña se ven las dos mitades en gris, sin relleno de color.
+- Avisos: un punto con el color de la urgencia y la respuesta principal en blanco. Una sesión cortada sale en gris con un punto rojo, sin banda.
+- Buscar en la terminal, en el documento y en los registros: una sola pieza con la letra más grande. En la terminal, las palabras repetidas se subrayan.
+- Editor y registros: números de línea apagados, el día y la hora en gris y las líneas marcadas con un color que se desvanece.
+- Archivos: cada parte de la ruta se puede pulsar; un clic en el hueco deja escribirla como antes. Miniaturas grandes en la cuadrícula.
+- SQL: la tabla ocupa todo el ancho, sin rejilla.
+- Ctrl+Tab y la vista de todas las sesiones: el nombre en grande, con el color del cliente o su piloto. En «Avanzado» de Trazas resalta el mensaje de cada trama.
+- Al conectar, los pasos van en una bandeja del armario, con un piloto por paso: apagado, en curso, bien o parado.
+- Inicio: los tres últimos equipos salen en bandejas del armario, con su frontal y cuándo entraste.
+- Archivos: lista más limpia, con la extensión en gris y una barra que compara los tamaños. La columna Tipo desaparece y la vista previa sale solo al elegir un archivo.
+- Markdown: la vista se lee como una hoja, y los datos del principio del archivo salen como ficha.
+- Ajustes: el tema se elige por su dibujo y la letra de la terminal por su tamaño real.
+- Ctrl+K: buscador más grande, con los datos del equipo dentro del resultado.
+- Letra nueva en la app y en la terminal, Atkinson Hyperlegible: distingue mejor 0 y O, y 1, l e I.
+- La pestaña abierta queda unida a la sesión, y la fila de pestañas empieza donde empieza la sesión.
+- La ficha de acceso del cliente ya no es un bloque claro con el tema oscuro.
+
+### Corregido
+- Al salir del modo enfoque se va también su aviso, que seguía unos segundos tapando las pestañas.
+- Al presentar, los nombres de las pestañas y los botones de arriba no se leían: salían en oscuro sobre oscuro.
+
 ## [2.8.0] - 2026-12-27
 
 ### Añadido

@@ -1,6 +1,6 @@
 // 2.0: conexión con pasos visibles (eventos «conn-step» del backend).
-// 2.5: sobre una línea, «red → equipo → usuario → terminal», con lo que tarda
-// cada uno. Si uno falla, la línea se para ahí.
+// 2.5: «red → equipo → usuario → terminal», con lo que tarda cada uno. 2.9: en una
+// bandeja del armario, con un piloto por paso. Si uno falla, los pasos se paran ahí.
 // Si falla, el paso dice el motivo y qué hacer, con Reintentar y Ver detalles
 // (diagnóstico paso a paso: nombre, red, puerto y servicio).
 import { logoDraw } from "./logo";

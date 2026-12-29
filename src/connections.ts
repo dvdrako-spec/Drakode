@@ -7,6 +7,7 @@ import { api, Conn, normConn } from "./api";
 import { app } from "./app";
 import { addConns, replaceConns } from "./connstore";
 import { I } from "./icons";
+import { leds } from "./leds";
 import { settings, update } from "./settings";
 import { SidePanel } from "./sidebar";
 import { chip, sideHead } from "./sidehead";
@@ -655,7 +656,6 @@ export class ConnPanel implements SidePanel {
     // 2.0: el cliente (primer nivel) queda fijado arriba al desplazar, con
     // cuántos equipos tiene y cuántos están conectados.
     const on = this.all(f).filter((c) => connState(c) === "on").length;
-    const said = `${count}${count < total ? ` de ${total}` : ""} ${total === 1 ? "equipo" : "equipos"}${on ? ` · ${on} conectad${on === 1 ? "o" : "os"}` : ""}`;
     const act = (label: string, tip: string, run: () => void) => h("button.fold-act", { type: "button", "data-tip": tip, "aria-label": tip, onclick: (e: MouseEvent) => { e.stopPropagation(); run(); } }, label);
     return h("div.node.conn-folder.top", {
       ...this.folderProps(f, shared || quick),
@@ -670,8 +670,8 @@ export class ConnPanel implements SidePanel {
       h("span.chev", null, svg(open ? I.chevronDown : I.chevronRight)),
       folderIcon(open),
       h("span.label", null, ...marked(displayName(f.name), ws)),
-      // Solo el número; el punto verde dice que hay algo conectado, y el resto se lee con el ratón.
-      h(`span.meta${on ? ".vivo" : ""}`, { title: said, "aria-label": said }, count < total ? `${count} de ${total}` : String(count)),
+      // Un piloto por equipo, encendido si está conectado; al filtrar, cuántos coinciden.
+      h("span.meta", null, count < total ? `${count} de ${total}` : count ? leds(count, on, "over") : null),
       h("span.fold-acts", null,
         count ? act("Comprobar", `Ver qué equipos de ${displayName(f.name)} contestan`, () => this.checkFolder(f, pre)) : null,
         shared || quick ? null : act("+", `Nueva conexión en ${displayName(f.name)}`, () => app.remote.editConnection(undefined, { group: f.path }))),

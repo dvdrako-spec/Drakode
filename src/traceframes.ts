@@ -7,7 +7,7 @@ import { writeClip } from "./clip";
 import { contextMenu, toast } from "./ui";
 import { clear, errCode, errMsg, h } from "./util";
 
-const ROW = 27;
+const ROW = 40;
 const PAGE = 200;
 /** Capas que empiezan plegadas; lo que se abra o cierre se recuerda al cambiar de trama. */
 const FOLDED = ["Trama", "Ethernet", "Cabecera", "IP", "UDP", "TCP"];

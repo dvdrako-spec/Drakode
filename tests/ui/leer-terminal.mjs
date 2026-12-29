@@ -45,7 +45,7 @@ const mock = `${await readFile(resolve("tests/ui/mock.js"), "utf8")}
 const browser = await chromium.launch();
 const errors = [];
 await Promise.all(["dark", "light"].map(async (theme) => {
-  const ctx = await browser.newContext({ viewport: { width: 1200, height: 700 }, deviceScaleFactor: out ? 2 : 1 });
+  const ctx = await browser.newContext({ viewport: { width: 1262, height: 700 }, deviceScaleFactor: out ? 2 : 1 });
   await ctx.addInitScript(`window.__DRAKODE_SETTINGS__ = { theme: "${theme}", termGpu: "off" };\n${mock}`);
   const p = await ctx.newPage();
   p.setDefaultTimeout(15000);
@@ -153,7 +153,7 @@ await Promise.all(["dark", "light"].map(async (theme) => {
 
 // Con el historial lleno (20.000 líneas) no se atasca y copiar las lleva todas.
 {
-  const ctx = await browser.newContext({ viewport: { width: 1200, height: 700 } });
+  const ctx = await browser.newContext({ viewport: { width: 1262, height: 700 } });
   await ctx.addInitScript(`window.__DRAKODE_SETTINGS__ = { termGpu: "off" };\n${mock}`);
   const p = await ctx.newPage();
   p.on("pageerror", (e) => errors.push(e.message));
