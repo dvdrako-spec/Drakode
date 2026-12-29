@@ -33,6 +33,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 - La ficha de acceso del cliente ya no es un bloque claro con el tema oscuro.
 
 ### Corregido
+- Al salir del modo enfoque se va también su aviso, que seguía unos segundos tapando las pestañas.
 - Al presentar, los nombres de las pestañas y los botones de arriba no se leían: salían en oscuro sobre oscuro.
 
 ## [2.8.0] - 2026-12-27
