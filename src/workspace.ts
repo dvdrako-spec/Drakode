@@ -1,6 +1,5 @@
 // Pestañas, grupos (editor dividido), edición y guardado.
 import { step as stepTab } from "./switcher";
-import { keepShot } from "./inicio";
 import { writeClip } from "./clip";
 import { Annotation, ChangeSet, EditorState } from "@codemirror/state";
 import {
@@ -1147,7 +1146,6 @@ export class Workspace {
       this.saveSession();
     }
     if (t instanceof CustomTab) {
-      keepShot(t);
       t.onHide();
       t.dispose();
     }

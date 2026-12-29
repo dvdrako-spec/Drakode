@@ -7,10 +7,12 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ### Añadido
 - Página del cliente: vista «Armario», con los equipos montados en un rack, un frontal distinto para SSH, escritorio remoto y web, y el piloto según su estado. Se elige junto a «Tarjetas» y «Lista».
-- Inicio: cada cliente enseña un piloto por equipo, encendido si está conectado.
+- Inicio y árbol de conexiones: cada cliente enseña un piloto por equipo, encendido si está conectado.
 - Terminal: con el tema oscuro, el cursor lleva el color del cliente.
 
 ### Cambiado
+- Al conectar, los pasos van en una bandeja del armario, con un piloto por paso: apagado, en curso, bien o parado.
+- Inicio: los tres últimos equipos salen en bandejas del armario, con su frontal y cuándo entraste.
 - Letra nueva en la app y en la terminal, Atkinson Hyperlegible: distingue mejor 0 y O, y 1, l e I.
 - La pestaña abierta queda unida a la sesión, y la fila de pestañas empieza donde empieza la sesión.
 - La ficha de acceso del cliente ya no es un bloque claro con el tema oscuro.

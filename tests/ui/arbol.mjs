@@ -77,7 +77,9 @@ const tests = {
     await away(p);
     await wait(300);
     assert.deepEqual((await ids(p)).filter((x) => ["c5", "c6", "c7"].includes(x)), ["c5"]);
-    assert.match(await at(p, "Hospital Norte").locator(".meta").innerText(), /3/);
+    const luz = at(p, "Hospital Norte").locator(".hm-leds");
+    assert.equal(await luz.getAttribute("aria-label"), "3 equipos, 1 conectado");
+    assert.deepEqual([await luz.locator("i").count(), await luz.locator("i.on").count()], [3, 1]);
     await p.shot("plegada");
     // Con el ratón encima no se mueve: al salir, sí.
     await p.locator(".conn-tree .conn-folder.top").first().hover();

@@ -30,7 +30,6 @@
 .activity .act svg{width:17px;height:17px}
 .conn-tree .conn-row .label{display:block;line-height:normal;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .conn-tree .conn-folder .meta{background:none!important}
-.conn-tree .meta.vivo::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--ok);margin-right:7px;vertical-align:1px}
 
 /* 3. Barra: equipo en claro, cliente en gris; la abierta es una pieza */
 .titlebar{height:48px}
@@ -71,10 +70,8 @@
 .home .wsearch:hover{border-color:var(--muted)}
 .home .hm-sec{margin-top:14px}
 .home h2{font-size:13px;color:var(--muted);font-weight:500;margin-bottom:10px}
-.hm-cards{grid-template-columns:repeat(3,1fr)!important;gap:12px}
-.hm-card{background:var(--fill)!important;border-radius:10px;padding:14px 16px}
-.hm-card:hover{background:var(--sel)!important}.hm-card:hover b,.hm-client:hover b{text-decoration:none}
-.hm-cap{padding:0;align-items:center;gap:13px}.hm-card .hm-name b{font-size:14.5px;font-weight:570}.hm-name small{margin-top:1px}
+.hm-client:hover b{text-decoration:none}
+.hm-card .hm-name b{font-size:14.5px;font-weight:570}.hm-name small{margin-top:1px}
 .hm-clients{grid-template-columns:repeat(3,1fr)!important;gap:0 12px;margin:0 -16px;padding:0 0}
 .hm-client{border:0;border-radius:8px;padding:9px 16px;min-height:36px;position:relative}
 .hm-client:hover{background:var(--fill)!important}

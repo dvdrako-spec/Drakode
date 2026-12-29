@@ -26,12 +26,10 @@
 .home .wsearch{flex:none;width:100%;height:auto;background:none!important;border-radius:0;padding:0 0 14px;font-size:26px;letter-spacing:-.015em;color:var(--muted);border-bottom:1px solid var(--line2)}
 .home .wsearch>svg{display:none}
 .home h2{font-size:15px;color:var(--text);font-weight:600;margin-bottom:10px}
-.hm-cards{gap:0;grid-template-columns:repeat(3,1fr);column-gap:28px}
-.hm-card{background:none!important;color:var(--text)!important;padding:0;transform:none!important;border-radius:0}
-.hm-shot{display:none}.hm-cap{padding:4px 0;align-items:flex-start}
+
 .hm-clients{grid-template-columns:repeat(3,1fr);gap:0 28px}
 .hm-client{background:none!important;padding:9px 0;border-radius:0;border-top:1px solid var(--line)}
-.hm-client:hover b,.hm-card:hover b{text-decoration:underline;text-underline-offset:3px}
+.hm-client:hover b{text-decoration:underline;text-underline-offset:3px}
 .hm-mono{display:none}.hm-client .hm-name{display:flex;justify-content:space-between;flex:1}
 .cp-head{padding:44px 48px 26px;align-items:flex-end}.cp-title h1{font-size:34px;font-weight:600;letter-spacing:-.022em;margin:0 0 6px}
 .cp-body{padding:0 48px 40px;gap:44px}
@@ -166,7 +164,7 @@ kbd,.home kbd{font:450 12px var(--font-ui);background:none;color:var(--muted);pa
 .side-filter{background:color-mix(in srgb,var(--text) 7%,transparent)!important}
 .cp-title{flex:1 0 100%}.cp-head>.grow{display:none}
 .cp-title{margin-bottom:8px}
-.hm-clients,.hm-cards{grid-template-columns:repeat(auto-fill,minmax(210px,1fr))}
+.hm-clients{grid-template-columns:repeat(auto-fill,minmax(210px,1fr))}
 .queue-list .qrow.live{--ci:var(--text);background:var(--fill)!important;color:var(--text)!important;border-radius:6px;min-height:40px}.queue-list .qrow.live .bar{height:4px}
 /* Con Mica, el marco deja ver un poco el fondo de Windows. */
 :root.mica,:root.mica.has-client{--frame:color-mix(in srgb,var(--panel) 90%,transparent)!important}

@@ -49,6 +49,21 @@ const has = (p, sel, text) => p.locator(sel, { hasText: text }).first().waitFor(
 const unlocked = { before: "window.__DRAKODE_UNLOCKED__ = true" };
 
 const tests = {
+  // 2.9: Inicio enseña los tres últimos equipos en bandejas, y un clic conecta.
+  async bandejas() {
+    const now = Date.now();
+    const p = await open("bandejas", "", { settings: { connLastUsed: { c5: now, c2: now - 1e6, x4: now - 2e6, c7: now - 3e6 } } });
+    const trays = p.locator(".hm-cards.rack .hm-card");
+    await trays.first().waitFor();
+    assert.equal(await trays.count(), 3);
+    assert.deepEqual(await trays.first().locator("b, small").allInnerTexts(), ["MX-ONE", "Hospital Norte"]);
+    await has(p, ".hm-when", "Hoy a las");
+    await p.shot("inicio");
+    await trays.first().click();
+    await has(p, ".tb-tabs .tab.active", "MX-ONE");
+    await p.context().close();
+  },
+
   // 2.9: la vista «Armario» se elige, se recuerda y abre, añade y cambia el piloto.
   async armario() {
     const p = await open("armario", `if (c === "test_probe") return { ok: a.host !== "10.129.10.20", ms: 12, error: "" };`, { settings: { clientView: "rack" } });
@@ -339,7 +354,7 @@ const tests = {
     await p.context().close();
   },
 
-  // 2.5: los pasos en una línea, Ctrl+Tab con miniaturas y la franja del corte.
+  // 2.5: los pasos en una fila, Ctrl+Tab con miniaturas y la franja del corte.
   async cambiar() {
     const p = await open("cambiar", `if (c === "rdp_connect") return 7; if (c === "sftp_connect" && window.__hold) await window.__hold;
       if (c === "sftp_connect" && window.__off) throw { code: "timeout", message: "sin respuesta" }`);
@@ -349,6 +364,9 @@ const tests = {
     await has(p, ".cs-step.run b", "MX-ONE");
     await p.waitForTimeout(250);
     await p.shot("pasos");
+    const led = (sel) => p.locator(`${sel} i`).first().evaluate((e) => getComputedStyle(e).backgroundColor);
+    const [ok, run, off] = [await led(".cs-step.ok"), await led(".cs-step.run"), await led(".cs-step.wait")];
+    assert.equal(new Set([ok, run, off]).size, 3, `un piloto distinto por estado: ${ok} ${run} ${off}`);
     const tops = await p.locator(".cs-step").evaluateAll((l) => l.map((e) => e.getBoundingClientRect().top));
     assert.equal(new Set(tops).size, 1, "todos en la misma línea");
     await p.evaluate(() => { window.__hold = null; window.__go(); });
