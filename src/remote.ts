@@ -519,6 +519,8 @@ export class RemoteView {
       if (e.key === "Enter") {
         p.path = pathInput.value.trim();
         this.loadPane(p);
+        // Al salir del campo vuelve a verse la ruta por partes.
+        list.focus();
       } else if (e.key === "Tab" && !e.shiftKey) {
         e.preventDefault();
         this.completePath(p);
