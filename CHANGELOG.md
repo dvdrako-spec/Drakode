@@ -6,6 +6,8 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 ## [Sin publicar]
 
 ### Cambiado
+- PC-Regen: si falla, un aviso dice en qué paso y por qué, y deja copiar los detalles sin la IP ni el usuario. Si es por permisos, ofrece repetir como administrador.
+- PC-Regen: si los scripts no dejan ningún dato, el zip se baja igual con el registro entero. Al elegir los scripts vale también la carpeta de encima de «source».
 - Trazas: cada llamada lleva por separado lo que pasó (contestada, no contestada, cancelada, ocupada, rechazada, error, sin respuesta, cortada o a medias) y el diagnóstico. El verde solo sale si se ve el ACK, hay sonido en los dos sentidos y acaba con un BYE normal; si falta algo por ver, es «no concluyente» y se dice qué falta.
 - Trazas: que alguien cancele o que nadie conteste ya no cuenta como fallo ni como llamada buena.
 
@@ -17,6 +19,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 - Trazas: al abrir una llamada, el flujo va al punto del fallo, dibuja el mensaje que falta y pliega los repetidos. Debajo, el audio de cada lado en el tiempo: sonido, silencio, cortes y espera.
 
 ### Corregido
+- PC-Regen: una centralita que no contesta qué versión tiene, o un perfil de usuario que se cierra solo, ya no impide la recogida.
 - Terminal: lo que copia un programa del equipo (Claude Code, tmux, vim) llega al portapapeles de Windows, con un aviso. Solo desde la pestaña que se está viendo, y el equipo nunca puede leer el portapapeles.
 - Terminal: Ctrl+Mayús+C sin nada seleccionado ya no vacía el portapapeles.
 
