@@ -1,7 +1,9 @@
 //! Reglas genéricas, para cualquier fabricante. Cada una mira primero si la
 //! captura podía ver lo que falta: si no, el hallazgo no es concluyente.
 
-use super::hechos::{Call, Capture, DeafMap, Msg, Side, Tx};
+mod cierre;
+
+use super::hechos::{self, last_final, secs, Call, Capture, DeafMap, Heard, Msg, Side, Tx};
 use super::rtp::{Stream, JITTER_BAD, JITTER_WARN};
 use super::textos;
 use super::tipos::*;
@@ -65,14 +67,6 @@ impl New<'_> {
     }
 }
 
-fn secs(s: f64) -> String {
-    if s < 10.0 {
-        format!("{s:.1} s").replace('.', ",")
-    } else {
-        format!("{s:.0} s")
-    }
-}
-
 fn pct(p: f64) -> String {
     format!("{p:.1} %").replace('.', ",")
 }
@@ -88,6 +82,9 @@ pub fn call(cap: &Capture, calls: &[Call], deaf: &DeafMap, i: usize) -> Vec<Find
     if c.is_call && !c.one_sided {
         audio(&mut n);
         quality(&mut n);
+        cierre::cancelled(&mut n);
+        cierre::rings_forever(&mut n);
+        cierre::bad_end(&mut n);
     } else if c.one_sided {
         n.unsure(
             "SOLO_UN_LADO",
@@ -98,13 +95,17 @@ pub fn call(cap: &Capture, calls: &[Call], deaf: &DeafMap, i: usize) -> Vec<Find
             &[],
         );
     }
+    cierre::unproven(&mut n);
     arrange(n.out)
 }
 
 /// Lo principal arriba; lo que puede venir de otro hallazgo, colgando de él.
 fn arrange(mut v: Vec<Finding>) -> Vec<Finding> {
     if v.iter().any(|f| f.code == "ACK_PERDIDO" && f.level == Level::Problema) {
-        for f in v.iter_mut().filter(|f| matches!(f.code.as_str(), "SIN_AUDIO" | "AUDIO_UN_SENTIDO" | "AUDIO_SE_CORTA" | "CORTE_SIN_ACK")) {
+        for f in v
+            .iter_mut()
+            .filter(|f| matches!(f.code.as_str(), "SIN_AUDIO" | "AUDIO_UN_SENTIDO" | "AUDIO_SE_CORTA" | "AUDIO_MUDO" | "LLAMADA_CORTA" | "CORTE_SIN_ACK"))
+        {
             f.parent = "ACK_PERDIDO".into();
         }
     }
@@ -115,10 +116,12 @@ fn arrange(mut v: Vec<Finding>) -> Vec<Finding> {
         "ACK_PERDIDO" => 1,
         "AUTENTICACION" => 2,
         x if x.starts_with("SIP_") => 3,
-        "SIN_AUDIO" => 4,
-        "AUDIO_UN_SENTIDO" => 5,
-        "AUDIO_SE_CORTA" => 6,
-        _ => 7,
+        "CORTE_CON_MOTIVO" => 4,
+        "SIN_AUDIO" => 5,
+        "AUDIO_UN_SENTIDO" => 6,
+        "AUDIO_SE_CORTA" => 7,
+        "AUDIO_MUDO" => 8,
+        _ => 9,
     };
     v.sort_by_key(|f| (!f.parent.is_empty(), !f.conclusive, std::cmp::Reverse(f.level), order(f)));
     v
@@ -441,18 +444,11 @@ fn onward(n: &New, by: IpAddr, when: f64) -> Option<Onward> {
 /// Lo que el equipo añade al error, traducido si es una causa Q.850.
 fn reason(m: &Msg) -> String {
     let raw = &m.sip.reason;
-    let low = raw.to_ascii_lowercase();
-    let code = low.split_once("q.850").and_then(|x| x.1.split_once("cause=")).map(|x| x.1.chars().take_while(|c| c.is_ascii_digit()).collect::<String>());
-    match code.and_then(|c| c.parse().ok()).and_then(|c| Some((c, textos::cause(c)?))) {
+    match m.sip.cause().and_then(|c| Some((c, textos::cause(c)?))) {
         Some((c, text)) => format!(" Motivo que da: {text} (causa Q.850 {c})."),
         None if raw.is_empty() => String::new(),
         None => format!(" El equipo añade: «{raw}»."),
     }
-}
-
-/// Última respuesta definitiva de una petición: código y mensaje.
-fn last_final(cap: &Capture, c: &Call, t: &Tx) -> Option<(u16, usize)> {
-    t.resps.iter().filter_map(|r| Some((c.msg(cap, *r)?.sip.code()?, *r))).rfind(|x| x.0 >= 200)
 }
 
 fn errors(n: &mut New) {
@@ -502,12 +498,25 @@ fn errors(n: &mut New) {
         let network = matches!(code, 408 | 480 | 500..=599);
         let silent = network && more.as_ref().is_some_and(|o| o.silent);
         let rang = t.resps.iter().filter_map(|r| c.msg(cap, *r)).find(|r| r.sip.code() == Some(180) && r.src == m.src).map(|r| m.ts - r.ts);
-        let rang = rang.filter(|_| matches!(code, 486 | 600 | 603) && t.method == "INVITE");
+        let rang = rang.filter(|_| matches!(code, 408 | 480 | 486 | 600 | 603) && t.method == "INVITE");
+        // Sonó y nadie lo cogió: es un resultado, no una avería, salvo que diga otra cosa.
+        let nobody = rang.is_some() && !t.inside && matches!(code, 408 | 480) && m.sip.cause().is_none_or(|x| !hechos::BAD_CAUSES.contains(&x) && x != 27);
+        if nobody {
+            level = Level::Info;
+        }
         let (title, what) = match (silent, rang) {
             (true, _) => ("El siguiente equipo no contesta", String::new()),
             (_, Some(s)) => (
-                if code == 603 { "Sonó y se rechazó" } else { "Sonó y después dio ocupado" },
-                format!("Sonó {} antes de responder esto: la llamada llegó bien hasta ahí. Suele ser que la rechazan en el terminal. ", secs(s)),
+                match code {
+                    603 => "Sonó y se rechazó",
+                    408 | 480 => "Sonó y nadie contestó",
+                    _ => "Sonó y después dio ocupado",
+                },
+                format!(
+                    "Sonó {} antes de responder esto: la llamada llegó bien hasta ahí.{} ",
+                    secs(s),
+                    if nobody { "" } else { " Suele ser que la rechazan en el terminal." }
+                ),
             ),
             _ => (x.title, format!("{} ", x.what)),
         };
@@ -520,7 +529,9 @@ fn errors(n: &mut New) {
             x.escalate && level == Level::Problema,
         );
         let mut frames = Vec::new();
-        if rang.is_some() {
+        if nobody {
+            f.check.clear();
+        } else if rang.is_some() {
             f.check = vec![
                 format!("Si alguien rechazó la llamada en el terminal que hay detrás de {}", m.src.ip()),
                 "Si nadie la rechazó: desvíos, «no molestar» y cobertura o batería si es inalámbrico".into(),
@@ -695,8 +706,11 @@ fn audio(n: &mut New) {
     let (cap, c) = (n.cap, n.call);
     let Some((from, ok)) = c.answer else { return };
     let to = c.end(cap);
-    if c.fax || to - from < MIN_TALK {
+    if c.fax {
         return;
+    }
+    if to - from < MIN_TALK {
+        return cierre::short(n, from, to, ok);
     }
     let sides = [Side::Caller, Side::Callee];
     if !c.sdp_seen {
@@ -727,6 +741,10 @@ fn audio(n: &mut New) {
         ),
         _ => {}
     }
+    cierre::left_open(n);
+    cierre::mute(n);
+    cierre::other_codec(n);
+    cierre::private_ip(n);
 }
 
 fn no_audio(n: &mut New, from: f64, to: f64, ok: usize) {
@@ -919,7 +937,7 @@ pub fn checks(cap: &Capture, c: &Call, f: &[Finding]) -> Vec<Check> {
         Some(x) if x.conclusive => Seen::Bad,
         Some(_) => Seen::Unknown,
     };
-    let signal = bad(&["SIN_RESPUESTA", "AUTENTICACION", "ACK_PERDIDO", "SIP_", "SOLO_UN_LADO"]);
+    let signal = bad(&["SIN_RESPUESTA", "AUTENTICACION", "ACK_PERDIDO", "SIP_", "SOLO_UN_LADO", "CANCELADA_SIN_SONAR", "SIN_FINAL", "CORTE_CON_MOTIVO"]);
     let mut out = vec![Check {
         label: "Señalización".into(),
         state: if c.late && signal.is_none() { Seen::Unknown } else { state(signal) },
@@ -937,7 +955,15 @@ pub fn checks(cap: &Capture, c: &Call, f: &[Finding]) -> Vec<Check> {
             (0, Some(g)) => (state(Some(g)), if g.conclusive { "No llega".into() } else { "No se ve en esta captura".to_string() }),
             (0, None) => (Seen::Unknown, "No se ve en esta captura".into()),
             _ if stopped => (Seen::Bad, "Se corta antes del final".into()),
-            _ => (Seen::Ok, "Se ve".into()),
+            _ if c.answer.is_none() => (Seen::Ok, "Se ve".into()),
+            _ => match c.hears(cap, side) {
+                Heard::Sound => (Seen::Ok, "Llega y suena".into()),
+                Heard::Mute(t) if t >= MIN_TALK - 0.5 => (Seen::Bad, "Llega, pero es todo silencio".into()),
+                Heard::Mute(_) | Heard::Nothing => (Seen::Unknown, "Llega muy poco para saber si suena".into()),
+                Heard::Faint => (Seen::Unknown, "Llega, pero apenas suena".into()),
+                Heard::Noise => (Seen::Unknown, "Solo manda ruido de confort".into()),
+                Heard::Unknown(why) => (Seen::Unknown, format!("Llega, pero no se sabe si suena: {why}")),
+            },
         };
         out.push(Check { label: format!("Audio del {}", side.name()), state, detail });
     }

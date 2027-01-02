@@ -43,6 +43,8 @@ pub struct Packet<'a> {
     pub l4: L4,
     /// Bytes del paquete IP si va marcado para que nadie lo parta.
     pub whole: Option<u16>,
+    /// La captura no guardó el paquete entero.
+    pub cut: bool,
     pub data: Cow<'a, [u8]>,
 }
 
@@ -241,7 +243,7 @@ impl Decoder {
             Cow::Borrowed(d) => Cow::Borrowed(d.get(range)?),
             Cow::Owned(d) => Cow::Owned(d.get(range)?.to_vec()),
         };
-        Some(Packet { ts: f.ts, frame: f.n, others, src: SocketAddr::new(ip.src, sp), dst: SocketAddr::new(ip.dst, dp), l4, whole: ip.whole, data })
+        Some(Packet { ts: f.ts, frame: f.n, others, src: SocketAddr::new(ip.src, sp), dst: SocketAddr::new(ip.dst, dp), l4, whole: ip.whole, cut, data })
     }
 
     fn join(&mut self, ip: &Ip, (id, off, more): (u32, usize, bool), f: &Frame) -> Option<(Vec<u8>, Vec<u32>)> {

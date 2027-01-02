@@ -121,6 +121,20 @@ impl Sip {
             Start::Response { .. } => self.label(),
         }
     }
+    /// Causa Q.850 de la cabecera Reason.
+    pub fn cause(&self) -> Option<u16> {
+        self.named_cause("q.850")
+    }
+    /// Código SIP de la cabecera Reason.
+    pub fn sip_cause(&self) -> Option<u16> {
+        self.named_cause("sip;")
+    }
+    fn named_cause(&self, kind: &str) -> Option<u16> {
+        let low = self.reason.to_ascii_lowercase();
+        let (_, rest) = low.split_once(kind)?;
+        let digits: String = rest.split_once("cause=")?.1.chars().take_while(|c| c.is_ascii_digit()).collect();
+        digits.parse().ok()
+    }
     pub fn label(&self) -> String {
         match &self.start {
             Start::Request { method, .. } => method.clone(),
@@ -212,6 +226,8 @@ pub fn parse(b: &[u8]) -> Option<Sip> {
         (_, Some(m)) => clean(&m.to_ascii_uppercase(), 20),
         _ => String::new(),
     };
+    // Un equipo puede mandar dos motivos: el de SIP y el de telefonía.
+    let reasons: Vec<&str> = headers.iter().filter(|(k, _)| k == "reason").map(|(_, v)| v.as_str()).chain([get("warning")]).collect();
     let challenge = [get("www-authenticate"), get("proxy-authenticate")].join(" ");
     let agent = if get("user-agent").is_empty() { get("server") } else { get("user-agent") };
     let sdp = (get("content-type").to_ascii_lowercase().contains("sdp") || body.starts_with(b"v=0")).then(|| sdp(&String::from_utf8_lossy(body)));
@@ -223,7 +239,7 @@ pub fn parse(b: &[u8]) -> Option<Sip> {
         from: addr(get("from")),
         to: addr(get("to")),
         agent: clean(agent, 120),
-        reason: clean([get("reason"), get("warning")].join(" ").trim(), 200),
+        reason: clean(reasons.join(" ").trim(), 200),
         realm: clean(param(&challenge.replace("Digest", ""), "realm").unwrap_or_default(), 200),
         stale: param(&challenge, "stale").is_some_and(|s| s.eq_ignore_ascii_case("true")),
         credentials: !get("authorization").is_empty() || !get("proxy-authorization").is_empty(),

@@ -19,7 +19,8 @@ import { CustomTab, StatusItem } from "./workspace";
 /** Llamadas que se pintan de una vez; el resto, con «Ver más». */
 const PAINT = 300;
 const VERDICT: Record<Verdict, [string, string, string]> = {
-  ok: ["ok", "✓", "Sin fallos en lo comprobado"],
+  ok: ["ok", "✓", "Bien"],
+  neutro: ["unk", "–", "Sin fallos"],
   aviso: ["warn", "!", "Con avisos"],
   problema: ["bad", "✕", "Con problemas"],
   noConcluyente: ["unk", "?", "No concluyente"],
@@ -208,7 +209,7 @@ export class TraceTab extends CustomTab {
       mark(VERDICT[c.verdict]),
       h("span.tz-who", null,
         h("b", null, c.call ? `${c.from || "?"} → ${c.to || "?"}` : `${c.method} ${c.from || c.to}`),
-        h("small", null, c.headline || c.state)),
+        h("small", null, c.state), c.headline && c.headline !== c.state ? h("small", null, c.headline) : null),
       h("span.tz-when", null, clock(c.start), h("small", null, c.talk === null ? "" : span(c.talk))));
   }
 
@@ -394,7 +395,8 @@ export class TraceTab extends CustomTab {
     const tops = d.findings.filter((f) => !f.parent || !codes.has(f.parent));
     clear(this.side);
     this.side.append(h("h3", null, "Diagnóstico"));
-    if (!tops.length) this.side.append(h("p.tz-good", null, mark(VERDICT.ok), "Sin fallos en lo que se ha podido comprobar."));
+    const mine = this.open?.summary.calls.find((c) => c.index === d.index);
+    if (!tops.length && mine) this.side.append(h("p.tz-good", null, mark(VERDICT[mine.verdict]), `${mine.headline}.`));
     this.side.append(...tops.map((f) => this.finding(f, d.findings.filter((c) => c.parent === f.code), d.index)));
     if (d.legs.length) {
       this.side.append(h("h3", null, "La misma llamada, en otro tramo"), ...d.legs.map((l) => h("button.tz-leg", { type: "button", title: "Abrir este tramo", onclick: () => this.select(l.index) },

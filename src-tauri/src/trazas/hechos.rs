@@ -3,7 +3,7 @@
 
 use super::captura::Reader;
 use super::red::{Packet, Stats, L4};
-use super::rtp::{self, Stream};
+use super::rtp::{self, Load, Stream};
 use super::sip::{self, Audio, Sip};
 use super::tcp::Tcp;
 use super::tipos::*;
@@ -29,6 +29,8 @@ pub struct Msg {
     pub tcp: bool,
     /// Bytes del paquete IP si va por UDP y marcado para que nadie lo parta.
     pub whole: Option<u16>,
+    /// La captura no lo guardó entero: puede faltar parte del SDP.
+    pub cut: bool,
     pub sip: Sip,
     pub raw: Box<[u8]>,
 }
@@ -72,6 +74,27 @@ pub struct Builder {
     clocks: HashMap<SocketAddr, Vec<(u8, String, u32)>>,
 }
 
+/// Cómo llegó un mensaje.
+struct Came {
+    ts: f64,
+    frames: Vec<u32>,
+    src: SocketAddr,
+    dst: SocketAddr,
+    tcp: bool,
+    whole: Option<u16>,
+    cut: bool,
+}
+
+/// Qué lleva el audio, según su tipo de carga.
+#[derive(Clone, Copy, PartialEq)]
+enum Law {
+    Mu,
+    A,
+    Noise,
+    Tone,
+    Other,
+}
+
 impl Builder {
     pub fn time(&mut self, ts: f64) {
         if !self.any {
@@ -108,7 +131,7 @@ impl Builder {
                     return;
                 }
                 for m in self.tcp.push(p.src, p.dst, seq, syn, &p.data, p.frame, p.ts) {
-                    self.sip(m.ts, m.frames, p.src, p.dst, true, None, &m.data);
+                    self.sip(Came { ts: m.ts, frames: m.frames, src: p.src, dst: p.dst, tcp: true, whole: None, cut: false }, &m.data);
                 }
                 return;
             }
@@ -121,7 +144,7 @@ impl Builder {
             let mut frames = p.others;
             frames.push(p.frame);
             frames.sort_unstable();
-            self.sip(p.ts, frames, p.src, p.dst, false, p.whole, &p.data);
+            self.sip(Came { ts: p.ts, frames, src: p.src, dst: p.dst, tcp: false, whole: p.whole, cut: p.cut }, &p.data);
             return;
         }
         if NOT_RTP.contains(&p.src.port()) || NOT_RTP.contains(&p.dst.port()) || rtp::is_rtcp(&p.data) {
@@ -132,7 +155,13 @@ impl Builder {
             return;
         }
         let Some(h) = rtp::header(&p.data) else { return };
-        let clock = self.clock(&p, h.pt);
+        let (clock, law) = self.carries(&p, h.pt);
+        let load = match (law, super::audio::payload(&p.data)) {
+            (Law::Mu | Law::A, Some(d)) if !p.cut && !d.is_empty() => Load::Voice { peak: super::audio::peak(d, law == Law::Mu), samples: d.len() as u32 },
+            (Law::Noise, _) => Load::Noise,
+            (Law::Tone, _) => Load::Tone,
+            _ => Load::Other,
+        };
         let key = (p.src, p.dst, h.ssrc);
         if !self.streams.contains_key(&key) && self.streams.len() >= MAX_STREAMS {
             // Lo más probable: algo que no era RTP. Se sueltan los que no han seguido.
@@ -142,20 +171,30 @@ impl Builder {
                 return;
             }
         }
-        self.streams.entry(key).or_insert_with(|| Stream::new(p.src, p.dst, &h, p.ts, p.frame)).add(&h, p.ts, p.frame, clock);
+        self.streams.entry(key).or_insert_with(|| Stream::new(p.src, p.dst, &h, p.ts, p.frame)).add(&h, p.ts, p.frame, clock, load);
     }
 
-    /// Reloj del códec: el fijo, o el que anuncian los SDP de cualquiera de los dos lados.
-    fn clock(&self, p: &Packet, pt: u8) -> Option<u32> {
-        if pt == 13 {
-            return None;
+    /// Reloj del códec y qué lleva: lo fijo, o lo que anuncian los SDP de cualquiera
+    /// de los dos lados.
+    fn carries(&self, p: &Packet, pt: u8) -> (Option<u32>, Law) {
+        match pt {
+            0 => return (Some(8000), Law::Mu),
+            8 => return (Some(8000), Law::A),
+            13 => return (None, Law::Noise),
+            _ if pt < 96 => return (sip::fixed_codec(pt).map(|c| c.1), Law::Other),
+            _ => {}
         }
-        if pt < 96 {
-            return sip::fixed_codec(pt).map(|c| c.1);
-        }
-        let (_, name, clock) = [p.dst, p.src].iter().filter_map(|a| self.clocks.get(a)).flatten().find(|c| c.0 == pt)?;
-        // Los tonos repiten la misma hora en varios paquetes: no miden la red.
-        (!name.eq_ignore_ascii_case("telephone-event") && *clock > 0).then_some(*clock)
+        let known = [p.dst, p.src].iter().filter_map(|a| self.clocks.get(a)).flatten().find(|c| c.0 == pt);
+        let Some((_, name, clock)) = known else { return (None, Law::Other) };
+        let law = match name.to_ascii_lowercase().as_str() {
+            // Los tonos repiten la misma hora en varios paquetes: no miden la red.
+            "telephone-event" => return (None, Law::Tone),
+            "pcmu" => Law::Mu,
+            "pcma" => Law::A,
+            "cn" => return (None, Law::Noise),
+            _ => Law::Other,
+        };
+        (Some(*clock).filter(|c| *c > 0), law)
     }
 
     fn heard(&mut self, p: &Packet) {
@@ -174,8 +213,7 @@ impl Builder {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn sip(&mut self, ts: f64, frames: Vec<u32>, src: SocketAddr, dst: SocketAddr, tcp: bool, whole: Option<u16>, data: &[u8]) {
+    fn sip(&mut self, came: Came, data: &[u8]) {
         let Some(sip) = sip::parse(data) else {
             self.cap.corrupt += 1;
             return;
@@ -191,7 +229,8 @@ impl Builder {
         }
         let raw: Box<[u8]> = data.get(..data.len().min(sip::MAX_MESSAGE)).unwrap_or_default().into();
         self.raw += raw.len();
-        self.cap.msgs.push(Msg { ts, frames, src, dst, tcp, whole, sip, raw });
+        let Came { ts, frames, src, dst, tcp, whole, cut } = came;
+        self.cap.msgs.push(Msg { ts, frames, src, dst, tcp, whole, cut, sip, raw });
     }
 
     pub fn finish(mut self, rd: &Reader, stats: Stats) -> Capture {
@@ -200,6 +239,7 @@ impl Builder {
         self.cap.dropped = rd.dropped;
         self.cap.stats = stats;
         self.cap.streams = self.streams.into_values().filter(|s| s.plausible()).collect();
+        self.cap.streams.iter_mut().for_each(Stream::close);
         self.cap.streams.sort_by(|a, b| a.first.total_cmp(&b.first).then(a.first_frame.cmp(&b.first_frame)));
         self.cap.msgs.sort_by(|a, b| a.ts.total_cmp(&b.ts).then_with(|| a.frames.first().cmp(&b.frames.first())));
         self.cap
@@ -334,6 +374,53 @@ impl Call {
     pub fn flows<'a>(&'a self, cap: &'a Capture, side: Side) -> impl Iterator<Item = &'a Stream> + 'a {
         self.streams.iter().filter(move |s| s.1 == Some(side)).filter_map(|s| cap.streams.get(s.0))
     }
+    /// Lo que se oye de ese lado una vez contestada la llamada.
+    pub fn hears(&self, cap: &Capture, side: Side) -> Heard {
+        let Some((from, _)) = self.answer else { return Heard::Nothing };
+        let to = self.end(cap);
+        let mut sum = [0.0f64; 5];
+        let mut any = false;
+        for r in self.flows(cap, side).flat_map(|s| &s.runs).filter(|r| r.to >= from && r.from <= to) {
+            any = true;
+            if let Some(s) = sum.get_mut(r.kind as usize) {
+                *s += r.to.min(to) - r.from.max(from);
+            }
+        }
+        let [loud, faint, mute, noise, unknown] = sum;
+        // Cifrado, lo que se lee como voz son bytes al azar.
+        if any && self.ends.iter().flatten().any(|e| e.srtp) {
+            return Heard::Unknown("va cifrado (SRTP)".into());
+        }
+        match () {
+            _ if !any => Heard::Nothing,
+            _ if loud >= 0.3 => Heard::Sound,
+            _ if unknown > 0.0 => Heard::Unknown(format!("va en {}", self.codecs(cap, side))),
+            _ if faint > 0.0 => Heard::Faint,
+            _ if noise > 0.0 || self.flows(cap, side).any(|s| s.types.iter().any(|t| t.0 == 13)) => Heard::Noise,
+            _ => Heard::Mute(mute),
+        }
+    }
+    /// Nombres de los códecs que manda ese lado, sin tonos ni ruido de confort.
+    fn codecs(&self, cap: &Capture, side: Side) -> String {
+        let mut names: Vec<String> = Vec::new();
+        for t in self.flows(cap, side).flat_map(|s| &s.types) {
+            let name = codec(cap, self, t.0);
+            if !names.contains(&name) && !aside(&name) && names.len() < 4 {
+                names.push(name);
+            }
+        }
+        names.join(", ")
+    }
+    /// Cuándo empezó a sonar. Un 183 también vale: el tono llega como audio.
+    pub fn rang(&self, cap: &Capture) -> Option<f64> {
+        let first = self.txs.iter().filter(|t| t.method == "INVITE" && !t.inside).flat_map(|t| &t.resps);
+        first.filter_map(|r| self.msg(cap, *r)).filter(|m| m.sip.code().is_some_and(|x| (101..200).contains(&x))).map(|m| m.ts).reduce(f64::min)
+    }
+    /// Se ve el ACK al 200 OK que contestó la llamada.
+    pub fn acked(&self, cap: &Capture) -> bool {
+        let Some(cseq) = self.answer.and_then(|a| self.msg(cap, a.1)).map(|m| m.sip.cseq) else { return false };
+        self.txs.iter().any(|t| t.method == "ACK" && t.cseq == cseq && !t.reqs.is_empty())
+    }
     pub fn packets(&self, cap: &Capture, side: Side) -> u64 {
         self.flows(cap, side).map(|s| s.packets).sum()
     }
@@ -384,6 +471,27 @@ impl Call {
         let frames = at.iter().filter_map(|i| self.msg(cap, *i)).flat_map(|m| m.frames.iter().copied()).collect();
         (msgs, frames)
     }
+}
+
+/// Qué se oye de un lado.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Heard {
+    /// No se ve ningún paquete suyo.
+    Nothing,
+    Sound,
+    /// Hay algo, pero no llega a ser voz.
+    Faint,
+    /// Solo ruido de confort.
+    Noise,
+    /// Silencio de principio a fin, y cuántos segundos.
+    Mute(f64),
+    /// No se puede saber, y por qué.
+    Unknown(String),
+}
+
+/// Lo que acompaña a la voz sin serlo.
+pub fn aside(codec: &str) -> bool {
+    codec.eq_ignore_ascii_case("telephone-event") || codec.eq_ignore_ascii_case("CN")
 }
 
 pub fn calls(cap: &Capture) -> Vec<Call> {
@@ -471,7 +579,7 @@ fn build(cap: &Capture, msgs: Vec<usize>) -> Call {
         c.callee = Some(m.dst.ip());
     }
     if c.is_call {
-        outcome(cap, &mut c);
+        ending(cap, &mut c);
         negotiate(cap, &mut c);
     }
     c
@@ -517,7 +625,7 @@ fn transactions(cap: &Capture, c: &mut Call) {
     c.one_sided = mute || deaf;
 }
 
-fn outcome(cap: &Capture, c: &mut Call) {
+fn ending(cap: &Capture, c: &mut Call) {
     let mut answer: Option<(f64, usize)> = None;
     let (mut bye, mut cancel) = (None, None);
     for t in &c.txs {
@@ -756,48 +864,138 @@ fn party_name(a: &sip::Addr) -> String {
     }
 }
 
-/// «Contestada», «Rechazada»…
-pub fn state(cap: &Capture, c: &Call) -> &'static str {
+/// Causas Q.850 con las que se cuelga porque algo falla, y no porque alguien cuelgue.
+pub const BAD_CAUSES: [u16; 6] = [38, 41, 42, 47, 102, 127];
+
+/// Segundos sonando a partir de los que ya tendría que haber acabado de algún modo.
+pub const RING_MAX: f64 = 180.0;
+
+/// El BYE dice que se cuelga por un fallo.
+pub fn bad_bye(cap: &Capture, c: &Call) -> bool {
+    let m = c.bye.and_then(|b| c.msg(cap, b.1));
+    m.is_some_and(|m| m.sip.cause().is_some_and(|x| BAD_CAUSES.contains(&x)) || m.sip.sip_cause().is_some_and(|x| x >= 400))
+}
+
+/// El llamado cuelga a los 32 s porque nunca le llegó el ACK.
+fn gave_up(cap: &Capture, c: &Call) -> bool {
+    let (Some((t, ok)), Some((end, _, Side::Callee))) = (c.answer, c.bye) else { return false };
+    let again = c.tx().is_some_and(|t| t.resps.iter().filter(|r| **r > ok && c.again.contains(r)).count() >= 3);
+    again && !c.acked(cap) && (28.0..=40.0).contains(&(end - t))
+}
+
+/// La llamada cancelada la cogió otro teléfono del grupo.
+pub fn elsewhere(cap: &Capture, c: &Call) -> bool {
+    let m = c.cancel.and_then(|i| c.msg(cap, i));
+    m.is_some_and(|m| m.sip.sip_cause() == Some(200) || m.sip.cause() == Some(26) || m.sip.reason.to_ascii_lowercase().contains("elsewhere"))
+}
+
+/// Lo que pasó según los mensajes, sin opinar, y el código que lo dice.
+pub fn outcome(cap: &Capture, c: &Call) -> (CallOutcome, Option<u16>) {
     let finals = |t: &Tx| t.resps.iter().filter_map(|r| c.msg(cap, *r)?.sip.code()).rfind(|x| *x >= 200);
     if !c.is_call {
-        let last = c.txs.iter().rev().find_map(finals);
-        return match last {
-            Some(200..=299) => "Correcta",
-            Some(401 | 407) => "Pide contraseña",
-            Some(_) => "Rechazada",
-            None => "Sin respuesta",
+        return match c.txs.iter().rev().find_map(finals) {
+            Some(200..=299) => (CallOutcome::Correcta, None),
+            Some(x @ (401 | 407)) => (CallOutcome::PideClave, Some(x)),
+            Some(x @ 500..=599) => (CallOutcome::Error, Some(x)),
+            Some(x) => (CallOutcome::Rechazada, Some(x)),
+            None if c.one_sided => (CallOutcome::AMedias, None),
+            None => (CallOutcome::SinRespuesta, None),
         };
     }
     if c.answer.is_some() {
-        return "Contestada";
+        return (if bad_bye(cap, c) || gave_up(cap, c) { CallOutcome::Cortada } else { CallOutcome::Contestada }, None);
     }
     if c.late {
-        return "Ya empezada";
+        return (CallOutcome::AMedias, None);
     }
     if c.cancel.is_some() {
-        return "Cancelada";
+        return (CallOutcome::Cancelada, None);
     }
-    let last = c.txs.iter().filter(|t| t.method == "INVITE" && !t.inside).filter_map(finals).next_back();
-    match last {
-        Some(_) => "No establecida",
-        None if c.one_sided => "Vista a medias",
-        None if c.txs.iter().any(|t| t.method == "INVITE" && !t.resps.is_empty()) => "Sin contestar",
-        None => "Sin respuesta",
+    let rang = c.rang(cap);
+    let open = || c.txs.iter().filter(|t| t.method == "INVITE" && !t.inside);
+    match open().filter_map(finals).next_back() {
+        Some(x @ 300..=399) => (CallOutcome::Redirigida, Some(x)),
+        Some(487) => (CallOutcome::Cancelada, None),
+        Some(x @ (486 | 600)) => (CallOutcome::Ocupada, Some(x)),
+        Some(x @ (408 | 480)) if rang.is_some() => (CallOutcome::NoContestada, Some(x)),
+        Some(x @ (401 | 403 | 407 | 603)) => (CallOutcome::Rechazada, Some(x)),
+        Some(x) => (CallOutcome::Error, Some(x)),
+        None if c.one_sided => (CallOutcome::AMedias, None),
+        None => match rang {
+            Some(t) if cap.last - t >= RING_MAX => (CallOutcome::NoContestada, None),
+            Some(_) => (CallOutcome::AMedias, None),
+            // Solo un 100 Trying: pasados 32 s ya no va a contestar nadie.
+            None if open().any(|t| !t.resps.is_empty()) && cap.last - c.start(cap) < 32.0 => (CallOutcome::AMedias, None),
+            None => (CallOutcome::SinRespuesta, None),
+        },
     }
 }
 
-pub fn verdict(f: &[Finding]) -> Verdict {
+/// «Contestada», «Error 503»…
+pub fn state(o: CallOutcome, code: Option<u16>) -> String {
+    let text = match o {
+        CallOutcome::Contestada => "Contestada",
+        CallOutcome::NoContestada => "No contestada",
+        CallOutcome::Cancelada => "Cancelada",
+        CallOutcome::Ocupada => "Ocupada",
+        CallOutcome::Rechazada => "Rechazada",
+        CallOutcome::Redirigida => "Redirigida",
+        CallOutcome::SinRespuesta => "Sin respuesta",
+        CallOutcome::Cortada => "Cortada",
+        CallOutcome::AMedias => "A medias",
+        CallOutcome::Correcta => "Correcta",
+        CallOutcome::PideClave => "Pide contraseña",
+        CallOutcome::Error => return code.map_or("Error".into(), |c| format!("Error {c}")),
+    };
+    text.into()
+}
+
+/// Lo que se cuenta de una llamada que no tiene ningún fallo.
+fn story(cap: &Capture, c: &Call, o: CallOutcome, code: Option<u16>) -> String {
+    let rang = c.rang(cap);
+    let end = c
+        .cancel
+        .and_then(|i| c.msg(cap, i))
+        .or_else(|| last_final(cap, c, c.txs.iter().rfind(|t| t.method == "INVITE" && !t.inside)?).and_then(|x| c.msg(cap, x.1)))
+        .map(|m| m.ts);
+    match (o, rang, end) {
+        (CallOutcome::Cancelada, ..) if elsewhere(cap, c) => "La cogió otro teléfono".into(),
+        (CallOutcome::Cancelada, Some(r), Some(e)) => format!("Sonó {} y se colgó antes de contestar", secs(e - r)),
+        (CallOutcome::Cancelada, None, Some(e)) => format!("Se colgó a los {}, antes de que sonara", secs(e - c.start(cap))),
+        (CallOutcome::NoContestada, Some(r), Some(e)) => format!("Sonó {} y nadie contestó", secs(e - r)),
+        (CallOutcome::Contestada, ..) => "Sin fallos: sonido en los dos sentidos y fin normal".into(),
+        _ => state(o, code),
+    }
+}
+
+pub fn secs(s: f64) -> String {
+    if s < 9.95 {
+        format!("{s:.1} s").replace('.', ",")
+    } else {
+        format!("{s:.0} s")
+    }
+}
+
+/// Última respuesta definitiva de una petición: código y mensaje.
+pub fn last_final(cap: &Capture, c: &Call, t: &Tx) -> Option<(u16, usize)> {
+    t.resps.iter().filter_map(|r| Some((c.msg(cap, *r)?.sip.code()?, *r))).rfind(|x| x.0 >= 200)
+}
+
+/// El verde solo sale si no falta nada por ver: lo que falta llega como hallazgo.
+fn verdict(c: &Call, o: CallOutcome, f: &[Finding]) -> Verdict {
     match f.iter().filter(|x| x.conclusive).map(|x| x.level).max() {
         Some(Level::Problema) => Verdict::Problema,
         Some(Level::Aviso) => Verdict::Aviso,
         _ if f.iter().any(|x| !x.conclusive) => Verdict::NoConcluyente,
-        _ => Verdict::Ok,
+        _ if o == CallOutcome::Correcta || (c.is_call && o == CallOutcome::Contestada) => Verdict::Ok,
+        _ => Verdict::Neutro,
     }
 }
 
 pub fn row(cap: &Capture, c: &Call, f: &[Finding], index: u32) -> CallRow {
     let first = c.tx().and_then(|t| t.reqs.first().or(t.resps.first())).and_then(|i| c.msg(cap, *i));
-    let verdict = verdict(f);
+    let (outcome, code) = outcome(cap, c);
+    let verdict = verdict(c, outcome, f);
     let mut ips: Vec<String> = Vec::new();
     for ip in [c.caller, c.callee].into_iter().flatten().chain(c.ends.iter().flatten().map(|e| e.addr.ip())) {
         let ip = ip.to_string();
@@ -815,11 +1013,13 @@ pub fn row(cap: &Capture, c: &Call, f: &[Finding], index: u32) -> CallRow {
         ips,
         start: c.start(cap),
         talk: c.answer.filter(|_| c.bye.is_some()).map(|a| (c.end(cap) - a.0).max(0.0)),
-        state: state(cap, c).into(),
+        outcome,
+        code,
+        state: state(outcome, code),
         verdict,
         headline: match f.first() {
-            Some(x) if verdict != Verdict::Ok => x.title.clone(),
-            _ => "Sin fallos en lo comprobado".into(),
+            Some(x) if !matches!(verdict, Verdict::Ok | Verdict::Neutro) => x.title.clone(),
+            _ => story(cap, c, outcome, code),
         },
     }
 }

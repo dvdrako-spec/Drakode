@@ -5,6 +5,13 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ## [Sin publicar]
 
+### Cambiado
+- Trazas: cada llamada lleva por separado lo que pasó (contestada, no contestada, cancelada, ocupada, rechazada, error, sin respuesta, cortada o a medias) y el diagnóstico. El verde solo sale si se ve el ACK, hay sonido en los dos sentidos y acaba con un BYE normal; si falta algo por ver, es «no concluyente» y se dice qué falta.
+- Trazas: que alguien cancele o que nadie conteste ya no cuenta como fallo ni como llamada buena.
+
+### Añadido
+- Trazas: diagnósticos de audio que llega en silencio, llamada muy corta sin audio, BYE que trae un fallo de red, cancelada sin llegar a sonar, llamada que suena y se queda sin final, audio que se para sin que nadie cuelgue, códec que no se acordó e IP privada hacia una red pública.
+
 ## [2.9.0] - 2026-12-30
 
 ### Añadido

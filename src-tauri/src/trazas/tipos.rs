@@ -16,11 +16,34 @@ pub enum Level {
 #[serde(rename_all = "camelCase")]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub enum Verdict {
-    /// Sin fallos en lo que se ha podido comprobar.
+    /// Se ha visto todo lo que hace falta y está bien.
     Ok,
+    /// No hay ningún fallo, pero tampoco nada que dar por bueno: cancelada, sin contestar…
+    Neutro,
     Aviso,
     Problema,
     NoConcluyente,
+}
+
+/// Qué pasó según los mensajes, sin opinar. Las dos últimas son de lo que no es
+/// una llamada.
+#[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub enum CallOutcome {
+    Contestada,
+    NoContestada,
+    Cancelada,
+    Ocupada,
+    Rechazada,
+    Redirigida,
+    Error,
+    SinRespuesta,
+    Cortada,
+    /// La captura no ve el principio, el final o uno de los dos lados.
+    AMedias,
+    Correcta,
+    PideClave,
 }
 
 #[derive(Serialize, Debug, Clone)]
@@ -76,6 +99,9 @@ pub struct CallRow {
     pub start: f64,
     /// Segundos hablados, si se contestó y se ve el final.
     pub talk: Option<f64>,
+    pub outcome: CallOutcome,
+    /// La respuesta SIP que lo dice, si fue un error.
+    pub code: Option<u16>,
     pub state: String,
     pub verdict: Verdict,
     /// El diagnóstico principal en una línea.
