@@ -1,11 +1,44 @@
 {
-  "area": "Árbol: un equipo, varios accesos",
-  "intro": "Lo más importante de esta versión: que ningún equipo salga mal juntado.",
+  "titulo": "Árbol: un equipo, varios accesos",
   "pruebas": [
-    { "id": "arbol-juntados", "titulo": "Ningún equipo está mal juntado", "pasos": ["Recorre tu árbol real y pasa el ratón por los botones SSH, Windows, Web y SQL.", "El aviso dice usuario, IP, puerto y salto. Comprueba que los botones de una misma fila son del mismo equipo.", "Mira sobre todo los SBC, los que tienen dos webs y los que se llaman igual en la misma sede."] },
-    { "id": "arbol-entrar", "titulo": "Entrar con los botones y con doble clic", "pasos": ["Pulsa SSH en un equipo cerrado: conecta y sale un punto verde.", "Pulsa otra vez: va a la pestaña abierta, no abre otra.", "Doble clic en una fila entra por SSH y, si no hay, por Windows, Web o SQL."] },
-    { "id": "arbol-usuarios", "titulo": "Dos usuarios en el mismo equipo", "pasos": ["Busca un equipo con un 2 en el botón SSH.", "Al pulsarlo debe preguntar con qué usuario. Nunca debe elegir por su cuenta."] },
-    { "id": "arbol-menus", "titulo": "Mover, editar y borrar", "pasos": ["Con el botón derecho en un equipo con varios accesos, edita uno de ellos.", "Arrastra el equipo a otra sede: van todas sus conexiones. Deshaz.", "Pulsa Supr: la pregunta dice cuántas conexiones se borran y cuáles. Cancela."] },
-    { "id": "arbol-ancho", "titulo": "Cambiar el ancho del árbol", "pasos": ["Arrastra el borde derecho del árbol. Estrecho, quedan solo los iconos.", "Doble clic en el borde: vuelve al ancho de fábrica."] }
+    {
+      "titulo": "Ningún equipo está mal juntado",
+      "pasos": [
+        "Recorre tu árbol real y pasa el ratón por los botones SSH, Windows, Web y SQL.",
+        "El aviso dice usuario, IP, puerto y salto. Comprueba que los botones de una misma fila son del mismo equipo.",
+        "Mira sobre todo los SBC, los que tienen dos webs y los que se llaman igual en la misma sede."
+      ],
+      "sifalla": "Apunta qué equipos se han juntado y qué tienen distinto (IP, puerto o salto), sin nombres de clientes."
+    },
+    {
+      "titulo": "Entrar con los botones y con doble clic",
+      "pasos": [
+        "Pulsa SSH en un equipo cerrado: conecta y sale un punto verde.",
+        "Pulsa otra vez: va a la pestaña abierta, no abre otra.",
+        "Doble clic en una fila entra por SSH y, si no hay, por Windows, Web o SQL."
+      ]
+    },
+    {
+      "titulo": "Dos usuarios en el mismo equipo",
+      "pasos": [
+        "Busca un equipo con un 2 en el botón SSH.",
+        "Al pulsarlo debe preguntar con qué usuario. Nunca debe elegir por su cuenta."
+      ]
+    },
+    {
+      "titulo": "Mover, editar y borrar",
+      "pasos": [
+        "Con el botón derecho en un equipo con varios accesos, edita uno de ellos.",
+        "Arrastra el equipo a otra sede: van todas sus conexiones. Deshaz.",
+        "Pulsa Supr: la pregunta dice cuántas conexiones se borran y cuáles. Cancela."
+      ]
+    },
+    {
+      "titulo": "Cambiar el ancho del árbol",
+      "pasos": [
+        "Arrastra el borde derecho del árbol. Estrecho, quedan solo los iconos.",
+        "Doble clic en el borde: vuelve al ancho de fábrica."
+      ]
+    }
   ]
 }
