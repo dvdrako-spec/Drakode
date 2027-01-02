@@ -104,10 +104,49 @@ export class Sidebar {
     // Barra de actividad: una columna estrecha de iconos que siempre se ve.
     this.switcher = h("nav.activity", { role: "tablist", "aria-label": "Paneles", "aria-orientation": "vertical" });
     this.paneHost = h("div.side-host", null, this.explorerEl);
-    this.el = h("aside.sidebar", null, this.switcher, h("div.side-main", null, this.paneHost));
+    this.el = h("aside.sidebar", null, this.switcher, h("div.side-main", null, this.paneHost, this.grip()));
     this.bindPeek();
     this.renderSwitcher();
     this.render();
+  }
+
+  /** El borde del árbol: se arrastra entre 200 y 560 px; doble clic, el ancho de fábrica. */
+  private grip(): HTMLElement {
+    const root = document.documentElement.style;
+    const width = () => this.el.querySelector<HTMLElement>(".side-main")!.offsetWidth;
+    const put = (w: number) => {
+      const px = Math.round(Math.max(200, Math.min(560, w, innerWidth * 0.45)));
+      root.setProperty("--lado", `${px}px`);
+      return px;
+    };
+    const factory = () => { root.removeProperty("--lado"); update({ sideWidth: undefined }); };
+    if (settings.sideWidth) root.setProperty("--lado", `${Math.max(200, Math.min(560, settings.sideWidth))}px`);
+    const el: HTMLElement = h("div.side-borde", {
+      role: "separator", tabindex: "0", "aria-orientation": "vertical", "aria-label": "Ancho del panel", "data-tip": "Arrastra para cambiar el ancho. Doble clic: el de fábrica",
+      ondblclick: factory,
+      onkeydown: (e: KeyboardEvent) => {
+        const d = e.key === "ArrowLeft" ? -16 : e.key === "ArrowRight" ? 16 : 0;
+        if (!d) return;
+        e.preventDefault();
+        update({ sideWidth: put(width() + d) });
+      },
+      onpointerdown: (e: PointerEvent) => {
+        if (e.button) return;
+        e.preventDefault();
+        const from = e.clientX;
+        const was = width();
+        let now = 0;
+        el.setPointerCapture(e.pointerId);
+        el.classList.add("dragging");
+        el.onpointermove = (m) => { if (Math.abs(m.clientX - from) > 2) now = put(was + m.clientX - from); };
+        el.onpointerup = el.onpointercancel = () => {
+          el.onpointermove = el.onpointerup = el.onpointercancel = null;
+          el.classList.remove("dragging");
+          if (now) update({ sideWidth: now });
+        };
+      },
+    });
+    return el;
   }
 
   // ----- 2.4: con una sesión delante el árbol se aparta y vuelve por el borde -----

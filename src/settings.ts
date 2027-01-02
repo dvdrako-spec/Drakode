@@ -119,6 +119,10 @@ export interface Settings {
   effects?: "auto" | "on" | "off";
   /** 2.4: el árbol se esconde con una sesión delante (undefined = sí). */
   treeAuto?: boolean;
+  /** 3.0: la ayuda del pie del árbol (undefined = aún no se ha cerrado). */
+  treeHelp?: boolean;
+  /** 3.0: ancho del árbol, si se ha cambiado arrastrando su borde. */
+  sideWidth?: number;
   /** 2.4: altura de las filas del árbol. */
   rowHeight?: "comfy" | "compact";
   /** 2.4: si un equipo no responde en directo, probar por un SSH del mismo cliente (undefined = sí). */

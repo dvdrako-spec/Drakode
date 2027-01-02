@@ -66,5 +66,3 @@
 .hm-client .hm-name{gap:10px}
 @media (max-width:1100px){.hm-client .hm-leds i{display:none}}
 .hm-client .hm-leds small{min-width:1.2em;text-align:right}
-.conn-folder .hm-leds{display:inline-flex;vertical-align:-1px}
-.conn-folder .hm-leds i{width:4px;height:10px}

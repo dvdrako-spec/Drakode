@@ -69,7 +69,7 @@ const tests = {
     await buscar(p, "mxone hospital norte");
     await row(p, "c5").waitFor();
     assert.equal(await p.locator(".conn-row.here").getAttribute("data-id"), "c5");
-    assert.equal(await p.locator(".rama.fin").count(), 1);
+    assert.equal(await p.locator(".conn-row.here").evaluate((x) => getComputedStyle(x, "::before").width), "2px", "la línea blanca del que se ve");
     assert.ok(await row(p, "c8").count() === 0, "las demás ramas siguen como estaban");
     await p.shot("rama");
     // Plegada: lo conectado sigue a la vista y lo demás no.
@@ -77,9 +77,8 @@ const tests = {
     await away(p);
     await wait(300);
     assert.deepEqual((await ids(p)).filter((x) => ["c5", "c6", "c7"].includes(x)), ["c5"]);
-    const luz = at(p, "Hospital Norte").locator(".hm-leds");
-    assert.equal(await luz.getAttribute("aria-label"), "3 equipos, 1 conectado");
-    assert.deepEqual([await luz.locator("i").count(), await luz.locator("i.on").count()], [3, 1]);
+    assert.equal(await at(p, "Hospital Norte").locator(".punto").getAttribute("aria-label"), "1 abierto");
+    assert.equal(await at(p, "Hospital Norte").locator(".meta").textContent(), "3");
     await p.shot("plegada");
     // Con el ratón encima no se mueve: al salir, sí.
     await p.locator(".conn-tree .conn-folder.top").first().hover();
@@ -108,10 +107,10 @@ const tests = {
     assert.notEqual(await open1.locator(".qn").innerText(), first);
     await p.keyboard.press("Escape");
   },
-  // Las sedes son rótulos y todos los equipos quedan en la misma columna.
+  // Las sedes son rótulos y los equipos de una sede, aunque esté dentro de otra, van en la misma columna.
   async sedes() {
     const p = await open("sedes", `if (c === "conn_list" && !window.__more) { window.__more = 1; const l = window.__DRAKODE_MOCK__.conns; l.push({ ...l[4], id: "z1", name: "SBC", host: "10.40.0.90", group: "Hospital Norte/Torre/Planta 2" }, { ...l[4], id: "z2", name: "DNS", host: "10.40.0.91", group: "Hospital Norte/Sur/Baja" }); }`);
-    const left = await p.locator(".conn-tree .conn-row.in .label").evaluateAll((x) => [...new Set(x.map((e) => Math.round(e.getBoundingClientRect().left)))]);
+    const left = await p.locator(".conn-tree .conn-row.sub .label").evaluateAll((x) => [...new Set(x.map((e) => Math.round(e.getBoundingClientRect().left)))]);
     assert.equal(left.length, 1, `una sola columna: ${left}`);
     const sede = p.locator('.conn-folder.sede[title="Hospital Norte/Torre"]');
     assert.equal(await sede.locator(".label").innerText(), "Torre");
@@ -189,12 +188,74 @@ const tests = {
     for (const id of ["c1", "c2", "c3"]) await row(p, id).locator(".cres.ok").waitFor();
     assert.equal(await p.locator(".cres").count(), 4, "solo ese cliente");
     await p.shot("comprobar");
-    await row(p, "c4").locator(".cmeta").waitFor({ timeout: 15000 });
+    await row(p, "c4").locator(".cmeta").waitFor({ state: "attached", timeout: 15000 });
     await at(p, "Cliente Ejemplo").hover();
     await at(p, "Cliente Ejemplo").getByRole("button", { name: /Nueva conexión/ }).click();
     await p.waitForFunction(() => [...document.querySelectorAll("input")].some((x) => x.value === "Cliente Ejemplo"));
   },
 };
+// Un equipo con varios accesos: una fila con sus botones.
+const VARIOS = `if (c === "conn_list" && !window.__more) { window.__more = 1; const l = window.__DRAKODE_MOCK__.conns, b = l.find((x) => x.id === "c1");
+  l.push({ ...b, id: "w1", protocol: "web", url: "https://" + b.host + "/", user: "" }, { ...b, id: "r1", user: "root" }, { ...b, id: "o1", host: "10.129.10.99" }); }`;
+Object.assign(tests, {
+  async accesos() {
+    const p = await open("accesos", VARIOS);
+    const f = row(p, "c1");
+    assert.equal(await f.getAttribute("data-ids"), "c1 w1 r1");
+    assert.deepEqual(await f.locator(".acc-n").allInnerTexts(), ["SSH", "Web"]);
+    // Otra IP con el mismo nombre: fila aparte, y las dos enseñan siempre la IP.
+    assert.equal(await row(p, "o1").locator(".cmeta").isVisible(), true);
+    assert.equal(await f.locator(".cmeta").isVisible(), true);
+    assert.equal(await row(p, "c5").locator(".cmeta").isVisible(), false);
+    // El destino se ve siempre antes de entrar.
+    const tip = await f.locator(".acc-b[data-acceso=ssh]").getAttribute("data-tip");
+    assert.match(tip, /admin@10\.129\.10\.10:22/);
+    assert.match(tip, /root@10\.129\.10\.10:22/);
+    // Dos usuarios: se pregunta, tanto en el botón como con doble clic.
+    await f.locator(".acc-b[data-acceso=ssh]").click();
+    await has(p, ".menu", "¿con qué usuario?");
+    assert.equal(await p.locator(".tab").count(), 0);
+    await p.shot("usuarios");
+    await p.locator(".menu button", { hasText: "root" }).click();
+    await p.waitForFunction(() => document.querySelectorAll(".tab").length === 1);
+    await row(p, "c1").locator(".acc-b.on[data-acceso=ssh]").waitFor();
+    assert.equal(await p.locator(".conn-row.here").getAttribute("data-id"), "c1");
+  },
+  async volver() {
+    const p = await open("volver", VARIOS);
+    const ssh = row(p, "c5").locator(".acc-b[data-acceso=ssh]");
+    await ssh.click();
+    await row(p, "c5").locator(".acc-b.on").waitFor();
+    await ssh.click();
+    await wait(300);
+    assert.equal(await p.locator(".tab").count(), 1, "el segundo clic va a la que ya está abierta");
+    await row(p, "c5").click({ button: "right" });
+    await p.getByText("Abrir otra terminal").click();
+    await p.waitForFunction(() => document.querySelectorAll(".tab").length === 2);
+  },
+  async borrarEquipo() {
+    const p = await open("borrar", VARIOS);
+    await row(p, "c1").click();
+    await p.keyboard.press("Delete");
+    await has(p, ".dialog", "y sus 3 conexiones");
+    await has(p, ".dialog", "root@10.129.10.10");
+    await p.shot("borrar");
+    await p.keyboard.press("Escape");
+    assert.equal((await p.calls("conn_delete")).length, 0);
+    // Se mueve entero.
+    await drag(row(p, "c1"), at(p, "Hospital Norte"));
+    await has(p, ".toast, .isla", "movido");
+    for (const id of ["c1", "w1", "r1"]) assert.equal(await group(p, id), "Hospital Norte");
+    assert.equal(await group(p, "o1"), "Cliente Ejemplo");
+  },
+  async ayuda() {
+    const p = await open("ayuda");
+    await p.locator(".arbol-ayuda").getByRole("button").click();
+    await wait(500);
+    assert.equal(await p.locator(".arbol-ayuda").count(), 0);
+    assert.match(JSON.stringify(await p.calls("save_settings")), /"treeHelp":false/);
+  },
+});
 const only = process.env.ONLY?.split(",");
 const bad = [];
 await Promise.all(Object.entries(tests).filter(([k]) => !only || only.includes(k)).map(async ([k, f]) => {

@@ -69,7 +69,7 @@ body.detached .tb-present { display: none; }
 
 /* ---------- letra y filas ---------- */
 .side-title, .side-section, .wsec, .cp-sec, .cc-label { text-transform: none; letter-spacing: 0; font-size: 13px; font-weight: 600; color: var(--text-2); }
-.node, .conn-tree .node { font-size: 14px; }
+.node { font-size: 14px; }
 .menu button { font-size: 13.5px; }
 .input, .btn { font-size: 13.5px; }
 
@@ -201,7 +201,6 @@ body.detached .tb-present { display: none; }
 }
 
 /* ---------- árbol: cada cliente con su color ---------- */
-.conn-folder.top .foicon svg { color: var(--gc); fill: color-mix(in srgb, var(--gc) 45%, transparent); stroke: var(--gc); }
 
 /* ---------- terminal: destacar un comando ---------- */
 .term-host { position: relative; }

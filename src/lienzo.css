@@ -16,10 +16,6 @@
 .activity .act{color:var(--muted)!important}
 .side-title{font-size:15px;font-weight:600;color:var(--text)}
 .side-filter{background:var(--fill);border-color:transparent}
-.conn-tree{padding:0 8px 10px 4px}
-.conn-tree .node{border-radius:3px;height:28px}
-.conn-row .ktile{display:none}
-.conn-folder .cicon{display:none}.conn-folder .label{font-weight:550}
 .home{justify-content:flex-start!important}
 .welcome.home>*{max-width:860px}
 .hm-hero{flex-direction:column;align-items:flex-start;gap:20px}.hm-hero .logo{width:44px;height:44px}
@@ -39,7 +35,6 @@
 .cp-card:hover b{text-decoration:underline;text-underline-offset:3px}
 .cp-box{background:none;padding:0}.cp-box-head svg{display:none}.cp-box-head b{font-size:15px;font-weight:600}
 .home .waction:first-child{padding-left:0}
-.conn-folder.top{--gc:var(--ico)!important}
 
 :root.has-client .main{border-color:var(--line)!important}
 :root.has-client .tab.active{outline:0}
@@ -49,11 +44,8 @@
 .tb-key[data-bw]{color:var(--text-3)!important}
 .tb-where{font:12.5px var(--font-ui);font-variant-numeric:tabular-nums}
 .side-title,.side-section{font-size:12.5px;font-weight:550;color:var(--text-2)}
-.node,.conn-tree .node{font-size:13px;color:var(--text-2)}
-.conn-folder .label{color:var(--text)}
-.node .meta,.conn-row .cmeta{color:var(--muted);font-variant-numeric:tabular-nums}
-.cstate.never{display:none}
-.cstate{width:6px;height:6px}
+.node{font-size:13px;color:var(--text-2)}
+.node .meta{color:var(--muted);font-variant-numeric:tabular-nums}
 :root .node.selected,:root.dark .node.selected{background:var(--sel)!important;color:var(--text)}
 .tgbox{background:none!important;padding:0}
 .tb-tabs .tab{font-size:13px;font-weight:400!important}
@@ -83,16 +75,14 @@ kbd,.home kbd{font:450 12px var(--font-ui);background:none;color:var(--muted);pa
 .cp-table table{font-size:13px}
 .xbar{display:none}
 .term-banner.info{background:var(--fill)!important;color:var(--text-3)}
-.conn-row .label{color:var(--text-2)}
 .home .waction{white-space:nowrap}
 
 /* ---------- alturas de fila ---------- */
-:root.rows-compact .conn-tree .node{height:22px;font-size:12.5px}
 
 /* ---------- el árbol se aparta y vuelve por el borde ---------- */
 .sidebar{position:relative}
 .sidebar.collapsed.peek{z-index:40}
-.sidebar.collapsed.peek .side-main{display:flex;position:absolute;left:46px;top:4px;bottom:8px;width:290px;min-width:0;z-index:40;background:var(--panel)!important;border:1px solid var(--line2)!important;border-radius:4px!important;box-shadow:0 18px 50px rgba(0,0,0,.35);animation:lz-in .16s ease-out}
+.sidebar.collapsed.peek .side-main{display:flex;position:absolute;left:46px;top:4px;bottom:8px;width:min(var(--lado,var(--ancho-arbol)),45vw);min-width:0;z-index:40;background:var(--panel)!important;border:1px solid var(--line2)!important;border-radius:4px!important;box-shadow:0 18px 50px rgba(0,0,0,.35);animation:lz-in .16s ease-out}
 .sidebar.collapsed.peek.dock .side-main{position:static;box-shadow:none;border:0!important;animation:none}
 .sidebar.collapsed+.splitter{pointer-events:none}
 @keyframes lz-in{from{opacity:0;transform:translateX(-8px)}}

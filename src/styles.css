@@ -169,13 +169,13 @@ input, textarea { user-select: text; }
 .dot.on { background: var(--bien); }
 
 /* Tooltip con nombre y atajo (como en las maquetas) */
-.tooltip { position: fixed; z-index: 1000; pointer-events: none; display: flex; align-items: center; gap: 10px; padding: 6px 10px; border-radius: 3px; background: var(--flota); color: var(--texto); font-size: 12px; box-shadow: var(--sombra); white-space: nowrap; }
+.tooltip { position: fixed; z-index: 1000; pointer-events: none; display: flex; align-items: center; gap: 10px; padding: 6px 10px; border-radius: 3px; background: var(--flota); color: var(--texto); font-size: 12px; box-shadow: var(--sombra); white-space: pre; max-width: min(560px, 90vw); }
 .tooltip .kbd { color: var(--texto-3); }
 
 /* ---------- cuerpo ---------- */
 .body { flex-grow: 1; display: flex; min-height: 0; }
 .sidebar { flex: none; background: var(--bg-chrome); border-right: 1px solid var(--border); display: flex; min-height: 0; }
-.side-main { width: var(--sidebar-w, 248px); display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--border); }
+.side-main { display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--border); }
 .sidebar.collapsed .side-main { display: none; }
 /* Barra de actividad (iconos) */
 .activity { flex: none; width: 44px; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 0; }
@@ -612,13 +612,7 @@ body.col-resize, body.col-resize * { cursor: col-resize !important; user-select:
 .side-action { margin: 0 10px 8px; }
 
 /* Conexiones */
-.conn-row { padding-left: 10px; margin: 0 8px; cursor: pointer; }
-.conn-row .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--border-strong); flex: none; }
-.conn-row .dot.on { background: var(--ok); }
-.conn-row .label { display: flex; flex-direction: column; line-height: 1.2; }
-.conn-row { height: 38px; }
 .row-actions { display: none; gap: 2px; }
-.conn-row:hover .row-actions, .conn-row:focus-within .row-actions { display: flex; }
 
 /* Buscar en la carpeta */
 .fs-form { padding: 0 10px 8px; display: flex; flex-direction: column; gap: 6px; }
@@ -773,11 +767,6 @@ body.focus-mode .cm-editor .cm-gutters { opacity: 0.35; }
 ::selection { background: rgba(10, 95, 204, 0.28); }
 
 /* Árbol de conexiones */
-.conn-tree { padding: 0 8px 10px; }
-.conn-tree .node { padding-right: 6px; }
-.conn-folder { font-weight: 500; }
-.conn-folder.drop, .conn-tree.drop { box-shadow: inset 0 0 0 2px var(--accent); background: var(--accent-soft); }
-.conn-row.selected { background: var(--accent-soft); }
 .cicon { width: 20px; height: 20px; flex: none; border-radius: 3px; display: grid; place-items: center; color: var(--muted); position: relative; }
 .cicon svg { width: 14px; height: 14px; }
 .cicon.folder { color: var(--accent); background: transparent; }
@@ -1085,17 +1074,6 @@ body.term-full .body { padding: 0; }
 .filter-wrap .only-btn:hover { opacity: 1; }
 .filter-wrap .only-btn.on { opacity: 1; color: var(--accent); }
 .filter-wrap .kbd-hint { position: absolute; right: 7px; top: 50%; transform: translateY(-50%); font-size: 10.5px; color: var(--muted); border: 1px solid var(--border); border-radius: 3px; padding: 1px 5px; pointer-events: none; }
-.conn-row { height: 30px; }
-.conn-row .label { display: flex; flex-direction: row; align-items: center; gap: 6px; line-height: normal; }
-.conn-row .label { flex: 1 1 auto; min-width: 0; }
-.conn-row .cmeta { font: 11.5px var(--font-mono); color: var(--muted); white-space: nowrap; flex: 0 100 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; margin-left: 6px; }
-.conn-row .dot.on { width: 6px; height: 6px; }
-.conn-row:hover .cmeta, .conn-row:focus-within .cmeta { display: none; }
-.conn-section { display: flex; align-items: center; gap: 6px; height: 26px; margin: 6px 8px 2px; padding: 0 6px; border-radius: 3px; font-size: 11px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); cursor: default; }
-.conn-section:hover { background: var(--bg-hover); color: var(--text-3); }
-.conn-section .chev { width: 12px; display: grid; place-items: center; }
-.conn-section .lock { display: grid; place-items: center; }
-.conn-section .meta { margin-left: auto; font-weight: 500; }
 .side-note.err { color: var(--danger); }
 .vault-ask { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 8px; font-size: 13px; line-height: 1.45; }
 /* Abrir varias */
@@ -1106,13 +1084,9 @@ body.term-full .body { padding: 0; }
 .pick-row .meta { font: 11.5px var(--font-mono); color: var(--muted); }
 .pick-row.opt { padding-left: 2px; color: var(--text-3); }
 .muted { color: var(--muted); }
-.side-main { width: var(--sidebar-w, 290px); }
 /* El fondo de la terminal es el mismo que el de xterm (sin marco de otro color). */
-:root:not(.dark) .conn-row.selected { color: var(--text); }
-:root:not(.dark) .conn-row.selected .meta, :root:not(.dark) .conn-row.selected .cmeta { color: var(--muted); }
 
 /* 1.6.1: las filas de conexión reciben el foco (Supr) sin marco del navegador */
-.conn-row:focus { outline: none; }
 
 /* ---------- 1.7 ---------- */
 /* Llave de Bitwarden: color según el estado. */
@@ -1263,18 +1237,11 @@ body.term-full .main:focus-within { border-color: transparent; }
 .tree { padding: 0 0 8px; }
 .node { height: 24px; border-radius: 0; gap: 5px; padding-right: 10px; font-size: 13px; }
 .node .label { font-weight: 400; }
-.conn-folder { font-weight: 400; }
-.conn-row, .conn-row.node { height: 24px; margin: 0; padding-left: 0; }
-.conn-row .label { gap: 4px; }
-.conn-row .cmeta { font: 12px var(--font-ui); color: var(--muted); margin-left: 4px; }
-.conn-row:hover .cmeta, .conn-row:focus-within .cmeta { display: inline; }
-.conn-row .row-actions { display: none !important; }
 :root .node.selected, :root.dark .node.selected { background: var(--sel-row-dim); color: var(--text); }
-.tree:focus-within .node.selected, .conn-tree:focus-within .node.selected { background: var(--sel-row); }
+.tree:focus-within .node.selected { background: var(--sel-row); }
 :root.dark .node.selected .meta, :root.dark .node.selected .cmeta { color: var(--texto-3); }
 .node .chev { width: 16px; height: 16px; }
 .node .chev svg { width: 11px; height: 11px; }
-.conn-section { height: 24px; margin: 4px 0 0; border-radius: 0; padding: 0 8px; font-size: 12px; font-weight: 600; letter-spacing: 0; text-transform: none; color: var(--text-3); }
 .node .meta { font-size: 11.5px; }
 .cicon { width: 16px; height: 16px; border-radius: 0; background: transparent !important; }
 .cicon svg { width: 16px; height: 16px; }
@@ -1289,11 +1256,6 @@ body.term-full .main:focus-within { border-color: transparent; }
 .node .indent i::after { content: ""; position: absolute; left: 7px; top: 0; bottom: 0; width: 1px; background: var(--border); }
 .tree:not(:hover) .node .indent i::after { background: transparent; }
 /* Estado en el árbol: verde conectada, rojo si falló la última vez, gris si no se ha usado nunca. */
-.cstate { width: 7px; height: 7px; border-radius: 50%; flex: none; margin-left: auto; }
-.cstate.on { background: var(--bien); }
-.cstate.fail { background: var(--mal); }
-.cstate.never { background: transparent; box-shadow: inset 0 0 0 1.2px var(--linea-fuerte); }
-:root:not(.dark) .cstate.never { box-shadow: inset 0 0 0 1.2px var(--linea-fuerte); }
 
 /* Iconos de archivo y carpeta (estilo JetBrains). */
 .ficon { position: relative; width: 16px; height: 16px; flex: none; display: inline-block; color: var(--texto-3); }
@@ -1503,7 +1465,6 @@ body.dnd-active.dnd-no, body.dnd-active.dnd-no * { cursor: no-drop !important; }
 
 /* ---------- 2.0: ventana pequeña ---------- */
 /* El árbol no se come la ventana: como mucho un 30 % del ancho (antes 41 % a 800 px). */
-@media (max-width: 1100px) { .side-main { width: min(var(--sidebar-w, 290px), 30vw); min-width: 200px; } }
 /* Lo menos importante de la cabecera se esconde antes que las pestañas y los menús. */
 @media (max-width: 1000px) { .tb-where { display: none; } }
 /* Menús y ventanas nunca más altos que la ventana. */
@@ -1538,8 +1499,6 @@ body.dnd-active.dnd-no, body.dnd-active.dnd-no * { cursor: no-drop !important; }
 .s-ic svg { width: 13px; height: 13px; }
 
 /* 2.0: árbol con cabeceras fijas (el cliente actual queda arriba al desplazar) */
-.conn-folder.top { position: sticky; top: 0; z-index: 2; background: var(--bg-chrome); }
-.conn-folder.top .meta { font-size: 11px; }
 
 /* 2.0: modo claro según la especificación (marco #F2F3F5, paneles blancos, texto #1E1F22, selección #D5E1FF) */
 :root:not(.dark) {

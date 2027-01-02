@@ -11,7 +11,7 @@ import { writeClip } from "./clip";
 import { connMenuFor, connState, openConn } from "./connections";
 import { addressOf, editable, editInPlace, linkEntry, saveAddress, saveUser } from "./connedit";
 import { failReason, lastUsed, whenText } from "./connstate";
-import { connKind, connTile, KIND_LABEL } from "./conntype";
+import { connKind, connTile, KIND_LABEL, kindSvg } from "./conntype";
 import { deviceType, DEVICE_LABEL } from "./fileicon";
 import { stripClient } from "./group";
 import { I } from "./icons";
@@ -53,26 +53,26 @@ export function leaveSoon() {
 }
 
 /** Al abrir una conexión el ratón sigue en su fila: la ficha taparía la pestaña. */
-let opened = { id: "", at: 0 };
-export function justOpened(id: string) {
+let opened = { ids: [] as string[], at: 0 };
+export function justOpened(...ids: string[]) {
   hideCard();
-  opened = { id, at: Date.now() };
+  opened = { ids, at: Date.now() };
 }
 
-export function scheduleCard(row: HTMLElement, c: Conn, menu: Menu) {
-  if (pinned || (opened.id === c.id && Date.now() - opened.at < 6000)) return;
+export function scheduleCard(row: HTMLElement, c: Conn, menu: Menu, all: Conn[] = [c]) {
+  if (pinned || (opened.ids.includes(c.id) && Date.now() - opened.at < 6000)) return;
   hideCard();
   timer = window.setTimeout(() => {
-    if (row.isConnected && row.matches(":hover") && !covered()) show(row.getBoundingClientRect(), c, menu, false);
+    if (row.isConnected && row.matches(":hover") && !covered()) show(row.getBoundingClientRect(), c, menu, false, all);
   }, 550);
 }
 
 /** Un clic: se espera un momento por si es el primero de un doble clic. */
-export function pinSoon(row: HTMLElement, c: Conn, menu: Menu) {
+export function pinSoon(row: HTMLElement, c: Conn, menu: Menu, all: Conn[] = [c]) {
   clearTimeout(timer);
   // El árbol se puede repintar mientras tanto: se guarda dónde estaba la fila.
   const at = row.getBoundingClientRect();
-  timer = window.setTimeout(() => show(at, c, menu, true), 200);
+  timer = window.setTimeout(() => show(at, c, menu, true, all), 200);
 }
 
 /** Ficha fija en el centro (desde el buscador). */
@@ -133,7 +133,8 @@ export function secretCell(c: Conn, changed: () => void): HTMLElement {
   return h("span.cc-secret", null, val, eye, cp);
 }
 
-function show(at: DOMRect | null, c0: Conn, menu: Menu, pin: boolean) {
+/** `all`: las conexiones de su equipo; la ficha enseña una y deja pasar a las otras. */
+function show(at: DOMRect | null, c0: Conn, menu: Menu, pin: boolean, all: Conn[] = [c0]) {
   hideCard();
   const el = h(`div.conn-card${pin ? ".pinned" : ""}`, { role: "dialog", onmouseleave: () => leaveSoon() });
   cardEl = el;
@@ -144,7 +145,14 @@ function show(at: DOMRect | null, c0: Conn, menu: Menu, pin: boolean) {
     if (!c) return hideCard();
     el.setAttribute("aria-label", `Ficha de ${displayName(c.name)}`);
     clear(el);
-    el.append(...body(c, menu, draw).filter((x): x is HTMLElement => !!x));
+    el.append(...body(c, c0 === all[0] && all.length === 1 ? menu : (x, y) => connMenuFor(c, x, y), draw).filter((x): x is HTMLElement => !!x));
+    if (all.length > 1) el.querySelector(".cc-head")?.after(h("div.cc-tabs", { role: "group", "aria-label": "Accesos del equipo" }, ...all.map((x) => {
+      const same = all.filter((y) => y.protocol === x.protocol).length > 1;
+      const b = h(`button.cc-tab.k-${connKind(x)}`, { type: "button", "aria-pressed": String(x.id === c.id), onclick: () => { c0 = x; draw(); } });
+      b.innerHTML = kindSvg(connKind(x));
+      b.append(h("span", null, `${({ ssh: "SSH", rdp: "Windows", web: "Web", sql: "SQL" } as Record<string, string>)[x.protocol] || ""}${same ? ` · ${x.user || "sin usuario"}` : ""}`));
+      return b;
+    })));
   };
   draw();
   if (!el.childNodes.length) return;
