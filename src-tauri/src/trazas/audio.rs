@@ -48,8 +48,39 @@ fn ulaw(b: u8) -> i16 {
     }
 }
 
+/// Lo fuerte que suena cada byte, de 0 a 32.767.
+const fn loudness(mu: bool) -> [u16; 256] {
+    let mut t = [0u16; 256];
+    let mut i = 0;
+    while i < 256 {
+        let b = if mu { !(i as u8) } else { i as u8 ^ 0x55 };
+        let (exp, man) = (b as u32 >> 4 & 7, b as u32 & 15);
+        let v = if mu {
+            (((man << 3) + 0x84) << exp) - 0x84
+        } else if exp == 0 {
+            (man << 4) + 8
+        } else {
+            ((man << 4) + 0x108) << (exp - 1)
+        };
+        #[allow(clippy::indexing_slicing)]
+        {
+            t[i] = v as u16;
+        }
+        i += 1;
+    }
+    t
+}
+static ULAW: [u16; 256] = loudness(true);
+static ALAW: [u16; 256] = loudness(false);
+
+/// Lo más fuerte que suena un trozo de G.711, de 0 a 32.767.
+pub fn peak(data: &[u8], mu: bool) -> u16 {
+    let t = if mu { &ULAW } else { &ALAW };
+    data.iter().filter_map(|b| t.get(usize::from(*b))).copied().max().unwrap_or(0)
+}
+
 /// Lo que lleva el paquete RTP, sin cabeceras ni relleno.
-fn payload(b: &[u8]) -> Option<&[u8]> {
+pub fn payload(b: &[u8]) -> Option<&[u8]> {
     let first = *b.first()?;
     let mut at = 12 + usize::from(first & 15) * 4;
     if first & 0x10 != 0 {
@@ -161,4 +192,17 @@ pub fn wav(s: &Sound) -> Vec<u8> {
         o.extend(y.to_le_bytes());
     }
     o
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn loudness_matches_the_decoder() {
+        for b in 0..=255u8 {
+            assert_eq!(i32::from(peak(&[b], false)), i32::from(alaw(b)).abs());
+            assert_eq!(i32::from(peak(&[b], true)), i32::from(ulaw(b)).abs());
+        }
+    }
 }

@@ -1,7 +1,9 @@
 //! Reglas genéricas, para cualquier fabricante. Cada una mira primero si la
 //! captura podía ver lo que falta: si no, el hallazgo no es concluyente.
 
-use super::hechos::{Call, Capture, DeafMap, Msg, Side, Tx};
+mod cierre;
+
+use super::hechos::{self, last_final, secs, Call, Capture, DeafMap, Heard, Msg, Side, Tx};
 use super::rtp::{Stream, JITTER_BAD, JITTER_WARN};
 use super::textos;
 use super::tipos::*;
@@ -41,6 +43,8 @@ fn finding(code: &str, level: Level, title: String, explanation: String, check: 
         messages: Vec::new(),
         parent: String::new(),
         probe: None,
+        at: None,
+        absent: None,
     }
 }
 
@@ -53,23 +57,33 @@ impl New<'_> {
         p.dedup();
         p.truncate(MAX_PROOF);
         f.messages = m;
+        // Lo último que lo prueba es cuando pasa, salvo que la regla diga otra cosa.
+        let when = at.last().and_then(|i| self.call.msg(self.cap, *i)).map(|m| m.ts - self.call.start(self.cap));
+        f.at = f.at.or(when);
         f.messages.truncate(MAX_PROOF);
         f.frames = p;
         self.out.push(f);
+    }
+    /// El último hallazgo pasa en ese momento.
+    fn moment(&mut self, ts: f64) {
+        let start = self.call.start(self.cap);
+        if let Some(f) = self.out.last_mut() {
+            f.at = Some(ts - start);
+        }
+    }
+    /// Al último hallazgo le falta un mensaje detrás del que está en `after`.
+    fn absent(&mut self, after: usize, way: Option<(IpAddr, IpAddr)>, label: &str) {
+        if let Some(f) = self.out.last_mut() {
+            let (src, dst) = way.map(|w| (w.0.to_string(), w.1.to_string())).unwrap_or_default();
+            let label = if f.conclusive { format!("Aquí falta {label}") } else { format!("No se ve {label}") };
+            f.absent = Some(Absent { after: after as u32 + 1, src, dst, label });
+        }
     }
     /// No hay datos para saberlo: qué falta y dónde capturar.
     fn unsure(&mut self, code: &str, title: &str, explanation: String, check: &[&str], at: &[usize], frames: &[u32]) {
         let mut f = finding(code, Level::Info, title.into(), explanation, check, false);
         f.conclusive = false;
         self.add(f, at, frames);
-    }
-}
-
-fn secs(s: f64) -> String {
-    if s < 10.0 {
-        format!("{s:.1} s").replace('.', ",")
-    } else {
-        format!("{s:.0} s")
     }
 }
 
@@ -88,6 +102,9 @@ pub fn call(cap: &Capture, calls: &[Call], deaf: &DeafMap, i: usize) -> Vec<Find
     if c.is_call && !c.one_sided {
         audio(&mut n);
         quality(&mut n);
+        cierre::cancelled(&mut n);
+        cierre::rings_forever(&mut n);
+        cierre::bad_end(&mut n);
     } else if c.one_sided {
         n.unsure(
             "SOLO_UN_LADO",
@@ -98,13 +115,17 @@ pub fn call(cap: &Capture, calls: &[Call], deaf: &DeafMap, i: usize) -> Vec<Find
             &[],
         );
     }
+    cierre::unproven(&mut n);
     arrange(n.out)
 }
 
 /// Lo principal arriba; lo que puede venir de otro hallazgo, colgando de él.
 fn arrange(mut v: Vec<Finding>) -> Vec<Finding> {
     if v.iter().any(|f| f.code == "ACK_PERDIDO" && f.level == Level::Problema) {
-        for f in v.iter_mut().filter(|f| matches!(f.code.as_str(), "SIN_AUDIO" | "AUDIO_UN_SENTIDO" | "AUDIO_SE_CORTA" | "CORTE_SIN_ACK")) {
+        for f in v
+            .iter_mut()
+            .filter(|f| matches!(f.code.as_str(), "SIN_AUDIO" | "AUDIO_UN_SENTIDO" | "AUDIO_SE_CORTA" | "AUDIO_MUDO" | "LLAMADA_CORTA" | "CORTE_SIN_ACK"))
+        {
             f.parent = "ACK_PERDIDO".into();
         }
     }
@@ -115,10 +136,12 @@ fn arrange(mut v: Vec<Finding>) -> Vec<Finding> {
         "ACK_PERDIDO" => 1,
         "AUTENTICACION" => 2,
         x if x.starts_with("SIP_") => 3,
-        "SIN_AUDIO" => 4,
-        "AUDIO_UN_SENTIDO" => 5,
-        "AUDIO_SE_CORTA" => 6,
-        _ => 7,
+        "CORTE_CON_MOTIVO" => 4,
+        "SIN_AUDIO" => 5,
+        "AUDIO_UN_SENTIDO" => 6,
+        "AUDIO_SE_CORTA" => 7,
+        "AUDIO_MUDO" => 8,
+        _ => 9,
     };
     v.sort_by_key(|f| (!f.parent.is_empty(), !f.conclusive, std::cmp::Reverse(f.level), order(f)));
     v
@@ -239,6 +262,7 @@ fn no_answer(n: &mut New) {
                     true,
                 );
                 n.add(f, &[t.reqs.as_slice(), t.resps.as_slice()].concat(), &[]);
+                n.absent(t.resps.last().copied().unwrap_or(0), Some((m.dst.ip(), m.src.ip())), "la respuesta definitiva");
             }
             continue;
         }
@@ -246,6 +270,7 @@ fn no_answer(n: &mut New) {
         if c.txs.iter().any(|o| o.cseq == t.cseq && o.method == t.method && !o.resps.is_empty()) {
             continue;
         }
+        let before = n.out.len();
         let tries = tries(c, t);
         let size = size_note(cap, n.calls, m);
         let last = t.reqs.last().and_then(|i| c.msg(cap, *i)).map_or(m.ts, |m| m.ts);
@@ -333,6 +358,10 @@ fn no_answer(n: &mut New) {
                 &t.reqs,
                 &[],
             );
+        }
+        if n.out.len() > before {
+            n.moment(m.ts);
+            n.absent(t.reqs.last().copied().unwrap_or(0), Some((m.dst.ip(), m.src.ip())), "la respuesta");
         }
     }
 }
@@ -441,18 +470,11 @@ fn onward(n: &New, by: IpAddr, when: f64) -> Option<Onward> {
 /// Lo que el equipo añade al error, traducido si es una causa Q.850.
 fn reason(m: &Msg) -> String {
     let raw = &m.sip.reason;
-    let low = raw.to_ascii_lowercase();
-    let code = low.split_once("q.850").and_then(|x| x.1.split_once("cause=")).map(|x| x.1.chars().take_while(|c| c.is_ascii_digit()).collect::<String>());
-    match code.and_then(|c| c.parse().ok()).and_then(|c| Some((c, textos::cause(c)?))) {
+    match m.sip.cause().and_then(|c| Some((c, textos::cause(c)?))) {
         Some((c, text)) => format!(" Motivo que da: {text} (causa Q.850 {c})."),
         None if raw.is_empty() => String::new(),
         None => format!(" El equipo añade: «{raw}»."),
     }
-}
-
-/// Última respuesta definitiva de una petición: código y mensaje.
-fn last_final(cap: &Capture, c: &Call, t: &Tx) -> Option<(u16, usize)> {
-    t.resps.iter().filter_map(|r| Some((c.msg(cap, *r)?.sip.code()?, *r))).rfind(|x| x.0 >= 200)
 }
 
 fn errors(n: &mut New) {
@@ -502,12 +524,25 @@ fn errors(n: &mut New) {
         let network = matches!(code, 408 | 480 | 500..=599);
         let silent = network && more.as_ref().is_some_and(|o| o.silent);
         let rang = t.resps.iter().filter_map(|r| c.msg(cap, *r)).find(|r| r.sip.code() == Some(180) && r.src == m.src).map(|r| m.ts - r.ts);
-        let rang = rang.filter(|_| matches!(code, 486 | 600 | 603) && t.method == "INVITE");
+        let rang = rang.filter(|_| matches!(code, 408 | 480 | 486 | 600 | 603) && t.method == "INVITE");
+        // Sonó y nadie lo cogió: es un resultado, no una avería, salvo que diga otra cosa.
+        let nobody = rang.is_some() && !t.inside && matches!(code, 408 | 480) && m.sip.cause().is_none_or(|x| !hechos::BAD_CAUSES.contains(&x) && x != 27);
+        if nobody {
+            level = Level::Info;
+        }
         let (title, what) = match (silent, rang) {
             (true, _) => ("El siguiente equipo no contesta", String::new()),
             (_, Some(s)) => (
-                if code == 603 { "Sonó y se rechazó" } else { "Sonó y después dio ocupado" },
-                format!("Sonó {} antes de responder esto: la llamada llegó bien hasta ahí. Suele ser que la rechazan en el terminal. ", secs(s)),
+                match code {
+                    603 => "Sonó y se rechazó",
+                    408 | 480 => "Sonó y nadie contestó",
+                    _ => "Sonó y después dio ocupado",
+                },
+                format!(
+                    "Sonó {} antes de responder esto: la llamada llegó bien hasta ahí.{} ",
+                    secs(s),
+                    if nobody { "" } else { " Suele ser que la rechazan en el terminal." }
+                ),
             ),
             _ => (x.title, format!("{} ", x.what)),
         };
@@ -520,7 +555,9 @@ fn errors(n: &mut New) {
             x.escalate && level == Level::Problema,
         );
         let mut frames = Vec::new();
-        if rang.is_some() {
+        if nobody {
+            f.check.clear();
+        } else if rang.is_some() {
             f.check = vec![
                 format!("Si alguien rechazó la llamada en el terminal que hay detrás de {}", m.src.ip()),
                 "Si nadie la rechazó: desvíos, «no molestar» y cobertura o batería si es inalámbrico".into(),
@@ -582,6 +619,7 @@ fn login(n: &mut New) {
                     false,
                 );
                 n.add(f, &[at], &[]);
+                n.absent(at, Some((req.src.ip(), ask.src.ip())), &format!("el {} con la contraseña", t.method));
             } else {
                 n.unsure(
                     "AUTENTICACION",
@@ -635,6 +673,10 @@ fn lost_ack(n: &mut New) {
                 true,
             );
             n.add(f, &proof, &[]);
+            n.moment(ok.ts);
+            if !seen {
+                n.absent(first, Some((ok.dst.ip(), ok.src.ip())), "el ACK");
+            }
             // Sin ACK, el protocolo manda rendirse a los 32 s.
             if let Some((end, at, side)) = c.bye {
                 if side == Side::Callee && (28.0..=40.0).contains(&(end - ok.ts)) {
@@ -695,8 +737,11 @@ fn audio(n: &mut New) {
     let (cap, c) = (n.cap, n.call);
     let Some((from, ok)) = c.answer else { return };
     let to = c.end(cap);
-    if c.fax || to - from < MIN_TALK {
+    if c.fax {
         return;
+    }
+    if to - from < MIN_TALK {
+        return cierre::short(n, from, to, ok);
     }
     let sides = [Side::Caller, Side::Callee];
     if !c.sdp_seen {
@@ -727,12 +772,18 @@ fn audio(n: &mut New) {
         ),
         _ => {}
     }
+    cierre::left_open(n);
+    cierre::mute(n);
+    cierre::other_codec(n);
+    cierre::private_ip(n);
 }
 
 fn no_audio(n: &mut New, from: f64, to: f64, ok: usize) {
     let (cap, c) = (n.cap, n.call);
     let ends: Vec<_> = c.ends.iter().flatten().map(|e| e.addr).collect();
     let text = format!("La llamada duró {} contestada y no se ve ningún paquete de audio en ningún sentido.", secs(to - from));
+    // Con un SDP a medias no se sabe a dónde iba el audio.
+    let partial = c.msgs.iter().filter_map(|i| cap.msgs.get(*i)).any(|m| m.cut && m.sip.method == "INVITE");
     if let Some((addr, frame)) = ends.iter().find_map(|a| Some((a, *cap.refused.get(a)?))) {
         let f = finding(
             "SIN_AUDIO",
@@ -746,7 +797,7 @@ fn no_audio(n: &mut New, from: f64, to: f64, ok: usize) {
     }
     let has = |ip: IpAddr| ends.iter().any(|a| a.ip() == ip);
     // Audio de otras llamadas de estos equipos: el punto de captura sí lo ve.
-    if let Some(s) = cap.streams.iter().find(|s| has(s.src.ip()) || has(s.dst.ip())) {
+    if let Some(s) = cap.streams.iter().find(|s| !partial && (has(s.src.ip()) || has(s.dst.ip()))) {
         let f = finding(
             "SIN_AUDIO",
             Level::Problema,
@@ -763,7 +814,11 @@ fn no_audio(n: &mut New, from: f64, to: f64, ok: usize) {
     n.unsure(
         "SIN_AUDIO",
         "No se ve el audio de la llamada",
-        format!("{text} Tampoco se ve audio de estos equipos en otras llamadas: puede que no pase por donde se capturó."),
+        if partial {
+            format!("{text} La captura solo guardó el principio de alguno de sus mensajes, así que no se sabe bien a dónde iba.")
+        } else {
+            format!("{text} Tampoco se ve audio de estos equipos en otras llamadas: puede que no pase por donde se capturó.")
+        },
         &["Capturar en uno de los equipos que mandan el audio", "Quitar el filtro por puerto 5060 al capturar"],
         &[ok],
         &[],
@@ -832,7 +887,8 @@ fn stops(n: &mut New, from: f64, to: f64) {
             &["Si los usuarios notaron el corte a esa hora", "Cortes o cambios de ruta en la red entre los dos equipos"],
             true,
         );
-        return n.add(f, &c.bye.map(|b| vec![b.1]).unwrap_or_default(), &[a.last_frame, b.last_frame]);
+        n.add(f, &c.bye.map(|b| vec![b.1]).unwrap_or_default(), &[a.last_frame, b.last_frame]);
+        return n.moment(a.last.max(b.last));
     }
     for (side, s, gone, other) in [(Side::Caller, a, ma, b), (Side::Callee, b, mb, a)] {
         if gone < STOP_WARN || other.last - s.last < STOP_WARN - 1.0 {
@@ -848,6 +904,7 @@ fn stops(n: &mut New, from: f64, to: f64) {
             true,
         );
         n.add(f, &[], &[s.last_frame, other.last_frame]);
+        n.moment(s.last);
     }
 }
 
@@ -919,7 +976,7 @@ pub fn checks(cap: &Capture, c: &Call, f: &[Finding]) -> Vec<Check> {
         Some(x) if x.conclusive => Seen::Bad,
         Some(_) => Seen::Unknown,
     };
-    let signal = bad(&["SIN_RESPUESTA", "AUTENTICACION", "ACK_PERDIDO", "SIP_", "SOLO_UN_LADO"]);
+    let signal = bad(&["SIN_RESPUESTA", "AUTENTICACION", "ACK_PERDIDO", "SIP_", "SOLO_UN_LADO", "CANCELADA_SIN_SONAR", "SIN_FINAL", "CORTE_CON_MOTIVO"]);
     let mut out = vec![Check {
         label: "Señalización".into(),
         state: if c.late && signal.is_none() { Seen::Unknown } else { state(signal) },
@@ -937,7 +994,15 @@ pub fn checks(cap: &Capture, c: &Call, f: &[Finding]) -> Vec<Check> {
             (0, Some(g)) => (state(Some(g)), if g.conclusive { "No llega".into() } else { "No se ve en esta captura".to_string() }),
             (0, None) => (Seen::Unknown, "No se ve en esta captura".into()),
             _ if stopped => (Seen::Bad, "Se corta antes del final".into()),
-            _ => (Seen::Ok, "Se ve".into()),
+            _ if c.answer.is_none() => (Seen::Ok, "Se ve".into()),
+            _ => match c.hears(cap, side) {
+                Heard::Sound => (Seen::Ok, "Llega y suena".into()),
+                Heard::Mute(t) if t >= MIN_TALK - 0.5 => (Seen::Bad, "Llega, pero es todo silencio".into()),
+                Heard::Mute(_) | Heard::Nothing => (Seen::Unknown, "Llega muy poco para saber si suena".into()),
+                Heard::Faint => (Seen::Unknown, "Llega, pero apenas suena".into()),
+                Heard::Noise => (Seen::Unknown, "Solo manda ruido de confort".into()),
+                Heard::Unknown(why) => (Seen::Unknown, format!("Llega, pero no se sabe si suena: {why}")),
+            },
         };
         out.push(Check { label: format!("Audio del {}", side.name()), state, detail });
     }
@@ -948,6 +1013,61 @@ pub fn checks(cap: &Capture, c: &Call, f: &[Finding]) -> Vec<Check> {
         state: if enough { state(q) } else { Seen::Unknown },
         detail: if enough { String::new() } else { "Pocos paquetes de audio".into() },
     });
+    out
+}
+
+// ---------- lo que se repite ----------
+
+/// Qué les pasa a varias llamadas, sin los números de cada una. `who`: el equipo.
+fn common(code: &str, title: &str, who: &str) -> String {
+    match code {
+        "SIN_RESPUESTA" => format!("sin respuesta de {who}"),
+        "RESPUESTA_NO_LLEGA" => "a las que no les llega la respuesta".into(),
+        "AUTENTICACION" => format!("con un problema de contraseña en {who}"),
+        "ACK_PERDIDO" => format!("en las que {who} no recibe el ACK"),
+        "CANCELADA_SIN_SONAR" => format!("canceladas sin que {who} las haga sonar"),
+        "SIN_FINAL" => "que suenan y se quedan sin final".into(),
+        "CORTE_CON_MOTIVO" => format!("{} ({who})", title.replacen("Se cortó", "cortadas", 1)),
+        "LLAMADA_CORTA" => "muy cortas y sin audio".into(),
+        "SIN_AUDIO" => "sin audio".into(),
+        "AUDIO_UN_SENTIDO" => "con audio en un solo sentido".into(),
+        "AUDIO_SE_CORTA" => "en las que se corta el audio".into(),
+        "AUDIO_MUDO" => "con audio en silencio".into(),
+        "CODEC_DISTINTO" => "con un códec que no se acordó".into(),
+        "IP_PRIVADA" => "con una IP privada en el SDP".into(),
+        "PERDIDA" => "con pérdida de paquetes de audio".into(),
+        "JITTER" => "con jitter en el audio".into(),
+        x => match x.strip_prefix("SIP_") {
+            Some(n) => format!("con {n} desde {who}"),
+            None => title.to_lowercase(),
+        },
+    }
+}
+
+/// Las llamadas que fallan por lo mismo y en el mismo equipo, dichas una vez.
+pub fn causes(cap: &Capture, calls: &[Call], findings: &[Vec<Finding>]) -> Vec<Cause> {
+    let mut by: BTreeMap<String, (Level, Vec<u32>)> = BTreeMap::new();
+    for (i, (c, f)) in calls.iter().zip(findings).enumerate().filter(|(_, (c, _))| c.is_call) {
+        let Some(f) = f.first().filter(|f| f.conclusive && f.level > Level::Info) else { continue };
+        let msg = |n: Option<&u32>| n.and_then(|n| c.msg(cap, (*n as usize).checked_sub(1)?));
+        let who = match f.code.as_str() {
+            // A quien se le preguntó y no contesta.
+            "SIN_RESPUESTA" | "CANCELADA_SIN_SONAR" => msg(f.messages.first()).map(|m| m.dst.ip()),
+            "ACK_PERDIDO" => msg(f.messages.first()).map(|m| m.src.ip()),
+            _ => msg(f.messages.last()).map(|m| m.src.ip()),
+        };
+        let text = common(&f.code, &f.title, &who.map(|w| w.to_string()).unwrap_or_default());
+        let e = by.entry(text).or_insert((f.level, Vec::new()));
+        e.0 = e.0.max(f.level);
+        e.1.push(i as u32);
+    }
+    let mut out: Vec<Cause> = by
+        .into_iter()
+        .filter(|(_, v)| v.1.len() > 1)
+        .map(|(text, (level, calls))| Cause { text: format!("{} llamadas {text}", calls.len()), level, calls })
+        .collect();
+    out.sort_by_key(|c| (std::cmp::Reverse(c.calls.len()), std::cmp::Reverse(c.level)));
+    out.truncate(20);
     out
 }
 
@@ -1046,6 +1166,22 @@ pub fn capture(cap: &Capture, calls: &[Call], deaf: &DeafMap) -> Vec<Finding> {
     if cap.corrupt > 0 {
         warn("CORRUPTOS", Level::Info, "Paquetes que no se entienden", format!("Se han saltado {} que están mal formados.", cap.corrupt), &[]);
     }
+    if !cap.unreadable.is_empty() {
+        let n = cap.unreadable.len();
+        let mut f = finding(
+            "INVITE_ILEGIBLE",
+            Level::Aviso,
+            format!("{n} INVITE que no se {} podido leer", if n == 1 { "ha" } else { "han" }),
+            "Están cortados o mal formados, y esas llamadas no salen en la lista.".into(),
+            &["Capturar con los paquetes enteros (tcpdump -s 0)", "Verlos en «Avanzado»"],
+            false,
+        );
+        f.frames = cap.unreadable.values().copied().collect();
+        f.frames.sort_unstable();
+        f.frames.truncate(MAX_PROOF);
+        out.push(f);
+    }
+    let mut warn = |code: &str, level, title: &str, text: String, check: &[&str]| out.push(finding(code, level, title.into(), text, check, false));
     if cap.stats.cut > 0 && cap.stats.cut * 20 > cap.stats.ip {
         warn(
             "RECORTADOS",

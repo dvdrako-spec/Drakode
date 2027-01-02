@@ -4,6 +4,9 @@ use super::{analyze_reader, captura::Reader, Fallo, Query, Trace};
 use std::io::Write;
 use std::sync::atomic::AtomicBool;
 
+mod reparto;
+mod resultado;
+
 fn read(b: Vec<u8>) -> Result<Trace, Fallo> {
     let size = b.len() as u64;
     analyze_reader(Reader::new(Box::new(std::io::Cursor::new(b)), size)?, &AtomicBool::new(false), |_| {})
@@ -39,26 +42,29 @@ fn check_all(t: &Trace, how: &str) {
     let want: [(&str, &[&str], Verdict, &str); 21] = [
         ("ok-1", &[], Ok, "Contestada"),
         ("oneway-1", &["AUDIO_UN_SENTIDO"], Problema, "Contestada"),
-        // Silencio, IP privada y códec: sus reglas llegan en la segunda entrega.
-        ("silence-1", &[], Ok, "Contestada"),
-        ("busy-1", &["SIP_486"], Aviso, "No establecida"),
-        ("503-1", &["SIP_503"], Problema, "No establecida"),
-        ("404-1", &["SIP_404"], Problema, "No establecida"),
+        // Un lado entero en silencio se demuestra, pero puede ser un micrófono apagado.
+        ("silence-1", &["AUDIO_MUDO"], Aviso, "Contestada"),
+        ("busy-1", &["SIP_486"], Aviso, "Ocupada"),
+        ("503-1", &["SIP_503"], Problema, "Error 503"),
+        ("404-1", &["SIP_404"], Problema, "Error 404"),
         ("noresp-1", &["SIN_RESPUESTA"], Problema, "Sin respuesta"),
         ("noack-1", &["ACK_PERDIDO", "SIN_AUDIO"], Problema, "Contestada"),
+        // Anuncia una IP privada, pero el audio llega y suena en los dos sentidos.
         ("nat-1", &[], Ok, "Contestada"),
         ("loss-1", &["PERDIDA"], Problema, "Contestada"),
         ("jitter-1", &["JITTER"], Aviso, "Contestada"),
         ("jitter-2", &["JITTER"], Problema, "Contestada"),
         ("burst-1", &["PERDIDA"], Aviso, "Contestada"),
-        ("codec-1", &[], Ok, "Contestada"),
+        // Se demuestra que llega otro códec, no que deje de oírse.
+        ("codec-1", &["CODEC_DISTINTO"], Aviso, "Contestada"),
         ("stop-1", &["AUDIO_SE_CORTA"], Problema, "Contestada"),
         ("hold-1", &[], Ok, "Contestada"),
         ("frag-1", &[], Ok, "Contestada"),
         ("reg-ok", &[], Ok, "Correcta"),
         ("reg-403", &["SIP_403"], Problema, "Rechazada"),
         ("tcp-1", &[], Ok, "Contestada"),
-        ("srtp-1", &[], Ok, "Contestada"),
+        // Cifrada: el audio llega, pero no se puede saber si suena.
+        ("srtp-1", &["FALTA_POR_VER?"], NoConcluyente, "Contestada"),
     ];
     assert_eq!(t.summary.calls.len(), want.len(), "{how}");
     for (id, found, verdict, state) in want {
@@ -126,9 +132,9 @@ fn stuck_in_trying() {
         })
     };
     assert_eq!(codes(&trying(40.0, false), "x"), ["SIN_RESPUESTA"]);
-    assert!(codes(&trying(5.0, false), "x").is_empty());
-    // Sonando 40 s: nadie lo coge, que no es un fallo.
-    assert!(codes(&trying(40.0, true), "x").is_empty());
+    assert_eq!(codes(&trying(5.0, false), "x"), ["FALTA_POR_VER?"]);
+    // Sonando 40 s: nadie lo coge, que no es un fallo, pero no se ve cómo acaba.
+    assert_eq!(codes(&trying(40.0, true), "x"), ["FALTA_POR_VER?"]);
 }
 
 #[test]
@@ -159,7 +165,7 @@ fn errors() {
         c.udp(T0 + 1.2, (PHONE, 5060), (PBX, 5060), &req("x", "ACK", 2, "b1").bytes());
         bye(c, T0 + 2.0, "x", PHONE);
     });
-    assert!(codes(&t, "x").is_empty(), "{:?}", codes(&t, "x"));
+    assert_eq!(codes(&t, "x"), ["LLAMADA_CORTA?"]);
     // El registro pide más plazo y se repite bien.
     let t = run(|c| {
         for (n, code) in [(1, "423 Interval Too Brief"), (2, "200 OK")] {
@@ -176,7 +182,7 @@ fn errors() {
         c.udp(T0 + 0.1, (PHONE, 5060), (PBX, 5060), &k.bytes());
         c.udp(T0 + 0.11, (PBX, 5060), (PHONE, 5060), &resp(&k, "200 OK", "b1").bytes());
     });
-    assert_eq!((row(&t, "x").verdict, row(&t, "x").state.as_str()), (Verdict::Ok, "Cancelada"));
+    assert_eq!((row(&t, "x").verdict, row(&t, "x").state.as_str()), (Verdict::Neutro, "Cancelada"));
 }
 
 #[test]
@@ -254,14 +260,13 @@ fn lost_ack_explains_the_rest() {
     assert_eq!(codes(&t, "x")[0], "ACK_PERDIDO");
     // Se repite una vez y para: el ACK llegó tarde.
     let t = run(|c| no_ack(c, T0, "x", 2, Some(1.6), Some(3.5)));
-    assert_eq!(codes(&t, "x"), ["ACK_TARDE"]);
-    assert_eq!(row(&t, "x").verdict, Verdict::Ok);
+    assert_eq!(codes(&t, "x"), ["ACK_TARDE", "LLAMADA_CORTA?"]);
     // Lo mismo, sin que la captura llegue a ver ese ACK.
     let t = run(|c| no_ack(c, T0, "x", 2, None, Some(3.5)));
-    assert_eq!(codes(&t, "x"), ["ACK_TARDE"]);
+    assert_eq!(codes(&t, "x"), ["ACK_TARDE", "LLAMADA_CORTA?"]);
     // No se ve el ACK, pero tampoco se repite nada: fue por otro camino.
     let t = run(|c| no_ack(c, T0, "x", 1, None, Some(3.5)));
-    assert!(codes(&t, "x").is_empty(), "{:?}", codes(&t, "x"));
+    assert_eq!(codes(&t, "x"), ["LLAMADA_CORTA?"]);
 }
 
 #[test]
@@ -289,9 +294,9 @@ fn no_audio() {
         c.refuse(T0 + 2.0, (GW, PORT_B), (PHONE, PORT_A));
     });
     assert_eq!(codes(&t, "x"), ["SIN_AUDIO"]);
-    // Colgada al momento: no da tiempo.
+    // Colgada al momento: no da tiempo, y eso es lo que se dice.
     let t = run(|c| call(c, T0, &Talk { secs: 1.0, ..mute.clone() }));
-    assert!(codes(&t, "x").is_empty());
+    assert_eq!(codes(&t, "x"), ["LLAMADA_CORTA?"]);
 }
 
 #[test]
@@ -311,7 +316,7 @@ fn one_way() {
     assert_eq!(codes(&t, "x"), ["AUDIO_UN_SENTIDO?"]);
     // Retenida desde el principio: un solo sentido es lo pactado.
     let t = run(|c| call(c, T0, &Talk { down: None, hold: Some(0.5), ..talk("x") }));
-    assert!(codes(&t, "x").is_empty(), "{:?}", codes(&t, "x"));
+    assert_eq!(codes(&t, "x"), ["FALTA_POR_VER?"]);
 }
 
 #[test]
@@ -394,7 +399,9 @@ fn same_port_in_the_next_call() {
         call(c, T0 + 30.0, &talk("b"));
     });
     assert_eq!((detail(&t, "a").streams.len(), detail(&t, "b").streams.len()), (2, 2));
-    assert!(codes(&t, "a").is_empty(), "{:?}", codes(&t, "a"));
+    // Se vio el ACK y no el final: el audio se para y la captura sigue.
+    assert_eq!(codes(&t, "a"), ["AUDIO_SE_CORTA"]);
+    assert!(codes(&t, "b").is_empty(), "{:?}", codes(&t, "b"));
 }
 
 #[test]
@@ -778,6 +785,26 @@ fn datos_de_la_interfaz() {
     let mut c = all(Link::Eth);
     no_ack(&mut c, T0 + 4000.0, "ack-perdido@ejemplo", 7, None, Some(32.0));
     two_legs(&mut c, T0 + 4100.0, "202", 2, None, true);
+    // Otras dos con la misma avería, sondeos repetidos y un INVITE ilegible.
+    failed(&mut c, T0 + 4200.0, "503-2", "503 Service Unavailable");
+    failed(&mut c, T0 + 4210.0, "503-3", "503 Service Unavailable");
+    c.udp(T0 + 4215.0, (PHONE, 5060), (PBX, 5060), b"INVITE sip:200@10.20.0.2 SIP/2.0\r\nVia: SIP/2.0/UDP");
+    for n in 0..12 {
+        let (id, at) = (format!("sondeo-{n}"), T0 + 4220.0 + 10.0 * f64::from(n));
+        let r = req(&id, "OPTIONS", 1, "");
+        c.udp(at, (PBX, 5060), (GW, 5060), &r.bytes());
+        if n % 5 != 4 {
+            c.udp(at + 0.01, (GW, 5060), (PBX, 5060), &resp(&r, "200 OK", "b1").bytes());
+        }
+    }
+    let mut late = Cap::new(Link::Eth);
+    resultado::ringing(&mut late, "cancelada@ejemplo", &[(0.05, "100 Trying")]);
+    resultado::cancels(&mut late, "cancelada@ejemplo", 12.0, "");
+    c.frames.extend(late.frames.into_iter().map(|(t, f)| (t + 4400.0, f)));
+    let mut late = Cap::new(Link::Eth);
+    resultado::ringing(&mut late, "suena@ejemplo", &[(0.05, "100 Trying"), (1.0, "180 Ringing")]);
+    resultado::cancels(&mut late, "suena@ejemplo", 31.0, "");
+    c.frames.extend(late.frames.into_iter().map(|(t, f)| (t + 4450.0, f)));
     let t = on_disk("interfaz", c.pcap());
     let mut calls = Vec::new();
     for r in &t.summary.calls {

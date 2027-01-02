@@ -1,0 +1,71 @@
+{
+  "titulo": "Trazas SIP",
+  "intro": "Hacen falta capturas reales: las pruebas de la aplicación usan llamadas inventadas. Busca una que fuera bien y varias que fallaran, y sin salir de tu PC.",
+  "pruebas": [
+    {
+      "titulo": "Una llamada buena sale en verde",
+      "pasos": [
+        "Abre la captura de una llamada que fue bien, con audio, desde Ctrl+K, «Analizar una traza SIP».",
+        "Debe decir «Contestada» y «Sin fallos: sonido en los dos sentidos y fin normal».",
+        "Si la captura no lleva el audio, o va cifrado, debe decir «No concluyente» y qué falta por ver."
+      ],
+      "sifalla": "Apunta el resultado, el diagnóstico y qué pasó de verdad. Sin números ni IP."
+    },
+    {
+      "titulo": "Una llamada que falló no sale en verde",
+      "pasos": [
+        "Abre capturas de averías que ya conozcas: sin audio, cortada, rechazada.",
+        "El resultado y el diagnóstico tienen que cuadrar con lo que encontraste entonces."
+      ],
+      "sifalla": "Cuenta el caso en el hilo de las trazas: se convierte en una prueba con datos inventados."
+    },
+    {
+      "titulo": "Canceladas y no contestadas",
+      "pasos": [
+        "Una que sonó y nadie cogió, o que se colgó antes: se ve el resultado, sin rojo ni verde.",
+        "Una que se canceló tras más de 6 segundos sin llegar a sonar: lleva aviso."
+      ]
+    },
+    {
+      "titulo": "Las cuentas de los INVITE cuadran",
+      "pasos": [
+        "Arriba a la derecha: INVITE iniciales, llamadas y los que no se han podido leer.",
+        "Compara las llamadas con las que enseña Wireshark en Telefonía, Llamadas VoIP.",
+        "Mira una captura con contraseña (401 o 407) y otra con retención: cada una es una sola llamada."
+      ],
+      "sifalla": "Apunta los dos números y si la captura es de un teléfono, de la centralita o de un SBC."
+    },
+    {
+      "titulo": "Tipos y filtros",
+      "pasos": [
+        "Cambia entre Llamadas, REGISTER, OPTIONS y los demás.",
+        "Los OPTIONS entre los mismos dos equipos salen en una fila con cuántos fallaron. Ábrela.",
+        "Pulsa un resultado y un diagnóstico de arriba: la lista enseña solo esas. «En total» lo quita."
+      ]
+    },
+    {
+      "titulo": "El punto del fallo se ve al abrir",
+      "pasos": [
+        "Abre una llamada con problema: la frase grande dice qué pasó, entre qué equipos y cuándo.",
+        "El flujo sale ya en los mensajes del fallo. Lo que falta es una flecha discontinua, como «Aquí falta el ACK».",
+        "Los repetidos salen plegados. Pulsa «Ver» para desplegarlos."
+      ]
+    },
+    {
+      "titulo": "Las bandas de audio coinciden con lo que se oye",
+      "pasos": [
+        "En una llamada con audio G.711, mira las bandas de debajo del flujo.",
+        "Pulsa «Escuchar la llamada» y compara: sonido, silencio, cortes y espera.",
+        "Fíjate en una con música en espera y en otra con silencios largos."
+      ],
+      "sifalla": "Apunta en qué segundo no coincide y el códec."
+    },
+    {
+      "titulo": "Una captura grande",
+      "pasos": [
+        "Abre una de 80 MB o más. Debe abrirse como antes y la lista debe moverse bien.",
+        "Comprueba que «Avanzado», «Comprobar por SSH» y el salto al otro tramo siguen igual."
+      ]
+    }
+  ]
+}

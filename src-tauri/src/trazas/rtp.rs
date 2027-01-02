@@ -32,6 +32,63 @@ const JUMP: u16 = 3000;
 pub const JITTER_WARN: f64 = 30.0;
 pub const JITTER_BAD: f64 = 50.0;
 
+/// Lo que lleva un paquete, para saber si suena.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Load {
+    /// G.711: lo más fuerte que suena y cuántas muestras trae.
+    Voice { peak: u16, samples: u32 },
+    /// Ruido de confort: el otro lado calla para ahorrar red.
+    Noise,
+    /// Tonos del teclado.
+    Tone,
+    /// Un códec que no se sabe descifrar, o un paquete recortado.
+    Other,
+}
+
+/// Cómo suena un trozo del audio.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hear {
+    Loud,
+    /// Algo hay, pero no llega a ser voz: ruido de fondo o un chasquido.
+    Faint,
+    Mute,
+    Noise,
+    Unknown,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Run {
+    pub from: f64,
+    pub to: f64,
+    pub kind: Hear,
+}
+
+/// Se escucha por trozos de medio segundo.
+const PIECE: f64 = 0.5;
+/// Hasta aquí es silencio (-50 dB) y desde aquí puede ser voz (-42 dB).
+const SILENT: u16 = 100;
+const VOICED: u16 = 256;
+/// Una décima de segundo por encima de eso ya es sonido y no un chasquido.
+const ENOUGH: u32 = 800;
+/// Hueco entre trozos que ya es un corte.
+pub const HOLE: f64 = 0.6;
+/// Más de dos horas hablando; después se deja de distinguir.
+const MAX_RUNS: usize = 8000;
+
+/// El trozo que se está escuchando.
+#[derive(Debug, Default)]
+struct Piece {
+    n: u32,
+    from: f64,
+    to: f64,
+    any: bool,
+    voice: bool,
+    noise: bool,
+    other: bool,
+    peak: u16,
+    loud: u32,
+}
+
 #[derive(Debug)]
 pub struct Stream {
     pub src: SocketAddr,
@@ -54,6 +111,9 @@ pub struct Stream {
     pub jitter_frame: u32,
     pub jitter_warn: u64,
     pub jitter_bad: u64,
+    /// Cuándo suena y cuándo calla.
+    pub runs: Vec<Run>,
+    piece: Piece,
     jitter_sum: f64,
     jitter_n: u64,
     near: u64,
@@ -84,6 +144,8 @@ impl Stream {
             jitter_frame: 0,
             jitter_warn: 0,
             jitter_bad: 0,
+            runs: Vec::new(),
+            piece: Piece::default(),
             jitter_sum: 0.0,
             jitter_n: 0,
             near: 0,
@@ -95,7 +157,7 @@ impl Stream {
     }
 
     /// `clock`: el reloj del códec, si se sabe. Sin él no se calcula el jitter.
-    pub fn add(&mut self, h: &Header, ts: f64, frame: u32, clock: Option<u32>) {
+    pub fn add(&mut self, h: &Header, ts: f64, frame: u32, clock: Option<u32>, load: Load) {
         let ahead = h.seq.wrapping_sub(self.max_seq);
         if ahead == 0 || ahead > u16::MAX - 127 {
             // Llega tarde o repetido: la ventana dice cuál de los dos.
@@ -131,6 +193,63 @@ impl Stream {
             None => self.types.push((h.pt, 1)),
         }
         self.measure(h, ts, frame, clock);
+        self.hear(ts, load);
+    }
+
+    fn hear(&mut self, ts: f64, load: Load) {
+        let n = ((ts - self.first) / PIECE).max(0.0) as u32;
+        if n > self.piece.n {
+            self.close();
+            self.piece.n = n;
+        }
+        let p = &mut self.piece;
+        if !p.any {
+            (p.any, p.from, p.to) = (true, ts, ts);
+        }
+        p.to = p.to.max(ts);
+        match load {
+            Load::Voice { peak, samples } => {
+                p.voice = true;
+                p.peak = p.peak.max(peak);
+                if peak >= VOICED {
+                    p.loud = p.loud.saturating_add(samples);
+                }
+            }
+            Load::Noise => p.noise = true,
+            Load::Other => p.other = true,
+            Load::Tone => {}
+        }
+    }
+
+    /// Apunta el trozo en curso. Hay que llamarlo también al acabar.
+    pub fn close(&mut self) {
+        let p = std::mem::take(&mut self.piece);
+        self.piece.n = p.n;
+        let kind = match p {
+            Piece { voice: true, loud: ENOUGH.., .. } => Hear::Loud,
+            Piece { voice: true, peak: ..=SILENT, .. } => Hear::Mute,
+            Piece { voice: true, .. } => Hear::Faint,
+            Piece { other: true, .. } => Hear::Unknown,
+            Piece { noise: true, .. } => Hear::Noise,
+            _ => return,
+        };
+        let full = self.runs.len() >= MAX_RUNS;
+        let mut from = p.from;
+        if let Some(l) = self.runs.last_mut() {
+            if full {
+                (l.to, l.kind) = (p.to, Hear::Unknown);
+                return;
+            }
+            if p.from - l.to < HOLE {
+                if l.kind == kind {
+                    l.to = p.to;
+                    return;
+                }
+                // Trozos seguidos: sin hueco entre uno y otro.
+                from = l.to;
+            }
+        }
+        self.runs.push(Run { from, to: p.to, kind });
     }
 
     fn measure(&mut self, h: &Header, ts: f64, frame: u32, clock: Option<u32>) {

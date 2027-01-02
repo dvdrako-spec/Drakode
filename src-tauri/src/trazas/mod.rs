@@ -9,6 +9,7 @@
 #![cfg_attr(not(test), deny(clippy::indexing_slicing, clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 
 mod audio;
+mod bandas;
 mod bytes;
 mod captura;
 mod desglose;
@@ -16,6 +17,7 @@ mod filtro;
 mod hechos;
 mod red;
 mod reglas;
+mod reparto;
 mod rtp;
 mod sip;
 mod tcp;
@@ -81,7 +83,8 @@ fn analyze_reader(mut rd: captura::Reader, cancel: &AtomicBool, mut progress: im
             progress((read.load(Ordering::Relaxed) as f64 / size).min(1.0));
         }
     }
-    let cap = b.finish(&rd, dec.stats);
+    let orphans = dec.orphans();
+    let cap = b.finish(&rd, dec.stats, orphans);
     let calls = hechos::calls(&cap);
     let deaf = hechos::deaf(&cap, &calls);
     let findings: Vec<Vec<Finding>> = (0..calls.len()).map(|i| reglas::call(&cap, &calls, &deaf, i)).collect();
@@ -93,6 +96,8 @@ fn analyze_reader(mut rd: captura::Reader, cancel: &AtomicBool, mut progress: im
         seconds: (cap.last - cap.first).max(0.0),
         sip_messages: cap.msgs.len() as u32,
         rtp_streams: cap.streams.len() as u32,
+        invites: reparto::count(&cap, calls.iter().map(|c| (c.is_call, c.msgs.as_slice()))),
+        causes: reglas::causes(&cap, &calls, &findings),
         warnings: reglas::capture(&cap, &calls, &deaf),
         calls: rows,
     };

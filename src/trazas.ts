@@ -3,43 +3,21 @@
 // viene de la captura se pinta siempre como texto, nunca como HTML.
 import { listen } from "@tauri-apps/api/event";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { api, CallDetail, CallRow, Finding, FlowMessage, TraceOpened, TraceProgress, Verdict } from "./api";
+import { api, CallDetail, Finding, FlowMessage, TraceOpened, TraceProgress } from "./api";
 import { app } from "./app";
 import { writeClip } from "./clip";
 import type { Group } from "./group";
 import { I } from "./icons";
 import type { Probed } from "./traceprobe";
+import { audioBands, flowRows, lead } from "./traceflow";
 import type { FramesPane } from "./traceframes";
+import { CallList } from "./tracelist";
 import type { SoundPanel } from "./tracesound";
+import { clock, count, dec, findMark, mark, OUTCOME, SEEN, span, VERDICT } from "./tracetext";
 import "./trazas.css";
 import { toast } from "./ui";
 import { basename, clear, errCode, errMsg, h, isWin, svg } from "./util";
 import { CustomTab, StatusItem } from "./workspace";
-
-/** Llamadas que se pintan de una vez; el resto, con «Ver más». */
-const PAINT = 300;
-const VERDICT: Record<Verdict, [string, string, string]> = {
-  ok: ["ok", "✓", "Sin fallos en lo comprobado"],
-  aviso: ["warn", "!", "Con avisos"],
-  problema: ["bad", "✕", "Con problemas"],
-  noConcluyente: ["unk", "?", "No concluyente"],
-};
-const OUTCOME = { confirmado: VERDICT.problema, descartado: VERDICT.ok, duda: VERDICT.noConcluyente } as const;
-const SEEN = { ok: ["ok", "✓", "Bien"], bad: ["bad", "✕", "Mal"], unknown: ["unk", "?", "No se sabe"] } as const;
-
-const two = (n: number) => String(n).padStart(2, "0");
-function clock(epoch: number): string {
-  const d = new Date(epoch * 1000);
-  return `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}`;
-}
-function span(secs: number): string {
-  const s = Math.round(secs);
-  return s >= 3600 ? `${Math.floor(s / 3600)}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}` : `${Math.floor(s / 60)}:${two(s % 60)}`;
-}
-const dec = (n: number, d = 1) => n.toFixed(d).replace(".", ",");
-const count = (n: number, one: string, many: string) => `${n.toLocaleString("es-ES")} ${n === 1 ? one : many}`;
-const plain = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
-const mark = ([cls, sign, text]: readonly [string, string, string]) => h(`span.tz-mark.${cls}`, { role: "img", "aria-label": text, title: text }, sign);
 
 /** Lo que se pega en la barra de filtros de Wireshark. */
 async function copyFilter(text: string) {
@@ -56,11 +34,10 @@ export class TraceTab extends CustomTab {
   private info = h("span.meta");
   private cover = h("div.tz-cover");
   private warnings = h("div.tz-warns");
-  private search = h("input.input", { type: "search", placeholder: "Buscar número, IP o Call-ID", spellcheck: false, "aria-label": "Buscar llamadas" }) as HTMLInputElement;
-  private onlyBad = false;
-  private filter = h("div.segmented.full", { role: "group", "aria-label": "Qué llamadas se ven" });
-  private list = h("div.tz-calls", { "aria-label": "Llamadas" });
+  private calls = new CallList((i) => this.select(i));
+  private lead = h("div.tz-lead", { "aria-live": "polite" });
   private flow = h("div.tz-flow", { tabindex: "0", "aria-label": "Flujo SIP" });
+  private bands = h("div.tz-bands", { hidden: true });
   private message = h("div.tz-msg", { hidden: true });
   private sound: SoundPanel | null = null;
   private frames: FramesPane | null = null;
@@ -71,28 +48,12 @@ export class TraceTab extends CustomTab {
   private side = h("div.tz-side", { "aria-label": "Diagnóstico" });
   private open: TraceOpened | null = null;
   private job = 0;
-  private limit = PAINT;
-  private selected = -1;
   private shown = 0;
   private seq = 0;
   private closed = false;
 
   constructor(public path: string) {
     super();
-    const pick = (text: string, bad: boolean) => h("button", { type: "button", "aria-pressed": String(bad === this.onlyBad), onclick: (e: Event) => {
-      this.onlyBad = bad;
-      this.filter.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b === e.currentTarget)));
-      this.limit = PAINT;
-      this.paintList();
-    } }, text);
-    this.filter.append(pick("Todas", false), pick("Con fallos", true));
-    this.search.addEventListener("input", () => { this.limit = PAINT; this.paintList(); });
-    this.list.addEventListener("keydown", (e) => {
-      if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-      e.preventDefault();
-      const rows = [...this.list.querySelectorAll<HTMLElement>(".tz-call")];
-      rows[rows.indexOf(document.activeElement as HTMLElement) + (e.key === "ArrowDown" ? 1 : -1)]?.focus();
-    });
     this.el = h("div.tz-tab", null,
       h("div.term-bar", null,
         h("span.term-where", { title: path }, path),
@@ -101,9 +62,10 @@ export class TraceTab extends CustomTab {
         this.more,
         h("button.btn.small", { type: "button", onclick: () => this.external() }, svg(I.openFile), "Abrir con su programa")),
       this.warnings,
+      this.calls.bar,
       h("div.tz-main", null,
-        h("div.tz-left", null, this.search, this.filter, this.list),
-        h("div.tz-mid", null, this.flow, this.message),
+        h("div.tz-left", null, ...this.calls.left),
+        h("div.tz-mid", null, this.lead, this.flow, this.bands, this.message),
         this.side),
       this.cover);
     this.load();
@@ -162,8 +124,7 @@ export class TraceTab extends CustomTab {
   }
 
   private paint({ summary: s }: TraceOpened) {
-    const calls = s.calls.filter((c) => c.call).length;
-    this.info.textContent = `${count(calls, "llamada", "llamadas")} · ${count(s.packets, "paquete", "paquetes")}`;
+    this.info.textContent = `${clock(s.start)} · ${span(s.seconds)} · ${count(s.packets, "paquete", "paquetes")}`;
     clear(this.warnings);
     if (s.warnings.length) {
       this.warnings.append(h("details", { open: !s.calls.length },
@@ -173,52 +134,16 @@ export class TraceTab extends CustomTab {
     if (!s.calls.length) this.say(h("p", null, "No hay ninguna conversación SIP en esta captura."), ...s.warnings.map((w) => h("p.meta", null, `${w.title}. ${w.explanation}`)), h("button.btn", { type: "button", onclick: () => this.external() }, "Abrir con su programa"));
     else this.cover.hidden = true;
     this.more.disabled = !s.packets;
-    this.paintList();
-    // Se abre la primera llamada con problemas; si no hay, la primera.
-    const first = s.calls.find((c) => c.call && c.verdict === "problema") || s.calls.find((c) => c.call) || s.calls[0];
-    if (first) this.select(first.index);
+    const first = this.calls.load(s);
+    if (first !== null) this.select(first);
     app.ws.renderStatus();
   }
 
-  // ---------- lista ----------
-
-  private paintList() {
-    const s = this.open?.summary;
-    if (!s) return;
-    const words = plain(this.search.value).split(/\s+/).filter(Boolean);
-    const hits = s.calls.filter((c) => {
-      if (this.onlyBad && c.verdict !== "problema" && c.verdict !== "aviso") return false;
-      const text = plain([c.from, c.to, c.callId, c.method, c.state, c.headline, ...c.ips].join(" "));
-      return words.every((w) => text.includes(w));
-    });
-    // Primero las llamadas; los registros y sondeos, aparte.
-    const sorted = [...hits.filter((c) => c.call), ...hits.filter((c) => !c.call)];
-    clear(this.list);
-    if (!sorted.length) this.list.append(h("p.tz-none.meta", null, this.onlyBad && !words.length ? "Ninguna llamada con fallos." : "Nada coincide con la búsqueda."));
-    sorted.slice(0, this.limit).forEach((c, i) => {
-      if (!c.call && (i === 0 || sorted[i - 1].call)) this.list.append(h("div.tz-sep", null, "Registros y otros"));
-      this.list.append(this.row(c));
-    });
-    const left = sorted.length - this.limit;
-    if (left > 0) this.list.append(h("button.btn.small.tz-more", { type: "button", onclick: () => { this.limit += PAINT; this.paintList(); } }, `Ver más (quedan ${left.toLocaleString("es-ES")})`));
-  }
-
-  private row(c: CallRow): HTMLElement {
-    return h("button.tz-call", { type: "button", "data-index": String(c.index), "aria-current": c.index === this.selected ? "true" : undefined, onclick: () => this.select(c.index) },
-      mark(VERDICT[c.verdict]),
-      h("span.tz-who", null,
-        h("b", null, c.call ? `${c.from || "?"} → ${c.to || "?"}` : `${c.method} ${c.from || c.to}`),
-        h("small", null, c.headline || c.state)),
-      h("span.tz-when", null, clock(c.start), h("small", null, c.talk === null ? "" : span(c.talk))));
-  }
+  // ---------- una llamada ----------
 
   private async select(index: number) {
     if (!this.open) return;
-    this.selected = index;
-    this.list.querySelectorAll(".tz-call").forEach((b) => {
-      if ((b as HTMLElement).dataset.index === String(index)) b.setAttribute("aria-current", "true");
-      else b.removeAttribute("aria-current");
-    });
+    this.calls.mark(index);
     const seq = ++this.seq;
     this.hideMessage();
     this.hush();
@@ -228,6 +153,9 @@ export class TraceTab extends CustomTab {
       this.detail = d;
       this.paintFlow(d);
       this.paintSide(d);
+      // El diagnóstico principal sale ya señalado en el flujo.
+      const main = d.findings[0], card = this.side.querySelector<HTMLElement>(".tz-pick");
+      if (main && card && (main.level !== "info" || main.absent)) this.highlight(main, card);
     } catch (e) {
       if (seq === this.seq && !this.closed) toast(errMsg(e), "error");
     }
@@ -236,25 +164,15 @@ export class TraceTab extends CustomTab {
   // ---------- flujo ----------
 
   private paintFlow(d: CallDetail) {
-    const n = Math.max(d.parties.length, 1);
-    const at = (ip: string) => ((Math.max(d.parties.findIndex((p) => p.ip === ip), 0) + 0.5) / n) * 100;
-    const row = (m: FlowMessage) => {
-      const a = at(m.src), b = at(m.dst);
-      const self = a === b;
-      const box = self ? { left: `calc(${a}% - 70px)`, width: "140px" } : { left: `${Math.min(a, b)}%`, width: `${Math.abs(a - b)}%` };
-      const tip = `Paquete ${m.frame} · ${m.src}:${m.srcPort} → ${m.dst}:${m.dstPort}`;
-      return h(`button.tz-m.k-${m.kind}`, { type: "button", "data-n": String(m.n), title: tip, class: m.repeated ? "again" : "", onclick: () => this.showMessage(d.index, m) },
-        h("span.tz-at", null, `${dec(m.at, 3)} s`),
-        h("span.tz-lane", null, h("span.tz-arrow", { style: box, class: self ? "self" : b > a ? "right" : "left" },
-          h("span.tz-label", null, m.label, m.repeated ? h("i", null, " repetido") : null),
-          m.sdp ? h("span.tz-sdp", null, m.sdp) : null)));
-    };
+    const row = this.open?.summary.calls.find((c) => c.index === d.index);
+    clear(this.lead);
+    if (row) this.lead.append(...lead(d, row));
     clear(this.flow);
-    this.flow.append(h("div.tz-canvas", { style: { "--n": String(n) } },
-      h("div.tz-heads", null, h("span.tz-at"), h("div.tz-lane", null, ...d.parties.map((p) => h("div.tz-party", { title: p.agent || undefined }, h("b", null, p.ip), h("small", null, p.role || p.agent))))),
-      h("div.tz-rows", null, h("div.tz-lines", { "aria-hidden": "true" }, ...d.parties.map((p) => h("i", { style: { left: `${at(p.ip)}%` } }))), ...d.messages.map(row)),
-      d.more ? h("p.tz-none.meta", null, `Hay ${count(d.more, "mensaje", "mensajes")} más que no se enseñan. Para verlos todos, abre la captura con su programa.`) : null));
+    this.flow.append(...flowRows(d, (m) => this.showMessage(d.index, m)));
     this.flow.scrollTop = 0;
+    clear(this.bands);
+    this.bands.hidden = !d.bands;
+    if (d.bands) this.bands.append(...audioBands(d.bands, d));
   }
 
   private async showMessage(index: number, m: FlowMessage) {
@@ -291,8 +209,10 @@ export class TraceTab extends CustomTab {
     const want = new Set(on ? f.messages : []);
     const rows = [...this.flow.querySelectorAll<HTMLElement>(".tz-m")];
     rows.forEach((b) => b.classList.toggle("hl", want.has(Number(b.dataset.n))));
-    this.flow.classList.toggle("dim", want.size > 0);
-    rows.find((b) => b.classList.contains("hl"))?.scrollIntoView({ block: "center" });
+    if (!on) return;
+    // Lo que falta es justo el punto del fallo; si no falta nada, su primer mensaje.
+    const gap = f.absent && this.flow.querySelector(`.tz-gap[data-after="${f.absent.after}"]`);
+    (gap || rows.find((b) => b.classList.contains("hl") && b.offsetParent))?.scrollIntoView({ block: "center" });
   }
 
   // ---------- audio ----------
@@ -306,7 +226,7 @@ export class TraceTab extends CustomTab {
     if (seq !== this.seq || this.closed || this.sound) return;
     this.sound = new SoundPanel(this.open.id, index, ++jobs, () => this.hush(), from);
     if (this.frames) this.frames.el.append(this.sound.el);
-    else this.flow.after(this.sound.el);
+    else this.bands.after(this.sound.el);
   }
 
   private hush() {
@@ -343,7 +263,7 @@ export class TraceTab extends CustomTab {
   /** Ctrl+F: la búsqueda de lo que se está viendo. */
   focusFilter() {
     if (this.frames) this.frames.focusFilter();
-    else this.search.focus();
+    else this.calls.search.focus();
   }
 
   // ---------- diagnóstico ----------
@@ -379,9 +299,8 @@ export class TraceTab extends CustomTab {
   }
 
   private finding(f: Finding, children: Finding[], index: number): HTMLElement {
-    const v = !f.conclusive ? VERDICT.noConcluyente : f.level === "problema" ? VERDICT.problema : f.level === "aviso" ? VERDICT.aviso : (["unk", "i", "Información"] as const);
     const seen = f.frames.slice(0, 12).join(", ") + (f.frames.length > 12 ? ` y ${f.frames.length - 12} más` : "");
-    const head = h("button.tz-pick", { type: "button", "aria-pressed": "false", disabled: !f.messages.length, title: f.messages.length ? "Resaltar sus mensajes en el flujo" : undefined }, mark(v), h("b", null, f.title));
+    const head = h("button.tz-pick", { type: "button", "aria-pressed": "false", disabled: !f.messages.length, title: f.messages.length ? "Resaltar sus mensajes en el flujo" : undefined }, mark(findMark(f)), h("b", null, f.title));
     head.addEventListener("click", () => this.highlight(f, head));
     return h("article.tz-find", { "data-code": f.code }, head, h("p", null, f.explanation), this.steps(f), this.probe(f, index),
       f.escalate ? h("p.tz-esc", null, "Conviene escalarlo con esta captura.") : null,
@@ -394,7 +313,8 @@ export class TraceTab extends CustomTab {
     const tops = d.findings.filter((f) => !f.parent || !codes.has(f.parent));
     clear(this.side);
     this.side.append(h("h3", null, "Diagnóstico"));
-    if (!tops.length) this.side.append(h("p.tz-good", null, mark(VERDICT.ok), "Sin fallos en lo que se ha podido comprobar."));
+    const mine = this.open?.summary.calls.find((c) => c.index === d.index);
+    if (!tops.length && mine) this.side.append(h("p.tz-good", null, mark(VERDICT[mine.verdict]), `${mine.headline}.`));
     this.side.append(...tops.map((f) => this.finding(f, d.findings.filter((c) => c.parent === f.code), d.index)));
     if (d.legs.length) {
       this.side.append(h("h3", null, "La misma llamada, en otro tramo"), ...d.legs.map((l) => h("button.tz-leg", { type: "button", title: "Abrir este tramo", onclick: () => this.select(l.index) },
