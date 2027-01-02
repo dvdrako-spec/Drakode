@@ -2,6 +2,7 @@
 import { displayName } from "./names";
 import { clientOf, searchConns } from "./connsearch";
 import type { Conn } from "./api";
+import { clientTone } from "./clientcolor";
 import { autoColor, clientColor, stripClient } from "./group";
 import { I } from "./icons";
 import { writeClip } from "./clip";
@@ -155,7 +156,7 @@ export async function quickOpen(global = false) {
     const mine = r.hits.filter((c) => clientOf(c) === r.client);
     items.push(...mine.map((c) => inClient(c, cl)), ...r.rest.map((c) => inClient(c, `Lo demás de ${cl}`)), page);
     items.push(...r.hits.filter((c) => clientOf(c) !== r.client).map((c) => inClient(c, "Otros clientes")));
-    return { items, note: "", color: clientColor(r.hits[0]) || autoColor(r.client) };
+    return { items, note: "", color: clientTone(clientColor(r.hits[0]) || autoColor(r.client)) };
   };
   for (const r of (global ? [] : recents).filter((r) => r.kind === "folder" || r.kind === "remote-folder").slice(0, 10)) {
     base.push({

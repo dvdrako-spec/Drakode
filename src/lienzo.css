@@ -43,9 +43,6 @@
 
 :root.has-client .main{border-color:var(--line)!important}
 :root.has-client .tab.active{outline:0}
-.ktile,.ktile.lg{--kc:transparent!important;background:none;color:var(--ico);border-radius:0}
-.ktile svg{width:16px;height:16px;stroke-width:1.6}
-.ktile.lg{width:20px;height:20px}.ktile.lg svg{width:20px;height:20px}
 .cicon.folder{color:var(--ico)!important}
 .tb-present{background:none!important;color:var(--text-3)!important;font-weight:450;font-size:13px;height:28px;padding:0 9px;border-radius:3px}
 .tb-present:hover{background:var(--bg-hover)!important}
@@ -309,7 +306,7 @@ kbd,.home kbd{font:450 12px var(--font-ui);background:none;color:var(--muted);pa
 .sql-cover{position:absolute;inset:0;display:grid;place-items:center;background:var(--bg)}.sql-cover[hidden]{display:none}
 .sql-msg{display:grid;justify-items:center;gap:14px;max-width:440px;text-align:center}.sql-msg p{margin:0}
 @container (max-width:700px){.sql-side{width:170px}}
-.ktile.k-sql{--kc:#d9a35b}.cicon.sql{color:#c98a2b}
+.cicon.sql{color: var(--texto-2)}
 
 /* 2.5: qué llena el disco */
 .dk-tab{flex:1;min-height:0;overflow:auto;background:var(--bg)}
@@ -318,7 +315,7 @@ kbd,.home kbd{font:450 12px var(--font-ui);background:none;color:var(--muted);pa
 .dk-vol{display:grid;gap:4px;padding:12px 14px;border:1px solid var(--border);border-radius:3px;background:none;color:var(--text);text-align:left;font:13px var(--font-ui);cursor:pointer}
 .dk-vol:hover{background:var(--hover)}.dk-vol span{color:var(--muted);font-size:12.5px}
 .dk-vol>i,.dk-bar{display:block;height:4px;border-radius:2px;background:var(--border);overflow:hidden}.dk-vol>i{margin-top:4px}
-.dk-vol i i,.dk-bar i{display:block;height:100%;background:var(--accent)}.dk-vol.warn i i{background:var(--warn,#d99a2b)}.dk-vol.bad i i{background:var(--danger)}
+.dk-vol i i,.dk-bar i{display:block;height:100%;background:var(--accent)}.dk-vol.warn i i{background:var(--warn,var(--aviso))}.dk-vol.bad i i{background:var(--danger)}
 .dk-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .dk-crumbs{display:flex;flex-wrap:wrap}.dk-crumbs button{padding:3px 7px;border:0;border-radius:3px;background:none;color:var(--text);font:14px var(--font-mono);cursor:pointer}.dk-crumbs button:hover{background:var(--hover)}
 .dk-crumbs button+button:not(:nth-child(2))::before{content:"/";color:var(--muted);margin:0 9px 0 -9px}
@@ -358,7 +355,7 @@ body:not(.pres) .tb-present{display:none}
 .tl-head b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.tl-head i{flex:none;width:8px;height:8px;border-radius:2px}
 .tl-head button{flex:none;margin-left:auto;padding:3px 6px;border:0;border-radius:3px;background:none;color:var(--muted);font:inherit}.tl-head button:hover{background:var(--fill);color:var(--text)}
 .tl-row{display:flex;align-items:center;border-radius:3px;padding-right:6px}.tl-row:hover{background:var(--fill)}.tl-row.on{background:var(--sel)}
-:root.dark .tl-row:hover{background:#33363a}:root.dark .tl-row.on{background:#3a3d42}
+:root.dark .tl-row:hover{background:var(--elegido)}:root.dark .tl-row.on{background:var(--elegido)}
 .tl-go{flex:1;min-width:0;display:flex;align-items:center;gap:10px;height:32px;padding:0 8px 0 10px;border:0;background:none;color:inherit;font:inherit;text-align:left}
 .tl-go[aria-current] span{font-weight:600}.tl-go span{flex:0 1 auto;min-width:60px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tl-go small{flex:0 4 auto;min-width:0;margin-left:auto;font-size:13px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.tl-go em{flex:none;font-style:normal;font-size:13px;color:var(--warn)}

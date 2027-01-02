@@ -1,0 +1,42 @@
+/* Rediseño: piezas nuevas. Cada una borra de las hojas antiguas las reglas que sustituye. */
+
+/* ---------- base ---------- */
+:focus-visible{outline:2px solid var(--foco);outline-offset:1px}
+mark{background:var(--term-hallado);color:inherit;border-radius:2px}
+
+/* Cómo se entra: una silueta y un color por acceso, iguales en todas partes. */
+.ktile.ktile{width:16px;height:16px;color:var(--tinta,var(--texto-3))}
+.ktile.ktile svg{width:16px;height:16px}
+.ktile.ktile.lg,.ktile.ktile.lg svg{width:20px;height:20px}
+.ktile.k-ssh{--tinta:var(--term-azul)}
+.ktile.k-rdp{--tinta:var(--term-cian)}
+.ktile.k-web{--tinta:var(--term-naranja)}
+.ktile.k-sql{--tinta:var(--term-violeta)}
+
+/* ---------- guía de pruebas ---------- */
+.guia{height:100%;overflow:auto;background:var(--plano);color:var(--texto-2);outline:0;line-height:1.5}
+.guia-hoja{max-width:820px;padding:var(--e-24) var(--e-24) 64px}
+.guia-cabeza{display:flex;align-items:center;flex-wrap:wrap;gap:var(--e-8)}
+.guia-cabeza>div{flex:1;min-width:220px}
+.guia h1{margin:0;font-size:20px;font-weight:var(--p-fuerte);color:var(--texto)}
+.guia-cuenta{margin:var(--e-2) 0 0;color:var(--texto-3)}
+.guia h2{margin:32px 0 var(--e-4);font-size:var(--t-titulo);font-weight:var(--p-fuerte);color:var(--texto)}
+.guia-intro{margin:var(--e-4) 0 var(--e-8);color:var(--texto-3)}
+.guia-prueba{padding:var(--e-16) 0;border-bottom:1px solid var(--linea)}
+.guia-fila{display:flex;align-items:center;gap:var(--e-8)}
+.guia-fila h3{flex:1;margin:0;font-size:var(--t-base);font-weight:var(--p-medio);color:var(--texto)}
+.guia-marca{flex:none;width:18px;height:18px;display:grid;place-items:center;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--linea-fuerte);color:transparent}
+.guia-marca svg{width:12px;height:12px;stroke-width:2.6}
+[data-r=ok] .guia-marca{background:var(--bien);box-shadow:none;color:var(--sesion)}
+[data-r=ko] .guia-marca{background:var(--mal);box-shadow:none}
+.guia-botones{display:flex;gap:var(--e-2);padding:var(--e-2);border-radius:var(--r-control);background:var(--campo);box-shadow:inset 0 0 0 1px var(--linea-fuerte)}
+.guia-botones button{height:24px;padding:0 var(--e-12);border:0;border-radius:4px;background:none;color:var(--texto-2)}
+.guia-botones button:hover{color:var(--texto);background:var(--encima)}
+.guia-botones button[aria-pressed=true]{background:var(--elegido);color:var(--texto);font-weight:var(--p-medio)}
+.guia-prueba ol,.guia-prueba>p{margin:var(--e-8) 0 0 26px;padding:0}
+.guia-prueba ol{padding-left:18px}
+.guia-prueba li{margin-bottom:var(--e-4)}
+.guia-nota{margin:var(--e-8) 0 0 26px;padding:0;border:0;background:none;color:var(--texto-3);text-decoration:underline;text-underline-offset:3px}
+.guia-nota:hover{color:var(--texto)}
+.guia-prueba textarea{display:none;width:calc(100% - 26px);height:auto;margin:var(--e-8) 0 0 26px;padding:var(--e-8);resize:vertical;line-height:1.5}
+.guia-prueba.nota textarea{display:block}

@@ -1,0 +1,223 @@
+/* Rediseño: colores, tamaños y espacios. Ningún otro archivo escribe un color a mano. */
+
+:root {
+  /* Letra */
+  --letra: "IBM Plex Sans", "Segoe UI Variable Text", "Segoe UI", sans-serif;
+  --letra-mono: "Cascadia Mono", Consolas, monospace;
+  --t-mini: 11px;
+  --t-peque: 12px;
+  --t-base: 13px;
+  --t-titulo: 15px;
+  --t-terminal: 14px;
+  --alto-linea-terminal: 1.45;
+  --p-normal: 400;
+  --p-medio: 500;
+  --p-fuerte: 600;
+
+  /* Espacios: múltiplos de 4, con 2 y 6 para lo muy junto */
+  --e-2: 2px;
+  --e-4: 4px;
+  --e-6: 6px;
+  --e-8: 8px;
+  --e-12: 12px;
+  --e-16: 16px;
+  --e-24: 24px;
+
+  /* Medidas */
+  --alto-cabecera: 42px;
+  --alto-tira: 40px;
+  --alto-estado: 26px;
+  --alto-fila: 28px;
+  --alto-control: 28px;
+  --ancho-barra: 76px;
+  --ancho-arbol: 376px;
+  --hueco: 6px;
+  --ficha: 20px;
+
+  /* Esquinas: una por papel */
+  --r-isla: 10px;
+  --r-control: 6px;
+  --r-ficha: 5px;
+
+  /* Movimiento: rápido y seco, solo para explicar un cambio */
+  --m-rapido: 110ms;
+  --m-base: 160ms;
+  --curva: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  /* Color de cada cliente: tinta de su ficha. El fondo es la misma tinta, muy rebajada. */
+  --cli-petroleo: #74bdb3;
+  --cli-ocre: #cfac6a;
+  --cli-ciruela: #d29fc2;
+  --cli-teja: #e29d8a;
+  --cli-oliva: #a8ba78;
+  --cli-acero: #8fb3d3;
+  --cli-violeta: #b4aae2;
+  --cli-pizarra: #a9b0bb;
+
+  /* Lo que pinta el equipo remoto, no Drakode: igual en los dos temas */
+  --rem-mesa: #1d3a4f;
+  --rem-hoja: #f3f4f6;
+  --rem-papel: #ffffff;
+  --rem-texto: #1b1d21;
+  --rem-texto-2: #555b65;
+  --rem-linea: #d5d8dd;
+  --rem-barra: #15181c;
+  --rem-claro: #f4f5f6;
+
+  /* Cerrar ventana: el rojo de Windows */
+  --cerrar: #c42b1c;
+  --sobre-cerrar: #ffffff;
+}
+
+@media (max-height: 820px) {
+  :root { --alto-cabecera: 40px; --alto-tira: 36px; --alto-estado: 24px; --alto-fila: 26px; --ancho-barra: 74px; --hueco: 5px; --t-terminal: 13.5px; }
+}
+@media (min-width: 2200px) {
+  :root { --t-mini: 12px; --t-peque: 13px; --t-base: 14px; --t-titulo: 16px; --t-terminal: 15px; --alto-cabecera: 46px; --alto-tira: 44px; --alto-estado: 30px; --alto-fila: 30px; --alto-control: 30px; --ancho-barra: 84px; --ancho-arbol: 420px; --hueco: 8px; --ficha: 22px; }
+}
+
+/* ---------- Negro ----------
+   La sesión es lo más oscuro de la pantalla; el marco, un punto más claro, la
+   rodea. Los planos se separan con un borde fino, no con color. El blanco marca
+   dónde estás; el color queda para el estado y, rebajado, para el cliente. */
+
+:root.dark {
+  color-scheme: dark;
+  /* Cabecera: negra en los dos temas */
+  --cab-fondo: #141518;
+  --cab-texto: #f4f5f6;
+  --cab-texto-2: #a3a7ae;
+  --cab-encima: #212327;
+  --cab-activo: #2a2d32;
+  --cab-campo: #0c0d0e;
+  --cab-borde: #34373d;
+  --cab-marca: #f4f5f6;
+
+  --marco: #141518;
+  --plano: #0e0f11;
+  --sesion: #090a0b;
+  --flota: #191b1e;
+  --campo: #08090a;
+  --borde-isla: #26282d;
+  --linea: #1e2023;
+  --linea-fuerte: #33363c;
+  --brillo: rgb(255 255 255 / 0.07);
+  --texto: #eceded;
+  --texto-2: #b4b7bd;
+  --texto-3: #8b8f97;
+  --encima: #191b1e;
+  --pulsado: #26292e;
+  --elegido: #2c2f35;
+  --elegido-quieto: #1d1f23;
+  --pestana: #1d1f23;
+  --marca: #f4f5f6;
+  --accion: #eceded;
+  --accion-encima: #ffffff;
+  --sobre-accion: #0b0c0d;
+  --foco: #a9b0bb;
+  --enlace: #c9d4e4;
+  --bien: #4cb97c;
+  --aviso: #dfb659;
+  --mal: #f47c72;
+  --aviso-fondo: #2b2413;
+  /* Dibujo calado dentro de los iconos de acceso */
+  --calado: var(--sesion);
+  --sombra: 0 16px 40px rgb(0 0 0 / 0.65), 0 2px 8px rgb(0 0 0 / 0.5), 0 0 0 1px var(--linea-fuerte);
+  /* Terminal */
+  --term-texto: #d6d8db;
+  --term-orden: #ffffff;
+  --term-apagado: #858991;
+  --term-rojo: #ff7a70;
+  --term-verde: #6fd18f;
+  --term-amarillo: #ecc55a;
+  --term-azul: #7db1f2;
+  --term-cian: #62d0d2;
+  --term-violeta: #c8a0f2;
+  --term-naranja: #eda468;
+  --term-seleccion: #364152;
+  --term-hallado: #4f4216;
+  --term-hallado-actual: #dfb659;
+  --sobre-hallado: #14100a;
+}
+
+:root:not(.dark) {
+  color-scheme: light;
+  /* Cabecera: negra en los dos temas */
+  --cab-fondo: #111214;
+  --cab-texto: #f4f5f6;
+  --cab-texto-2: #a3a7ae;
+  --cab-encima: #212327;
+  --cab-activo: #2a2d32;
+  --cab-campo: #1a1c1f;
+  --cab-borde: #34373d;
+  --cab-marca: #f4f5f6;
+
+  --marco: #e2e3e5;
+  --plano: #f5f5f6;
+  --sesion: #ffffff;
+  --flota: #ffffff;
+  --campo: #ffffff;
+  --borde-isla: #cfd1d5;
+  --linea: #e3e4e7;
+  --linea-fuerte: #bfc2c8;
+  --brillo: rgb(255 255 255 / 0);
+  --texto: #131416;
+  --texto-2: #3f4349;
+  --texto-3: #5c6068;
+  --encima: #e9eaec;
+  --pulsado: #d9dbde;
+  --elegido: #d3d6da;
+  --elegido-quieto: #e3e4e7;
+  --pestana: #ecedef;
+  --marca: #131416;
+  --accion: #17181a;
+  --accion-encima: #33363b;
+  --sobre-accion: #ffffff;
+  --foco: #4d535c;
+  --enlace: #2b4a73;
+  --bien: #1c7a45;
+  --aviso: #6f4e00;
+  --mal: #b3261e;
+  --aviso-fondo: #f6ebc8;
+  --calado: var(--sesion);
+  --sombra: 0 16px 40px rgb(0 0 0 / 0.16), 0 2px 8px rgb(0 0 0 / 0.08), 0 0 0 1px var(--linea-fuerte);
+  /* Terminal */
+  --term-texto: #1d1f22;
+  --term-orden: #000000;
+  --term-apagado: #666b73;
+  --term-rojo: #b3261e;
+  --term-verde: #1a6b3b;
+  --term-amarillo: #7a5600;
+  --term-azul: #1f56a3;
+  --term-cian: #0b6266;
+  --term-violeta: #6f3aa6;
+  --term-naranja: #964300;
+  --term-seleccion: #c9d6e8;
+  --term-hallado: #ffe79a;
+  --term-hallado-actual: #eeb211;
+  --sobre-hallado: #14100a;
+}
+
+/* Con el tema claro, las fichas usan tinta oscura: también en menús y diálogos. */
+:root:not(.dark) {
+  --cli-petroleo: #185c56;
+  --cli-ocre: #724a0b;
+  --cli-ciruela: #82396c;
+  --cli-teja: #8a3a27;
+  --cli-oliva: #485a19;
+  --cli-acero: #2b587b;
+  --cli-violeta: #58449a;
+  --cli-pizarra: #49546a;
+}
+/* La cabecera y la isla son negras en los dos temas: ahí vuelve la tinta clara. */
+:root:not(.dark) :is(.cabeza, .isl) {
+  color-scheme: dark;
+  --cli-petroleo: #74bdb3;
+  --cli-ocre: #cfac6a;
+  --cli-ciruela: #d29fc2;
+  --cli-teja: #e29d8a;
+  --cli-oliva: #a8ba78;
+  --cli-acero: #8fb3d3;
+  --cli-violeta: #b4aae2;
+  --cli-pizarra: #a9b0bb;
+}

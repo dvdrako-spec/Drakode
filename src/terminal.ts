@@ -38,7 +38,8 @@ import { EXPIRED_RE } from "./passchange";
 import { CutStrip, cutTitle } from "./cutstrip";
 import { kindSvg } from "./conntype";
 import { islaCut, islaDrop, islaFlash, islaPut, islaUncut, islaUnsay } from "./isla";
-import { autoColor, clientColor, inkOn, stripClient } from "./group";
+import { inkOn } from "./clientcolor";
+import { autoColor, clientColor, stripClient } from "./group";
 import { displayName } from "./names";
 import { Blocks } from "./termblocks";
 import { findRegex, loosePattern } from "./termfind";
@@ -69,17 +70,20 @@ listen<TermEvent>("term", (e) => {
 /** 2.3: letra de la terminal (con el aumento de Presentar). */
 export const termFont = () => Math.round((settings.termFontSize || 15) * P.zoom);
 
+/** Los colores salen de tokens.css, que es donde se comprueba su contraste. */
 function theme() {
-  // Selección bien visible en los dos temas (en la 1.1 casi no se veía en oscuro).
-  return isDark()
-    // 1.9: colores de WebStorm (tema Islands oscuro).
-    ? { background: "#1b1c1f", foreground: "#cfd2d7", cursor: "#ced0d6", cursorAccent: "#1b1c1f", selectionBackground: "#214283", selectionForeground: "#ffffff", selectionInactiveBackground: "#2b3a55",
-      black: "#2b2d30", red: "#e8716b", green: "#7fc48a", yellow: "#d9bb70", blue: "#74abe0", magenta: "#bd96cf", cyan: "#66bcc4", white: "#cfd2d7",
-      brightBlack: "#6f737a", brightRed: "#f28b85", brightGreen: "#6aab73", brightYellow: "#e5c07b", brightBlue: "#56a8f5", brightMagenta: "#c77dbb", brightCyan: "#2fc4cf", brightWhite: "#ffffff" }
-    // 2.0: modo claro completo (texto #1E1F22, selección #D5E1FF) con los 16 colores legibles sobre blanco.
-    : { background: "#ffffff", foreground: "#1e1f22", cursor: "#1e1f22", cursorAccent: "#ffffff", selectionBackground: "#d5e1ff", selectionForeground: "#1e1f22", selectionInactiveBackground: "#e8eaee",
-      black: "#1e1f22", red: "#c42b1c", green: "#1a7f4b", yellow: "#946200", blue: "#0a5fcc", magenta: "#8a3fa8", cyan: "#0b7285", white: "#6e6e73",
-      brightBlack: "#5f6368", brightRed: "#d93a2b", brightGreen: "#13663b", brightYellow: "#7a5200", brightBlue: "#2f6fe0", brightMagenta: "#a2459c", brightCyan: "#087f8c", brightWhite: "#48484d" };
+  const css = getComputedStyle(document.documentElement);
+  const v = (n: string) => css.getPropertyValue(`--${n}`).trim();
+  const dark = isDark();
+  const [bg, fg, red, green, yellow, blue, cyan, magenta, dim, strong] =
+    ["sesion", "term-texto", "term-rojo", "term-verde", "term-amarillo", "term-azul", "term-cian", "term-violeta", "term-apagado", "term-orden"].map(v);
+  return {
+    background: bg, foreground: fg, cursor: fg, cursorAccent: bg,
+    selectionBackground: v("term-seleccion"), selectionForeground: strong, selectionInactiveBackground: v("pulsado"),
+    red, green, yellow, blue, magenta, cyan, brightRed: red, brightGreen: green, brightYellow: yellow, brightBlue: blue, brightMagenta: magenta, brightCyan: cyan,
+    // «Negro» y «blanco» se leen siempre sobre el fondo del tema, sea cual sea.
+    black: dark ? v("elegido") : strong, brightBlack: dim, white: dark ? fg : dim, brightWhite: dark ? strong : v("texto-2"),
+  };
 }
 
 function stamp(): string {
@@ -155,6 +159,7 @@ export class TerminalTab extends CustomTab {
     super();
     this.term = new Terminal({
       fontFamily: MONO,
+      fontWeightBold: 600,
       fontSize: termFont(),
       lineHeight: 1.35,
       cursorBlink: mode !== "tail",

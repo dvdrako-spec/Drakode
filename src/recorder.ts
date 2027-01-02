@@ -10,7 +10,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { api, Conn } from "./api";
 import { app } from "./app";
 import { I } from "./icons";
-import { isDark, settings } from "./settings";
+import { settings } from "./settings";
 import { iconButton, prompt, toast } from "./ui";
 import { basename, errMsg, h, joinLocal } from "./util";
 import { CustomTab } from "./workspace";
@@ -111,6 +111,8 @@ class PlayerTab extends CustomTab {
       } catch {}
     }
     this.duration = this.events.length ? this.events[this.events.length - 1][0] : 0;
+    const st = getComputedStyle(document.documentElement);
+    const css = (v: string) => st.getPropertyValue(v).trim();
     this.term = new Terminal({
       cols: head.width || 120,
       rows: head.height || 32,
@@ -119,7 +121,7 @@ class PlayerTab extends CustomTab {
       lineHeight: 1.2,
       disableStdin: true,
       scrollback: 20000,
-      theme: isDark() ? { background: "#1b1c1f", foreground: "#cfd2d7" } : { background: "#ffffff", foreground: "#1d1d1f" },
+      theme: { background: css("--sesion"), foreground: css("--term-texto") },
     });
     this.term.loadAddon(this.fit);
     this.host = h("div.term-host");

@@ -23,12 +23,12 @@
 
 /* Lo que llevaba letra blanca fija encima del azul. */
 :root.dark .btn.primary, :root.dark .btn.primary:hover { color: var(--accent-text); }
-:root.dark .menu button:hover, :root.dark .menu button.active { background: #393d44; color: var(--text); }
-:root:not(.dark) .menu button:hover, :root:not(.dark) .menu button.active { background: #e6e8eb; color: var(--text); }
+:root.dark .menu button:hover, :root.dark .menu button.active { background: var(--elegido); color: var(--text); }
+:root:not(.dark) .menu button:hover, :root:not(.dark) .menu button.active { background: var(--elegido); color: var(--text); }
 .menu button.danger:hover { color: var(--danger) !important; }
 .dnd-ghost { color: var(--accent-text); }
 .tb-bell .bell-n { background: var(--accent); color: var(--accent-text); }
-.tb-bell .bell-n.err { background: var(--danger); color: #fff; }
+.tb-bell .bell-n.err { background: var(--danger); color: var(--sobre-accion); }
 .split-zones .zone.hot { background: color-mix(in srgb, var(--c) 26%, transparent); }
 .drop-overlay { background: color-mix(in srgb, var(--c) 16%, transparent); }
 .side-main:focus-within, .main:focus-within { border-color: var(--border-strong); }

@@ -239,6 +239,8 @@ const ALLOWED: &[&str] = &[
     "bw-access-equipo",
     "colores",
     "ultima-vez",
+    "guia-pruebas",
+    "notas-cliente",
 ];
 
 fn store_path(name: &str) -> CmdResult<PathBuf> {

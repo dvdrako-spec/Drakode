@@ -5,6 +5,15 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ## [Sin publicar]
 
+### Añadido
+- «Guía de pruebas», en el menú del logo › Herramientas: qué probar de esta versión, con Bien o Falla, notas y un botón para copiar el resultado.
+
+### Cambiado
+- Aspecto nuevo en los dos temas: negros y grises neutros, un color fijo para cada tipo de acceso (SSH, escritorio remoto, web y SQL) y colores de cliente que se leen igual de bien en claro y en oscuro. No cambia ningún color guardado.
+- Letra IBM Plex Sans en la app y Cascadia Mono en la terminal y el editor, que distinguen 0 y O, y 1, l e I.
+- Terminal: lo que va bien sale en verde, los avisos en ámbar y los errores en rojo. También se colorean las tablas, las rutas, los registros y los porcentajes de disco. «unregistered» nunca sale como bueno.
+- Iconos del mismo trazo en toda la app.
+
 ## [2.9.0] - 2026-12-30
 
 ### Añadido

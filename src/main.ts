@@ -1,4 +1,22 @@
 // Arranque de Drakode: monta la ventana y conecta las piezas.
+// Solo los juegos que hacen falta: latino y los marcos de htop o mc.
+import "@fontsource/ibm-plex-sans/latin-400.css";
+import "@fontsource/ibm-plex-sans/latin-500.css";
+import "@fontsource/ibm-plex-sans/latin-600.css";
+import "@fontsource/ibm-plex-sans/latin-ext-400.css";
+import "@fontsource/ibm-plex-sans/latin-ext-500.css";
+import "@fontsource/ibm-plex-sans/latin-ext-600.css";
+import "@fontsource/cascadia-mono/latin-400.css";
+import "@fontsource/cascadia-mono/latin-600.css";
+import "@fontsource/cascadia-mono/latin-ext-400.css";
+import "@fontsource/cascadia-mono/latin-ext-600.css";
+import "@fontsource/cascadia-mono/extra-400.css";
+import "@fontsource/cascadia-mono/extra-600.css";
+import "@fontsource/cascadia-mono/symbols2-400.css";
+import "@fontsource/cascadia-mono/symbols2-600.css";
+import "@fontsource/cascadia-mono/braille-400.css";
+import "@fontsource/cascadia-mono/braille-600.css";
+import "./tokens.css";
 import "./styles.css";
 import "./diseno.css";
 import "./effects.css";
@@ -9,6 +27,8 @@ import "./ayuda.css";
 import "./armario.css";
 import "./paginas.css";
 import "./detalles.css";
+import "./rediseno.css";
+import "./puente.css";
 import "./fuentes";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getCurrentWebview } from "@tauri-apps/api/webview";

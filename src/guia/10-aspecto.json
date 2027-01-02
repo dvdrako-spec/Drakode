@@ -1,0 +1,42 @@
+{
+  "titulo": "Aspecto: colores, letra e iconos",
+  "pruebas": [
+    {
+      "titulo": "Los dos temas se ven bien en tu pantalla",
+      "pasos": [
+        "En Ajustes › General, pasa de Oscuro a Claro y vuelve.",
+        "Mira el árbol, una terminal, un menú, un diálogo y los Ajustes en los dos. No debe quedar ningún texto difícil de leer."
+      ],
+      "sifalla": "Haz una captura y apunta el tema y la pantalla."
+    },
+    {
+      "titulo": "La letra nueva distingue 0 y O, y 1, l e I",
+      "pasos": [
+        "En una terminal escribe, sin pulsar Intro: 0O 1lI 10.0.0.1 O0l1.",
+        "Mira también una contraseña destapada. Si dudas al leer alguno, apúntalo."
+      ]
+    },
+    {
+      "titulo": "Colores de la terminal",
+      "pasos": [
+        "En un Linux, ejecuta df -h, ls -l /etc y tail /var/log/messages (o journalctl -n 20).",
+        "Lo que va bien sale en verde, los avisos en ámbar y los errores en rojo. Un disco a partir del 70 % sale en ámbar y desde el 90 % en rojo.",
+        "En una MX-ONE, mira el registro de las extensiones: una extensión dada de baja (unregistered) nunca debe salir en verde."
+      ]
+    },
+    {
+      "titulo": "Marcos y tablas en la terminal",
+      "pasos": [
+        "Abre htop o mc y los menús de una centralita.",
+        "Las líneas de los marcos tienen que verse unidas, y las columnas, rectas."
+      ]
+    },
+    {
+      "titulo": "Cada cliente conserva su color",
+      "pasos": [
+        "Los colores son más apagados, pero dos clientes que se distinguían se tienen que seguir distinguiendo.",
+        "Si elegiste un color a mano, comprueba que se lee también en el tema claro."
+      ]
+    }
+  ]
+}

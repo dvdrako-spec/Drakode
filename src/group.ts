@@ -1,4 +1,5 @@
 // Grupo: una columna de pestañas del editor (el editor dividido tiene dos).
+import { clientTone, modernTone, toneFor } from "./clientcolor";
 import { realClient, realConn } from "./anon";
 import { EditorState } from "@codemirror/state";
 import { kindTile } from "./conntype";
@@ -95,7 +96,7 @@ export class Group {
         boxClient = c;
         if (c) {
           const folded = isFolded(c);
-          const color = clientColor(t.tabConn()) || autoColor(c);
+          const color = clientTone(clientColor(t.tabConn()) || autoColor(c));
           const has = this.tabs.some((x) => x === this.active && grouped(x) === c);
           const head = h(`button.tgroup${folded ? ".folded" : ""}${has ? ".has-active" : ""}`, {
             style: { "--gc": color },
@@ -403,19 +404,9 @@ export function stripClient(name: string, client: string): string {
   return out.trim() || name;
 }
 
-/** Color estable por cliente cuando no se le eligió uno (para la raya del grupo). */
-// 2.3: ocho tonos claros que se distinguen entre sí y admiten texto oscuro encima
-// (sin azul de marca ni rojo, que aquí significa «producción» o «error»).
-const AUTO = ["#4fb98a", "#f08a5d", "#e8b93e", "#b79cf2", "#58b7d4", "#ee8fae", "#c4a484", "#a8b545"];
-const NAMES = ["Verde", "Naranja", "Amarillo", "Lila", "Azul claro", "Rosa", "Arena", "Lima"];
-/** 2.3: colores para elegir a mano (vacío: el automático). */
-export const CLIENT_COLORS: [string, string][] = [["", "Automático"], ...AUTO.map((c, i) => [c, NAMES[i]] as [string, string])];
+/** Color estable por cliente cuando no se le eligió uno. En modo demo, el cliente ficticio lleva el del de verdad. */
 export function autoColor(client: string): string {
-  // En modo demo el cliente ficticio lleva el color del de verdad.
-  client = realClient(client);
-  let n = 0;
-  for (const ch of client.toLowerCase()) n = (n * 31 + ch.charCodeAt(0)) >>> 0;
-  return AUTO[n % AUTO.length];
+  return toneFor(realClient(client));
 }
 
 /** Solo el color propio de la pestaña (dentro de un grupo la raya del cliente la pone el grupo). */
@@ -426,7 +417,7 @@ function tagStyle(t: Tab): Record<string, string> | undefined {
 /** 1.7: raya fina de color del cliente (arriba) y color propio de la pestaña (abajo). */
 function tabStyle(t: Tab): Record<string, string> | undefined {
   const shadows: string[] = [];
-  const cc = clientColor(t.tabConn());
+  const cc = clientTone(clientColor(t.tabConn()));
   if (cc) shadows.push(`inset 0 2px 0 ${cc}`);
   if (t.tagColor) shadows.push(`inset 0 -3px 0 ${t.tagColor}`);
   return shadows.length ? { boxShadow: shadows.join(", ") } : undefined;
@@ -436,20 +427,7 @@ function tabStyle(t: Tab): Record<string, string> | undefined {
 export function clientColor(c: Conn | null): string {
   if (!c) return "";
   const top = (realConn(c).group || "").split("/")[0].trim();
-  return (top && settings.clientColors?.[top]) || "";
-}
-
-/** 2.3: tinta que se lee encima de un color de cliente (los elegidos a mano pueden ser oscuros). */
-export function inkOn(hex: string): string {
-  const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex);
-  if (!m) return "#111316";
-  const [r, g, b] = m.slice(1).map((x) => {
-    const v = parseInt(x, 16) / 255;
-    return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
-  });
-  const l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  // Se elige la que más contraste da: tinta casi negra (L≈0,006) o blanco.
-  return (l + 0.05) / 0.056 >= 1.05 / (l + 0.05) ? "#111316" : "#ffffff";
+  return modernTone((top && settings.clientColors?.[top]) || "");
 }
 
 /** 1.7: icono pequeño de túnel; rojo si se cayó. */

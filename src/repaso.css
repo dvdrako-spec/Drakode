@@ -4,9 +4,7 @@
 :root:not(.dark){--bg:#fff;--panel:#eff0f1;--line:#e3e4e6;--line2:#d2d4d8;--fill:#f4f5f6;--sel:#e2e4e7;--up:#fff;--muted:#636870}
 :root.dark .term-tab,:root.dark .xterm-viewport{background:var(--bg)!important}
 :root.dark .main{box-shadow:inset 1px 1px 0 #ffffff08,-10px 0 30px #0004}
-:root .menu,:root .qo.wide,:root .dialog:not(.acc){background:var(--up)!important;border:0!important;box-shadow:0 0 0 1px var(--line2),0 24px 60px -12px rgba(0,0,0,.55),0 6px 16px rgba(0,0,0,.22)!important}
-:root.dark .menu,:root.dark .qo.wide,:root.dark .dialog:not(.acc){box-shadow:0 0 0 1px #0008,inset 0 0 0 1px #ffffff12,0 28px 70px -12px #000c,0 8px 20px #0006!important}
-:root:not(.dark) .menu,:root:not(.dark) .qo.wide,:root:not(.dark) .dialog:not(.acc){box-shadow:0 0 0 1px #00000014,0 24px 60px -16px #00000038,0 6px 16px #0000000f!important}
+:root .menu,:root .qo.wide,:root .dialog:not(.acc){background:var(--flota)!important;border:0!important;box-shadow:var(--sombra)!important}
 
 /* 2. Árbol: el cliente es un título, el equipo una fila con su icono, la IP en columna */
 .conn-tree{padding:4px 10px 14px 8px}
@@ -17,14 +15,12 @@
 .conn-tree .chev{opacity:.55}
 .conn-tree .conn-folder .meta{font-size:12px;color:var(--muted)}
 .conn-tree .conn-row .chev{display:none}
-.conn-tree .conn-row .ktile{display:grid!important;flex:none;width:16px;height:16px;margin:0 3px 0 4px;color:var(--ico)}
-.conn-tree .conn-row .ktile svg{width:15px;height:15px}
+.conn-tree .conn-row .ktile{display:grid!important;flex:none;width:16px;height:16px;margin:0 3px 0 4px}
 .conn-tree .conn-row .label{color:var(--text-2)}
 .conn-tree .conn-row .cmeta{font-size:12px;opacity:.85;flex:0 0 auto}
 .conn-tree .conn-row .cstate,.conn-tree .conn-row .cstate.never{display:block;width:6px;height:6px;margin-left:2px}
 .conn-tree .conn-row .cstate:not(.on):not(.fail){visibility:hidden}
 .conn-tree .conn-row.selected .label{color:var(--text);font-weight:550}
-.conn-tree .conn-row.selected .ktile{color:var(--text)}
 .side-filter{height:32px;border-radius:3px!important}
 .activity .act[aria-pressed=true]{background:color-mix(in srgb,var(--text) 9%,transparent)!important;border-radius:3px}
 .activity .act svg{width:17px;height:17px}
@@ -35,7 +31,7 @@
 .titlebar{height:48px}
 .tb-tabs .tabbar{gap:3px}
 .tb-tabs .tab{height:34px;border-radius:3px;padding:0 6px 0 10px;gap:7px;color:var(--muted)}
-.tb-tabs .tab .ktile{display:grid!important;color:currentColor;width:15px;height:15px;opacity:.8}.tb-tabs .tab .ktile svg{width:15px;height:15px}
+.tb-tabs .tab .ktile{display:grid!important}
 .tb-tabs .tab .tname s{font-size:0;text-decoration:none}
 .tb-tabs .tab .tname b{font-weight:500;color:var(--text-3)}.tb-tabs .tab .tname i{font-style:normal;color:var(--muted);margin-left:7px}
 .tb-tabs .tab:hover{background:color-mix(in srgb,var(--text) 5%,transparent)}
@@ -126,8 +122,8 @@ select.input{appearance:none;-webkit-appearance:none;height:32px;padding:0 30px 
 .rama.fin::after{content:"";position:absolute;left:0;bottom:0;width:10px;height:2px;border-radius:0 2px 2px 0;background:inherit}
 .conn-tree .conn-row.here .label{color:var(--text);font-weight:550}
 .conn-empty{height:28px;display:flex;align-items:center;padding-left:28px;font-size:12.5px;color:var(--muted)}
-.conn-tree mark{background:#e3b65b38;color:#f3d58f;border-radius:3px}
-:root:not(.dark) .conn-tree mark{background:#ffe08a;color:var(--text)}
+.conn-tree mark{background:var(--term-hallado);color:var(--texto);border-radius:3px}
+:root:not(.dark) .conn-tree mark{background:var(--term-hallado);color:var(--text)}
 .conn-tree .conn-folder.drop{box-shadow:inset 0 0 0 1.5px var(--text-3);border-radius:3px;background:var(--fill)}
 .conn-tree .conn-row.gone{opacity:.38}
 .drag-many{position:fixed;left:-999px;top:0;padding:7px 12px;border-radius:4px;background:#f2f3f5;color:#17181a;font:550 13px var(--font-ui)}
@@ -138,8 +134,8 @@ select.input{appearance:none;-webkit-appearance:none;height:32px;padding:0 30px 
 .fold-act{height:22px;padding:0 8px;border:0;border-radius:3px;background:color-mix(in srgb,var(--text) 9%,transparent);color:var(--text-2);font:500 12px var(--font-ui);cursor:pointer}
 .fold-act:hover{background:color-mix(in srgb,var(--text) 16%,transparent);color:var(--text)}
 .cres{margin-left:auto;flex:none;font-size:12px;color:var(--muted)}
-.cres.ok{color:#79c98a}.cres.no{color:#ff8d87}
-:root:not(.dark) .cres.ok{color:#1f7a3a}:root:not(.dark) .cres.no{color:#b3261e}
+.cres.ok{color:var(--bien)}.cres.no{color:var(--mal)}
+:root:not(.dark) .cres.ok{color:var(--bien)}:root:not(.dark) .cres.no{color:var(--mal)}
 
 /* Menú de la izquierda: campo y «+» en una línea, y los filtros debajo al usarlo */
 [hidden].fs-row{display:none!important}
@@ -167,12 +163,12 @@ select.input{appearance:none;-webkit-appearance:none;height:32px;padding:0 30px 
 .files-pane.by-content>.side-head,.files-pane.by-content>.side-sub,.files-pane.by-content>.tree{display:none}
 .files-pane .fs-row .input{flex:1 1 90px;min-width:0}
 .files-pane .fs .side-title{font-size:12px;font-weight:500;color:var(--muted);padding:0 4px}
-.files-pane .tree mark{background:#e3b65b38;color:#f3d58f;border-radius:3px}
-:root:not(.dark) .files-pane .tree mark{background:#ffe08a;color:var(--text)}
+.files-pane .tree mark{background:var(--term-hallado);color:var(--texto);border-radius:3px}
+:root:not(.dark) .files-pane .tree mark{background:var(--term-hallado);color:var(--text)}
 .node.found{padding-left:10px}.node.found .label{flex:0 1 auto;min-width:40%}.node.found .meta{margin-left:auto;overflow:hidden;text-overflow:ellipsis;direction:rtl}
 .ex-back{margin:0 6px 6px;width:calc(100% - 12px)}.ex-mine{margin:0 6px;width:calc(100% - 12px)}
 .act-gap{height:10px}
-.act .act-dot{position:absolute;right:5px;top:5px;width:6px;height:6px;border-radius:50%;background:var(--ok)}.act .act-dot.bad{background:#f0524f}
+.act .act-dot{position:absolute;right:5px;top:5px;width:6px;height:6px;border-radius:50%;background:var(--ok)}.act .act-dot.bad{background:var(--mal)}
 .node.snip{height:auto!important;display:block;margin:0 6px;padding:7px 8px;border-radius:3px;cursor:pointer}
 .node.snip .label{display:block;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .node.snip code{display:block;margin-top:2px;font:12px var(--font-mono);color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

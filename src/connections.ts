@@ -12,7 +12,8 @@ import { settings, update } from "./settings";
 import { SidePanel } from "./sidebar";
 import { chip, sideHead } from "./sidehead";
 import { ask, confirm, contextMenu, MenuItem, modal, prompt, toast } from "./ui";
-import { autoColor, CLIENT_COLORS } from "./group";
+import { CLIENT_COLORS, clientTone, modernTone } from "./clientcolor";
+import { autoColor } from "./group";
 import { basename, clear, errMsg, h, joinLocal, svg } from "./util";
 import { displayName } from "./names";
 import { folderIcon } from "./fileicon";
@@ -659,7 +660,7 @@ export class ConnPanel implements SidePanel {
     const act = (label: string, tip: string, run: () => void) => h("button.fold-act", { type: "button", "data-tip": tip, "aria-label": tip, onclick: (e: MouseEvent) => { e.stopPropagation(); run(); } }, label);
     return h("div.node.conn-folder.top", {
       ...this.folderProps(f, shared || quick),
-      style: { paddingLeft: "6px", "--gc": settings.clientColors?.[f.name] || autoColor(f.name) },
+      style: { paddingLeft: "6px", "--gc": clientTone(settings.clientColors?.[f.name] || autoColor(f.name)) },
       // 2.2: clic en el nombre del cliente = su página; doble clic o la flecha pliegan.
       onclick: (e: MouseEvent) => {
         const onName = !!(e.target as HTMLElement).closest(".label");
@@ -984,7 +985,7 @@ export class ConnPanel implements SidePanel {
     } });
     if (f && !f.path.includes("/")) {
       // 1.7: color del cliente (raya fina en sus pestañas) y reconectar todo el cliente.
-      const cur = settings.clientColors?.[f.name] || "";
+      const cur = modernTone(settings.clientColors?.[f.name] || "");
       items.push({ separator: true, label: "" });
       items.push({ label: "Color del cliente", items: CLIENT_COLORS.map(([col, name]) => ({ label: `${cur === col ? "✓ " : ""}${name}`, swatch: col || undefined, action: () => {
         const map = { ...(settings.clientColors || {}) };

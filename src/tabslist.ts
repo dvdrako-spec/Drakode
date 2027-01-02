@@ -1,6 +1,7 @@
 // 2.7: la lista de pestañas (el número junto al «+»): buscar, ir a una, cerrar
 // una o un grupo entero, cerrar las demás y reabrir la última cerrada.
 import { app } from "./app";
+import { clientTone } from "./clientcolor";
 import { autoColor, clientColor, foldAll, isFolded, stripClient, toggleFold } from "./group";
 import { norm } from "./connsearch";
 import { I } from "./icons";
@@ -82,7 +83,7 @@ export function openTabsList(anchor: HTMLElement) {
       if (!tabs.length) continue;
       shown.push(...tabs);
       const can = tabs.filter((t) => !t.pinned);
-      const color = s.client ? clientColor(tabs[0].tabConn()) || autoColor(s.client) : "";
+      const color = clientTone(s.client ? clientColor(tabs[0].tabConn()) || autoColor(s.client) : "");
       list.append(h("div.tl-head", null, color ? h("i", { style: { background: color } }) : null, h("b", null, s.name),
         can.length > 1 ? h("button", { type: "button", onclick: () => close(can) }, `Cerrar ${s.file ? "los" : "las"} ${can.length}`) : null));
       for (const t of tabs) {

@@ -1,6 +1,6 @@
 // 2.2: un icono por tipo de conexión (no por modelo de equipo): SSH·Linux,
-// RDP·Windows, Web, SFTP, Túnel y VPN. Trazo fino en gris (2.4),
-// igual en el árbol, las pestañas, Ctrl K, la ficha y la página del cliente.
+// RDP·Windows, Web, SFTP, Túnel y VPN. Los cuatro accesos son siluetas con su
+// color, iguales en el árbol, las pestañas, Ctrl K, la ficha y la página del cliente.
 import type { Conn } from "./api";
 import { h } from "./util";
 
@@ -27,16 +27,20 @@ export function connKind(c: Conn): ConnKind {
 }
 
 const SVG: Record<ConnKind, string> = {
-  ssh: `<path d="M4 8V6.5A1.5 1.5 0 0 1 5.5 5h13A1.5 1.5 0 0 1 20 6.5v11a1.5 1.5 0 0 1-1.5 1.5H8M7.5 10l2.5 2.5L7.5 15M12.5 15.5H16"/>`,
-  rdp: `<path d="M4 9V6.5A1.5 1.5 0 0 1 5.5 5h13A1.5 1.5 0 0 1 20 6.5v8a1.5 1.5 0 0 1-1.5 1.5H8M9 19.5h6M12 8v5M8.5 10.5h7"/>`,
-  web: `<path d="M5.6 17A8 8 0 1 1 9 19.4M4.2 12h15.6M12 4c3 3.4 3 12.6 0 16M12 4c-2 2.3-2.7 7-2 11"/>`,
+  ssh: `<rect fill="currentColor" stroke="none" x="1" y="2.2" width="14" height="11.6" rx="2"/><path stroke="var(--calado)" stroke-width="1.7" d="m4 5.6 2.5 2.4L4 10.400M8.300 10.600h3.600"/>`,
+  rdp: `<path fill="currentColor" stroke="none" d="M1.500 1.500h6v6h-6zM8.500 1.500h6v6h-6zM1.500 8.500h6v6h-6zM8.500 8.500h6v6h-6z"/>`,
+  web: `<circle fill="currentColor" stroke="none" cx="8" cy="8" r="7"/><path stroke="var(--calado)" stroke-width="1.2" d="M1.200 8h13.600M8 1.200c-4 3.800-4 9.800 0 13.600M8 1.200c4 3.800 4 9.800 0 13.600"/>`,
   sftp: `<path d="M3.5 13V6.5A1.5 1.5 0 0 1 5 5h4l2 2h8a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 19 19H8M10 15.5v-5M8 12.5l2-2 2 2M15 10.5v5M13 13.5l2 2 2-2"/>`,
   tunnel: `<path d="M3.5 17v-4a5 5 0 0 1 5-5h7a5 5 0 0 1 5 5v4M8 17v-3.5A1.5 1.5 0 0 1 9.500 12h5a1.500 1.500 0 0 1 1.500 1.500V17"/>`,
-  sql: `<path d="M4.500 11V6.500C4.500 5.100 7.900 4 12 4s7.500 1.100 7.500 2.500v11c0 1.400-3.400 2.500-7.500 2.500-1.500 0-3-.200-4-.500M4.500 6.500C4.500 7.900 7.900 9 12 9s7.500-1.100 7.500-2.500M19.500 12c0 1.400-3.400 2.500-7.500 2.500-1 0-2-.100-2.900-.200"/>`,
+  sql: `<path fill="currentColor" stroke="none" d="M2.500 3.600C2.500 2.100 5 1 8 1s5.500 1.100 5.500 2.600v8.800C13.500 13.900 11 15 8 15s-5.500-1.100-5.500-2.600z"/><path stroke="var(--calado)" stroke-width="1.2" d="M2.500 4.600C3.300 5.700 5.500 6.400 8 6.400s4.700-.7 5.500-1.800M2.500 8.800c.8 1.100 3 1.800 5.500 1.800s4.700-.7 5.500-1.800"/>`,
   vpn: `<path d="M8 17.700A9 9 0 0 1 5.500 11.500V7L12 4.500 18.500 7v4.500c0 3.800-2.600 6.700-6.500 8M9.300 12l2 2 3.500-3.800"/>`,
 };
 
+/** Cómo se entra: cuatro siluetas macizas que no se parecen, para no depender del color. */
+const SOLID = new Set<ConnKind>(["ssh", "rdp", "web", "sql"]);
+
 export function kindSvg(k: ConnKind): string {
+  if (SOLID.has(k)) return `<svg viewBox="0 0 16 16" fill="none" stroke="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${SVG[k]}</svg>`;
   return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${SVG[k]}</svg>`;
 }
 

@@ -1,0 +1,48 @@
+/* Puente temporal: las variables de antes apuntan a las de tokens.css. Se carga
+   la última y se borra en la última entrega del rediseño. */
+:root, :root.dark, :root:not(.dark), :root.has-client, :root.mica {
+  --bg: var(--sesion) !important;
+  --frame: var(--marco) !important;
+  --bg-chrome: var(--marco) !important;
+  --bg-toolbar: var(--marco) !important;
+  --bg-tabs: var(--marco) !important;
+  --panel: var(--marco) !important;      /* en la app, «panel» es el marco */
+  --up: var(--flota) !important;
+  --bg-input: var(--campo) !important;
+  --bg-hover: var(--encima) !important;
+  --bg-pressed: var(--pulsado) !important;
+  --fill: var(--encima) !important;
+  --sel: var(--elegido) !important;
+  --border: var(--linea) !important;
+  --line: var(--linea) !important;
+  --border-strong: var(--linea-fuerte) !important;
+  --line2: var(--linea-fuerte) !important;
+  --text: var(--texto) !important;
+  --text-2: var(--texto-2) !important;
+  --text-3: var(--texto-3) !important;
+  --muted: var(--texto-3) !important;
+  --ico: var(--texto-3) !important;
+  --accent: var(--accion) !important;
+  --accent-hover: var(--accion-encima) !important;
+  --accent-text: var(--sobre-accion) !important;
+  --ok: var(--bien) !important;
+  --warn: var(--aviso) !important;
+  --danger: var(--mal) !important;
+  --hover: var(--encima) !important;
+  --bg-2: var(--sesion) !important;
+  --sep: var(--linea-fuerte) !important;
+  --accent-soft: var(--elegido-quieto) !important;
+  --sel-row: var(--elegido) !important;
+  --sel-row-dim: var(--elegido-quieto) !important;
+  --bg-active-line: var(--encima) !important;
+  --gutter: var(--texto-3) !important;
+  --shadow: var(--sombra) !important;
+  --shadow-lg: var(--sombra) !important;
+  --danger-soft: color-mix(in srgb, var(--mal) 14%, var(--sesion)) !important;
+  --warn-soft: var(--aviso-fondo) !important;
+  --ok-soft: color-mix(in srgb, var(--bien) 14%, var(--sesion)) !important;
+  --match: var(--term-hallado) !important;
+  --match-current: var(--term-hallado-actual) !important;
+  --font-ui: var(--letra) !important;
+  --font-mono: var(--letra-mono) !important;
+}

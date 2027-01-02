@@ -2,6 +2,7 @@
 // que se ve en cada una. Ctrl+Mayús+A la abre y la cierra; un clic va a la sesión.
 import { app } from "./app";
 import { hhmm } from "./connstate";
+import { clientTone } from "./clientcolor";
 import { autoColor, clientColor, stripClient } from "./group";
 import { displayName } from "./names";
 import { paintShot, shootWeb } from "./shots";
@@ -51,7 +52,7 @@ export async function openOverview() {
     for (const t of open) by.set(clientOf(t), [...(by.get(clientOf(t)) || []), t]);
     for (const [client, list] of [...by].sort((a, b) => Number(!a[0]) - Number(!b[0]))) {
       const c0 = list[0].tabConn();
-      body.append(h("section", { style: { "--gc": client && c0 ? clientColor(c0) || autoColor(client) : "var(--muted)" } },
+      body.append(h("section", { style: { "--gc": client && c0 ? clientTone(clientColor(c0) || autoColor(client)) : "var(--muted)" } },
         h("h2", null, displayName(client) || "Sin cliente"),
         h("div.ov-list", null, ...list.map((t) => {
           const c = t.tabConn();

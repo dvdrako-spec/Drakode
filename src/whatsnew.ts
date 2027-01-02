@@ -105,6 +105,7 @@ function showNews(version: string, notes: string[]) {
     h("ul.news-list", null, ...notes.map((n) => h("li", null, n))),
     h("div.buttons", null,
       h("button.btn", { onclick: () => { close(); showHelp(); } }, "Ayuda rápida"),
+      h("button.btn", { onclick: () => { close(); import("./guiapruebas").then((m) => m.openGuide()); } }, "Qué probar"),
       h("span.grow"),
       h("button.btn.primary", { onclick: () => close() }, "Entendido")));
   const close = modal(d, () => close());
@@ -128,6 +129,7 @@ export function showWelcome() {
       () => app.remote.editConnection()),
     h("div.buttons", null,
       h("button.btn", { onclick: () => { close(); showHelp(); } }, "Ayuda rápida"),
+      h("button.btn", { onclick: () => { close(); import("./guiapruebas").then((m) => m.openGuide()); } }, "Qué probar"),
       h("span.grow"),
       h("button.btn", { onclick: () => { update({ welcomeDone: true }); close(); } }, "No volver a enseñar"),
       h("button.btn.primary", { onclick: () => close() }, "Ahora no")));

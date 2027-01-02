@@ -19,7 +19,8 @@ import { formatDocument, STRUCTURED } from "./lint";
 import { isRunning, outputVisible, RUNNABLE, runActive, stopRun, toggleOutput } from "./runner";
 import { transformMenu } from "./transform";
 import { restoreWindow, toggleMaximizeSafe } from "./winrescue";
-import { autoColor, clientColor, inkOn } from "./group";
+import { clientTone, inkOn } from "./clientcolor";
+import { autoColor, clientColor } from "./group";
 import { fitTabs } from "./tabfit";
 import { openTabsList } from "./tabslist";
 
@@ -95,7 +96,7 @@ export function titlebar(): { el: HTMLElement; tabs: HTMLElement; renderWhere: (
     // 2.2 (maqueta v7-3B): borde del panel y de la pestaña activa con el color del cliente.
     const root = document.documentElement;
     const color = client ? clientColor(conn || app.remote?.conns.find((c) => (c.group || "").split("/")[0].trim() === client) || null) || autoColor(client) : "";
-    root.style.setProperty("--client-line", color || "transparent");
+    root.style.setProperty("--client-line", clientTone(color) || "transparent");
     root.style.setProperty("--client-ink", color ? inkOn(color) : "#111316");
     root.classList.toggle("has-client", !!client);
     root.classList.toggle("fx-cut", !!t?.isCut() && fxOn());
@@ -345,6 +346,7 @@ export class Toolbar {
     if (settings.syncDir) M(I.refresh, "Sincronizar con la carpeta compartida", null, () => import("./foldersync").then((m) => m.check("manual")));
     msep();
     M(I.faults, "Informe de errores…", null, () => import("./report").then((m) => m.bugReport()));
+    M(I.check, "Guía de pruebas de esta versión", null, () => import("./guiapruebas").then((m) => m.openGuide()));
     M(I.eye, "Primeros pasos y ayuda rápida", null, () => import("./whatsnew").then((m) => m.showWelcome()));
 
     const clean = (a: MenuItem[]) => {
@@ -359,6 +361,7 @@ export class Toolbar {
     menu.push({ separator: true, label: "" });
     menu.push({ label: "Presentar", key: "F9", action: () => import("./presentar").then((m) => m.togglePresent()) });
     menu.push({ label: "Túneles", action: () => import("./tunnelspanel").then((m) => m.openTunnels()) });
+    menu.push({ label: "Guía de pruebas", action: () => import("./guiapruebas").then((m) => m.openGuide()) });
     menu.push({ label: "Ajustes", key: "Ctrl+,", action: () => commands.openSettings() });
     menu.push({ label: "Atajos de teclado", key: "F1", action: () => import("./shortcutsheet").then((m) => m.showShortcuts()) });
   }

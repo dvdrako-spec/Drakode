@@ -197,7 +197,7 @@ const tests = {
     await p.keyboard.press("Control+b");
     await ok("sin-arbol");
     // La letra de la terminal está cargada, no la de recambio.
-    assert.ok(await p.evaluate(() => document.fonts.check('15px "Atkinson Hyperlegible Mono Variable"') && [...document.fonts].some((f) => /Mono/.test(f.family) && f.status === "loaded")));
+    assert.ok(await p.evaluate(() => document.fonts.check('15px "Cascadia Mono"') && [...document.fonts].some((f) => /Mono/.test(f.family) && f.status === "loaded")));
   },
 };
 const only = process.env.ONLY?.split(",");
