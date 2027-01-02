@@ -7,8 +7,6 @@
 
 /* 2. Árbol: el cliente es un título, el equipo una fila con su icono, la IP en columna */
 .side-filter{height:32px;border-radius:3px!important}
-.activity .act[aria-pressed=true]{background:color-mix(in srgb,var(--text) 9%,transparent)!important;border-radius:3px}
-.activity .act svg{width:17px;height:17px}
 
 /* 3. Barra: equipo en claro, cliente en gris; la abierta es una pieza */
 /* 2.9: la abierta y la sesión son una sola pieza; el color del cliente va arriba. */
@@ -91,20 +89,10 @@ select.input{appearance:none;-webkit-appearance:none;height:32px;padding:0 30px 
 .side-chip{height:26px;padding:0 6px;border:0;border-radius:3px;background:none;color:var(--muted);font:500 12px var(--font-ui);white-space:nowrap;cursor:pointer}
 .side-chip:hover{color:var(--text)}
 .side-chip[aria-pressed=true]{background:color-mix(in srgb,var(--text) 10%,transparent);color:var(--text)}
-.files-pane .side-head{min-height:28px;padding:2px 8px 0 14px}
-.files-pane .side-head:empty{display:none}
-.files-pane .side-sub:not(:empty){padding:0 8px 6px 14px;font-size:12px;color:var(--muted)}
 .files-pane .fs{display:none}
 .files-pane.by-content .fs{display:flex;flex-direction:column;flex:1;min-height:0}
-.files-pane.by-content>.side-head,.files-pane.by-content>.side-sub,.files-pane.by-content>.tree{display:none}
+.files-pane.by-content>.tree{display:none}
 .files-pane .fs-row .input{flex:1 1 90px;min-width:0}
-.files-pane .fs .side-title{font-size:12px;font-weight:500;color:var(--muted);padding:0 4px}
 .files-pane .tree mark{background:var(--term-hallado);color:var(--texto);border-radius:3px}
 :root:not(.dark) .files-pane .tree mark{background:var(--term-hallado);color:var(--text)}
 .node.found{padding-left:10px}.node.found .label{flex:0 1 auto;min-width:40%}.node.found .meta{margin-left:auto;overflow:hidden;text-overflow:ellipsis;direction:rtl}
-.ex-back{margin:0 6px 6px;width:calc(100% - 12px)}.ex-mine{margin:0 6px;width:calc(100% - 12px)}
-.act-gap{height:10px}
-.act .act-dot{position:absolute;right:5px;top:5px;width:6px;height:6px;border-radius:50%;background:var(--ok)}.act .act-dot.bad{background:var(--mal)}
-.node.snip{height:auto!important;display:block;margin:0 6px;padding:7px 8px;border-radius:3px;cursor:pointer}
-.node.snip .label{display:block;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.node.snip code{display:block;margin-top:2px;font:12px var(--font-mono);color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

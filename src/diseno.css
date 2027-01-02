@@ -44,9 +44,6 @@
 :root.mica.has-client:not(.dark) { --frame: color-mix(in srgb, color-mix(in srgb, var(--c) 40%, #f3f4f6) 88%, transparent); }
 body { transition: background-color 0.35s ease; }
 /* El marco ya dice de qué cliente es: el panel no necesita además un borde. */
-:root.has-client .activity .act { color: var(--text-2); }
-.activity .act[aria-pressed="true"] { background: color-mix(in srgb, var(--text) 14%, transparent); color: var(--text); box-shadow: none; }
-.activity .act[aria-pressed="true"]::before { display: none; }
 
 /* ---------- cabecera y pestañas ---------- */
 

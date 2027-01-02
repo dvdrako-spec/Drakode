@@ -23,11 +23,12 @@ export const errors = [];
 
 /**
  * `hook`: código que ve cada orden antes que mock.js (`c` el nombre, `a` los datos).
+ * `before`: código que corre antes que mock.js.
  * `after`: código que corre al cargar mock.js (para cambiar sus conexiones).
  */
-export async function open(name, { hook = "", after = "", settings = {}, width = 1366, height = 768 } = {}) {
+export async function open(name, { before = "", hook = "", after = "", settings = {}, width = 1366, height = 768 } = {}) {
   const ctx = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: out ? 2 : 1 });
-  await ctx.addInitScript(`window.__DRAKODE_SETTINGS__ = ${JSON.stringify({ theme: process.env.THEME || "dark", termGpu: "off", ...settings })};\n${mock}
+  await ctx.addInitScript(`window.__DRAKODE_SETTINGS__ = ${JSON.stringify({ theme: process.env.THEME || "dark", termGpu: "off", ...settings })};\n${before};\n${mock}
 (() => {
   ${after};
   const old = window.__TAURI_INTERNALS__.invoke;

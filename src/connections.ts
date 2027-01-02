@@ -1278,7 +1278,7 @@ export class ConnPanel implements SidePanel {
       { label: "Papelera…", action: () => import("./trash").then((m) => m.openTrash()) },
       { separator: true, label: "" },
       { label: "Túneles…", action: () => openTunnels() },
-      { label: `${settings.treeAuto === false ? "✓ " : ""}Dejar el árbol fijo al conectar`, action: () => app.sidebar.pin(settings.treeAuto !== false) },
+      { label: `${settings.treeAuto === true ? "" : "✓ "}Dejar el árbol fijo al conectar`, action: () => app.sidebar.pin(settings.treeAuto === true) },
       { label: "Filas del árbol", items: ([["comfy", "Cómoda"], ["compact", "Compacta"]] as const).map(([k, l]) => ({ label: `${(settings.rowHeight || "comfy") === k ? "✓ " : ""}${l}`, action: () => { update({ rowHeight: k }); app.sidebar.setVisible(settings.sidebar); } })) },
       { label: "Árbol común del equipo…", action: () => import("./settingsview").then((m) => m.openSettings("conexiones")) },
       { label: "Generar una clave SSH…", action: () => import("./conndialog").then((m) => m.generateKey("drakode")) },

@@ -221,7 +221,7 @@ const tests = {
     const p = await open("tuneles", `if (c === "tunnel_start" && window.__noDest) { const r = await old(c, a); r.health = "dest"; r.error = "El destino no contesta"; return r; }`, { settings: { theme: "light" } });
     await p.locator(".tb-logo").click();
     await p.locator(".menu button", { hasText: "Túneles" }).click();
-    await p.locator(".tvpage").waitFor();
+    await p.locator(".tunnels-pane").waitFor();
     await p.shot("vacio");
     const add = async (host, port, name) => {
       await p.getByRole("button", { name: "Nuevo túnel" }).click();
@@ -235,17 +235,18 @@ const tests = {
       await d.waitFor({ state: "detached" });
     };
     await add("10.40.0.21", "443", "Web de InAttend");
-    const row = p.locator(".tv-row", { hasText: "Web de InAttend" });
-    await has(p, ".tv-row", /Funciona/);
+    const row = p.locator(".tunel", { hasText: "Web de InAttend" });
+    await has(p, ".tunel", /Funciona/);
     await p.evaluate(() => (window.__noDest = true));
     await add("10.40.0.22", "3389", "Escritorio de MiCC");
-    await p.locator(".tv-row.bad, .tv-row.dest", { hasText: "Escritorio de MiCC" }).waitFor();
+    await p.locator(".tunel.bad", { hasText: "Escritorio de MiCC" }).waitFor();
     await p.shot("dos");
     const list = (await p.calls("conn_save")).at(-1).conn.tunnels;
     assert.equal(list.length, 2);
     assert.ok(list.every((t) => t.bindPort > 1024), "el puerto se elige solo");
     assert.notEqual(list[0].bindPort, list[1].bindPort);
-    await row.getByRole("button", { name: "Borrar" }).click();
+    await row.getByRole("button", { name: /^Más de/ }).click();
+    await p.locator(".menu button", { hasText: "Borrar" }).click();
     await row.waitFor({ state: "detached" });
     assert.equal((await p.calls("conn_save")).at(-1).conn.tunnels.length, 1);
     await p.toast("borrado").getByRole("button", { name: "Deshacer" }).click();
@@ -463,7 +464,7 @@ const tests = {
     await p.conn("10.129.10.10").dblclick();
     await p.waitForSelector(".term-host .xterm-rows");
     await p.mouse.move(800, 400);
-    await p.waitForFunction(() => document.querySelector(".main").getBoundingClientRect().left < 60);
+    await p.waitForFunction(() => document.querySelector(".main").getBoundingClientRect().left < 100);
     await p.mouse.move(3, 400, { steps: 4 });
     await p.locator(".conn-tree .conn-row").first().waitFor();
     assert.ok(await seen());

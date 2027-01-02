@@ -140,7 +140,7 @@ export interface Settings {
   /** 1.6: funciones avanzadas escondidas por defecto (Ajustes › Avanzado). */
   extras: Record<ExtraKey, boolean>;
   /** 1.6: último panel lateral (conexiones, archivos…); se recuerda al reiniciar. */
-  sideView: "files" | "search" | "snippets" | "conns";
+  sideView: "files" | "search" | "snippets" | "conns" | "tunnels" | "keys";
   /** 1.6: archivo del árbol común del equipo (solo lectura); vacío = sin árbol común. */
   teamFile: string;
   /** 1.6: comandos guardados propios para equipos del árbol común (id → comandos). */

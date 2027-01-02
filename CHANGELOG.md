@@ -13,7 +13,13 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 - Botones para saltar entre SSH, Windows, Web y SQL del mismo equipo, a la derecha de sus pestañas.
 - Inicio se abre con la casa de arriba sin cerrar nada, y «Volver a…» regresa de Ajustes, Trazas o Túneles a lo que se tenía.
 
+- Panel Claves: usuario y contraseña del equipo abierto y de los demás de su cliente, para copiarlos, verlos 15 segundos o escribirlos en la terminal. Se piden a Bitwarden al pulsar y se tapan al cambiar de cliente o bloquearlo.
+- Archivos: se elige entre el servidor y «Este PC», con la ruta a la vista y botones para abrir, bajar o subir lo elegido. Si ya existe, pregunta.
+
 ### Cambiado
+- Paneles con su nombre en la barra de la izquierda. Los túneles pasan de pestaña a panel, con un interruptor cada uno.
+- Archivos: un clic elige y dos abren. También con las flechas, Intro, F2 y Supr.
+- El árbol se queda fijo al conectar. Quien hubiera elegido esconderlo lo mantiene, y se cambia en Ajustes.
 - Las pestañas están en la sesión, no en la barra de la ventana. Con la vista dividida, cada lado dice de qué cliente es.
 - Barra de estado siempre abajo: cliente, equipo, usuario, IP y si está conectado.
 - La isla de avisos sale junto al buscador y no tapa a los clientes.

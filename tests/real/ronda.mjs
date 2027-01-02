@@ -155,6 +155,8 @@ const windows = {
     // Va en su propio WebView2: aquí se ve el título, que solo llega si ha cargado.
     await d.see(".tab", "Entrada", 30000);
     // Lo de abajo no puede quedar debajo de la web: con un menú abierto se esconde.
+    // Las pestañas están en la sesión: si el árbol se acaba de mover, ellas también.
+    await sleep(600);
     await d.menu(".tab.active");
     await d.see(".menu button");
     await d.key("Escape");

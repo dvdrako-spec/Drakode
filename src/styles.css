@@ -169,20 +169,8 @@ input, textarea { user-select: text; }
 .side-main { display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--border); }
 .sidebar.collapsed .side-main { display: none; }
 /* Barra de actividad (iconos) */
-.activity { flex: none; width: 44px; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 0; }
-.activity .act { width: 32px; height: 32px; border: 0; border-radius: 3px; background: transparent; color: var(--muted); display: grid; place-items: center; position: relative; }
-.activity .act:hover { background: var(--bg-hover); color: var(--text); }
-.activity .act[aria-pressed="true"] { background: var(--bg); color: var(--accent); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08); }
-.activity .act[aria-pressed="true"]::before { content: ""; position: absolute; left: -6px; top: 8px; bottom: 8px; width: 3px; border-radius: 2px; background: var(--accent); }
-.act-spacer { flex-grow: 1; }
-.side-head { display: flex; align-items: center; gap: 2px; padding: 12px 10px 6px 18px; min-height: 42px; }
-.side-head .icon-btn { opacity: 0.55; }
 /* Nuevo archivo, nueva carpeta y filtrar: solo al pasar el ratón (no ocupan sitio). */
-.side-head .icon-btn.hov { display: none; }
-.sidebar:hover .side-head .icon-btn.hov, .sidebar:focus-within .side-head .icon-btn.hov { display: grid; }
-.side-head .icon-btn:hover, .side-head .icon-btn:focus-visible { opacity: 1; }
 .side-title { font-size: 11px; font-weight: 600; color: var(--muted); letter-spacing: 0.04em; text-transform: uppercase; flex-grow: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.side-sub { font-size: 12px; color: var(--muted); padding: 0 18px 6px; display: flex; align-items: center; gap: 6px; }
 .side-filter { margin: 0 10px 6px; height: 28px; padding: 0 10px; border-radius: 3px; border: 1px solid var(--border); background: var(--bg); width: calc(100% - 20px); }
 .tree { flex-grow: 1; overflow: auto; padding: 0 10px 10px; }
 .node { display: flex; align-items: center; gap: 6px; height: 28px; padding-right: 8px; border-radius: 3px; white-space: nowrap; cursor: default; color: var(--text); }
@@ -901,10 +889,6 @@ body { background: var(--frame); }
 .ctx .chip-ctx.sub svg { width: 14px; height: 14px; }
 .sidebar { background: transparent; border-right: 0; }
 .side-main { border: 1px solid var(--border); border-radius: 4px; background: var(--bg-chrome); overflow: hidden; }
-.activity { width: 48px; padding: 2px 0 6px; }
-.activity .act { width: 34px; height: 34px; border-radius: 4px; }
-.activity .act[aria-pressed="true"] { background: var(--bg-hover); color: var(--text); box-shadow: none; }
-.activity .act[aria-pressed="true"]::before { display: none; }
 .breadcrumb { border-bottom: 0; height: 26px; }
 :root.dark .node.selected { background: var(--accent-soft); color: var(--text); }
 :root.dark .node.selected .ftype, :root.dark .node.selected .chev { color: var(--text); }
@@ -970,9 +954,7 @@ summary.bw-sec-title { cursor: pointer; }
 /* 2.0: arriba a la derecha; el borde transparente agranda la zona donde aparece. */
 /* Pantalla completa: la cabecera (con las pestañas) baja al acercar el ratón arriba. */
 /* Raíl: ajustes abajo. */
-.activity .act-spacer { flex-grow: 1; }
 /* Árbol de conexiones: cabecera mínima, un solo filtro, IP a la derecha. */
-.conn-pane .side-head .icon-btn { opacity: 0.8; }
 .filter-wrap { position: relative; margin: 0 10px 8px; }
 .filter-wrap .side-filter { margin: 0; width: 100%; padding-right: 80px; }
 .filter-wrap .only-btn { position: absolute; right: 50px; top: 50%; transform: translateY(-50%); width: 22px; height: 22px; opacity: .6; }
@@ -1106,14 +1088,8 @@ body.capturing .term-banner { visibility: hidden !important; }
 .side-main:focus-within { border-color: rgba(53, 116, 240, 0.55); }
 
 /* Raíl de la izquierda (barra de herramientas de WebStorm). */
-.activity { width: 40px; gap: 2px; padding: 4px 0 6px; }
-.activity .act { width: 30px; height: 30px; border-radius: 3px; color: var(--text-3); }
-.activity .act svg { width: 17px; height: 17px; }
-:root.dark .activity .act[aria-pressed="true"] { background: #393b40; color: #ffffff; }
-:root:not(.dark) .activity .act[aria-pressed="true"] { background: #dfe1e5; color: var(--text); }
 
 /* Cabeceras de panel: «Conexiones» en letra normal, no en mayúsculas grises. */
-.side-head { min-height: 34px; padding: 6px 6px 4px 12px; }
 .side-title { font-size: 13px; font-weight: 600; color: var(--text); letter-spacing: 0; text-transform: none; }
 .side-section { text-transform: none; letter-spacing: 0; font-size: 12px; font-weight: 500; }
 .filter-wrap { margin: 0 8px 6px; }

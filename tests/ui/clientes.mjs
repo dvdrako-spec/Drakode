@@ -67,8 +67,8 @@ await run("Clientes", [
     await p.waitForFunction(() => !document.querySelector(".cli .punto"));
   }],
   ["lo de este PC tiene su sitio, y Ajustes no marca a nadie", async () => {
-    await p.evaluate(() => document.activeElement?.blur());
-    await p.keyboard.press("Control+o");
+    // Derecha a la página: con el foco en la terminal, Ctrl+O es del equipo.
+    await p.evaluate(() => { document.activeElement?.blur(); document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "o", code: "KeyO", ctrlKey: true, bubbles: true, cancelable: true })); });
     await activo("Este PC");
     assert.match(await estado(), /notas\.txt/);
     await p.locator('.act[aria-label="Ajustes"]').click();

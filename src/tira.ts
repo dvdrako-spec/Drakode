@@ -110,14 +110,13 @@ export class Tira {
     const conTexto = (icon: string, texto: string, tip: string, run: () => void) =>
       h("button.icon-btn.con-texto", { type: "button", "aria-label": tip, "data-tip": tip, onclick: () => { app.ws.focusGroup(this.g); run(); } }, svg(icon), h("span", null, texto));
     const ssh = esAhora(t) === "terminal" && tira !== ESTE_PC;
-    if (ssh) this.acciones.append(conTexto(I.folder, "Archivos", "Archivos de este equipo", () => app.sidebar.setView("files")));
+    if (ssh) this.acciones.append(conTexto(I.folder, "Archivos", "Archivos de este equipo", () => app.sidebar.showServer()));
     for (const a of quick) {
       const b: HTMLElement = iconButton(a.icon, a.label, a.key || null, () => a.run(b), esAhora(t) === "terminal" ? "icon-btn rapida" : "icon-btn");
       if (a.pressed !== undefined) b.setAttribute("aria-pressed", String(a.pressed));
       this.acciones.append(b);
     }
-    const escribe = (t as { typeSecret?: () => void }).typeSecret;
-    if (ssh && escribe) this.acciones.append(conTexto(I.key, "Contraseña", "Usuario y contraseña de este equipo", () => escribe.call(t)));
+    if (ssh) this.acciones.append(conTexto(I.key, "Contraseña", "Usuario y contraseña de este equipo", () => app.sidebar.setView("keys")));
     const full = ampliada();
     this.acciones.append(iconButton(full ? I.shrink : I.grow, full ? "Volver a la ventana" : "Solo la sesión", "F11", () => { app.ws.activate(t); import("./commands").then((m) => m.toggleF11()); }, "icon-btn"));
     const mas: HTMLElement = iconButton(I.more, "Más acciones", null, () => {

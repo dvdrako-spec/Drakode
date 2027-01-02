@@ -1026,6 +1026,26 @@ export class RemoteView {
     }
   }
 
+  /** Baja archivos o carpetas de un servidor a una carpeta de este PC; si ya hay algo con ese nombre, pregunta. */
+  async downloadEntries(connId: string, items: Entry[], dir: string) {
+    try {
+      const plan = await this.resolveConflicts(items, await api.listDir(dir), true);
+      if (!plan) return;
+      const reqs: TransferReq[] = [];
+      for (const e of items) {
+        const ch = plan.get(e.path) || "write";
+        if (ch === "skip") continue;
+        if (ch !== "write") reqs.push({ connId, direction: "down", local: joinLocal(dir, ch), remote: e.path, exact: true });
+        else reqs.push({ connId, direction: "down", local: dir, remote: e.path });
+      }
+      if (!reqs.length) return;
+      await api.transferEnqueue(reqs);
+      toast(`Bajando ${reqs.length === 1 ? basename(reqs[0].remote) : `${reqs.length} elementos`} a ${dir}`);
+    } catch (e) {
+      toast(errMsg(e), "error");
+    }
+  }
+
   /** Dónde soltar en la vista de archivos: la carpeta del servidor (o la carpeta de la fila). */
   dropTarget(el: Element | null): { connId: string; dir: string } | null {
     if (!el || !this.current || !this.connected.has(this.current.id)) return null;

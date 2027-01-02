@@ -156,6 +156,8 @@ async function main() {
   installShortcuts();
   const isMain = getCurrentWindow().label === "main";
   const remoteReady = remote.init().catch(() => {});
+  // El panel de la última vez se cargó sin conexiones: ahora ya se sabe de quién es cada cosa.
+  remoteReady.then(() => sidebar.connsChanged());
   remote.onConnChange = () => {
     sidebar.connsChanged();
     if (ws.atHome()) renderHome().catch(() => {});
