@@ -13,10 +13,13 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 - Letra IBM Plex Sans en la app y Cascadia Mono en la terminal y el editor, que distinguen 0 y O, y 1, l e I.
 - Terminal: lo que va bien sale en verde, los avisos en ámbar y los errores en rojo. También se colorean las tablas, las rutas, los registros y los porcentajes de disco. «unregistered» nunca sale como bueno.
 - Iconos del mismo trazo en toda la app.
+- PC-Regen: si falla, un aviso dice en qué paso y por qué, y deja copiar los detalles sin la IP ni el usuario. Si es por permisos, ofrece repetir como administrador.
+- PC-Regen: si los scripts no dejan ningún dato, el zip se baja igual con el registro entero. Al elegir los scripts vale también la carpeta de encima de «source».
 
 ### Corregido
 - Terminal: lo que copia un programa del equipo (Claude Code, tmux, vim) llega al portapapeles de Windows, con un aviso. Solo desde la pestaña que se está viendo, y el equipo nunca puede leer el portapapeles.
 - Terminal: Ctrl+Mayús+C sin nada seleccionado ya no vacía el portapapeles.
+- PC-Regen: una centralita que no contesta qué versión tiene, o un perfil de usuario que se cierra solo, ya no impide la recogida.
 
 ## [2.9.0] - 2026-12-30
 
