@@ -344,6 +344,11 @@ const tests = {
     await has(p, ".dialog", "Permission denied");
     await p.waitForTimeout(400);
     await p.shot("permisos");
+    await p.evaluate(() => { window.__clip = ""; });
+    await p.getByRole("button", { name: "Copiar detalles" }).click();
+    await p.waitForFunction(() => window.__clip);
+    assert.ok(!/admin|ejemplo|copias/i.test((await p.evaluate(() => window.__clip)).replace("Como administrador", "")));
+    await go();
     await p.getByRole("button", { name: "Repetir como administrador" }).click();
     await p.waitForFunction(() => window.__calls.some((x) => x[0] === "pcregen_look" && x[1].id === "admin-c1"));
     await p.context().close();

@@ -89,7 +89,9 @@ const DENIED = /permission denied|not authori[sz]ed|not permitted|sin permiso/i;
 /** Lo que hace falta para saber qué ha pasado, sin IP, usuario ni cliente. */
 async function report(r: Run, why: string): Promise<string> {
   const k = r.look;
-  return [
+  // Ni equipo, ni usuario, ni cliente: pueden venir dentro de una ruta o del registro.
+  const hide: [string, string][] = [[r.c.host, "<equipo>"], [r.c.name, "<equipo>"], ...(r.c.group || "").split("/").map((g): [string, string] => [g.trim(), "<cliente>"]), [r.c.user === "root" ? "" : r.c.user, "<usuario>"]];
+  const text = [
     `PC-Regen, Drakode ${await api.version().catch(() => "?")}`,
     `Paso: ${r.step}`,
     `Motivo: ${why}`,
@@ -98,18 +100,19 @@ async function report(r: Run, why: string): Promise<string> {
     `Como administrador: ${isAdmin(r.c.id) || r.c.user === "root" ? "sí" : "no"}`,
     k ? `Estado: ${k.state}, ${k.files} archivos, ${k.empty} vacíos, zip de ${k.zip} bytes, ${k.errors} errores, ${k.secs} s` : "",
     k?.tail ? `Registro:\n${k.tail}` : "",
-  ].filter(Boolean).join("\n").split(r.c.host || "\0").join("<equipo>");
+  ].filter(Boolean).join("\n");
+  return hide.filter(([x]) => x.length > 2).reduce((t, [x, y]) => t.split(x).join(y), text);
 }
 
 /** El fallo se queda en pantalla, con el paso, el motivo y los detalles para copiar. */
-async function failed(r: Run, title: string, why: string) {
+async function failed(r: Run, title: string, why: string, short = why) {
   const root = DENIED.test(`${why}\n${r.look?.tail || ""}`) && canAdmin(r.c.id);
   const go = await ask(title, `${why}${root ? "\n\nParece que a este usuario le faltan permisos. Se puede repetir como administrador (sudo)." : ""}`, [
     { label: "Copiar detalles", value: "copy" },
     ...(root ? [{ label: "Cerrar", value: "" }, { label: "Repetir como administrador", value: "root", primary: true }] : [{ label: "Cerrar", value: "", primary: true }]),
   ], "");
   if (go === "copy") {
-    const ok = await writeClip(await report(r, why));
+    const ok = await writeClip(await report(r, short));
     toast(ok ? "Detalles copiados, sin IP ni usuario. Si salen líneas del registro, repásalas antes de mandarlos." : "No se pudo copiar", ok ? "info" : "error", 7000);
   }
   if (go !== "root") return;
@@ -211,7 +214,7 @@ async function finish(r: Run, k: RegenLook) {
   if (!k.files) {
     // El zip se baja igual: lleva el registro entero.
     endTask(TASK + c.id);
-    return await failed(r, `PC-Regen de ${name}: los scripts no han dejado ningún dato`, `${k.tail || "El registro está vacío."}\n\nSuele ser por falta de permisos del usuario ${c.user} o porque los scripts son de otra versión. El registro entero (logFile.txt) está en ${z.path}`);
+    return await failed(r, `PC-Regen de ${name}: los scripts no han dejado ningún dato`, `${k.tail || "El registro está vacío."}\n\nSuele ser por falta de permisos del usuario ${c.user} o porque los scripts son de otra versión. El registro entero (logFile.txt) está en ${z.path}`, "los scripts no han dejado ningún dato");
   }
   const notes = [
     k.errors ? `${k.errors} ${k.errors === 1 ? "línea del registro parece un error" : "líneas del registro parecen errores"}: revisa logFile.txt.` : "",
@@ -222,6 +225,6 @@ async function finish(r: Run, k: RegenLook) {
   if (!document.hasFocus()) api.notify(title, z.dir, "").catch(() => {});
   const open = () => api.openWithSystem(z.dir).catch(() => toast(z.dir));
   // Con permisos denegados los datos pueden estar incompletos: se ofrece repetir.
-  if (DENIED.test(k.tail) && canAdmin(c.id)) return await failed(r, title, [`Está en ${z.dir}`, ...notes, k.tail].join("\n"));
+  if (DENIED.test(k.tail) && canAdmin(c.id)) return await failed(r, title, [`Está en ${z.dir}`, ...notes, k.tail].join("\n"), "bajado, con permisos denegados");
   toast([title, `${count(k)}, ${fmtSize(z.bytes)}`, ...notes].join("\n"), notes.length ? "error" : "info", 20_000, ["Abrir la carpeta", open]);
 }
