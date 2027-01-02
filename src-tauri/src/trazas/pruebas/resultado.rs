@@ -3,7 +3,7 @@
 use super::*;
 
 /// Una llamada con sus primeros mensajes; `steps`: segundo y respuesta al INVITE.
-fn ringing(c: &mut Cap, id: &str, steps: &[(f64, &str)]) {
+pub(super) fn ringing(c: &mut Cap, id: &str, steps: &[(f64, &str)]) {
     let mut inv = req(id, "INVITE", 1, "");
     inv.body = sdp(PHONE, PORT_A, &[8, 101], "", false);
     c.udp(T0, (PHONE, 5060), (PBX, 5060), &inv.bytes());
@@ -14,7 +14,7 @@ fn ringing(c: &mut Cap, id: &str, steps: &[(f64, &str)]) {
 }
 
 /// El llamante cancela en el segundo `dt`, con su motivo si lo hay.
-fn cancels(c: &mut Cap, id: &str, dt: f64, reason: &str) {
+pub(super) fn cancels(c: &mut Cap, id: &str, dt: f64, reason: &str) {
     let mut k = req(id, "CANCEL", 1, "");
     if !reason.is_empty() {
         k.extra = format!("Reason: {reason}\r\n");

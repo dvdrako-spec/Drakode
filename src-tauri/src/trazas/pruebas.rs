@@ -785,6 +785,26 @@ fn datos_de_la_interfaz() {
     let mut c = all(Link::Eth);
     no_ack(&mut c, T0 + 4000.0, "ack-perdido@ejemplo", 7, None, Some(32.0));
     two_legs(&mut c, T0 + 4100.0, "202", 2, None, true);
+    // Otras dos con la misma avería, sondeos repetidos y un INVITE ilegible.
+    failed(&mut c, T0 + 4200.0, "503-2", "503 Service Unavailable");
+    failed(&mut c, T0 + 4210.0, "503-3", "503 Service Unavailable");
+    c.udp(T0 + 4215.0, (PHONE, 5060), (PBX, 5060), b"INVITE sip:200@10.20.0.2 SIP/2.0\r\nVia: SIP/2.0/UDP");
+    for n in 0..12 {
+        let (id, at) = (format!("sondeo-{n}"), T0 + 4220.0 + 10.0 * f64::from(n));
+        let r = req(&id, "OPTIONS", 1, "");
+        c.udp(at, (PBX, 5060), (GW, 5060), &r.bytes());
+        if n % 5 != 4 {
+            c.udp(at + 0.01, (GW, 5060), (PBX, 5060), &resp(&r, "200 OK", "b1").bytes());
+        }
+    }
+    let mut late = Cap::new(Link::Eth);
+    resultado::ringing(&mut late, "cancelada@ejemplo", &[(0.05, "100 Trying")]);
+    resultado::cancels(&mut late, "cancelada@ejemplo", 12.0, "");
+    c.frames.extend(late.frames.into_iter().map(|(t, f)| (t + 4400.0, f)));
+    let mut late = Cap::new(Link::Eth);
+    resultado::ringing(&mut late, "suena@ejemplo", &[(0.05, "100 Trying"), (1.0, "180 Ringing")]);
+    resultado::cancels(&mut late, "suena@ejemplo", 31.0, "");
+    c.frames.extend(late.frames.into_iter().map(|(t, f)| (t + 4450.0, f)));
     let t = on_disk("interfaz", c.pcap());
     let mut calls = Vec::new();
     for r in &t.summary.calls {
