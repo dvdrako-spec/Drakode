@@ -20,7 +20,7 @@ import { dropScene } from "./effects";
 import { I } from "./icons";
 import { isDark, onSettingsChange, settings, update } from "./settings";
 import { ask, confirm, contextMenu, iconButton, MenuItem, prompt, toast } from "./ui";
-import { basename, clear, errMsg, h, joinLocal, svg } from "./util";
+import { basename, clear, errMsg, h, isWin, joinLocal, svg } from "./util";
 import { CustomTab, QuickAction, StatusItem } from "./workspace";
 import type { SessionRef } from "./tabs";
 import { previewText } from "./tabs";
@@ -45,6 +45,7 @@ import { Blocks } from "./termblocks";
 import { findRegex, loosePattern } from "./termfind";
 import { bufferLines, LineFilter, openInEditor, Repeats } from "./termread";
 import { P } from "./presentstate";
+import { ClipReader } from "./osc52";
 
 interface TermEvent { id: number; kind: "data" | "closed"; data: string; code: number | null; dropped: boolean }
 
@@ -128,6 +129,7 @@ export class TerminalTab extends CustomTab {
   private guardOff = false;
   private hl = new OutputHighlighter(palette(isDark()));
   private decoder = new TextDecoder("utf-8");
+  private clips = new ClipReader();
   private flushTimer: number | undefined;
   private bannerTimer: number | undefined;
   private disposed = false;
@@ -1016,7 +1018,9 @@ export class TerminalTab extends CustomTab {
       const bin = atob(ev.data);
       const bytes = new Uint8Array(bin.length);
       for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-      let text = this.decoder.decode(bytes, { stream: true });
+      const got = this.clips.feed(this.decoder.decode(bytes, { stream: true }));
+      for (const c of got.copies) this.copyFromHost(c);
+      let text = got.text;
       // 2.1: modo demo: IP, clientes y usuarios conocidos cambiados también en la salida.
       if (this.real) {
         this.real.raw.push(text);
@@ -1055,6 +1059,7 @@ export class TerminalTab extends CustomTab {
       if (this.group?.active !== this) this.noteActivity(ERR_RE.test(text));
     } else {
       clearTimeout(this.flushTimer);
+      this.clips.reset();
       this.term.write(this.hl.flush());
       live.delete(ev.id);
       this.state = "closed";
@@ -1364,7 +1369,8 @@ export class TerminalTab extends CustomTab {
     }
     const k = e.key.toLowerCase();
     if (e.ctrlKey && k === "c" && (e.shiftKey || this.term.hasSelection())) {
-      writeClip(this.term.getSelection()).catch(() => {});
+      // Ctrl+Mayús+C sin nada seleccionado no vacía el portapapeles.
+      if (this.term.hasSelection()) writeClip(this.term.getSelection()).catch(() => {});
       this.term.clearSelection();
       e.preventDefault();
       return false;
@@ -1393,6 +1399,18 @@ export class TerminalTab extends CustomTab {
     // Atajos de Drakode que la terminal no debe tragarse.
     if ((e.ctrlKey && e.key === "Tab") || (e.ctrlKey && !e.shiftKey && (e.key === "PageDown" || e.key === "PageUp")) || e.key === "F11" || e.key === "F9" || (e.ctrlKey && e.shiftKey && (k === "w" || k === "t" || k === "d" || k === "g"))) return false;
     return true;
+  }
+
+  /**
+   * Un programa del equipo copia por su cuenta (Claude Code, tmux, vim). Solo
+   * desde la pestaña que se está viendo y con Drakode delante: una sesión de
+   * fondo no puede cambiar el portapapeles. Un archivo que se sigue, tampoco.
+   */
+  private async copyFromHost(text: string) {
+    if (this.mode === "tail" || this.disposed || this.group?.active !== this || !document.hasFocus()) return;
+    const ok = await writeClip(isWin ? text.replace(/\r?\n/g, "\r\n") : text);
+    if (ok) toast(`Copiado desde ${this.shortName()}`, "info", 2000);
+    else toast("No se pudo copiar al portapapeles. Vuelve a intentarlo.", "error");
   }
 
   /** Pegar. Con varias líneas pregunta antes: se ejecutarían nada más pegarlas. */

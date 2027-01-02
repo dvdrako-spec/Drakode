@@ -151,6 +151,58 @@ await Promise.all(["dark", "light"].map(async (theme) => {
   await ctx.close();
 }));
 
+// Un programa a pantalla completa que captura el ratón (Claude Code) copia por su cuenta con OSC 52.
+{
+  const ctx = await browser.newContext({ viewport: { width: 1262, height: 700 } });
+  await ctx.addInitScript(`window.__DRAKODE_SETTINGS__ = { termGpu: "off" };\n${mock}`);
+  const p = await ctx.newPage();
+  p.setDefaultTimeout(15000);
+  p.on("pageerror", (e) => errors.push(e.message));
+  await p.goto(`http://127.0.0.1:${server.address().port}/`);
+  await p.getByTitle("MX-ONE - Cliente Ejemplo", { exact: true }).first().dblclick();
+  const rows = p.locator(".term-host .xterm-rows > div");
+  await rows.filter({ hasText: "larga" }).first().waitFor();
+  await p.waitForFunction(() => !document.querySelector(".conn-card") && !document.querySelector(".term-banner").textContent);
+  const say = (d) => p.evaluate((x) => window.__say(x), d);
+  const clip = () => p.evaluate(() => window.__clip.splice(0));
+  await say("\x1b[?1049h\x1b[2J\x1b[?1000h\x1b[?1002h\x1b[?1006h\x1b[4;1Hhola desde el programa");
+  await rows.filter({ hasText: "hola desde" }).waitFor();
+  await clip();
+  const b64 = Buffer.from("línea 1\nlínea 2").toString("base64");
+  // Partida en dos trozos.
+  await say(`\x1b]52;c;${b64.slice(0, 7)}`);
+  await say(`${b64.slice(7)}\x07`);
+  await p.getByText(/^Copiado desde /).waitFor();
+  assert.deepEqual(await clip(), ["línea 1\nlínea 2"]);
+  // Con Mayús se sigue seleccionando a mano.
+  const box = await rows.nth(3).boundingBox();
+  await p.keyboard.down("Shift");
+  await p.mouse.move(box.x + 2, box.y + box.height / 2);
+  await p.mouse.down();
+  await p.mouse.move(box.x + 120, box.y + box.height / 2, { steps: 5 });
+  await p.mouse.up();
+  await p.keyboard.up("Shift");
+  assert.match((await clip()).join(), /^hola desde/);
+  await p.keyboard.press("Control+c");
+  await clip();
+  // Ni sin selección, ni preguntando, ni desde una pestaña de fondo se toca.
+  await p.evaluate(() => { window.__sent.length = 0; });
+  await p.keyboard.press("Control+Shift+C");
+  await say("\x1b]52;c;?\x07");
+  await p.waitForTimeout(300);
+  assert.deepEqual(await clip(), []);
+  assert.deepEqual(await p.evaluate(() => window.__sent), [], "no se contesta al equipo");
+  await p.keyboard.press("Control+Shift+D");
+  await p.waitForFunction(() => document.querySelectorAll(".tab").length === 2);
+  await p.waitForTimeout(300);
+  await p.evaluate(() => { window.__sent.length = 0; });
+  await say(`\x1b]52;c;${b64}\x07`);
+  await p.waitForTimeout(300);
+  assert.deepEqual(await clip(), []);
+  assert.deepEqual(await p.evaluate(() => window.__sent), [], "no se contesta al equipo");
+  await ctx.close();
+}
+
 // Con el historial lleno (20.000 líneas) no se atasca y copiar las lleva todas.
 {
   const ctx = await browser.newContext({ viewport: { width: 1262, height: 700 } });
