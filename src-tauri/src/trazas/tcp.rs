@@ -22,6 +22,8 @@ pub struct Message {
     pub ts: f64,
     pub frames: Vec<u32>,
     pub data: Vec<u8>,
+    /// Falta un trozo que no llegó.
+    pub cut: bool,
 }
 
 #[derive(Default)]
@@ -39,8 +41,7 @@ impl Tcp {
     pub fn push(&mut self, from: SocketAddr, to: SocketAddr, seq: u32, syn: bool, data: &[u8], frame: u32, ts: f64) -> Vec<Message> {
         let key = (from, to);
         if syn {
-            self.flows.remove(&key);
-            return Vec::new();
+            return self.flows.remove(&key).and_then(Flow::rest).into_iter().collect();
         }
         if data.is_empty() {
             return Vec::new();
@@ -56,9 +57,18 @@ impl Tcp {
         f.take(seq, data, frame, ts, &mut out);
         out
     }
+
+    /// Los mensajes que se quedaron a medias al acabar la captura.
+    pub fn rest(&mut self) -> Vec<(SocketAddr, SocketAddr, Message)> {
+        std::mem::take(&mut self.flows).into_iter().filter_map(|((a, b), f)| Some((a, b, f.rest()?))).collect()
+    }
 }
 
 impl Flow {
+    fn rest(self) -> Option<Message> {
+        sip::starts(&self.buf).then_some(Message { ts: self.ts, frames: self.frames, data: self.buf, cut: true })
+    }
+
     fn take(&mut self, seq: u32, data: &[u8], frame: u32, ts: f64, out: &mut Vec<Message>) {
         if (seq.wrapping_sub(self.next) as i32) > 0 {
             self.late.push((seq, data.to_vec(), frame, ts));
@@ -66,6 +76,9 @@ impl Flow {
                 return;
             }
             // Falta un trozo que ya no va a llegar: se sigue por lo que haya.
+            if sip::starts(&self.buf) {
+                out.push(Message { ts: self.ts, frames: self.frames.clone(), data: std::mem::take(&mut self.buf), cut: true });
+            }
             self.buf.clear();
             let base = self.next;
             self.next = self.late.iter().map(|l| l.0).min_by_key(|s| s.wrapping_sub(base)).unwrap_or(seq);
@@ -105,7 +118,7 @@ impl Flow {
             }
             let Some(n) = sip::length(&self.buf) else { return };
             let msg: Vec<u8> = self.buf.drain(..n).collect();
-            out.push(Message { ts: self.ts, frames: self.frames.clone(), data: msg });
+            out.push(Message { ts: self.ts, frames: self.frames.clone(), data: msg, cut: false });
             self.ts = ts;
             self.frames = vec![frame];
         }

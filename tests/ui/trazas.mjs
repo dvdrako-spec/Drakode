@@ -65,14 +65,31 @@ for (const theme of ["dark", "light"]) {
   await p.locator(".tz-call").click();
   await has(p, ".tz-kids", "Cuelga el llamado");
   assert.equal(await p.locator(".tz-side > .tz-find").count(), 1);
-  // Al pulsar un hallazgo se resaltan sus mensajes; otra vez, se sueltan.
+  // Se abre en el punto del fallo: la frase, sus mensajes y el que falta.
+  await has(p, ".tz-lead h2", "El 200 OK no recibe su ACK");
+  await has(p, ".tz-lead", "entre 10.20.0.11 y 10.20.0.2");
   const pick = p.locator(".tz-side > .tz-find > .tz-pick");
-  await pick.click();
+  assert.equal(await pick.getAttribute("aria-pressed"), "true");
   assert.equal(await p.locator(".tz-m.hl").count(), 7);
+  assert.ok(await p.locator(".tz-gap", { hasText: "Aquí falta el ACK" }).isVisible());
+  // Los repetidos salen plegados, y una respuesta repetida nunca en verde.
+  const fold = p.locator(".tz-fold", { hasText: "200 OK repetido 6 veces en 31 s" });
+  assert.equal(await p.locator(".tz-m:visible", { hasText: "200 OK" }).count(), 2);
+  const ink = (q) => q.evaluate((e) => getComputedStyle(e).borderBottomColor);
+  const oks = p.locator(".tz-m:visible .tz-arrow", { hasText: "200 OK" });
+  assert.notEqual(await ink(oks.first()), await ink(oks.last()));
+  await p.shot("2-falta");
+  await fold.click();
+  assert.equal(await p.locator(".tz-m:visible", { hasText: "200 OK" }).count(), 8);
+  await fold.click();
+  // Al pulsar el hallazgo se sueltan; otra vez, se resaltan.
+  await pick.click();
+  assert.equal(await p.locator(".tz-m.hl").count(), 0);
+  await pick.click();
   // Al pulsar un mensaje se ve entero.
   await p.locator(".tz-m", { hasText: "INVITE" }).first().click();
   await has(p, ".tz-msg pre", "Call-ID: ack-perdido@ejemplo");
-  await p.shot("2-mensaje");
+  await p.shot("3-mensaje");
   await pick.click();
   assert.equal(await p.locator(".tz-m.hl").count(), 0);
   // Otra llamada cierra el mensaje de la anterior.
@@ -84,11 +101,49 @@ for (const theme of ["dark", "light"]) {
   await p.call("El siguiente equipo no contesta (502)").click();
   await p.locator(".tz-leg", { hasText: "Sigue en 10.20.0.2 → 10.20.9.9" }).click();
   await has(p, ".tz-pick", "10.20.9.9 no contesta al INVITE");
-  await p.shot("3-tramo");
+  await p.shot("4-tramo");
   await p.locator(".tz-leg", { hasText: "Viene de" }).click();
   await has(p, ".tz-pick", "El siguiente equipo no contesta (502)");
-  await p.getByRole("button", { name: "Con fallos" }).click();
-  assert.equal(await p.locator(".tz-call", { hasText: "Sin fallos" }).count(), 0);
+  // Las bandas de audio, con lo que se oye dicho en palabras.
+  await p.call("se corta 10 s antes").click();
+  await has(p, ".tz-band", /no llega nada (9|10),\d s/);
+  assert.ok(await p.locator(".tz-band .b-corte").isVisible());
+  await p.shot("5-bandas");
+  await p.call("Servicio no disponible").click();
+  await p.locator(".tz-bands").waitFor({ state: "hidden" });
+  // El cuadre de los INVITE, a la vista.
+  await has(p, ".tz-tally.warn", "27 INVITE iniciales · 26 llamadas · 1 que no se ha podido leer");
+  // Filtros: por resultado, por diagnóstico y los dos a la vez.
+  const chip = (text) => p.locator(".tz-sum .tz-chip", { hasText: text });
+  await chip("cancelada").click();
+  assert.equal(await p.locator(".tz-call").count(), 2);
+  await chip("sin fallos").click();
+  assert.deepEqual(await p.locator(".tz-call .tz-who small").allTextContents(), ["Sonó 30 s y se colgó antes de contestar"]);
+  await chip("no concluyente").click();
+  await has(p, ".tz-none", "Ninguna llamada con ese filtro");
+  await chip("en total").click();
+  await chip("no concluyente").click();
+  assert.equal(await p.locator(".tz-call").count(), 1);
+  // Lo que se repite se dice una vez y lleva a sus llamadas.
+  await chip("en total").click();
+  const cause = p.locator(".tz-cause", { hasText: "3 llamadas con 503 desde 10.20.0.2" });
+  await cause.click();
+  assert.equal(await p.locator(".tz-call").count(), 3);
+  await p.shot("6-causa");
+  await cause.click();
+  assert.equal(await p.locator(".tz-call").count(), 26);
+  // Por tipo; los sondeos entre los mismos equipos son una fila que se abre.
+  await p.locator(".tz-kinds .tz-chip", { hasText: "OPTIONS" }).click();
+  await has(p, ".tz-pack", "12 OPTIONS · 2 fallaron");
+  assert.equal(await p.locator(".tz-call").count(), 1);
+  await p.locator(".tz-pack").click();
+  assert.equal(await p.locator(".tz-call").count(), 13);
+  await p.locator(".tz-call.inside", { hasText: "No se ve respuesta" }).first().click();
+  await has(p, ".tz-gap.unsure", "No se ve la respuesta");
+  await p.shot("7-options");
+  await p.locator(".tz-kinds .tz-chip", { hasText: "REGISTER" }).click();
+  await has(p, ".tz-pack", "2 REGISTER · 1 falló");
+  await p.locator(".tz-kinds .tz-chip", { hasText: "Llamadas" }).click();
   await p.locator(".tz-left input").fill("nada de esto");
   await has(p, ".tz-none", "Nada coincide");
   // Al cerrar la pestaña se suelta la memoria.
@@ -245,6 +300,8 @@ for (const theme of ["dark", "light"]) {
   const evil = "<img src=x onerror=window.__pwned=1>";
   const d = JSON.parse(trace);
   const [c, r] = [d.calls[1], d.summary.calls[1]];
+  d.summary.causes[0].text = evil;
+  c.detail.findings[0].absent = { after: 1, src: "", dst: "", label: evil };
   Object.assign(r, { from: evil, to: evil, headline: evil });
   Object.assign(c.detail.messages[0], { label: evil, sdp: evil });
   Object.assign(c.detail.parties[0], { role: evil, agent: evil });
@@ -286,6 +343,15 @@ for (const theme of ["dark", "light"]) {
   const p = await open("fallo", { hook: `if (c === "trace_open") throw { code: "trace_format", message: "El archivo no es una captura pcap ni pcapng" };` });
   await has(p, ".tz-say", "no es una captura");
   assert.ok(await p.locator(".tz-say").getByRole("button", { name: "Abrir con su programa" }).isVisible());
+  await p.context().close();
+}
+
+// Si las cuentas de los INVITE no salen, se nota.
+{
+  const d = JSON.parse(trace);
+  d.summary.invites.initial += 2;
+  const p = await open("descuadre", { data: JSON.stringify(d) });
+  await has(p, ".tz-tally.bad", "no cuadra: faltan 2");
   await p.context().close();
 }
 

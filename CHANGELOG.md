@@ -8,13 +8,16 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 ### Añadido
 - «Guía de pruebas», en el menú del logo › Herramientas: qué probar de esta versión, con Bien o Falla, notas y un botón para copiar el resultado.
 - Árbol: el ancho se cambia arrastrando su borde, y hay botones para ir al equipo de la sesión y para plegar todo.
-
 - Cabecera con los clientes abiertos: cada uno enseña solo sus pestañas y cambiar no corta nada. Lo de tu equipo va en «Este PC». Un punto avisa si hay algo nuevo, un error o un corte en un cliente que no se ve.
 - Botones para saltar entre SSH, Windows, Web y SQL del mismo equipo, a la derecha de sus pestañas.
 - Inicio se abre con la casa de arriba sin cerrar nada, y «Volver a…» regresa de Ajustes, Trazas o Túneles a lo que se tenía.
-
 - Panel Claves: usuario y contraseña del equipo abierto y de los demás de su cliente, para copiarlos, verlos 15 segundos o escribirlos en la terminal. Se piden a Bitwarden al pulsar y se tapan al cambiar de cliente o bloquearlo.
 - Archivos: se elige entre el servidor y «Este PC», con la ruta a la vista y botones para abrir, bajar o subir lo elegido. Si ya existe, pregunta.
+- Trazas: diagnósticos de audio que llega en silencio, llamada muy corta sin audio, BYE que trae un fallo de red, cancelada sin llegar a sonar, llamada que suena y se queda sin final, audio que se para sin que nadie cuelgue, códec que no se acordó e IP privada hacia una red pública.
+- Trazas: cada INVITE tiene su fila, aunque comparta Call-ID con otro, y arriba se ve si las cuentas cuadran: INVITE iniciales, llamadas y los que no se han podido leer.
+- Trazas: las llamadas, los REGISTER, los OPTIONS, los SUBSCRIBE y NOTIFY y lo demás van por separado, y lo que se repite entre los mismos equipos se junta en una fila que se abre.
+- Trazas: filtros por resultado y por diagnóstico con cuántas hay de cada uno, y las averías que se repiten, dichas una sola vez.
+- Trazas: al abrir una llamada, el flujo va al punto del fallo, dibuja el mensaje que falta y pliega los repetidos. Debajo, el audio de cada lado en el tiempo: sonido, silencio, cortes y espera.
 
 ### Cambiado
 - Paneles con su nombre en la barra de la izquierda. Los túneles pasan de pestaña a panel, con un interruptor cada uno.
@@ -30,6 +33,8 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 - Iconos del mismo trazo en toda la app.
 - PC-Regen: si falla, un aviso dice en qué paso y por qué, y deja copiar los detalles sin la IP ni el usuario. Si es por permisos, ofrece repetir como administrador.
 - PC-Regen: si los scripts no dejan ningún dato, el zip se baja igual con el registro entero. Al elegir los scripts vale también la carpeta de encima de «source».
+- Trazas: cada llamada lleva por separado lo que pasó (contestada, no contestada, cancelada, ocupada, rechazada, error, sin respuesta, cortada o a medias) y el diagnóstico. El verde solo sale si se ve el ACK, hay sonido en los dos sentidos y acaba con un BYE normal; si falta algo por ver, es «no concluyente» y se dice qué falta.
+- Trazas: que alguien cancele o que nadie conteste ya no cuenta como fallo ni como llamada buena.
 
 ### Quitado
 - Grupos de pestañas plegables (Ctrl+Mayús+G): los sustituyen los clientes de la cabecera.
