@@ -237,7 +237,9 @@ body.demo.pres .titlebar .tb-drag::after{display:none}
 .volver:hover{background:var(--encima);color:var(--texto)}
 @container sesion (max-width:900px){.acciones .con-texto span{display:none}.acciones .icon-btn.con-texto{width:28px;padding:0;justify-content:center}}
 @container sesion (max-width:700px){.salto span{display:none}.salto{padding:0 var(--e-6)}}
-@container sesion (max-width:520px){.de-quien span:last-child{display:none}}
+/* Con dos sesiones a la vez, antes se pierden los iconos que el nombre del cliente: siguen en «Más acciones». */
+@container sesion (max-width:600px){.de-quien:not(:empty)~.acciones .rapida{display:none}}
+@container sesion (max-width:340px){.de-quien span:last-child{display:none}}
 body.pres .tira{height:48px}
 body.pres .tab{height:36px;max-width:320px;font-size:16px}
 body.pres .tab .tsub,body.pres :is(.acciones,.saltos,.tira-mas){display:none}

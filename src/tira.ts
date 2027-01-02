@@ -112,7 +112,7 @@ export class Tira {
     const ssh = esAhora(t) === "terminal" && tira !== ESTE_PC;
     if (ssh) this.acciones.append(conTexto(I.folder, "Archivos", "Archivos de este equipo", () => app.sidebar.setView("files")));
     for (const a of quick) {
-      const b: HTMLElement = iconButton(a.icon, a.label, a.key || null, () => a.run(b), "icon-btn");
+      const b: HTMLElement = iconButton(a.icon, a.label, a.key || null, () => a.run(b), esAhora(t) === "terminal" ? "icon-btn rapida" : "icon-btn");
       if (a.pressed !== undefined) b.setAttribute("aria-pressed", String(a.pressed));
       this.acciones.append(b);
     }
