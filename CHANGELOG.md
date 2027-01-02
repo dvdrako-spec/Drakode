@@ -11,6 +11,14 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ### Añadido
 - Trazas: diagnósticos de audio que llega en silencio, llamada muy corta sin audio, BYE que trae un fallo de red, cancelada sin llegar a sonar, llamada que suena y se queda sin final, audio que se para sin que nadie cuelgue, códec que no se acordó e IP privada hacia una red pública.
+- Trazas: cada INVITE tiene su fila, aunque comparta Call-ID con otro, y arriba se ve si las cuentas cuadran: INVITE iniciales, llamadas y los que no se han podido leer.
+- Trazas: las llamadas, los REGISTER, los OPTIONS, los SUBSCRIBE y NOTIFY y lo demás van por separado, y lo que se repite entre los mismos equipos se junta en una fila que se abre.
+- Trazas: filtros por resultado y por diagnóstico con cuántas hay de cada uno, y las averías que se repiten, dichas una sola vez.
+- Trazas: al abrir una llamada, el flujo va al punto del fallo, dibuja el mensaje que falta y pliega los repetidos. Debajo, el audio de cada lado en el tiempo: sonido, silencio, cortes y espera.
+
+### Corregido
+- Terminal: lo que copia un programa del equipo (Claude Code, tmux, vim) llega al portapapeles de Windows, con un aviso. Solo desde la pestaña que se está viendo, y el equipo nunca puede leer el portapapeles.
+- Terminal: Ctrl+Mayús+C sin nada seleccionado ya no vacía el portapapeles.
 
 ## [2.9.0] - 2026-12-30
 
