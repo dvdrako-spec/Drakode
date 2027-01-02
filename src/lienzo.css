@@ -3,14 +3,7 @@
 :root.dark{--bg:#1b1c1f;--panel:#161719;--line:#2a2c2f;--line2:#3b3e43;--fill:#292b2e;--sel:#292b2f;--ico:#969ba3;--text:#e6e7ea;--text-2:#c9ccd1;--text-3:#a9adb4;--muted:#8d929a}
 :root:not(.dark){--bg:#fff;--panel:#f3f3f4;--line:#e2e3e5;--line2:#cdd0d4;--fill:#f3f4f5;--sel:#e4e5e8;--ico:#6d727a;--text:#1c1d20;--text-2:#36393e;--text-3:#565a61;--muted:#666b73}
 :root,:root.has-client{--frame:var(--panel)!important;--bg-chrome:var(--panel)!important;--border:var(--line)!important;--accent-soft:var(--fill)!important}
-.titlebar{height:46px}
-.tb-tabs .tab{height:32px;border-radius:3px;padding:0 6px 0 11px}
-.tb-tabs .tab.active{background:none!important;color:var(--text)!important;box-shadow:none!important;font-weight:550!important;position:relative}
-.tb-tabs .tab .ktile{display:none}
-.tb-tabs .tab.active::after{content:"";position:absolute;left:11px;right:28px;bottom:2px;height:1.5px;border-radius:1px;background:var(--client-line)}
-.body{gap:0;padding:0}
 .side-main{border:0!important;border-radius:0!important;background:none}
-.main{border:1px solid var(--line)!important;border-right:0!important;border-bottom:0!important;border-radius:4px 0 0 0!important}
 .activity{width:46px}
 .activity .act[aria-pressed=true]{background:none!important;color:var(--text)!important}
 .activity .act{color:var(--muted)!important}
@@ -35,21 +28,12 @@
 .cp-card:hover b{text-decoration:underline;text-underline-offset:3px}
 .cp-box{background:none;padding:0}.cp-box-head svg{display:none}.cp-box-head b{font-size:15px;font-weight:600}
 .home .waction:first-child{padding-left:0}
-
-:root.has-client .main{border-color:var(--line)!important}
-:root.has-client .tab.active{outline:0}
 .cicon.folder{color:var(--ico)!important}
-.tb-present{background:none!important;color:var(--text-3)!important;font-weight:450;font-size:13px;height:28px;padding:0 9px;border-radius:3px}
-.tb-present:hover{background:var(--bg-hover)!important}
 .tb-key[data-bw]{color:var(--text-3)!important}
-.tb-where{font:12.5px var(--font-ui);font-variant-numeric:tabular-nums}
 .side-title,.side-section{font-size:12.5px;font-weight:550;color:var(--text-2)}
 .node{font-size:13px;color:var(--text-2)}
 .node .meta{color:var(--muted);font-variant-numeric:tabular-nums}
 :root .node.selected,:root.dark .node.selected{background:var(--sel)!important;color:var(--text)}
-.tgbox{background:none!important;padding:0}
-.tb-tabs .tab{font-size:13px;font-weight:400!important}
-.tgroup{font-size:12.5px;color:var(--muted)!important;font-weight:450}
 kbd,.home kbd{font:450 12px var(--font-ui);background:none;color:var(--muted);padding:0;border:0}
 /* página del cliente */
 .cp-head{background:none!important;color:var(--text)!important;--ci:var(--text)}
@@ -257,7 +241,6 @@ kbd,.home kbd{font:450 12px var(--font-ui);background:none;color:var(--muted);pa
 .term-banner.has-strip{display:block;padding:0;background:none!important}
 .term-tab.is-cut .term-host{opacity:.42}
 .rdp-host.is-cut>.cut-strip{position:absolute;left:0;right:0;top:0}.rdp-host.is-cut canvas{opacity:.42}
-.content:has(.has-strip) .fab{display:none}
 
 /* ---------- la ruta en la barra de título ---------- */
 .menu .mi{display:flex;flex:none;color:var(--ico)}.menu .mi svg{width:15px;height:15px}
@@ -320,22 +303,8 @@ kbd,.home kbd{font:450 12px var(--font-ui);background:none;color:var(--muted);pa
 
 /* 2.7: barra limpia. Los menús salen del logo, «Presentar» está en ⋯ y las
    pestañas se encogen antes de salirse. */
-.tb-logo{display:flex;align-items:center;gap:1px;width:auto;height:32px;margin-right:4px;padding:0 5px;border:0;border-radius:3px;background:none;color:var(--muted)}
-.tb-logo:hover{background:var(--bg-hover)}
-body.pres .tb-logo svg:last-child{display:none}
-body:not(.pres) .tb-present{display:none}
-.tb-more{display:none;align-items:center;gap:4px;flex:none;height:28px;padding:0 7px 0 9px;border:0;border-radius:3px;background:none;color:var(--text-2);font:500 13px var(--font-ui);font-variant-numeric:tabular-nums}
-.tb-more.show{display:flex}.tb-more:hover{background:var(--bg-hover)}.tb-more[aria-expanded=true]{background:var(--sel);color:var(--text)}
-.titlebar.crowded .tb-where{display:none}
-.tabbar.tight .tab.tab:not(.active){max-width:var(--tab-cap)}
 /* Con poco sitio, antes el nombre que «REC» o de qué servidor es. */
-.tabbar.tight .tab:not(.active) .tsub{display:none}
-.tabbar.tight .tab:not(.active) .trec{font-size:0;gap:0;padding:0;background:none}
-.tabbar.tight .tab:not(.active) .trec::before{background:var(--danger)}
 /* La × de las de fondo no ocupa sitio: sale encima al pasar el ratón. */
-.tb-tabs .tab:not(.active):not(.pinned){padding-right:9px}
-.tb-tabs .tab:not(.active):not(.pinned) .tclose{position:absolute;right:4px;top:50%;translate:0 -50%;display:none;visibility:visible;background:var(--panel)}
-.tb-tabs .tab:not(.active):not(.pinned):hover .tclose{display:grid}
 
 /* La lista de pestañas. */
 .tl{display:flex;flex-direction:column;min-height:0;max-height:min(640px,calc(100vh - 70px));padding:8px;font:14px var(--font-ui);color:var(--text)}

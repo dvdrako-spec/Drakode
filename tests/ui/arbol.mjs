@@ -83,7 +83,7 @@ const tests = {
     // Con el ratón encima no se mueve: al salir, sí.
     await p.locator(".conn-tree .conn-folder.top").first().hover();
     await buscar(p, "mxone ayto ejemplo");
-    await p.locator(".tab", { hasText: "Ayto" }).first().waitFor();
+    await p.locator(".cli.activo", { hasText: "Ayto" }).first().waitFor();
     await p.keyboard.press("Escape");
     await away(p);
     await row(p, "c8").waitFor();

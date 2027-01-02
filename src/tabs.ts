@@ -60,6 +60,8 @@ export abstract class Tab {
   group: Group | null = null;
   pinned = false;
   tagColor = "";
+  /** Cuándo se vio por última vez (un contador): a cuál se vuelve al pulsar su cliente. */
+  used = 0;
   /** 2.1: algo nuevo (o un error) en una pestaña que no se está viendo. */
   activity: "" | "new" | "error" = "";
   /** Para guardar la sesión y reabrir; null si no se puede reabrir. */
@@ -138,11 +140,11 @@ export abstract class Tab {
   }
   /** 1.7: reconectar si está caída (Reconectar todas las de un cliente). */
   reconnect(): void {}
-  /** 1.6: «usuario@ip:puerto» para la barra de título (vacío = nada). */
+  /** «usuario@ip:puerto», para el texto de la pestaña (vacío = nada). */
   where(): string {
     return "";
   }
-  /** 1.6: botones flotantes abajo a la derecha (comandos, buscar, dividir…). */
+  /** Botones propios en la tira de la sesión (comandos, buscar, Ctrl+Alt+Supr…). */
   quick(): QuickAction[] {
     return [];
   }

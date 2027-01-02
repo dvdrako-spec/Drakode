@@ -392,9 +392,6 @@ export class TerminalTab extends CustomTab {
     if (this.mode === "ssh") out.push({ icon: I.bolt, label: "Comandos guardados", run: (b) => this.cmdsPopover(b) });
     if (this.mode === "ssh" && isMxOne(this.conn)) out.push({ icon: I.download, label: "PC-Regen: recoger los datos y bajar el zip", run: () => this.regen() });
     out.push({ icon: I.search, label: "Buscar en la terminal", key: "Ctrl+F", run: () => this.openFind() });
-    out.push({ icon: I.camera, label: "Captura (solo la sesión): copia y guarda en Documentos\\Drakode\\capturas", run: () => import("./capture").then((m) => m.captureSession(this.conn, { kind: "element", el: this.host })) });
-    out.push({ icon: I.split, label: "Dividir la sesión", key: "Ctrl+\\", pressed: app.ws.groups.length > 1, run: () => this.splitView() });
-    out.push({ icon: I.focus, label: "Pantalla completa", key: "F11", pressed: isFull(), run: () => setFull(!isFull()) });
     return out;
   }
   private regen(other = false) {
@@ -640,6 +637,7 @@ export class TerminalTab extends CustomTab {
       { label: isFull() ? "Salir de pantalla completa" : "Pantalla completa", key: "F11", action: () => setFull(!isFull()) },
       { label: "Buscar en terminal", key: "Ctrl+F", action: () => this.openFind() },
       { label: "Filtrar líneas…", action: () => this.openFind(true) },
+      { label: "Captura de la sesión (se copia y se guarda)", action: () => import("./capture").then((m) => m.captureSession(this.conn, { kind: "element", el: this.host })) },
       { label: "Destacar el último comando", action: () => { if (!this.blocks.openLast()) toast("Aún no hay ningún comando que destacar"); this.term.focus(); } },
     ];
     if (this.mode === "ssh") {
@@ -1784,13 +1782,10 @@ export class TerminalTab extends CustomTab {
 
   status(): StatusItem[] {
     const items: StatusItem[] = [];
-    if (this.mode === "local") items.push({ text: "PowerShell · este equipo" });
-    else items.push({ text: `${this.conn.name} · ${this.conn.host}:${this.conn.port}` });
-    items.push({ text: this.state === "open" ? (this.mode === "tail" ? "En directo" : "Conectada") : this.state === "connecting" ? "Conectando…" : "Desconectada · Intro para reabrir" });
+    if (this.mode === "tail") items.push({ text: "En directo" });
+    if (this.state === "closed") items.push({ text: "Intro para reconectar" });
     if (this.logFile) items.push({ text: "Registrando", tip: this.logFile, onClick: () => app.ws.openLocal(this.logFile, { asText: true }) });
     items.push({ text: `${this.term.cols} × ${this.term.rows}` });
-    if (this.guarded()) items.push({ text: "PRODUCCIÓN", tip: "Se pide confirmación antes de comandos peligrosos", strong: true });
-    items.push({ text: this.mode === "local" ? "Local" : "SSH", strong: true });
     return items;
   }
 
@@ -1835,8 +1830,7 @@ function gpuInfo() {
 
 // ----- pantalla completa (F11) -----
 
-const FULL_HINT = "Modo enfoque: acerca el ratón arriba para ver las pestañas. Esc o F11 para salir.";
-let hideTimer = 0;
+const FULL_HINT = "Solo la sesión. Esc o F11 para volver.";
 export function isFull() {
   return document.body.classList.contains("term-full");
 }
@@ -1849,16 +1843,14 @@ export function setFull(on: boolean) {
   document.body.classList.toggle("term-full", on);
   getCurrentWindow().setFullscreen(on).catch(() => {});
   if (on) {
-    document.addEventListener("mousemove", onFullMove);
     document.addEventListener("keydown", onFullKey, true);
     toast(FULL_HINT);
   } else {
-    document.removeEventListener("mousemove", onFullMove);
     document.removeEventListener("keydown", onFullKey, true);
-    document.body.classList.remove("show-tabs");
     islaUnsay(FULL_HINT);
   }
   document.dispatchEvent(new Event("drakode-view-change"));
+  app.ws.groups.forEach((g) => g.tira.pinta());
   setTimeout(() => app.ws.groups.forEach((g) => (g.active as any)?.onResize?.()), 100);
 }
 
@@ -1871,26 +1863,11 @@ export function syncFull(t: import("./tabs").Tab) {
   }
 }
 
-function showTabs() {
-  document.body.classList.add("show-tabs");
-  clearTimeout(hideTimer);
-}
-function hideTabsSoon() {
-  clearTimeout(hideTimer);
-  hideTimer = window.setTimeout(() => {
-    if (!document.querySelector(".titlebar:hover, .menu")) document.body.classList.remove("show-tabs");
-  }, 600);
-}
-/** Las pestañas aparecen al acercar el ratón al borde de arriba (6 px). */
-function onFullMove(e: MouseEvent) {
-  if (e.clientY <= 6) showTabs();
-  else if (document.body.classList.contains("show-tabs") && e.clientY > 60) hideTabsSoon();
-}
 /** Esc sale (salvo si un programa de pantalla completa como vi, less o mc está usando la terminal). */
 function onFullKey(e: KeyboardEvent) {
   if (e.key !== "Escape" || e.ctrlKey || e.altKey || e.shiftKey) return;
   const t = app.ws.active;
-  if (t instanceof TerminalTab && t.term.buffer.active.type === "alternate" && !document.body.classList.contains("show-tabs")) return;
+  if (t instanceof TerminalTab && t.term.buffer.active.type === "alternate") return;
   if (document.querySelector(".menu, .modal, .qo-scrim, .tr-view:focus, .term-find[style=''] input:focus")) return;
   e.preventDefault();
   e.stopPropagation();

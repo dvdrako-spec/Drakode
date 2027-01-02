@@ -11,7 +11,6 @@ import { isDark, settings, update } from "./settings";
 import { contextMenu, iconButton, MenuItem } from "./ui";
 import { mountIsla } from "./isla";
 import { displayName } from "./names";
-import type { Conn } from "./api";
 import { clear, h, svg } from "./util";
 import { CustomTab, TextTab } from "./workspace";
 import { commands, toggleF11 } from "./commands";
@@ -21,25 +20,36 @@ import { transformMenu } from "./transform";
 import { restoreWindow, toggleMaximizeSafe } from "./winrescue";
 import { clientTone, inkOn } from "./clientcolor";
 import { autoColor, clientColor } from "./group";
-import { fitTabs } from "./tabfit";
+import { tiraClientes } from "./clientes";
+import { delante } from "./delante";
+import { clienteDe } from "./dequien";
 import { openTabsList } from "./tabslist";
 
 /**
- * 1.6: una sola cabecera (opción A): logo (2.7: con los menús), pestañas, «● usuario@ip:puerto» de
- * la sesión activa, llave de Bitwarden, menú ⋯ y botones de ventana.
+ * La cabecera: logo (con los menús), Inicio, los clientes abiertos, la isla, el
+ * buscador, la llave de Bitwarden, el tema y los botones de ventana. Las
+ * pestañas van dentro de la sesión (tira.ts).
  */
-export function titlebar(): { el: HTMLElement; tabs: HTMLElement; renderWhere: () => void; setTitle: (t: string) => void } {
+export function titlebar(): { el: HTMLElement; renderWhere: () => void; pintaClientes: () => void; setTitle: (t: string) => void } {
   const win = getCurrentWindow();
-  const tabs = h("div.tb-tabs");
-  const plus: HTMLElement = iconButton(I.plus, "Nueva pestaña: terminal, PowerShell, archivo…", null, () => {
-    const r = plus.getBoundingClientRect();
-    newTabMenu(r.left, r.bottom + 4);
-  }, "tb-plus");
-  tabs.appendChild(plus);
-  // 2.7: cuántas pestañas hay; al tocarlo sale la lista para buscarlas y cerrarlas.
+  const clientes = tiraClientes();
+  // Cuántas pestañas hay; al tocarlo sale la lista para buscarlas y cerrarlas.
   const count = h("span");
   const allTabs: HTMLElement = h("button.tb-more", { type: "button", "aria-label": "Todas las pestañas", "data-tip": "Todas las pestañas: buscar y cerrar", "aria-haspopup": "dialog", "aria-expanded": "false", onclick: () => openTabsList(allTabs) }, count, svg(I.chevronDown));
-  const where = h("div.tb-where", { "data-tauri-drag-region": "" });
+  const home = iconButton(I.home, "Inicio", null, () => app.ws.goHome(), "tb-btn.tb-home");
+  const search = h("button.tb-search", { type: "button", "aria-label": "Buscar equipo o acción", onclick: () => import("./palette").then((m) => m.openPalette()) },
+    svg(I.search), h("span", null, "Buscar equipo o acción"), h("kbd", null, "Ctrl+K"));
+  const theme = iconButton(I.sun, "Tema claro", null, () => update({ theme: isDark() ? "light" : "dark" }), "tb-btn.tb-theme");
+  let shown: boolean | null = null;
+  const paintTheme = () => {
+    const dark = isDark();
+    if (dark === shown) return;
+    shown = dark;
+    const label = dark ? "Cambiar a tema claro" : "Cambiar a tema oscuro";
+    theme.replaceChildren(svg(dark ? I.sun : I.moon));
+    theme.setAttribute("aria-label", label);
+    theme.dataset.tip = label;
+  };
   // 2.6: la isla: lo que está en marcha, los avisos y las sesiones.
   const island = mountIsla();
   // 1.7: la llave cambia de color (verde, ámbar sin conexión, rojo bloqueada) y abre un menú.
@@ -48,10 +58,6 @@ export function titlebar(): { el: HTMLElement; tabs: HTMLElement; renderWhere: (
     import("./bwkey").then((m) => m.keyMenu(r.right - 300, r.bottom + 4));
   }, "tb-btn.tb-key");
   import("./bwkey").then((m) => m.attachKey(key));
-  const more: HTMLElement = iconButton(I.more, "Menú", null, () => {
-    const r = more.getBoundingClientRect();
-    app.toolbar.openMenu(r.right - 300, r.bottom + 4);
-  }, "tb-btn");
   // 2.3: modo Presentar (F9). Mientras dura, el mismo botón enseña el tiempo y lo termina.
   const present = h("button.tb-present", { "aria-label": "Presentar", "data-tip": "Presentar: letra grande, sin árbol, avisos callados y datos ficticios", "data-key": "F9", onclick: () => import("./presentar").then((m) => m.togglePresent()) },
     svg(I.present), h("span", null, "Presentar"));
@@ -60,18 +66,19 @@ export function titlebar(): { el: HTMLElement; tabs: HTMLElement; renderWhere: (
   // les quitaban a las pestañas más de un cuarto del ancho.
   const logo: HTMLElement = h("button.tb-logo", { type: "button", "aria-label": "Menús: Archivo, Editar, Buscar, Ver y Herramientas", "data-tip": "Menús", "aria-haspopup": "menu", onclick: () => {
     const r = logo.getBoundingClientRect();
-    contextMenu(r.left, r.bottom + 4, app.toolbar.topMenus().map(([label, items]) => ({ label, items })));
+    contextMenu(r.left, r.bottom + 4, app.toolbar.logoMenu());
   } }, svg(I.logo(22)), svg(I.chevronDown));
-  const el = h("header.titlebar", { "data-tauri-drag-region": "" },
+  const el = h("header.titlebar.cabeza", { "data-tauri-drag-region": "" },
     logo,
-    tabs,
+    home,
+    clientes.el,
     allTabs,
     h("div.tb-drag", { "data-tauri-drag-region": "" }),
     island.gap,
-    where,
-    key,
+    search,
     present,
-    more,
+    key,
+    theme,
     h("div.winbtns", null,
       h("button", { "aria-label": "Minimizar", onclick: () => win.minimize() }, svg(I.min)),
       maxBtn,
@@ -82,82 +89,43 @@ export function titlebar(): { el: HTMLElement; tabs: HTMLElement; renderWhere: (
   // se escribe después de maximizar no llega a la sesión y Intro la vuelve a encoger.
   el.querySelector(".winbtns")!.addEventListener("mousedown", (e) => e.preventDefault());
   el.addEventListener("dblclick", (e) => {
-    if ((e.target as HTMLElement).hasAttribute("data-tauri-drag-region") || (e.target as HTMLElement).classList.contains("tabbar")) toggleMaximizeSafe();
+    if ((e.target as HTMLElement).hasAttribute("data-tauri-drag-region") || e.target === clientes.el) toggleMaximizeSafe();
   });
+  const pintaClientes = () => {
+    clientes.pinta();
+    const n = app.ws ? app.ws.allTabs().length : 0;
+    allTabs.classList.toggle("show", n > 1);
+    if (count.textContent !== String(n)) count.textContent = String(n);
+  };
   const renderWhere = () => {
     island.sync();
     app.sidebar?.sync();
-    clear(where);
-    const t = app.ws.active;
-    // 2.1: línea fina arriba con el color del cliente de la pestaña activa.
-    // 2.3: también en la página del cliente y en los archivos de su servidor.
-    const conn = t?.tabConn() || activeConn();
-    const client = conn ? (conn.group || "").split("/")[0].trim() : t && "client" in t ? String((t as { client: string }).client) : "";
-    // 2.2 (maqueta v7-3B): borde del panel y de la pestaña activa con el color del cliente.
+    paintTheme();
+    pintaClientes();
+    home.setAttribute("aria-pressed", String(app.ws.atHome()));
+    // El color del cliente que se ve: también en su página y en los archivos de su servidor.
+    const { cliente, conn } = delante();
     const root = document.documentElement;
-    const color = client ? clientColor(conn || app.remote?.conns.find((c) => (c.group || "").split("/")[0].trim() === client) || null) || autoColor(client) : "";
+    const color = cliente ? clientColor(conn || app.remote?.conns.find((c) => clienteDe(c) === cliente) || null) || autoColor(cliente) : "";
     root.style.setProperty("--client-line", clientTone(color) || "transparent");
     root.style.setProperty("--client-ink", color ? inkOn(color) : "#111316");
-    root.classList.toggle("has-client", !!client);
-    root.classList.toggle("fx-cut", !!t?.isCut() && fxOn());
-    const w = t?.where() || "";
-    if (!w) return;
-    const live = t!.live();
-    where.append(h(`span.dot${live ? ".on" : ""}`, { "aria-label": live ? "Conectada" : "Sin conectar" }), h("span.tb-where-text", { "data-tauri-drag-region": "", title: w }, w));
+    root.classList.toggle("has-client", !!cliente);
+    root.classList.toggle("fx-cut", !!app.ws.active?.isCut() && fxOn());
   };
-  // Las pestañas se ajustan cuando cambia el sitio libre: al mover la ventana, al
-  // crecer la isla… El hueco para arrastrar la ventana es el que lo nota.
-  let asked = 0;
-  // 2.9: la fila empieza donde empieza la sesión, que es a lo que va unida la abierta.
-  let main: HTMLElement | null = null;
-  const align = (join: boolean) => {
-    if (!main) {
-      main = document.querySelector<HTMLElement>(".main");
-      if (!main) return;
-      room.observe(main);
-    }
-    el.classList.toggle("loose", !join);
-    const free = tabs.getBoundingClientRect().left - (parseFloat(tabs.style.marginLeft) || 0);
-    const gap = `${join ? Math.max(0, Math.round(main.getBoundingClientRect().left + 4 - free)) : 0}px`;
-    if (tabs.style.marginLeft !== gap) tabs.style.marginLeft = gap;
-  };
-  const refit = () => {
-    cancelAnimationFrame(asked);
-    asked = requestAnimationFrame(() => {
-      const bars = [...tabs.querySelectorAll<HTMLElement>(".tabbar")];
-      align(true);
-      bars.forEach(fitTabs);
-      // Si hay que recortar nombres, usan también el sitio de encima del árbol, sueltas.
-      if (!bars.some((b) => b.classList.contains("tight")) || !parseFloat(tabs.style.marginLeft)) return;
-      align(false);
-      bars.forEach(fitTabs);
-    });
-  };
-  const room = new ResizeObserver(refit);
-  room.observe(el);
-  room.observe(tabs);
-  room.observe(el.querySelector(".tb-drag")!);
-  document.fonts?.ready.then(refit);
-  const recount = () => {
-    const n = app.ws ? app.ws.allTabs().length : 0;
-    allTabs.classList.toggle("show", n > 1);
-    if (count.textContent !== String(n)) {
-      count.textContent = String(n);
-      refit();
-    }
-  };
-  new MutationObserver(recount).observe(tabs, { childList: true, subtree: true });
+  // Los nombres se esconden o vuelven según el sitio que quede.
+  new ResizeObserver(clientes.mide).observe(el);
+  document.fonts?.ready.then(clientes.mide);
   return {
     el,
-    tabs,
     renderWhere,
+    pintaClientes,
     setTitle: (t: string) => {
       document.title = t ? `${t} · Drakode` : "Drakode";
     },
   };
 }
 
-/** Menú del «+» de las pestañas. */
+/** Menú del «+» de «Este PC». */
 export function newTabMenu(x: number, y: number) {
   const conns = app.remote.sshConns();
   contextMenu(x, y, [
@@ -171,19 +139,6 @@ export function newTabMenu(x: number, y: number) {
     { label: "Abrir archivo…", key: "Ctrl+O", action: () => commands.openFile() },
     { label: "Abrir carpeta…", key: "Ctrl+Mayús+O", action: () => app.sidebar.pickFolder() },
   ]);
-}
-
-/** Conexión de la pestaña activa (terminal, escritorio remoto, web o archivo del servidor). */
-export function activeConn(): Conn | null {
-  const t = app.ws.active as any;
-  if (!t) return null;
-  if (t.conn && typeof t.conn === "object" && "group" in t.conn) return t.conn as Conn;
-  if (t instanceof TextTab && t.source.kind === "remote") {
-    const id = t.source.connId;
-    return app.remote?.conns.find((c) => c.id === id) || null;
-  }
-  if (t instanceof CustomTab && t.type === "files") return app.remote?.current || null;
-  return null;
 }
 
 export class Toolbar {
@@ -204,9 +159,22 @@ export class Toolbar {
     return out.filter(([, items]) => items.some((i) => !i.separator));
   }
 
-  openMenu(x: number, y: number) {
-    this.render();
-    contextMenu(x, y, this.menu);
+  /** El menú del logo: todo lo que no es de una sesión. */
+  logoMenu(): MenuItem[] {
+    const top: MenuItem[] = this.topMenus().map(([label, items]) => ({ label, items }));
+    const go = (m: Promise<unknown>) => void m;
+    return [
+      ...top,
+      { separator: true, label: "" },
+      { label: "Terminal PowerShell", key: "Ctrl+Alt+T", action: () => go(import("./terminal").then((m) => m.openLocalTerminal(app.sidebar.localRoot() || ""))) },
+      { label: adminLabel(), action: () => go(import("./adminshell").then((m) => m.powershellAdmin(app.sidebar.localRoot() || ""))) },
+      { separator: true, label: "" },
+      { label: "Presentar", key: "F9", action: () => go(import("./presentar").then((m) => m.togglePresent())) },
+      { label: "Túneles", action: () => go(import("./tunnelspanel").then((m) => m.openTunnels())) },
+      { label: "Guía de pruebas", action: () => go(import("./guiapruebas").then((m) => m.openGuide())) },
+      { label: "Ajustes", key: "Ctrl+,", action: () => commands.openSettings() },
+      { label: "Atajos de teclado", key: "F1", action: () => go(import("./shortcutsheet").then((m) => m.showShortcuts())) },
+    ];
   }
 
   render() {
@@ -346,23 +314,15 @@ export class Toolbar {
     if (settings.syncDir) M(I.refresh, "Sincronizar con la carpeta compartida", null, () => import("./foldersync").then((m) => m.check("manual")));
     msep();
     M(I.faults, "Informe de errores…", null, () => import("./report").then((m) => m.bugReport()));
-    M(I.check, "Guía de pruebas de esta versión", null, () => import("./guiapruebas").then((m) => m.openGuide()));
     M(I.eye, "Primeros pasos y ayuda rápida", null, () => import("./whatsnew").then((m) => m.showWelcome()));
 
     const clean = (a: MenuItem[]) => {
       while (a.length && a[a.length - 1].separator) a.pop();
       return a;
     };
-    if (own.length) menu.push(...own, { separator: true, label: "" });
     if (clean(file).length) menu.push({ label: "Archivo", items: file });
     if (clean(edit).length) menu.push({ label: "Editar", items: edit });
     menu.push({ label: "Ver", items: clean(view) });
     menu.push({ label: "Herramientas", items: clean(tools) });
-    menu.push({ separator: true, label: "" });
-    menu.push({ label: "Presentar", key: "F9", action: () => import("./presentar").then((m) => m.togglePresent()) });
-    menu.push({ label: "Túneles", action: () => import("./tunnelspanel").then((m) => m.openTunnels()) });
-    menu.push({ label: "Guía de pruebas", action: () => import("./guiapruebas").then((m) => m.openGuide()) });
-    menu.push({ label: "Ajustes", key: "Ctrl+,", action: () => commands.openSettings() });
-    menu.push({ label: "Atajos de teclado", key: "F1", action: () => import("./shortcutsheet").then((m) => m.showShortcuts()) });
   }
 }

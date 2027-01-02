@@ -60,7 +60,7 @@ const tests = {
     await has(p, ".hm-when", "Hoy a las");
     await p.shot("inicio");
     await trays.first().click();
-    await has(p, ".tb-tabs .tab.active", "MX-ONE");
+    await has(p, ".tabbar .tab.active", "MX-ONE");
     await p.context().close();
   },
 
@@ -219,7 +219,7 @@ const tests = {
   // Túneles: puerto automático, camino, borrar con «Deshacer» y todos a la vez.
   async tuneles() {
     const p = await open("tuneles", `if (c === "tunnel_start" && window.__noDest) { const r = await old(c, a); r.health = "dest"; r.error = "El destino no contesta"; return r; }`, { settings: { theme: "light" } });
-    await p.getByRole("button", { name: "Menú", exact: true }).click();
+    await p.locator(".tb-logo").click();
     await p.locator(".menu button", { hasText: "Túneles" }).click();
     await p.locator(".tvpage").waitFor();
     await p.shot("vacio");
@@ -328,7 +328,7 @@ const tests = {
     await p.keyboard.press("Control+Shift+A");
     await ov.locator("section", { hasText: "Hospital Norte" }).getByRole("button").first().click();
     await ov.waitFor({ state: "detached" });
-    await p.waitForFunction(() => document.querySelector(".tb-tabs .tab.active")?.textContent.includes("MX-ONE"));
+    await p.waitForFunction(() => document.querySelector(".tabbar .tab.active")?.textContent.includes("MX-ONE"));
     await p.locator(".conn-tree .conn-folder", { hasText: "Cliente Ejemplo" }).first().locator(".label").click();
     // Pase de acceso: los datos de la VPN, con su botón de copiar.
     const pass = p.locator(".pass");
@@ -371,15 +371,16 @@ const tests = {
     assert.equal(new Set(tops).size, 1, "todos en la misma línea");
     await p.evaluate(() => { window.__hold = null; window.__go(); });
     await p.waitForSelector(".cs-wrap", { state: "detached" });
-    const here = p.locator(".tb-tabs .tab.active");
-    await has(p, ".tb-tabs .tab.active", "MX-ONE");
+    const here = p.locator(".tabbar .tab.active");
+    await has(p, ".tabbar .tab.active", "MX-ONE");
     const first = await here.getAttribute("data-tab");
     for (const ip of ["10.129.10.10", "10.129.10.31"]) {
       await p.conn(ip).dblclick();
       await p.waitForTimeout(400);
     }
     await p.evaluate(() => [1, 2, 3].forEach((id) => window.__DRAKODE_MOCK__.emit("term", { id, kind: "data", data: btoa("admin@equipo:/var/log$ uptime\r\n 10:02 up 41 days, load average: 0.12\r\nadmin@equipo:/var/log$ ") })));
-    assert.equal(await p.locator(".tb-tabs .tab").count(), 3, "se ven todas las pestañas");
+    assert.equal(await p.locator(".tabbar .tab").count(), 2, "solo las del cliente que se ve");
+    assert.deepEqual(await p.locator(".cli").allInnerTexts(), ["HN\nHospital Norte\n1", "CE\nCliente Ejemplo\n2"]);
     await p.waitForTimeout(300);
     await p.shot("pestanas");
     // Un toque rápido cambia sin enseñar nada; manteniendo Ctrl se ven y se entra al soltar.

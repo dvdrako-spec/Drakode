@@ -100,21 +100,26 @@ async function main() {
   const syncChrome = () => {
     tb.setTitle(computeTitle());
     tb.renderWhere();
-    // 1.6: sin barra de estado abajo en las sesiones (terminal, escritorio, web…):
-    // solo se queda, fina, mientras se edita un archivo de texto.
-    statusSlot.style.display = ws.active instanceof TextTab && !filesActive() ? "" : "none";
-    if (ws.isEmpty()) renderClosed();
+    if (ws.atHome()) renderClosed();
     // El árbol va a la rama de la pestaña abierta.
     document.dispatchEvent(new Event("drakode-tab"));
   };
+  document.addEventListener("drakode-home", () => { renderHome().catch(() => {}); });
   onRefreshChrome(() => {
     syncChrome();
     sidebar.render();
   });
   ws.onChange = syncChrome;
 
-  // 1.6: las pestañas suben a la barra de título.
-  ws.setTabHost(tb.tabs);
+  // Cada pestaña que cambia puede cambiar su cliente en la cabecera y el estado de abajo.
+  let asked = 0;
+  ws.onTabs = () => {
+    cancelAnimationFrame(asked);
+    asked = requestAnimationFrame(() => {
+      tb.pintaClientes();
+      if (!(ws.active instanceof TextTab)) ws.renderStatus();
+    });
+  };
   bodySlot.appendChild(editorBody);
   statusSlot.appendChild(ws.statusbar);
   // «remote» abre la pestaña de archivos; «editor» vuelve a la última pestaña que no sea esa.
@@ -153,7 +158,7 @@ async function main() {
   const remoteReady = remote.init().catch(() => {});
   remote.onConnChange = () => {
     sidebar.connsChanged();
-    if (ws.isEmpty()) renderHome().catch(() => {});
+    if (ws.atHome()) renderHome().catch(() => {});
     if (isMain) import("./tray").then((m) => m.trayConnsChanged()).catch(() => {});
   };
   if (isMain) remoteReady.then(() => import("./tray").then((m) => m.initTray())).catch(() => {});

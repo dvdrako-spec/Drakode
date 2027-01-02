@@ -9,7 +9,14 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 - «Guía de pruebas», en el menú del logo › Herramientas: qué probar de esta versión, con Bien o Falla, notas y un botón para copiar el resultado.
 - Árbol: el ancho se cambia arrastrando su borde, y hay botones para ir al equipo de la sesión y para plegar todo.
 
+- Cabecera con los clientes abiertos: cada uno enseña solo sus pestañas y cambiar no corta nada. Lo de tu equipo va en «Este PC». Un punto avisa si hay algo nuevo, un error o un corte en un cliente que no se ve.
+- Botones para saltar entre SSH, Windows, Web y SQL del mismo equipo, a la derecha de sus pestañas.
+- Inicio se abre con la casa de arriba sin cerrar nada, y «Volver a…» regresa de Ajustes, Trazas o Túneles a lo que se tenía.
+
 ### Cambiado
+- Las pestañas están en la sesión, no en la barra de la ventana. Con la vista dividida, cada lado dice de qué cliente es.
+- Barra de estado siempre abajo: cliente, equipo, usuario, IP y si está conectado.
+- La isla de avisos sale junto al buscador y no tapa a los clientes.
 - Árbol: cada equipo es una fila con sus botones SSH, Windows, Web y SQL. Cada botón dice a qué usuario, IP, puerto y salto lleva, y si ya está abierto va a su pestaña. Con dos usuarios, pregunta. Solo se juntan las conexiones del mismo equipo: con otra IP, otro puerto u otro salto van aparte.
 - Aspecto nuevo en los dos temas: negros y grises neutros, un color fijo para cada tipo de acceso (SSH, escritorio remoto, web y SQL) y colores de cliente que se leen igual de bien en claro y en oscuro. No cambia ningún color guardado.
 - Letra IBM Plex Sans en la app y Cascadia Mono en la terminal y el editor, que distinguen 0 y O, y 1, l e I.
@@ -17,6 +24,10 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 - Iconos del mismo trazo en toda la app.
 - PC-Regen: si falla, un aviso dice en qué paso y por qué, y deja copiar los detalles sin la IP ni el usuario. Si es por permisos, ofrece repetir como administrador.
 - PC-Regen: si los scripts no dejan ningún dato, el zip se baja igual con el registro entero. Al elegir los scripts vale también la carpeta de encima de «source».
+
+### Quitado
+- Grupos de pestañas plegables (Ctrl+Mayús+G): los sustituyen los clientes de la cabecera.
+- Botones flotantes sobre la sesión: están en su tira y en «Más acciones».
 
 ### Corregido
 - Terminal: lo que copia un programa del equipo (Claude Code, tmux, vim) llega al portapapeles de Windows, con un aviso. Solo desde la pestaña que se está viendo, y el equipo nunca puede leer el portapapeles.

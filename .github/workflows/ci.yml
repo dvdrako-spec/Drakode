@@ -213,6 +213,8 @@ jobs:
         run: node tests/ui/ventanas.mjs capturas
       - name: Guía de pruebas
         run: node tests/ui/guia.mjs capturas
+      - name: Dos clientes a la vez (cabecera, Este PC e Inicio)
+        run: node tests/ui/clientes.mjs capturas
       - uses: actions/upload-artifact@v4
         if: always()
         with:

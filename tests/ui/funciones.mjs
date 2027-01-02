@@ -59,7 +59,7 @@ const ssh = async (p) => {
   await p.waitForTimeout(150);
 };
 const menu = async (p, item) => {
-  await p.locator(".titlebar").getByRole("button", { name: "Menú", exact: true }).click();
+  await p.getByRole("button", { name: "Más acciones" }).click();
   if (item) await p.locator(".menu button", { hasText: item }).first().click();
 };
 const files = `
@@ -240,7 +240,7 @@ const tests = {
     await p.locator(".dialog").getByRole("button", { name: "Reiniciar" }).click();
     await p.locator(".toast", { hasText: "ha vuelto" }).waitFor({ timeout: 40000 });
     await p.waitForFunction(() => window.__calls.filter((x) => x[0] === "term_open").length === 2);
-    assert.equal(await p.locator(".titlebar .tab").count(), 1);
+    assert.equal(await p.locator(".tabbar .tab").count(), 1);
     await p.context().close();
   },
 

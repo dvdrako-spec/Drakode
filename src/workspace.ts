@@ -16,7 +16,9 @@ import { addRecent, extra, settings, update } from "./settings";
 import { ask, contextMenu, MenuItem, toast } from "./ui";
 import { asAdmin, canAdmin, denied, openFileAdmin } from "./admin";
 import { baseId, basename, clear, debounce, errCode, errMsg, fmtNum, h, isWin } from "./util";
-import { foldAll, Group, isFolded, toggleFold } from "./group";
+import { delanteDe, tiraDe } from "./delante";
+import { paintStatus } from "./estadobar";
+import { Group } from "./group";
 import { CustomTab, type MdMode, SessionRef, StatusItem, Tab, TAB_COLORS, TabRef, TextTab } from "./tabs";
 import { baseExtensions, langC, langExt, roC, tabC, tabExt, wrapC, wrapOn, wsC } from "./editorext";
 import { whitespaceExt } from "./editmenu";
@@ -57,7 +59,6 @@ export class Workspace {
   onChange: () => void = () => {};
   closed: TabRef[] = [];
   /** 1.6: las pestañas del primer grupo van en la barra de título (main.ts lo rellena). */
-  private tabHost: HTMLElement | null = null;
 
   constructor() {
     this.el = h("div.groups");
@@ -78,20 +79,6 @@ export class Workspace {
   }
 
   /** Coloca los grupos con un separador arrastrable entre cada dos; siempre a partes iguales al empezar. */
-  /** 1.6: pone las pestañas del primer grupo en la barra de título. */
-  setTabHost(host: HTMLElement) {
-    this.tabHost = host;
-    this.layoutGroups();
-  }
-
-  private placeTabbars() {
-    this.groups.forEach((g, i) => {
-      const where = i === 0 && this.tabHost ? this.tabHost : g.el;
-      if (g.tabbar.parentElement !== where) where.insertBefore(g.tabbar, where.firstChild);
-      g.el.classList.toggle("tabs-up", where !== g.el);
-    });
-  }
-
   private layoutGroups() {
     const zones = this.el.querySelector(":scope > .split-zones");
     clear(this.el);
@@ -105,7 +92,8 @@ export class Workspace {
       }
       this.el.appendChild(g.el);
     });
-    this.placeTabbars();
+    // Con un cliente a cada lado, cada tira dice de quién es.
+    this.el.classList.toggle("varios", this.groups.length > 1);
     this.resetSplit();
   }
 
@@ -285,9 +273,37 @@ export class Workspace {
     return this.groups.flatMap((g) => g.tabs);
   }
 
+  /** Inicio a la vista con pestañas abiertas: ninguna está delante. */
+  home = false;
   get active(): Tab | null {
-    return this.focused.active;
+    return this.home ? null : this.focused.active;
   }
+  /** Se ve Inicio (porque se ha pedido o porque no hay nada abierto). */
+  atHome() {
+    return this.home || this.isEmpty();
+  }
+  /** Inicio, sin cerrar ni cortar nada. */
+  goHome() {
+    if (this.atHome()) return;
+    for (const g of this.groups) {
+      if (g.active instanceof TextTab && g.view) g.active.state = g.view.state;
+      if (g.active instanceof CustomTab) g.active.onHide();
+    }
+    this.home = true;
+    this.showWelcome();
+    this.changed();
+  }
+  /** Se han vuelto a pintar las pestañas de algún lado (la cabecera lo necesita). */
+  onTabs: () => void = () => {};
+  /** Las pestañas de una tira de la cabecera, las de todos los lados. */
+  ofLane(lane: string): Tab[] {
+    return this.allTabs().filter((t) => tiraDe(t) === lane);
+  }
+  /** La última que se vio de unas cuantas. */
+  lastUsed(tabs: Tab[]): Tab | null {
+    return tabs.reduce<Tab | null>((a, t) => (!a || t.used > a.used ? t : a), null);
+  }
+  private clock = 0;
 
   isEmpty() {
     return this.allTabs().length === 0;
@@ -532,7 +548,13 @@ export class Workspace {
   activate(t: Tab) {
     const g = t.group!;
     const prev = g.active;
-    if (prev === t && g.content.firstChild) {
+    t.used = ++this.clock;
+    if (this.home) {
+      // De vuelta de Inicio: se enseña otra vez lo que había en cada lado.
+      this.home = false;
+      this.hideWelcome();
+      for (const x of this.groups) if (x !== g) x.renderContent();
+    } else if (prev === t && g.content.firstChild) {
       this.focusGroup(g);
       // El clic deja el teclado en la pestaña: se devuelve a la sesión.
       if (t instanceof TextTab) g.view?.focus();
@@ -1138,6 +1160,7 @@ export class Workspace {
     const g = t.group!;
     const i = g.tabs.indexOf(t);
     if (i < 0) return true;
+    const lane = tiraDe(t);
     g.tabs.splice(i, 1);
     if (t instanceof TextTab && !t.isTwin) ideClose(t).catch(() => {});
     this.rememberClosed(t);
@@ -1150,7 +1173,9 @@ export class Workspace {
       t.dispose();
     }
     if (g.active === t) {
-      g.active = g.tabs[Math.min(i, g.tabs.length - 1)] || g.tabs[i - 1] || null;
+      // La de al lado de su mismo cliente; si era la última, la última que se vio.
+      const near = [...g.tabs.slice(i), ...g.tabs.slice(0, i).reverse()].filter((x) => tiraDe(x) === lane);
+      g.active = near[0] || this.lastUsed(g.tabs);
     }
     t.group = null;
     if (g.tabs.length === 0 && this.groups.length > 1) {
@@ -1160,7 +1185,10 @@ export class Workspace {
       g.renderContent();
       if (g.active instanceof TextTab) setTimeout(() => g.view?.focus(), 0);
     }
-    if (this.isEmpty()) this.showWelcome();
+    if (this.isEmpty()) {
+      this.home = false;
+      this.showWelcome();
+    }
     this.changed();
     // 2.2: última pestaña del cliente cerrada → borrador de informe.
     const conn = t.tabConn();
@@ -1382,7 +1410,7 @@ export class Workspace {
 
   /** Cliente de una pestaña (carpeta raíz de su conexión), o "" si no tiene. */
   clientOf(t: Tab): string {
-    return (t.tabConn()?.group || "").split("/")[0].trim();
+    return delanteDe(t).cliente;
   }
 
   /**
@@ -1446,26 +1474,9 @@ export class Workspace {
     contextMenu(x, y, items);
   }
 
-  /** 2.0: menú del nombre de un grupo de pestañas (cliente). */
-  groupMenu(client: string, x: number, y: number) {
-    {
-      const folded = isFolded(client);
-      const tabs = this.allTabs().filter((t) => this.clientOf(t) === client);
-      contextMenu(x, y, [
-        { title: true, label: `${client} · ${tabs.length} pestañas` },
-        { label: folded ? "Desplegar el grupo" : "Plegar el grupo", action: () => toggleFold(client, this) },
-        { label: "Plegar todos los grupos", key: "Ctrl+Mayús+G", action: () => foldAll(this, true) },
-        { label: "Desplegar todos", action: () => foldAll(this, false) },
-        { separator: true, label: "" },
-        { label: `Reconectar las pestañas de ${client}`, action: () => this.reconnectClient(client) },
-        { label: `Cerrar las pestañas de ${client}`, action: () => this.closeMany(tabs.filter((t) => !t.pinned)) },
-      ]);
-    }
-  }
-
   /** 1.7: reconecta de golpe todas las pestañas caídas de un cliente (p. ej. tras volver la VPN). */
   async reconnectClient(client: string) {
-    const tabs = this.allTabs().filter((t) => (t.tabConn()?.group || "").split("/")[0].trim() === client);
+    const tabs = this.allTabs().filter((t) => this.clientOf(t) === client);
     if (!tabs.length) return toast(`No hay pestañas de ${client}`);
     // Primero las sesiones SSH (las demás pueden ir por ellas).
     const ssh = new Set(tabs.map((t) => t.tabConn()).filter((c) => c && (c.protocol || "ssh") === "ssh").map((c) => c!.id));
@@ -1588,6 +1599,7 @@ export class Workspace {
     if (!this.welcome) return;
     this.el.style.display = "none";
     this.welcome.style.display = "";
+    document.dispatchEvent(new Event("drakode-home"));
   }
 
   hideWelcome() {
@@ -1600,49 +1612,43 @@ export class Workspace {
 
   renderStatus() {
     const sb = this.statusbar;
-    clear(sb);
     const t = this.active;
-    if (!t) return;
+    if (!(t instanceof TextTab)) return paintStatus(sb, t);
+    clear(sb);
     const items: StatusItem[] = [];
-    let path = "";
-    if (t instanceof TextTab) {
-      path = t.displayPath();
-      const st = this.focused.view?.state === t.state ? t.state : t.state;
-      const sel = st.selection.main;
-      const line = st.doc.lineAt(sel.head);
-      const selLen = Math.abs(sel.to - sel.from);
-      items.push({ text: `Ln ${fmtNum(line.number)}, Col ${sel.head - line.from + 1}${selLen ? ` (${fmtNum(selLen)} sel.)` : ""}`, tip: "Ir a la línea (Ctrl+G)", onClick: () => this.askGoToLine() });
-      const marked = markedCount(st);
-      if (marked) items.push({ text: `${fmtNum(marked)} ${marked === 1 ? "marcada" : "marcadas"}`, tip: "Líneas marcadas con color: ver solo esas (Ctrl+9)", onClick: (e) => { if (this.view) contextMenu(e.clientX, e.clientY - 200, colorMenus(this.view)[2].items!); } });
-      if (t.lang.id === "markdown") items.push({ text: `${fmtNum(wordCount(st.doc.toString()))} palabras` });
-      else items.push({ text: settings.insertSpaces ? `Espacios: ${settings.tabSize}` : `Tabulación: ${settings.tabSize}`, tip: "Sangría", onClick: (e) => this.indentMenu(e) });
-      items.push({ text: ENCODING_LABEL[t.encoding], tip: "Codificación al guardar", onClick: (e) => this.encodingMenu(t, e) });
-      items.push({ text: t.eol, tip: "Final de línea: clic para cambiar", onClick: () => {
-        if (t.origEol === null) t.origEol = t.eol;
-        t.eol = t.eol === "CRLF" ? "LF" : "CRLF";
-        if (settings.showEol) this.applySettings();
-        // 1.5.3: queda «sin guardar» solo si es distinto de lo guardado (volver atrás lo limpia).
-        t.group?.renderTabs();
-        this.changed();
-      } });
-      if (STRUCTURED.has(t.lang.id)) {
-        const p = countProblems(st);
-        if (p.errors || p.warnings) {
-          items.unshift({ text: `${p.errors ? `● ${p.errors} ${p.errors === 1 ? "error" : "errores"}` : ""}${p.errors && p.warnings ? " · " : ""}${p.warnings ? `${p.warnings} ${p.warnings === 1 ? "aviso" : "avisos"}` : ""}`, tip: "Ver problemas", strong: true, onClick: () => { const ev = window.event as MouseEvent | undefined; if (this.view) problemsMenu(this.view, ev?.clientX ?? 800, ev?.clientY ?? 800); } });
-        }
+    const path = t.displayPath();
+    const st = this.focused.view?.state === t.state ? t.state : t.state;
+    const sel = st.selection.main;
+    const line = st.doc.lineAt(sel.head);
+    const selLen = Math.abs(sel.to - sel.from);
+    items.push({ text: `Ln ${fmtNum(line.number)}, Col ${sel.head - line.from + 1}${selLen ? ` (${fmtNum(selLen)} sel.)` : ""}`, tip: "Ir a la línea (Ctrl+G)", onClick: () => this.askGoToLine() });
+    const marked = markedCount(st);
+    if (marked) items.push({ text: `${fmtNum(marked)} ${marked === 1 ? "marcada" : "marcadas"}`, tip: "Líneas marcadas con color: ver solo esas (Ctrl+9)", onClick: (e) => { if (this.view) contextMenu(e.clientX, e.clientY - 200, colorMenus(this.view)[2].items!); } });
+    if (t.lang.id === "markdown") items.push({ text: `${fmtNum(wordCount(st.doc.toString()))} palabras` });
+    else items.push({ text: settings.insertSpaces ? `Espacios: ${settings.tabSize}` : `Tabulación: ${settings.tabSize}`, tip: "Sangría", onClick: (e) => this.indentMenu(e) });
+    items.push({ text: ENCODING_LABEL[t.encoding], tip: "Codificación al guardar", onClick: (e) => this.encodingMenu(t, e) });
+    items.push({ text: t.eol, tip: "Final de línea: clic para cambiar", onClick: () => {
+      if (t.origEol === null) t.origEol = t.eol;
+      t.eol = t.eol === "CRLF" ? "LF" : "CRLF";
+      if (settings.showEol) this.applySettings();
+      // 1.5.3: queda «sin guardar» solo si es distinto de lo guardado (volver atrás lo limpia).
+      t.group?.renderTabs();
+      this.changed();
+    } });
+    if (STRUCTURED.has(t.lang.id)) {
+      const p = countProblems(st);
+      if (p.errors || p.warnings) {
+        items.unshift({ text: `${p.errors ? `● ${p.errors} ${p.errors === 1 ? "error" : "errores"}` : ""}${p.errors && p.warnings ? " · " : ""}${p.warnings ? `${p.warnings} ${p.warnings === 1 ? "aviso" : "avisos"}` : ""}`, tip: "Ver problemas", strong: true, onClick: () => { const ev = window.event as MouseEvent | undefined; if (this.view) problemsMenu(this.view, ev?.clientX ?? 800, ev?.clientY ?? 800); } });
       }
-      if (t.source.kind === "local" && /\.(py|pyw|ps1|bat|cmd)$/i.test(t.source.path)) {
-        import("./runner").then((m) => {
-          const i = m.currentInterpreter();
-          if (i && !sb.querySelector(".interp")) sb.insertBefore(h("span.path.interp", null, `Intérprete: ${i}`), sb.children[1] || null);
-        });
-      }
-      if (t.readonly) items.push({ text: "Solo lectura", badge: true });
-      items.push({ text: t.lang.label, strong: true, tip: "Lenguaje", onClick: (e) => this.languageMenu(t, e) });
-    } else if (t instanceof CustomTab) {
-      items.push(...t.status());
-      path = (t as any).path || "";
     }
+    if (t.source.kind === "local" && /\.(py|pyw|ps1|bat|cmd)$/i.test(t.source.path)) {
+      import("./runner").then((m) => {
+        const i = m.currentInterpreter();
+        if (i && !sb.querySelector(".interp")) sb.insertBefore(h("span.path.interp", null, `Intérprete: ${i}`), sb.children[1] || null);
+      });
+    }
+    if (t.readonly) items.push({ text: "Solo lectura", badge: true });
+    items.push({ text: t.lang.label, strong: true, tip: "Lenguaje", onClick: (e) => this.languageMenu(t, e) });
     sb.appendChild(h("span.path", { title: path }, path));
     sb.appendChild(h("span.grow"));
     for (const it of items) {

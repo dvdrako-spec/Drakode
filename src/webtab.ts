@@ -74,7 +74,6 @@ export class WebTab extends CustomTab {
   label = "";
   url: string;
   private pageTitle = "";
-  private client = "";
   private downloads = "";
   private shown = false;
   private visibleNow = false;
@@ -194,7 +193,7 @@ export class WebTab extends CustomTab {
     return items;
   }
   status(): StatusItem[] {
-    const s: StatusItem[] = [{ text: this.client ? `Cliente: ${this.client}` : "Web" }];
+    const s: StatusItem[] = [];
     if (this.via || hopOf(this.conn)) s.push({ text: "Por el túnel SSH del cliente" });
     if (this.downSince) s.push({ text: "No responde" });
     return s;
@@ -281,7 +280,6 @@ export class WebTab extends CustomTab {
         return;
       }
       this.label = o.label;
-      this.client = o.client;
       this.downloads = o.downloads;
       live.set(o.label, this);
       const pending = early.get(o.label) || [];

@@ -87,7 +87,7 @@ export class SqlTab extends CustomTab {
     if (this.state === "closed") this.connect();
   }
   status(): StatusItem[] {
-    return [{ text: this.open ? `${this.open.version} · solo lectura` : this.state === "connecting" ? "Conectando…" : "Desconectado" }];
+    return this.open ? [{ text: `${this.open.version} · solo lectura` }] : [];
   }
   onShow() {
     if (this.state === "open") setTimeout(() => this.text.focus(), 0);

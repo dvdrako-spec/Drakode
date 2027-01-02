@@ -102,14 +102,17 @@ const until = async (f, what) => {
   }
   assert.fail(`No llega: ${what}`);
 };
-const tabs = (p) => p.locator(".tb-tabs .tab");
+/** Solo se ven las del cliente elegido; las demás se cuentan en la cabecera. */
+const total = (p) => p.evaluate(() => [...document.querySelectorAll(".cli-num")].reduce((a, e) => a + Number(e.textContent), 0));
+const client = (p, name) => p.locator(".cli", { hasText: name }).first().click();
+const tabs = (p) => p.locator(".tabbar .tab");
 const tab = (p, name) => tabs(p).filter({ hasText: name });
 const shot = (p, n) => out && p.screenshot({ path: join(out, `ventanas-${n}.png`) });
 const calls = (p, c) => p.evaluate((x) => window.__calls.filter((y) => y[0] === x).map((y) => y[1]), c);
 const conn = async (p, ip) => {
-  const n = await tabs(p).count();
+  const n = await total(p);
   await p.locator(".conn-tree .conn-row", { hasText: ip }).first().dblclick();
-  await p.waitForFunction((k) => document.querySelectorAll(".tb-tabs .tab").length > k, n);
+  await p.waitForFunction((k) => [...document.querySelectorAll(".cli-num")].reduce((a, e) => a + Number(e.textContent), 0) > k, n);
 };
 /** Coge la pestaña y la lleva a un punto, sin soltarla. */
 const grab = async (p, t, x, y) => {
@@ -132,7 +135,8 @@ const tests = {
     await wait(300);
     await write(p, 1, "alarma en la central\r\n");
     await wait(200);
-    const t = tab(p, "Cliente Ejemplo");
+    await client(p, "Cliente Ejemplo");
+    const t = tab(p, "MX-ONE");
     // Por la franja de abajo se puede sin salir de la ventana: se ve al arrastrar.
     await grab(p, t, 700, 400);
     assert.ok(await p.locator(".zone.win", { hasText: "Soltar aquí" }).isVisible());
@@ -144,7 +148,7 @@ const tests = {
     await p.mouse.up();
     const w = await until(() => wins.get("drakode-1"), "la ventana nueva");
     await tab(w, "MX-ONE").waitFor();
-    await until(async () => (await tabs(p).count()) === 1, "que la pestaña se vaya de la principal");
+    await until(async () => (await total(p)) === 1, "que la pestaña se vaya de la principal");
     assert.equal((await calls(p, "window_detach"))[0].atCursor, true);
     await until(async () => (await w.locator(".xterm-rows").first().textContent()).includes("alarma en la central"), "la pantalla de antes");
     // La misma sesión: ni se cierra ni se abre otra, y la salida espera entre medias.
@@ -165,7 +169,7 @@ const tests = {
     await p.locator(".join-overlay", { hasText: "MX-ONE" }).waitFor();
     await shot(p, "juntar");
     await w.mouse.up();
-    await until(async () => (await tabs(p).count()) === 2, "la pestaña en la principal");
+    await until(async () => (await total(p)) === 2, "la pestaña en la principal");
     await until(() => !wins.has("drakode-1"), "que se cierre la ventana vacía");
     await p.locator(".join-overlay").waitFor({ state: "detached" });
     await until(async () => (await p.locator(".xterm-rows").allTextContents()).some((x) => x.includes("sigue viva")), "la pantalla de la otra ventana");
@@ -177,13 +181,14 @@ const tests = {
   async quieta() {
     const p = wins.get("main");
     over = null;
-    await grab(p, tab(p, "Hospital"), 700, 1000);
+    await client(p, "Hospital");
+    await grab(p, tab(p, "MX-ONE"), 700, 1000);
     await p.keyboard.press("Escape");
     await p.mouse.up();
-    await grab(p, tab(p, "Hospital"), 500, -10);
+    await grab(p, tab(p, "MX-ONE"), 500, -10);
     await p.mouse.up();
     await wait(300);
-    assert.equal(await tabs(p).count(), 2);
+    assert.equal(await total(p), 2);
     assert.equal(created, 1);
     assert.equal(await p.locator(".split-zones.show, .dnd-ghost").count(), 0);
   },
@@ -194,7 +199,7 @@ const tests = {
     const p = wins.get("main");
     over = "main";
     const box = await p.locator(".rdp-tab, .term-tab").first().boundingBox();
-    await grab(p, tab(p, "Hospital"), box.x + box.width - 30, box.y + box.height / 2);
+    await grab(p, tab(p, "MX-ONE"), box.x + box.width - 30, box.y + box.height / 2);
     await p.mouse.up();
     await until(async () => (await p.locator(".group").count()) === 2, "la ventana dividida");
     assert.equal(await p.evaluate(() => document.body.matches(".tab-drag, .tab-over, .dnd-active")), false, "el arrastre ha terminado");
@@ -203,11 +208,18 @@ const tests = {
     await p.keyboard.press("F11");
     await p.waitForFunction(() => !document.body.classList.contains("term-full"));
     // El aviso de cómo salir se va al salir: si no, tapa las pestañas.
-    await until(async () => (await p.locator(".toast", { hasText: "Modo enfoque" }).count()) === 0, "que se vaya el aviso");
+    await until(async () => (await p.locator(".toast", { hasText: "Solo la sesión" }).count()) === 0, "que se vaya el aviso");
     // Y juntas otra vez, para lo que sigue.
-    const all = p.locator(".tab");
-    const b = await all.filter({ hasText: "Cliente Ejemplo" }).boundingBox();
-    await grab(p, all.filter({ hasText: "Hospital" }), b.x + 20, b.y + b.height / 2);
+    // Cada lado dice de qué cliente es, y el que tiene el foco manda en la cabecera.
+    const side = (name) => p.locator(".group", { has: p.locator(".de-quien", { hasText: name }) });
+    assert.ok(await side("Cliente Ejemplo").locator(".de-quien").isVisible() && await side("Hospital Norte").locator(".de-quien").isVisible());
+    for (const name of ["Cliente Ejemplo", "Hospital Norte"]) {
+      await side(name).locator(".content").click();
+      await p.locator(".cli.activo", { hasText: name }).waitFor();
+    }
+    await shot(p, "dividida");
+    const b = await side("Cliente Ejemplo").locator(".tab").boundingBox();
+    await grab(p, side("Hospital Norte").locator(".tab"), b.x + 20, b.y + b.height / 2);
     await p.mouse.up();
     await until(async () => (await p.locator(".group").count()) === 1, "un solo panel");
   },
@@ -216,14 +228,14 @@ const tests = {
   async teclado() {
     const p = wins.get("main");
     const inTerm = () => p.waitForFunction(() => document.activeElement?.classList.contains("xterm-helper-textarea"));
-    await tab(p, "Hospital").click();
+    await client(p, "Hospital");
     await inTerm();
-    await tab(p, "Hospital").click();
+    await tab(p, "MX-ONE").click();
     await inTerm();
     await p.locator(".winbtns button").nth(1).click();
     await inTerm();
     // Al cerrar un diálogo se sigue escribiendo donde se estaba.
-    await tab(p, "Hospital").getByRole("button").click();
+    await tab(p, "MX-ONE").getByRole("button").click();
     await p.locator(".scrim", { hasText: "¿Cerrar la terminal?" }).waitFor();
     await p.keyboard.press("Escape");
     await p.locator(".scrim").waitFor({ state: "detached" });
@@ -235,13 +247,13 @@ const tests = {
     const p = wins.get("main");
     over = "drakode-9";
     held.length = 0;
-    await grab(p, tab(p, "Hospital"), 700, 400);
+    await grab(p, tab(p, "MX-ONE"), 700, 400);
     await p.mouse.up();
     await until(() => held.length === 2, "que la sesión vuelva");
     assert.deepEqual(held.map((x) => x[2]), [true, false]);
-    assert.equal(await tabs(p).count(), 2);
+    assert.equal(await total(p), 2);
     await write(p, 2, "aquí sigo\r\n");
-    await tab(p, "Hospital").click();
+    await client(p, "Hospital");
     await until(async () => (await p.locator(".xterm-rows").allTextContents()).some((x) => x.includes("aquí sigo")), "la salida");
   },
 
@@ -252,6 +264,9 @@ const tests = {
     await p.evaluate(() => { window.__OPEN__ = "C:\\pruebas\\notas.md"; document.activeElement?.blur(); });
     await p.keyboard.press("Control+o");
     await tab(p, "notas.md").waitFor();
+    // El aviso de la prueba anterior se cierra: en una ventana estrecha tapa las pestañas.
+    await p.locator(".isla").getByRole("button", { name: "Cerrar" }).click();
+    await p.waitForTimeout(600);
     await p.locator(".cm-content").click();
     await p.keyboard.type("x");
     const strip = async () => {
@@ -263,14 +278,14 @@ const tests = {
     await strip();
     await wait(300);
     assert.equal(created, 1, "con cambios se queda");
-    assert.equal(await tabs(p).count(), 3);
+    assert.equal(await total(p), 3);
     await p.locator(".cm-content").click();
     await p.keyboard.press("Control+z");
     await until(async () => !(await tab(p, "notas.md").locator(".dirty").count()), "sin cambios");
     await strip();
     const w = await until(() => wins.get("drakode-2"), "la ventana del archivo");
     await tab(w, "notas.md").waitFor();
-    await until(async () => (await tabs(p).count()) === 2, "que se vaya de la principal");
+    await until(async () => (await total(p)) === 2, "que se vaya de la principal");
     // Su única pestaña, soltada fuera: se mueve la ventana, no se abre otra.
     over = null;
     await grab(w, tab(w, "notas.md"), 700, 1000);

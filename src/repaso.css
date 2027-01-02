@@ -3,7 +3,6 @@
 :root.dark{--bg:#1b1c1f;--panel:#101113;--line:#26282b;--line2:#34373b;--fill:#25272a;--sel:#2a2d31;--up:#26282c;--text:#eceef0;--text-2:#cdd0d5;--text-3:#a6abb2;--muted:#868c95;--ico:#8f959d}
 :root:not(.dark){--bg:#fff;--panel:#eff0f1;--line:#e3e4e6;--line2:#d2d4d8;--fill:#f4f5f6;--sel:#e2e4e7;--up:#fff;--muted:#636870}
 :root.dark .term-tab,:root.dark .xterm-viewport{background:var(--bg)!important}
-:root.dark .main{box-shadow:inset 1px 1px 0 #ffffff08,-10px 0 30px #0004}
 :root .menu,:root .qo.wide,:root .dialog:not(.acc){background:var(--flota)!important;border:0!important;box-shadow:var(--sombra)!important}
 
 /* 2. Árbol: el cliente es un título, el equipo una fila con su icono, la IP en columna */
@@ -12,26 +11,8 @@
 .activity .act svg{width:17px;height:17px}
 
 /* 3. Barra: equipo en claro, cliente en gris; la abierta es una pieza */
-.titlebar{height:48px}
-.tb-tabs .tabbar{gap:3px}
-.tb-tabs .tab{height:34px;border-radius:3px;padding:0 6px 0 10px;gap:7px;color:var(--muted)}
-.tb-tabs .tab .ktile{display:grid!important}
-.tb-tabs .tab .tname s{font-size:0;text-decoration:none}
-.tb-tabs .tab .tname b{font-weight:500;color:var(--text-3)}.tb-tabs .tab .tname i{font-style:normal;color:var(--muted);margin-left:7px}
-.tb-tabs .tab:hover{background:color-mix(in srgb,var(--text) 5%,transparent)}
 /* 2.9: la abierta y la sesión son una sola pieza; el color del cliente va arriba. */
-.titlebar{align-items:stretch}.titlebar>*{align-self:center}.titlebar>.tb-tabs{align-self:stretch}
-.tb-tabs .tabbar{height:auto;align-self:stretch;align-items:flex-end;padding:0 12px}
-.tb-tabs .tab,.tb-tabs .tgroup{margin-bottom:6px}.tb-tabs .tgroup{height:34px}.tb-tabs .tgbox{height:auto;align-items:flex-end}
-.titlebar:not(.loose) .tb-tabs .tab.active{height:40px;margin-bottom:0;padding-bottom:6px;border-radius:4px 4px 0 0;background:var(--bg)!important;overflow:visible;z-index:1}
-.titlebar:not(.loose) .tb-tabs .tab.active::before{content:"";position:absolute;inset:auto -4px 0;height:4px;pointer-events:none;background:radial-gradient(circle at 0 0,transparent 3.5px,var(--bg) 4px) 0 0/4px 4px no-repeat,radial-gradient(circle at 100% 0,transparent 3.5px,var(--bg) 4px) 100% 0/4px 4px no-repeat}
-.loose .tb-tabs .tab.active{background:color-mix(in srgb,var(--text) 10%,transparent)!important}
-.main{border-top-color:var(--bg)!important}:root.dark .main{box-shadow:none}
-.tb-tabs .tab.active .tname b{color:var(--text);font-weight:550}.tb-tabs .tab.active .tname i{color:var(--text-3)}
-.loose .tb-tabs .tab.active::after{left:10px;right:10px;bottom:0;height:2px;border-radius:2px 2px 0 0}
-.titlebar:not(.loose) .tb-tabs .tab.active::after{left:12px;right:auto;width:22px;top:0;bottom:auto;height:3px;border-radius:0 0 3px 3px}
 /* Con poco sitio, el nombre va antes que el icono. */
-.tb-tabs .tabbar.tight .tab:not(.active) .ktile{display:none!important}
 .isl.cero{display:none}
 .isl{top:8px}
 

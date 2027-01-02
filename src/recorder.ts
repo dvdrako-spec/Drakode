@@ -80,6 +80,8 @@ export async function saveRecording(r: Recording, conn: Conn | null, closing: bo
 
 class PlayerTab extends CustomTab {
   type = "panel" as const;
+  /** Una grabación es un archivo de este PC. */
+  local = true;
   el: HTMLElement;
   private term: Terminal;
   private fit = new FitAddon();

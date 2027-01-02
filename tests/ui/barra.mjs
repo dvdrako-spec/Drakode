@@ -50,11 +50,13 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const files = `if (c === "plugin:dialog|open") return [window.__OPEN__];
   if (c === "stat_path") return { exists: true, dir: false, size: 1, modified: 1 };
   if (c === "read_text_file") return { path: a.path, text: "hola", encoding: "utf-8", eol: "LF", binary: false, size: 4, modified: 1 };`;
-const tabs = (p) => p.locator(".tb-tabs .tab");
+const tabs = (p) => p.locator(".tabbar .tab");
+/** Solo se ven las del cliente elegido; las demás se cuentan en la cabecera. */
+const total = (p) => p.evaluate(() => [...document.querySelectorAll(".cli-num")].reduce((a, e) => a + Number(e.textContent), 0));
 const conn = async (p, ip) => {
-  const n = await tabs(p).count();
+  const n = await total(p);
   await p.conn(ip).dblclick();
-  await p.waitForFunction((k) => document.querySelectorAll(".tb-tabs .tab").length > k, n);
+  await p.waitForFunction((k) => [...document.querySelectorAll(".cli-num")].reduce((a, e) => a + Number(e.textContent), 0) > k, n);
 };
 const file = async (p, name) => {
   await p.evaluate((x) => { window.__OPEN__ = `C:\\pruebas\\${x}`; document.activeElement?.blur(); }, name);
@@ -66,8 +68,8 @@ const many = async (p) => {
   for (const f of ["auditoria.csv", "mxone-config.txt", "notas.md", "auditoria.html"]) await file(p, f);
 };
 const measure = (p) => p.evaluate(() => {
-  const bar = document.querySelector(".tb-tabs .tabbar").getBoundingClientRect();
-  return [...document.querySelectorAll(".tb-tabs .tab")].map((t) => {
+  const bar = document.querySelector(".tabbar").getBoundingClientRect();
+  return [...document.querySelectorAll(".tabbar .tab")].map((t) => {
     const r = t.getBoundingClientRect(), n = t.querySelector(".tname");
     return { name: n.textContent, seen: r.left >= bar.left - 1 && r.right <= bar.right + 1, whole: n.scrollWidth <= n.clientWidth + 1, w: r.width };
   });
@@ -75,22 +77,20 @@ const measure = (p) => p.evaluate(() => {
 const list = (p) => p.getByRole("dialog", { name: "Pestañas abiertas" });
 
 const tests = {
-  // Con ocho pestañas se ven todas; al estrechar se encogen y al ensanchar vuelven.
+  // Con ocho archivos se ven todos; al estrechar se encogen y al ensanchar vuelven.
   async encoger() {
     const p = await open("encoger", files);
-    await p.setViewportSize({ width: 1526, height: 640 });
-    await many(p);
-    await wait(6500);
+    await p.setViewportSize({ width: 1800, height: 640 });
+    for (const f of ["auditoria.csv", "mxone-config.txt", "notas.md", "copia-central-norte.log.txt", "puertos.txt", "usuarios.csv", "plan-de-numeracion.txt", "auditoria.html"]) await file(p, f);
+    await wait(300);
     let m = await measure(p);
     await p.shot("ancha");
-    assert.ok(m.every((t) => t.seen), JSON.stringify(m));
-    await p.setViewportSize({ width: 1240, height: 640 });
+    assert.ok(m.length === 8 && m.every((t) => t.seen && t.whole), JSON.stringify(m));
+    await p.setViewportSize({ width: 1300, height: 640 });
     await wait(300);
     m = await measure(p);
     await p.shot("estrecha");
-    assert.equal(await p.locator(".titlebar.loose").count(), 1, "con muchas, también encima del árbol");
     assert.ok(m.every((t) => t.seen), JSON.stringify(m));
-    assert.ok(m.some((t) => t.name === "MX-ONE Hospital"), "nombres cortos");
     assert.ok(m.find((t) => t.name === "auditoria.html").whole, "la activa, entera");
     // La × de una de fondo sale encima, sin mover nada.
     const back = tabs(p).filter({ hasText: "notas.md" });
@@ -100,14 +100,33 @@ const tests = {
     assert.equal((await back.boundingBox()).width, w);
     await p.setViewportSize({ width: 1800, height: 640 });
     await wait(300);
-    m = await measure(p);
-    assert.ok(m.every((t) => t.seen && t.whole) && m.some((t) => t.name === "MX-ONE - Hospital Norte"), JSON.stringify(m));
+    assert.ok((await measure(p)).every((t) => t.seen && t.whole));
     // Muy estrecha: se desplaza, y la activa se ve.
     await p.setViewportSize({ width: 820, height: 640 });
     await wait(300);
     m = await measure(p);
     await p.shot("minima");
-    assert.ok(m.every((t) => t.w >= 40), JSON.stringify(m));
+    assert.ok(m.every((t) => t.w >= 40) && m.find((t) => t.name === "auditoria.html").seen, JSON.stringify(m));
+  },
+
+  // Los clientes que no caben se quedan en su ficha; el abierto enseña su nombre.
+  async apretada() {
+    const p = await open("apretada", files);
+    await p.setViewportSize({ width: 1526, height: 700 });
+    await many(p);
+    const names = () => p.locator(".cli").evaluateAll((l) => l.map((e) => { const n = e.querySelector(".cli-nombre"); return [n.textContent, n.offsetWidth > 0, n.scrollWidth <= n.clientWidth + 1]; }));
+    let n = await names();
+    assert.deepEqual(n.map((x) => x[0]), ["Cliente Ejemplo", "Hospital Norte", "Ayto Ejemplo", "Este PC"]);
+    assert.ok(n.every((x) => x[1] && x[2]), JSON.stringify(n));
+    await p.locator(".cli", { hasText: "Hospital Norte" }).click();
+    await p.setViewportSize({ width: 860, height: 700 });
+    await wait(300);
+    await p.shot("clientes");
+    n = await names();
+    assert.deepEqual(n.filter((x) => x[1]).map((x) => x[0]), ["Hospital Norte"]);
+    assert.ok(n.find((x) => x[1])[2], "el abierto, entero");
+    await p.locator(".cli").nth(2).click();
+    await p.locator(".cli.activo", { hasText: "Ayto Ejemplo" }).waitFor();
   },
 
   // Los menús, en el logo; «Presentar», en ⋯.
@@ -116,13 +135,13 @@ const tests = {
     await file(p, "notas.md");
     assert.equal(await p.locator(".tb-present").isVisible(), false);
     await p.locator(".tb-logo").click();
-    assert.deepEqual(await p.locator("body > .menu > button").evaluateAll((b) => b.map((x) => x.textContent.trim())), ["Archivo", "Editar", "Buscar", "Ver", "Herramientas"]);
+    assert.deepEqual(await p.locator("body > .menu > button").evaluateAll((b) => b.map((x) => x.textContent.trim())), ["Archivo", "Editar", "Buscar", "Ver", "Herramientas", "Terminal PowerShellCtrlAltT", "PowerShell como administrador (ventana aparte)", "PresentarF9", "Túneles", "Guía de pruebas", "AjustesCtrl,", "Atajos de tecladoF1"]);
     await p.locator("body > .menu > button", { hasText: "Archivo" }).hover();
     await p.locator(".menu button", { hasText: "Guardar como" }).waitFor();
     await p.shot("logo");
     await p.keyboard.press("Escape");
     await p.keyboard.press("Escape");
-    await p.getByRole("button", { name: "Menú", exact: true }).click();
+    await p.locator(".tb-logo").click();
     await p.locator("body > .menu > button", { hasText: "Presentar" }).click();
     await p.locator(".tb-present", { hasText: "Terminar" }).waitFor();
     await p.locator(".tb-present").click();
@@ -141,12 +160,12 @@ const tests = {
     await wait(300);
     await p.shot("abierta");
     assert.equal(await list(p).locator(".tl-row").count(), 8);
-    assert.deepEqual(await list(p).locator(".tl-head b").allTextContents(), ["Cliente Ejemplo", "Otras sesiones", "Archivos"]);
+    assert.deepEqual(await list(p).locator(".tl-head b").allTextContents(), ["Cliente Ejemplo", "Hospital Norte", "Ayto Ejemplo", "Este PC"]);
     await p.keyboard.type("hospital");
     assert.equal(await list(p).locator(".tl-row").count(), 1);
     await p.keyboard.press("Enter");
     await list(p).waitFor({ state: "detached" });
-    await p.locator(".tb-tabs .tab.active", { hasText: "MX-ONE" }).waitFor();
+    await p.locator(".cli.activo", { hasText: "Hospital Norte" }).waitFor();
     assert.equal(await more.getAttribute("aria-expanded"), "false");
     // Cerrar deja la lista abierta.
     await more.click();
@@ -161,39 +180,35 @@ const tests = {
     }
     await p.waitForFunction(() => document.querySelectorAll(".tl-row").length === 5);
     await list(p).getByRole("button", { name: "Reabrir la cerrada" }).click();
-    await p.waitForFunction(() => document.querySelectorAll(".tb-tabs .tab").length === 6);
+    await p.waitForFunction(() => document.querySelector(".tb-more").textContent === "6");
     await more.click();
     await list(p).getByRole("button", { name: "Cerrar las demás" }).click();
     for (let i = 0; i < 2; i++) {
       await p.locator(".scrim button.primary").click();
       await wait(250);
     }
-    await p.waitForFunction(() => document.querySelectorAll(".tb-tabs .tab").length === 1);
+    await p.waitForFunction(() => document.querySelectorAll(".cli").length === 1 && document.querySelectorAll(".tabbar .tab").length === 1);
     await p.keyboard.press("Escape");
     await list(p).waitFor({ state: "detached" });
     assert.equal(await more.isVisible(), false);
   },
 
-  // 2.9: la abierta llega hasta la sesión y la fila empieza donde ella; también sin árbol.
-  async unida() {
-    const p = await open("unida", files, { settings: { treeAuto: false, termFontSize: 15 } });
+  // Las pestañas van dentro de la sesión, con y sin árbol, y la cabecera no las lleva.
+  async dentro() {
+    const p = await open("dentro", files, { settings: { treeAuto: false, termFontSize: 15 } });
     await conn(p, "172.30.101.10");
     await conn(p, "10.40.0.10");
-    await file(p, "notas.md");
-    const at = () => p.evaluate(() => {
-      const r = (s) => document.querySelector(s).getBoundingClientRect();
-      const t = r(".tb-tabs .tab.active"), m = r(".main"), f = r(".tb-tabs .tab");
-      return { hueco: Math.abs(t.bottom - m.top), sale: f.left - m.left };
-    });
     const ok = async (n) => {
       await wait(500);
-      const x = await at();
       await p.shot(n);
-      assert.ok(x.hueco < 1 && x.sale >= 12 && x.sale < 70, `${n}: ${JSON.stringify(x)}`);
+      const x = await p.evaluate(() => {
+        const r = (s) => document.querySelector(s).getBoundingClientRect();
+        const m = r(".main"), t = r(".tabbar .tab"), c = r(".content");
+        return { dentro: t.left >= m.left && t.top >= m.top && t.bottom <= c.top, arriba: document.querySelectorAll(".titlebar .tab").length };
+      });
+      assert.deepEqual(x, { dentro: true, arriba: 0 }, n);
     };
     await ok("arbol");
-    await tabs(p).filter({ hasText: "Hospital" }).click();
-    await ok("sesion");
     await p.keyboard.press("Control+b");
     await ok("sin-arbol");
     // La letra de la terminal está cargada, no la de recambio.

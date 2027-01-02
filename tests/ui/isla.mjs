@@ -141,7 +141,7 @@ const tests = {
     await p.locator(".isla .rest").click();
     await p.locator(".isl-pan .isl-f", { hasText: "MX-ONE" }).first().click();
     await p.waitForSelector(".isl.rest");
-    await p.locator(".tb-tabs .tab.active", { hasText: "MX-ONE" }).waitFor();
+    await p.locator(".tabbar .tab.active", { hasText: "MX-ONE" }).waitFor();
     await p.locator(".isla .rest").click();
     await p.mouse.click(700, 700);
     await p.waitForSelector(".isl.rest");

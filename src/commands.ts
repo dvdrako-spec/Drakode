@@ -122,6 +122,7 @@ export async function toggleF11() {
 export function toggleFocusMode() {
   const on = !document.body.classList.contains("focus-mode");
   document.body.classList.toggle("focus-mode", on);
+  app.ws.groups.forEach((g) => g.tira.pinta());
   if (on) {
     import("./ui").then(({ toast }) => toast("Modo concentración: F11 para salir"));
   }
@@ -130,14 +131,6 @@ export function toggleFocusMode() {
 
 /** 2.5: Ctrl+Mayús+A, todas las sesiones abiertas a la vez. */
 const overview = () => { import("./overview").then((m) => m.toggleOverview()); };
-
-/** 2.0: Ctrl+Mayús+G pliega todos los grupos de pestañas (o los despliega si ya lo estaban). */
-function foldAllTabs() {
-  import("./group").then((m) => {
-    const any = app.ws.allTabs().some((t) => { const c = app.ws.clientOf(t); return c && m.isFolded(c); });
-    m.foldAll(app.ws, !any);
-  });
-}
 
 /** Atajos globales (fase de captura, antes que el editor). */
 export function installShortcuts() {
@@ -186,7 +179,6 @@ export function installShortcuts() {
       else if (ctrl && !e.shiftKey && !e.altKey && k === "b") commands.toggleSidebar();
       else if (ctrl && e.shiftKey && k === "k") import("./palette").then((m) => m.openPalette());
       else if (ctrl && e.shiftKey && !e.altKey && k === "a") overview();
-      else if (ctrl && e.shiftKey && k === "g") foldAllTabs();
       else if (ctrl && !e.altKey && (k === "+" || k === "=")) commands.zoomText(1);
       else if (ctrl && !e.shiftKey && !e.altKey && k === "-") commands.zoomText(-1);
       else if (ctrl && !e.shiftKey && !e.altKey && k === "0") commands.zoomText(0);
@@ -221,7 +213,6 @@ export function installShortcuts() {
       else commands.find(false);
     } else if (ctrl && !e.shiftKey && k === "h" && !files) commands.find(true);
     else if (ctrl && !e.shiftKey && k === "g" && !files) app.ws.askGoToLine();
-    else if (ctrl && e.shiftKey && k === "g") foldAllTabs();
     else if (ctrl && !e.shiftKey && !e.altKey && k === "d" && !files) commands.compare();
     else if (ctrl && !e.shiftKey && k === "j" && text) import("./runner").then((m) => m.toggleOutput());
     else if (ctrl && k === "\\") app.ws.toggleSplit();

@@ -1,5 +1,7 @@
 // Grupo: una columna de pestañas del editor (el editor dividido tiene dos).
-import { clientTone, modernTone, toneFor } from "./clientcolor";
+import { modernTone, toneFor } from "./clientcolor";
+import { esCliente, tiraDe } from "./delante";
+import { botonMas, Tira } from "./tira";
 import { realClient, realConn } from "./anon";
 import { EditorState } from "@codemirror/state";
 import { kindTile } from "./conntype";
@@ -28,6 +30,7 @@ export class Group {
   el: HTMLElement;
   tabbar: HTMLElement;
   content: HTMLElement;
+  tira: Tira;
   view: EditorView | null = null;
   find: FindPanel | null = null;
   private preview: MdPreview | null = null;
@@ -37,11 +40,14 @@ export class Group {
   constructor(public ws: Workspace) {
     this.tabbar = h("div.tabbar", { role: "tablist" });
     this.content = h("div.content");
-    this.el = h("div.group", null, this.tabbar, this.content);
+    this.tira = new Tira(this, this.tabbar);
+    this.el = h("div.group", null, this.tira.el, this.content);
+    // Las pestañas se encogen o se estiran con el sitio que queda.
+    new ResizeObserver(() => fitTabs(this.tabbar)).observe(this.tira.el);
+    document.fonts?.ready.then(() => fitTabs(this.tabbar));
     this.el.addEventListener("mousedown", () => ws.focusGroup(this), true);
     this.tabbar.addEventListener("dblclick", (e) => {
-      // 1.6: en la barra de título el doble clic maximiza la ventana.
-      if (e.target === this.tabbar && !this.tabbar.closest(".titlebar")) ws.newFile(this);
+      if (e.target === this.tabbar) ws.newFile(this);
     });
     this.tabbar.addEventListener("wheel", (e) => {
       if (e.deltaY) this.tabbar.scrollLeft += e.deltaY;
@@ -59,63 +65,21 @@ export class Group {
     clear(this.tabbar);
     // Las fijadas van siempre primero.
     this.tabs.sort((a, b) => Number(b.pinned) - Number(a.pinned));
-    // 2.0: pestañas agrupadas por cliente (con 2 o más del mismo cliente). El
-    // grupo lleva el nombre y una raya de su color; clic en el nombre lo pliega.
-    const counts = new Map<string, number>();
-    for (const t of this.tabs) {
-      const c = t.pinned ? "" : this.ws.clientOf(t);
-      if (c) counts.set(c, (counts.get(c) || 0) + 1);
-    }
-    const grouped = (t: Tab) => {
-      const c = t.pinned ? "" : this.ws.clientOf(t);
-      return c && (counts.get(c) || 0) >= 2 ? c : "";
-    };
-    // Las del mismo cliente se juntan donde está la primera.
-    const order: Tab[] = [];
-    const seen = new Set<string>();
-    for (const t of this.tabs) {
-      const c = grouped(t);
-      if (!c) order.push(t);
-      else if (!seen.has(c)) {
-        seen.add(c);
-        order.push(...this.tabs.filter((x) => grouped(x) === c));
-      }
-    }
-    this.tabs = order;
-    // 2.7: nombre corto de cada una, por si no caben enteros. Dentro de un grupo
-    // ya va sin el cliente, así que dos iguales de clientes distintos no se confunden.
+    // Solo las del cliente que se ve. Las demás siguen abiertas y conectadas: se
+    // llega a ellas por la cabecera.
+    const lane = this.active ? tiraDe(this.active) : "";
+    const mine = this.tabs.filter((t) => tiraDe(t) === lane);
+    const own = esCliente(lane);
+    // Nombre corto de cada una, por si no caben enteros.
     this.short.clear();
-    const free = this.tabs.filter((t) => !grouped(t) && t.tabConn());
+    const free = mine.filter((t) => !own && t.tabConn());
     shortNames(free.map((t) => displayName(t.title()))).forEach((s, i) => this.short.set(free[i], s));
-    let box: HTMLElement | null = null;
-    let boxClient = "";
-    for (const t of this.tabs) {
-      const c = grouped(t);
-      if (c !== boxClient) {
-        box = null;
-        boxClient = c;
-        if (c) {
-          const folded = isFolded(c);
-          const color = clientTone(clientColor(t.tabConn()) || autoColor(c));
-          const has = this.tabs.some((x) => x === this.active && grouped(x) === c);
-          const head = h(`button.tgroup${folded ? ".folded" : ""}${has ? ".has-active" : ""}`, {
-            style: { "--gc": color },
-            title: `${c} · ${counts.get(c)} pestañas · clic para ${folded ? "desplegar" : "plegar"}`,
-            onclick: () => toggleFold(c, this.ws),
-            oncontextmenu: (e: MouseEvent) => {
-              e.preventDefault();
-              this.ws.groupMenu(c, e.clientX, e.clientY);
-            },
-          }, h("span.tgname", null, c), folded ? h("span.tgcount", null, String(counts.get(c))) : null);
-          box = h(`div.tgbox${folded ? ".folded" : ""}`, { style: { "--gc": color }, role: "group", "aria-label": c }, head);
-          this.tabbar.appendChild(box);
-        }
-      }
-      if (box && box.classList.contains("folded")) continue;
-      (box || this.tabbar).appendChild(this.tabEl(t, !!c));
-    }
+    for (const t of mine) this.tabbar.appendChild(this.tabEl(t, own));
+    if (lane) this.tabbar.appendChild(botonMas(lane));
+    this.tira.pinta();
     fitTabs(this.tabbar);
-    this.tabbar.querySelector(".tab.active, .tgroup.has-active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    this.tabbar.querySelector(".tab.active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    this.ws.onTabs();
   }
 
   private tabEl(t: Tab, inGroup: boolean): HTMLElement {
@@ -131,8 +95,8 @@ export class Group {
         this.ws.closeTab(t);
       }, "tclose");
     const full = t.tabConn() ? displayName(t.title()) : t.title();
-    // Dentro del grupo basta con el equipo: el cliente ya sale en el grupo.
-    const name = inGroup ? stripClient(full, this.ws.clientOf(t)) : full;
+    // Basta con el equipo: el cliente ya se sabe por la cabecera.
+    const name = inGroup ? stripClient(full, displayName(this.ws.clientOf(t))) : full;
     const short = this.short.get(t);
     const tip = t instanceof TextTab ? t.displayPath() : `${full}${t.where() ? " · " + t.where() : ""}${badge ? " · " + badge.tip : ""}`;
     // Las sesiones y lo que cuelga de ellas: el equipo en claro y el cliente en gris.
@@ -140,7 +104,7 @@ export class Group {
     if (t.tabConn()) paintName(nameEl, name);
     const el = h(`button.tab${t === this.active ? ".active" : ""}${dirty ? ".is-dirty" : ""}${t.pinned ? ".pinned" : ""}${landing.has(t.id) ? ".fx-landing" : ""}${t.isCut() && fxOn() ? ".fx-cut" : ""}`, {
       "data-tab": String(t.id),
-      style: inGroup ? tagStyle(t) : tabStyle(t),
+      style: t.tagColor ? { boxShadow: `inset 0 -2px 0 ${t.tagColor}` } : undefined,
       role: "tab",
       "aria-selected": String(t === this.active),
       "aria-label": full,
@@ -212,8 +176,8 @@ export class Group {
     }
     if (t instanceof CustomTab) {
       this.content.appendChild(t.el);
-      this.addQuick(t);
-      t.onShow();
+      // Con Inicio delante no se enseña nada (una web taparía la ventana).
+      if (!this.ws.home) t.onShow();
       return;
     }
     const tt = t as TextTab;
@@ -274,24 +238,7 @@ export class Group {
     if (tt.mdMode === "preview") this.preview?.scrollToLine(tt.mdLine);
     if (this.find) this.content.appendChild(this.find.el);
     if (tt.historyOpen) this.ws.historyPanel?.(tt, this.content);
-    this.addQuick(tt);
     view.requestMeasure();
-  }
-
-  /** 1.6: botones flotantes discretos abajo a la derecha (en vez de barras fijas). */
-  private addQuick(t: Tab) {
-    const acts = t.quick();
-    if (!acts.length) return;
-    // 2.0: en terminal, escritorio y web los botones van arriba a la derecha y solo
-    // aparecen al acercar el ratón: no tapan la línea donde se escribe.
-    const session = t instanceof CustomTab && (t.type === "rdp" || t.type === "terminal");
-    const bar = h(`div.fab${session ? ".hide-idle.top" : ""}`, { role: "toolbar", "aria-label": "Acciones rápidas" });
-    for (const a of acts) {
-      const b: HTMLElement = iconButton(a.icon, a.label, a.key || null, () => a.run(b), "fab-btn");
-      if (a.pressed !== undefined) b.setAttribute("aria-pressed", String(a.pressed));
-      bar.appendChild(b);
-    }
-    this.content.appendChild(bar);
   }
 
   updateStructure = debounce(() => {
@@ -376,26 +323,6 @@ function mdSplitter(split: HTMLElement, measure: () => void): HTMLElement {
   return sp;
 }
 
-/** 2.0: grupos de pestañas plegados (por nombre de cliente; dura mientras Drakode está abierto). */
-const folded = new Set<string>();
-export function isFolded(client: string) {
-  return folded.has(client);
-}
-export function toggleFold(client: string, ws: Workspace, on = !folded.has(client)) {
-  if (on) folded.add(client);
-  else folded.delete(client);
-  // Si se pliega el grupo de la pestaña activa, se queda activa (el grupo se resalta).
-  ws.groups.forEach((g) => g.renderTabs());
-}
-export function foldAll(ws: Workspace, on: boolean) {
-  for (const t of ws.allTabs()) {
-    const c = ws.clientOf(t);
-    if (c && on) folded.add(c);
-  }
-  if (!on) folded.clear();
-  ws.groups.forEach((g) => g.renderTabs());
-}
-
 /** Quita « - Cliente» del final del nombre («MX-ONE - Cliente Ejemplo» → «MX-ONE»). */
 export function stripClient(name: string, client: string): string {
   if (!client) return name;
@@ -407,20 +334,6 @@ export function stripClient(name: string, client: string): string {
 /** Color estable por cliente cuando no se le eligió uno. En modo demo, el cliente ficticio lleva el del de verdad. */
 export function autoColor(client: string): string {
   return toneFor(realClient(client));
-}
-
-/** Solo el color propio de la pestaña (dentro de un grupo la raya del cliente la pone el grupo). */
-function tagStyle(t: Tab): Record<string, string> | undefined {
-  return t.tagColor ? { boxShadow: `inset 0 -3px 0 ${t.tagColor}` } : undefined;
-}
-
-/** 1.7: raya fina de color del cliente (arriba) y color propio de la pestaña (abajo). */
-function tabStyle(t: Tab): Record<string, string> | undefined {
-  const shadows: string[] = [];
-  const cc = clientTone(clientColor(t.tabConn()));
-  if (cc) shadows.push(`inset 0 2px 0 ${cc}`);
-  if (t.tagColor) shadows.push(`inset 0 -3px 0 ${t.tagColor}`);
-  return shadows.length ? { boxShadow: shadows.join(", ") } : undefined;
 }
 
 /** Color del cliente de una conexión (primera carpeta del árbol), si se le dio uno. */

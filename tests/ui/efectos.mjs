@@ -116,7 +116,7 @@ await Promise.all([
     await p.waitForFunction(() => window.__terms.length === 2);
     await clean(p);
     assert.equal(await frame(), first);
-    await p.locator(".tab", { hasText: "Cliente Ejemplo" }).first().click();
+    await p.locator(".cli", { hasText: "Cliente Ejemplo" }).first().click();
     await clean(p);
     assert.equal(await seen(p, "fx-frame"), 0);
 

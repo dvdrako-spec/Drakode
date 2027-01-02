@@ -382,8 +382,8 @@ function fit() {
 }
 
 /**
- * En el centro de la ventana si cabe; si las pestañas llegan hasta ahí, a la
- * derecha, en el hueco que siempre se le guarda junto a la llave.
+ * En su hueco de la cabecera, junto al buscador. Abierta crece hacia la
+ * izquierda y hacia abajo, y tapa un momento.
  */
 let wide = 120;
 function place() {
@@ -392,14 +392,14 @@ function place() {
   const low = !open && body?.classList.contains("low");
   if (low) wide = body!.parentElement!.offsetWidth + (sat.classList.contains("on") ? 39 : 0);
   gap.style.width = `${wide + 12}px`;
-  const tabs = gap.parentElement!.querySelector<HTMLElement>(".tb-more.show") || gap.parentElement!.querySelector<HTMLElement>(".tb-tabs");
   const g = gap.getBoundingClientRect();
-  const from = (tabs?.getBoundingClientRect().right || 0) + 12;
-  const mid = innerWidth / 2;
-  const center = mid - wide / 2 > from && mid + wide / 2 < g.right;
-  root.classList.toggle("side", !center);
-  root.style.left = center ? "50%" : "auto";
-  root.style.right = center ? "auto" : `${Math.max(8, innerWidth - g.right)}px`;
+  // Siempre a la izquierda del buscador: en medio de la ventana taparía a los clientes.
+  root.classList.add("side");
+  root.style.left = "auto";
+  root.style.right = `${Math.max(8, innerWidth - g.right + 6)}px`;
+  // Un aviso se parte en líneas antes que tapar a los clientes.
+  const libre = g.right - (gap.parentElement!.querySelector(".clientes")?.getBoundingClientRect().right || 0) - 16;
+  root.style.setProperty("--isl-max", `${Math.round(Math.max(320, Math.min(560, libre)))}px`);
 }
 
 // ---------- abrir y cerrar ----------
@@ -519,7 +519,8 @@ export function mountIsla(): { gap: HTMLElement; sync: () => void } {
   window.addEventListener("resize", place);
   requestAnimationFrame(() => {
     const ro = new ResizeObserver(place);
-    [gap, ...document.querySelectorAll(".tb-tabs")].forEach((x) => ro.observe(x));
+    ro.observe(gap);
+    ro.observe(gap.parentElement!);
   });
   onTasks(syncTasks);
   onNotices(render);

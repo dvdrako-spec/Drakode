@@ -9,7 +9,6 @@ const item = (i) => p.locator(".guia-prueba").nth(i);
 await run("Guía de pruebas", [
   ["se abre desde el menú del logo", async () => {
     await p.locator(".tb-logo").click();
-    await p.locator(".menu button", { hasText: "Herramientas" }).hover();
     await p.locator(".menu button", { hasText: "Guía de pruebas" }).click();
     await p.waitForSelector(".guia h1");
     assert.ok((await p.locator(".guia-prueba").count()) >= 5);
@@ -29,7 +28,6 @@ await run("Guía de pruebas", [
     await p.waitForSelector(".guia", { state: "detached" });
     await p.evaluate(() => document.activeElement?.blur());
     await p.locator(".tb-logo").click();
-    await p.locator(".menu button", { hasText: "Herramientas" }).hover();
     await p.locator(".menu button", { hasText: "Guía de pruebas" }).click();
     await p.waitForSelector(".guia h1");
     assert.equal(await item(1).locator("textarea").inputValue(), "Se ve <b>cortado</b>");
