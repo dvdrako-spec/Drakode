@@ -127,10 +127,37 @@ pub async fn pcregen_sets() -> CmdResult<Vec<RegenSet>> {
     blocking(|| list_sets(&sets_dir())).await
 }
 
+/// La carpeta elegida o, si no tiene los scripts, la única de dentro que sí
+/// (se suele elegir la de PC-Regen en vez de su «source»).
+fn find_source(from: &Path) -> CmdResult<PathBuf> {
+    let has = |d: &Path| scripts_in(d).is_ok_and(|v| v.iter().any(|f| is_main(f)));
+    if has(from) {
+        return Ok(from.to_path_buf());
+    }
+    let (mut found, mut seen) = (Vec::new(), Vec::new());
+    for e in std::fs::read_dir(from).map_err(|e| E::io(&from.to_string_lossy(), e))?.flatten().take(500) {
+        let p = e.path();
+        if seen.len() < 6 {
+            seen.push(e.file_name().to_string_lossy().to_string());
+        }
+        if p.is_dir() && has(&p) {
+            found.push(p);
+        }
+    }
+    match found.len() {
+        1 => Ok(found.remove(0)),
+        0 => Err(E::msg(format!(
+            "En esa carpeta no está data_gen.batch. {} Elige la carpeta «source» donde PC-Regen-compact deja los scripts; si los tienes en un zip, descomprímelo antes.",
+            if seen.is_empty() { "Está vacía.".to_string() } else { format!("Lo que hay: {}.", seen.join(", ")) }
+        ))),
+        _ => Err(E::msg("En esa carpeta hay scripts de varias versiones: elige la de una sola")),
+    }
+}
+
 /// Guarda como juego los scripts de una carpeta (solo los .batch y .bat).
 #[tauri::command]
 pub async fn pcregen_add(name: String, folder: String) -> CmdResult<RegenSet> {
-    blocking(move || add_set(&sets_dir(), &name, Path::new(&folder))).await
+    blocking(move || add_set(&sets_dir(), &name, &find_source(Path::new(&folder))?)).await
 }
 
 // ---------- en la centralita ----------
@@ -168,7 +195,8 @@ pub struct RegenZip {
 
 /// Lo común a todas las órdenes. `vivo`: la recogida apuntada sigue en marcha
 /// (se mira su orden: el número de proceso puede ser ya de otro).
-const HEAD: &str = r#"export LC_ALL=C; D="$HOME/.drakode-pcregen"; PATH="$PATH:/opt/eri_sn/bin"
+/// La de root es la suya, aunque con `sudo` $HOME siga siendo la del usuario.
+const HEAD: &str = r#"export LC_ALL=C; [ "$(id -u)" = 0 ] && export HOME=~root; D="$HOME/.drakode-pcregen"; PATH="$PATH:/opt/eri_sn/bin"
 vivo(){ p=$(cat "$D/pid" 2>/dev/null); case "$p" in ''|*[!0-9]*) return 1;; esac; tr '\0' ' ' <"/proc/$p/cmdline" 2>/dev/null | grep -q 'drakode-pcregen'; }
 datos(){ find "$D/datos" -type f ! -iname '*.batch' ! -iname '*.bat' ! -name logFile.txt "$@" 2>/dev/null; }
 "#;
@@ -179,29 +207,34 @@ if vivo; then echo "state running"; elif [ -f "$D/fin" ]; then echo "state done"
 n=$(datos | wc -l); echo "files $n"; echo "empty $(datos -size 0 | wc -l)"
 if [ -f "$D/fin" ]; then
   echo "zip $(stat -c %s "$D/pcregenSource.zip" 2>/dev/null || echo 0)"
-  echo "errors $(grep -ciE 'command not found|permission denied|not authori[sz]ed|no such file' "$D/datos/logFile.txt" 2>/dev/null)"
+  mal='command not found|permission denied|not authori[sz]ed|not permitted|no such file'
+  echo "errors $(grep -ciE "$mal" "$D/datos/logFile.txt" 2>/dev/null)"
+  if [ "$n" -gt 0 ]; then grep -iE "$mal" "$D/datos/logFile.txt" 2>/dev/null | sort -u | head -n 5 | cut -c1-200 | sed 's/^/tail /'; fi
   if [ "$n" -eq 0 ]; then tail -n 8 "$D/datos/logFile.txt" 2>/dev/null | cut -c1-200 | sed 's/^/tail /'; fi
   if [ ! -s "$D/pcregenSource.zip" ]; then tail -n 3 "$D/zip.log" 2>/dev/null | cut -c1-200 | sed 's/^/tail /'; fi
 fi
 "#;
 
-/// La versión, según `ts_about`. Con límite: hay equipos donde no existe o no contesta.
-const VERSION: &str = r#"timeout 10 ts_about </dev/null 2>/dev/null | tr -d '\r' | grep -E '[0-9]+\.[0-9]+' | head -n 1 | cut -c1-120 | sed 's/^/version /'
+/// La versión, según `ts_about`. Con límite: hay equipos donde no existe o no
+/// contesta. Va a un archivo porque lo que deje colgado retendría una tubería.
+const VERSION: &str = r#"t=$(mktemp) || exit 0; timeout -k 2 10 ts_about >"$t" 2>/dev/null </dev/null; tr -d '\r' <"$t" | grep -E '[0-9]+\.[0-9]+' | head -n 1 | cut -c1-120 | sed 's/^/version /'; rm -f "$t"
 "#;
 
 /// Deja la carpeta vacía y dice cuál es. Antes comprueba lo que haría perder el tiempo.
 const PREPARE: &str = r#"
 vivo && { echo "no ya-esta"; exit 0; }
 for c in zip setsid; do command -v $c >/dev/null 2>&1 || { echo "no falta $c"; exit 0; }; done
-libre=$(df -Pk "$HOME" 2>/dev/null | awk 'NR==2{print $4}'); [ "${libre:-0}" -ge 204800 ] || { echo "no sitio"; exit 0; }
+libre=$(df -Pk "$HOME" 2>/dev/null | awk 'NR==2{print $4}'); [ "${libre:-0}" -ge 204800 ] || { echo "no sitio $HOME $(( ${libre:-0} / 1024 ))"; exit 0; }
 umask 077; rm -rf "$D" && mkdir -p "$D/datos" && echo "dir $D"
 "#;
 
 /// Lo que corre suelto. Como en la guía de Mitel: `source` del script con su
 /// registro y `zip -j` de todo. Con poca prioridad, que la centralita va antes.
+/// El entorno del usuario se carga en otro bash: si su perfil falla o sale, queda
+/// en el registro en vez de parecer que no ha arrancado.
 const JOB: &str = r#"D=$1; umask 077; echo $$ >"$D/pid"; renice -n 10 -p $$ >/dev/null 2>&1; PATH="$PATH:/opt/eri_sn/bin"
 cd "$D/datos" || exit 1
-( source "./$2" ) >logFile.txt 2>&1 </dev/null
+bash -lc 'shopt -s expand_aliases; PATH="$PATH:/opt/eri_sn/bin"; cd "$1/datos" && source "./$2"' drakode-pcregen "$D" "$2" >logFile.txt 2>&1 </dev/null
 cd "$D/datos" && zip -q -j "$D/pcregenSource.zip" * >"$D/zip.log" 2>&1
 echo $? >"$D/fin.tmp"; mv "$D/fin.tmp" "$D/fin""#;
 
@@ -228,6 +261,16 @@ async fn run(l: &Live, body: &str, secs: u64) -> CmdResult<String> {
     Ok(r.output)
 }
 
+/// Lo que ha contestado el equipo, para enseñarlo en un error.
+fn first_lines(out: &str) -> String {
+    let t: String = out.lines().map(str::trim).filter(|l| !l.is_empty()).take(4).collect::<Vec<_>>().join("\n").chars().take(400).collect();
+    if t.is_empty() {
+        " No ha contestado nada.".into()
+    } else {
+        format!("\nHa contestado:\n{t}")
+    }
+}
+
 fn parse(out: &str) -> CmdResult<RegenLook> {
     let mut k = RegenLook::default();
     for (key, v) in out.lines().filter_map(|l| l.split_once(' ')) {
@@ -239,7 +282,6 @@ fn parse(out: &str) -> CmdResult<RegenLook> {
             "empty" => k.empty = n(),
             "zip" => k.zip = n(),
             "errors" => k.errors = n(),
-            "version" => k.version = v.trim().into(),
             "tail" => {
                 if !k.tail.is_empty() {
                     k.tail.push('\n');
@@ -250,13 +292,20 @@ fn parse(out: &str) -> CmdResult<RegenLook> {
         }
     }
     if k.state.is_empty() {
-        return Err(E::msg("Este equipo no contesta como una MX-ONE: hace falta una consola Linux con bash"));
+        let said = first_lines(out);
+        return Err(E::msg(format!("El equipo no contesta como una MX-ONE: hace falta una consola Linux con bash.{said}")));
     }
     Ok(k)
 }
 
 async fn look(l: &Live, version: bool) -> CmdResult<RegenLook> {
-    parse(&run(l, &format!("{LOOK}{}", if version { VERSION } else { "" }), 40).await?)
+    let mut k = parse(&run(l, LOOK, 30).await?)?;
+    // No saber la versión no impide recoger.
+    if version {
+        let out = run(l, VERSION, 20).await.unwrap_or_default();
+        k.version = out.lines().find_map(|x| x.strip_prefix("version ")).unwrap_or_default().trim().into();
+    }
+    Ok(k)
 }
 
 async fn start(l: &Live, files: &[(String, Vec<u8>)]) -> CmdResult<()> {
@@ -267,9 +316,12 @@ async fn start(l: &Live, files: &[(String, Vec<u8>)]) -> CmdResult<()> {
         let why = out.lines().find_map(|x| x.strip_prefix("no ")).unwrap_or_default();
         return Err(E::msg(match why {
             "ya-esta" => "Ya hay una recogida en marcha en esta centralita".to_string(),
-            "sitio" => "No se ha empezado: quedan menos de 200 MB libres en la centralita".to_string(),
+            w if w.starts_with("sitio ") => {
+                let (home, free) = w[6..].rsplit_once(' ').unwrap_or((&w[6..], "0"));
+                format!("No se ha empezado: hacen falta 200 MB libres en «{home}» y quedan {free}")
+            }
             w if w.starts_with("falta ") => format!("No se ha empezado: la centralita no tiene el programa «{}»", &w[6..]),
-            _ => format!("No se pudo preparar la carpeta en la centralita. {}", out.trim()),
+            _ => format!("No se pudo crear la carpeta .drakode-pcregen en la centralita.{}", first_lines(&out)),
         }));
     };
     for (name, bytes) in files {
@@ -283,14 +335,15 @@ async fn start(l: &Live, files: &[(String, Vec<u8>)]) -> CmdResult<()> {
         up.await.map_err(|e| E::msg(format!("No se pudo subir «{name}»: {e}")))?;
     }
     let go = format!(
-        "setsid nohup bash -lc {} drakode-pcregen \"$D\" {} >/dev/null 2>&1 </dev/null &\nfor i in 1 2 3 4 5 6 7 8 9 10; do [ -s \"$D/pid\" ] && break; sleep 1; done; [ -s \"$D/pid\" ] && echo ok",
+        "setsid nohup bash -c {} drakode-pcregen \"$D\" {} >\"$D/arranque.log\" 2>&1 </dev/null &\nfor i in 1 2 3 4 5 6 7 8 9 10; do [ -s \"$D/pid\" ] && break; sleep 1; done; if [ -s \"$D/pid\" ]; then echo ok; else cat \"$D/arranque.log\"; fi",
         quote(JOB),
         quote(main)
     );
-    if run(l, &go, 30).await?.lines().any(|x| x == "ok") {
+    let out = run(l, &go, 30).await?;
+    if out.lines().any(|x| x == "ok") {
         Ok(())
     } else {
-        Err(E::msg("La centralita no ha arrancado la recogida"))
+        Err(E::msg(format!("La centralita no ha arrancado la recogida.{}", first_lines(&out))))
     }
 }
 
@@ -363,8 +416,10 @@ mod tests {
         assert!(list_sets(&base).unwrap().is_empty());
         std::fs::write(src.join("racep2.batch"), "echo\r\n").unwrap();
         assert!(add_set(&base, "7.2", &src).is_err(), "falta data_gen.batch");
+        assert!(find_source(t.path()).unwrap_err().message.contains("source"), "dice lo que hay");
         std::fs::write(src.join("data_gen.batch"), "uno\r\ndos\\r\r\n").unwrap();
         std::fs::write(src.join("REGENCMD.TXT"), "no se copia").unwrap();
+        assert_eq!(find_source(t.path()).unwrap(), src, "vale la carpeta de encima");
         std::fs::write(src.join("a;b.batch"), "nombre raro").unwrap();
         assert_eq!(add_set(&base, "7.2", &src).unwrap().files, ["data_gen.batch", "racep2.batch"]);
         assert!(add_set(&base, "7.2", &src).is_err(), "no se pisa otro juego");
@@ -375,11 +430,10 @@ mod tests {
 
     #[test]
     fn reads_what_the_exchange_says() {
-        let k = parse("aviso del equipo\nstate done\nsecs 61\nfiles 12\nempty 2\nzip 900\nerrors 1\nversion MX-ONE 7.2 SP1\n").unwrap();
+        let k = parse("aviso del equipo\nstate done\nsecs 61\nfiles 12\nempty 2\nzip 900\nerrors 1\n").unwrap();
         assert_eq!((k.state.as_str(), k.secs, k.files, k.empty, k.zip, k.errors), ("done", 61, 12, 2, 900, 1));
-        assert_eq!(k.version, "MX-ONE 7.2 SP1");
         assert_eq!(parse("state done\ntail a\ntail b c\n").unwrap().tail, "a\nb c");
-        assert!(parse("% Invalid input\n").is_err());
+        assert!(parse("% Invalid input\n").unwrap_err().message.contains("% Invalid input"));
     }
 
     /// Contra el servidor de `.github/scripts/sshd-prueba.sh`, con scripts de mentira.
@@ -433,7 +487,15 @@ mod tests {
         start(&l, &set("mdsh_no_esta\n")).await.unwrap();
         let k = end(&l).await;
         assert_eq!((k.files, k.errors), (0, 1));
-        assert!(k.tail.contains("not found"), "{k:?}");
+        assert!(k.tail.contains("not found") && k.zip > 0, "{k:?}");
+
+        // Un perfil que se sale no parece un arranque fallido: queda en el registro.
+        run(&l, "echo 'echo perfil-raro; exit 5' >~/.bash_profile", 10).await.unwrap();
+        let began = start(&l, &set("echo x > a\n")).await;
+        let k = end(&l).await;
+        run(&l, "rm -f ~/.bash_profile", 10).await.unwrap();
+        began.unwrap();
+        assert!(k.files == 0 && k.tail.contains("perfil-raro"), "{k:?}");
 
         // Parar corta también lo que cuelga del script, y no deja rastro.
         start(&l, &set("echo x > a\nsleep 987\n")).await.unwrap();

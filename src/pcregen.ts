@@ -1,15 +1,17 @@
 // PC-Regen de una MX-ONE con un clic: lanza en la centralita los scripts que
 // genera el PC-Regen de Mitel, en segundo plano, y baja el zip al terminar.
 // La parte del servidor, en pcregen.rs. Solo recoge: cargar datos no se hace aquí.
+import { asAdmin, canAdmin } from "./admin";
 import { api, Conn, RegenLook, RegenSet } from "./api";
 import { app } from "./app";
+import { writeClip } from "./clip";
 import { closeIsla } from "./isla";
 import { displayName } from "./names";
 import { lasted } from "./notify";
 import { settings, update } from "./settings";
 import { endTask, setTask } from "./tasks";
 import { ask, confirm, modal, prompt, toast } from "./ui";
-import { baseId, errCode, errMsg, fmtNum, fmtSize, h } from "./util";
+import { baseId, errCode, errMsg, fmtNum, fmtSize, h, isAdmin } from "./util";
 
 export const TASK = "pcregen-";
 const EVERY = 3000;
@@ -77,32 +79,79 @@ async function chooseSet(c: Conn, about: string): Promise<string> {
   }
 }
 
+/** Por dónde va: si falla, se dice en qué paso. */
+type Step = "conectar con la centralita" | "mirar cómo está la centralita" | "preparar los scripts" | "lanzar la recogida" | "seguir la recogida" | "parar la recogida" | "bajar el zip";
+interface Run { c: Conn; step: Step; set: string; version: string; look?: RegenLook }
+
+/** Falta de permisos: se arregla entrando como administrador. */
+const DENIED = /permission denied|not authori[sz]ed|not permitted|sin permiso/i;
+
+/** Lo que hace falta para saber qué ha pasado, sin IP, usuario ni cliente. */
+async function report(r: Run, why: string): Promise<string> {
+  const k = r.look;
+  return [
+    `PC-Regen, Drakode ${await api.version().catch(() => "?")}`,
+    `Paso: ${r.step}`,
+    `Motivo: ${why}`,
+    `Scripts: ${r.set || "sin elegir"}`,
+    `Versión que dice la centralita: ${r.version || "no la dice"}`,
+    `Como administrador: ${isAdmin(r.c.id) || r.c.user === "root" ? "sí" : "no"}`,
+    k ? `Estado: ${k.state}, ${k.files} archivos, ${k.empty} vacíos, zip de ${k.zip} bytes, ${k.errors} errores, ${k.secs} s` : "",
+    k?.tail ? `Registro:\n${k.tail}` : "",
+  ].filter(Boolean).join("\n").split(r.c.host || "\0").join("<equipo>");
+}
+
+/** El fallo se queda en pantalla, con el paso, el motivo y los detalles para copiar. */
+async function failed(r: Run, title: string, why: string) {
+  const root = DENIED.test(`${why}\n${r.look?.tail || ""}`) && canAdmin(r.c.id);
+  const go = await ask(title, `${why}${root ? "\n\nParece que a este usuario le faltan permisos. Se puede repetir como administrador (sudo)." : ""}`, [
+    { label: "Copiar detalles", value: "copy" },
+    ...(root ? [{ label: "Cerrar", value: "" }, { label: "Repetir como administrador", value: "root", primary: true }] : [{ label: "Cerrar", value: "", primary: true }]),
+  ], "");
+  if (go === "copy") {
+    const ok = await writeClip(await report(r, why));
+    toast(ok ? "Detalles copiados, sin IP ni usuario. Si salen líneas del registro, repásalas antes de mandarlos." : "No se pudo copiar", ok ? "info" : "error", 7000);
+  }
+  if (go !== "root") return;
+  const id = await asAdmin(r.c.id);
+  const c = app.remote.conns.find((x) => x.id === id);
+  // Cuando acabe esta vuelta: la centralita sigue apuntada como ocupada hasta entonces.
+  if (c) setTimeout(() => pcRegen(c), 0);
+}
+
 /** El botón. `other`: volver a elegir los scripts aunque ya se sepan. */
 export async function pcRegen(c: Conn, other = false) {
   const id = c.id;
   if (following.has(id)) return toast("Ya se está recogiendo el PC-Regen de esta centralita. Te aviso al terminar.");
   following.add(id);
+  const r: Run = { c, step: "conectar con la centralita", set: "", version: "" };
   try {
     if (!(await app.remote.ensureConnected(id))) return;
+    r.step = "mirar cómo está la centralita";
     const k = await api.pcregenLook(id, true);
-    if (k.state === "running") return await follow(c);
+    r.version = k.version;
+    if (k.state === "running") return await follow(r);
     if (k.state === "done" && k.zip && k.files) {
       const get = await ask("Hay un PC-Regen terminado sin bajar", `Sigue en ${displayName(c.name)}: ${count(k)}, ${fmtSize(k.zip)}.`, [
         { label: "Cancelar", value: "" }, { label: "Recoger otra vez", value: "new" }, { label: "Bajarlo", value: "get", primary: true }], "");
       if (!get) return;
-      if (get === "get") return await finish(c, k);
+      if (get === "get") return await finish(r, k);
     }
+    r.step = "preparar los scripts";
     const mine = settings.pcregen?.[baseId(id)];
     const known = !other && mine && mine.version === k.version && (await api.pcregenSets()).some((s) => s.name === mine.set);
     const set = known ? mine.set : await chooseSet(c, k.version);
     if (!set) return;
     if (c.production && !(await confirm(`¿Lanzar PC-Regen en ${displayName(c.name)}?`, `Está marcada como EN PRODUCCIÓN. Se lanzan los scripts «${set}» con poca prioridad para no quitarle recursos.`, "Lanzar"))) return;
+    r.set = set;
+    r.step = "lanzar la recogida";
     await api.pcregenStart(id, set);
     update({ pcregen: { ...settings.pcregen, [baseId(id)]: { set, version: k.version } } });
     toast(`PC-Regen en marcha en ${displayName(c.name)}. Puedes seguir trabajando.`);
-    await follow(c);
+    await follow(r);
   } catch (e) {
-    toast(errMsg(e), "error", 9000);
+    endTask(TASK + id);
+    await failed(r, `PC-Regen: no se ha podido ${r.step}`, errMsg(e));
   } finally {
     following.delete(id);
     endTask(TASK + id);
@@ -111,7 +160,9 @@ export async function pcRegen(c: Conn, other = false) {
 
 const count = (k: RegenLook) => `${fmtNum(k.files)} ${k.files === 1 ? "archivo" : "archivos"} de datos`;
 
-async function follow(c: Conn) {
+async function follow(r: Run) {
+  const c = r.c;
+  r.step = "seguir la recogida";
   let stop = false;
   let down = 0;
   const show = (detail: string) => setTask({ id: TASK + c.id, label: `PC-Regen de ${displayName(c.name)}`, detail, progress: null, cancel: async () => {
@@ -121,15 +172,19 @@ async function follow(c: Conn) {
   show("Empezando");
   for (;;) {
     if (stop) {
+      r.step = "parar la recogida";
       await api.pcregenStop(c.id);
       return toast("PC-Regen parado. No queda nada en la centralita.");
     }
     try {
-      const k = await api.pcregenLook(c.id, false);
+      const k = (r.look = await api.pcregenLook(c.id, false));
       down = 0;
       if (k.state === "running") show(`${count(k)} · ${lasted(k.secs * 1000)}`);
-      else if (k.state === "done") return await finish(c, k);
-      else return toast(k.state === "broken" ? "El PC-Regen se paró a medias en la centralita. Vuelve a lanzarlo." : "El PC-Regen ya no está en la centralita: lo han parado o bajado desde otro sitio.", "error", 10_000);
+      else if (k.state === "done") return await finish(r, k);
+      else {
+        endTask(TASK + c.id);
+        return await failed(r, "PC-Regen: la recogida no ha terminado", k.state === "broken" ? "Se paró a medias en la centralita. Puede que se reiniciara o que alguien cortara el proceso. Vuelve a lanzarlo." : "Ya no está en la centralita: la han parado o bajado desde otro sitio.");
+      }
     } catch (e) {
       if (!["not_connected", "timeout"].includes(errCode(e)) && app.remote.connected.has(c.id)) throw e;
       down ||= Date.now();
@@ -140,20 +195,33 @@ async function follow(c: Conn) {
   }
 }
 
-async function finish(c: Conn, k: RegenLook) {
+async function finish(r: Run, k: RegenLook) {
+  const c = r.c;
   const name = displayName(c.name);
-  if (!k.files || !k.zip) {
-    await ask(`El PC-Regen de ${name} no ha recogido nada`, `${k.tail || "El registro está vacío."}\n\nSuele ser que el usuario ${c.user} no tiene permiso o que los scripts son de otra versión.`, [{ label: "Cerrar", value: true, primary: true }], true);
-    return;
+  r.look = k;
+  r.step = "bajar el zip";
+  if (!k.zip) {
+    endTask(TASK + c.id);
+    return await failed(r, `PC-Regen de ${name}: no se ha podido hacer el zip`, k.tail || "La centralita no dice por qué.");
   }
   setTask({ id: TASK + c.id, label: `PC-Regen de ${name}`, detail: `Bajando el zip (${fmtSize(k.zip)})`, progress: null, cancel: undefined });
-  const z = await api.pcregenFetch(c.id, settings.backupDir || "", c.group || "", c.name);
+  // Como administrador va a la misma carpeta que sin serlo.
+  const own = app.remote.conns.find((x) => x.id === baseId(c.id)) || c;
+  const z = await api.pcregenFetch(c.id, settings.backupDir || "", own.group || "", own.name);
+  if (!k.files) {
+    // El zip se baja igual: lleva el registro entero.
+    endTask(TASK + c.id);
+    return await failed(r, `PC-Regen de ${name}: los scripts no han dejado ningún dato`, `${k.tail || "El registro está vacío."}\n\nSuele ser por falta de permisos del usuario ${c.user} o porque los scripts son de otra versión. El registro entero (logFile.txt) está en ${z.path}`);
+  }
   const notes = [
     k.errors ? `${k.errors} ${k.errors === 1 ? "línea del registro parece un error" : "líneas del registro parecen errores"}: revisa logFile.txt.` : "",
     k.empty ? `${k.empty} ${k.empty === 1 ? "archivo está vacío" : "archivos están vacíos"}.` : "",
     z.cleaned ? "" : "No se ha podido borrar la carpeta .drakode-pcregen de la centralita.",
   ].filter(Boolean);
   const title = `PC-Regen de ${name} ${notes.length ? "bajado, con avisos" : "listo"}`;
-  toast([title, `${count(k)}, ${fmtSize(z.bytes)}`, ...notes].join("\n"), notes.length ? "error" : "info", 20_000, ["Abrir la carpeta", () => api.openWithSystem(z.dir).catch(() => toast(z.dir))]);
   if (!document.hasFocus()) api.notify(title, z.dir, "").catch(() => {});
+  const open = () => api.openWithSystem(z.dir).catch(() => toast(z.dir));
+  // Con permisos denegados los datos pueden estar incompletos: se ofrece repetir.
+  if (DENIED.test(k.tail) && canAdmin(c.id)) return await failed(r, title, [`Está en ${z.dir}`, ...notes, k.tail].join("\n"));
+  toast([title, `${count(k)}, ${fmtSize(z.bytes)}`, ...notes].join("\n"), notes.length ? "error" : "info", 20_000, ["Abrir la carpeta", open]);
 }

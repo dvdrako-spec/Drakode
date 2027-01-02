@@ -5,6 +5,13 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y l
 
 ## [Sin publicar]
 
+### Cambiado
+- PC-Regen: si falla, un aviso dice en qué paso y por qué, y deja copiar los detalles sin la IP ni el usuario. Si es por permisos, ofrece repetir como administrador.
+- PC-Regen: si los scripts no dejan ningún dato, el zip se baja igual con el registro entero. Al elegir los scripts vale también la carpeta de encima de «source».
+
+### Corregido
+- PC-Regen: una centralita que no contesta qué versión tiene, o un perfil de usuario que se cierra solo, ya no impide la recogida.
+
 ## [2.9.0] - 2026-12-30
 
 ### Añadido
