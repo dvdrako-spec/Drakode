@@ -8,4 +8,12 @@ at: number, src: string, srcPort: number, dst: string, dstPort: number, label: s
 /**
  * Audio que anuncia: dirección, códecs y sentido.
  */
-sdp: string, kind: string, repeated: boolean, };
+sdp: string, kind: string, 
+/**
+ * Lo repite quien lo manda.
+ */
+repeated: boolean, 
+/**
+ * Lo vio dos veces la captura: no salió dos veces.
+ */
+copy: boolean, };

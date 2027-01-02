@@ -57,8 +57,13 @@ const conn = async (p, ip) => {
   await p.waitForFunction((k) => document.querySelectorAll(".tb-tabs .tab").length > k, n);
 };
 const file = async (p, name) => {
-  await p.evaluate((x) => { window.__OPEN__ = `C:\\pruebas\\${x}`; document.activeElement?.blur(); }, name);
-  await p.keyboard.press("Control+o");
+  // La terminal recién abierta coge el foco cuando conecta, y entonces Ctrl+O es
+  // del servidor: la tecla va derecha a la página, tenga quien tenga el foco.
+  await p.evaluate((x) => {
+    window.__OPEN__ = `C:\\pruebas\\${x}`;
+    document.activeElement?.blur();
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "o", code: "KeyO", ctrlKey: true, bubbles: true, cancelable: true }));
+  }, name);
   await tabs(p).filter({ hasText: name }).waitFor();
 };
 const many = async (p) => {

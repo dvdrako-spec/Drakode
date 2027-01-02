@@ -39,6 +39,8 @@ Analizador de capturas SIP/RTP para técnicos N1/N2: dice qué falla, con qué p
 - No se suben capturas (`.gitignore`): las pruebas las generan por código. Cada regla tiene un caso que salta y otro parecido que no.
 - A la interfaz se le manda la lista de llamadas; el detalle se pide al abrir cada una.
 - Primero los hechos de cada llamada (`hechos.rs`) y después las reglas que los consultan (`reglas.rs`). Cada regla mira antes qué pudo ver la captura.
+- Resultado (qué pasó, sin opinar) y diagnóstico (qué encuentran las reglas) van por separado. El verde solo sale si se ve el ACK, hay sonido en los dos sentidos y un BYE normal; lo que falte por ver lo dice `FALTA_POR_VER`.
+- Cada INVITE inicial tiene su fila (`reparto.rs`) y las cuentas cuadran: iniciales = llamadas + ilegibles.
 - Un diagnóstico principal por llamada; lo que pueda venir de él va debajo (`parent`).
 - Una entrega cada vez, y se para al terminarla: 1 ocho reglas y pestaña sencilla; 2 Dany la prueba con trazas reales; 3 resto de reglas, MX-ONE, exportar e informe, y captura por SSH; 4 unir tramos de un SBC. Comparar llamadas no se hace todavía. Escuchar el audio (`audio.rs`, solo G.711) y «Comprobar por SSH» (`trazas_probe.rs`) los pidió Dany al probarla, igual que la vista «Avanzado» (`tramas.rs`, `desglose.rs`, `filtro.rs`): la lista se hace la primera vez y los bytes se releen del archivo.
 - «Comprobar» solo manda ping y OPTIONS, después de preguntar, y a la orden solo llegan IP y números ya comprobados.

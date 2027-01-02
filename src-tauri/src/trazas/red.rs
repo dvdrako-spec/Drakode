@@ -43,6 +43,8 @@ pub struct Packet<'a> {
     pub l4: L4,
     /// Bytes del paquete IP si va marcado para que nadie lo parta.
     pub whole: Option<u16>,
+    /// La captura no guardó el paquete entero.
+    pub cut: bool,
     pub data: Cow<'a, [u8]>,
 }
 
@@ -61,11 +63,23 @@ struct Pending {
 const MAX_PENDING: usize = 2048;
 const MAX_PARTS: usize = 128;
 const FRAG_SECS: f64 = 30.0;
+const MAX_ORPHANS: usize = 10_000;
 
 #[derive(Default)]
 pub struct Decoder {
     pub stats: Stats,
     frags: HashMap<FragKey, Pending>,
+    orphans: Vec<Orphan>,
+}
+
+/// El primer trozo de un paquete UDP al que le falta el resto. Pasa al capturar
+/// solo el puerto 5060: los demás trozos no llevan puerto.
+pub struct Orphan {
+    pub ts: f64,
+    pub frame: u32,
+    pub src: SocketAddr,
+    pub dst: SocketAddr,
+    pub data: Vec<u8>,
 }
 
 pub struct Ip<'a> {
@@ -241,22 +255,38 @@ impl Decoder {
             Cow::Borrowed(d) => Cow::Borrowed(d.get(range)?),
             Cow::Owned(d) => Cow::Owned(d.get(range)?.to_vec()),
         };
-        Some(Packet { ts: f.ts, frame: f.n, others, src: SocketAddr::new(ip.src, sp), dst: SocketAddr::new(ip.dst, dp), l4, whole: ip.whole, data })
+        Some(Packet { ts: f.ts, frame: f.n, others, src: SocketAddr::new(ip.src, sp), dst: SocketAddr::new(ip.dst, dp), l4, whole: ip.whole, cut, data })
+    }
+
+    /// Lo que se puede salvar de un paquete que no se va a completar.
+    fn abandon(&mut self, key: &FragKey) {
+        let Some(p) = self.frags.remove(key).filter(|_| key.3 == 17 && self.orphans.len() < MAX_ORPHANS) else { return };
+        let Some((i, (_, b))) = p.parts.iter().enumerate().find(|(_, x)| x.0 == 0) else { return };
+        let (Some(sp), Some(dp), Some(data), Some(frame)) = (be16(b, 0), be16(b, 2), b.get(8..), p.frames.get(i)) else { return };
+        if super::sip::starts(data) {
+            self.orphans.push(Orphan { ts: p.since, frame: *frame, src: SocketAddr::new(key.0, sp), dst: SocketAddr::new(key.1, dp), data: data.to_vec() });
+        }
+    }
+
+    /// Al acabar: los mensajes SIP de los que solo llegó el principio.
+    pub fn orphans(&mut self) -> Vec<Orphan> {
+        let left: Vec<FragKey> = self.frags.keys().cloned().collect();
+        left.iter().for_each(|k| self.abandon(k));
+        std::mem::take(&mut self.orphans)
     }
 
     fn join(&mut self, ip: &Ip, (id, off, more): (u32, usize, bool), f: &Frame) -> Option<(Vec<u8>, Vec<u32>)> {
         if self.frags.len() >= MAX_PENDING {
-            self.frags.retain(|_, p| (f.ts - p.since).abs() < FRAG_SECS);
-            if self.frags.len() >= MAX_PENDING {
-                self.frags.clear();
-            }
+            let old: Vec<FragKey> = self.frags.iter().filter(|(_, p)| (f.ts - p.since).abs() >= FRAG_SECS).map(|x| x.0.clone()).collect();
+            let old = if old.is_empty() { self.frags.keys().cloned().collect() } else { old };
+            old.iter().for_each(|k| self.abandon(k));
         }
         let key = FragKey(ip.src, ip.dst, id, ip.proto);
-        let p = self.frags.entry(key.clone()).or_default();
         // El identificador se repite: lo viejo no es de este paquete.
-        if p.parts.is_empty() || (f.ts - p.since).abs() > FRAG_SECS {
-            *p = Pending { since: f.ts, ..Default::default() };
+        if self.frags.get(&key).is_some_and(|p| (f.ts - p.since).abs() > FRAG_SECS) {
+            self.abandon(&key);
         }
+        let p = self.frags.entry(key.clone()).or_insert_with(|| Pending { since: f.ts, ..Default::default() });
         // La misma trama vista dos veces no cuenta como otro trozo.
         if !p.parts.iter().any(|(o, _)| *o == off) {
             p.size += ip.data.len();

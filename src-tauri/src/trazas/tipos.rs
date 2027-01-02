@@ -16,11 +16,34 @@ pub enum Level {
 #[serde(rename_all = "camelCase")]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
 pub enum Verdict {
-    /// Sin fallos en lo que se ha podido comprobar.
+    /// Se ha visto todo lo que hace falta y está bien.
     Ok,
+    /// No hay ningún fallo, pero tampoco nada que dar por bueno: cancelada, sin contestar…
+    Neutro,
     Aviso,
     Problema,
     NoConcluyente,
+}
+
+/// Qué pasó según los mensajes, sin opinar. Las dos últimas son de lo que no es
+/// una llamada.
+#[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub enum CallOutcome {
+    Contestada,
+    NoContestada,
+    Cancelada,
+    Ocupada,
+    Rechazada,
+    Redirigida,
+    Error,
+    SinRespuesta,
+    Cortada,
+    /// La captura no ve el principio, el final o uno de los dos lados.
+    AMedias,
+    Correcta,
+    PideClave,
 }
 
 #[derive(Serialize, Debug, Clone)]
@@ -43,6 +66,70 @@ pub struct Finding {
     pub parent: String,
     /// Prueba que lo confirma o lo descarta, si la hay.
     pub probe: Option<Probe>,
+    /// Cuándo pasa, en segundos desde el primer mensaje.
+    pub at: Option<f64>,
+    /// El mensaje que tendría que estar y no está.
+    pub absent: Option<Absent>,
+}
+
+/// Un mensaje que falta en el flujo: va detrás del número `after`.
+#[derive(Serialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct Absent {
+    pub after: u32,
+    /// Quién tendría que mandarlo y a quién; vacíos si pudo ser cualquiera.
+    pub src: String,
+    pub dst: String,
+    pub label: String,
+}
+
+/// Varias llamadas que fallan por lo mismo.
+#[derive(Serialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct Cause {
+    pub text: String,
+    pub level: Level,
+    pub calls: Vec<u32>,
+}
+
+/// Qué se oye en un trozo de la llamada.
+#[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub enum BandKind {
+    Sonido,
+    /// Se oye algo, pero no llega a ser voz.
+    Bajo,
+    Silencio,
+    /// Ruido de confort: calla para ahorrar red.
+    Confort,
+    /// Llega, pero va cifrado o en otro códec.
+    SinOir,
+    Corte,
+    Espera,
+}
+
+#[derive(Serialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct Band {
+    pub kind: BandKind,
+    pub from: f64,
+    pub to: f64,
+}
+
+/// El audio de la llamada contestada, lado a lado y con la misma escala de
+/// tiempo, en segundos desde el primer mensaje.
+#[derive(Serialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct Bands {
+    pub from: f64,
+    pub to: f64,
+    pub caller: Vec<Band>,
+    pub callee: Vec<Band>,
 }
 
 /// Qué probar desde `from`, el equipo que mandó el mensaje.
@@ -60,6 +147,34 @@ pub struct Probe {
     pub split: bool,
 }
 
+#[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub enum Kind {
+    Llamada,
+    Register,
+    Options,
+    /// SUBSCRIBE y NOTIFY.
+    Suscripcion,
+    Otros,
+}
+
+/// Las cuentas de los INVITE: `initial` tiene que ser `calls` más `unreadable`.
+#[derive(Serialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(test, derive(ts_rs::TS), ts(export))]
+pub struct Invites {
+    /// INVITE que abren una llamada, sin contar los repetidos.
+    pub initial: u32,
+    pub calls: u32,
+    /// INVITE que no se han podido leer.
+    pub unreadable: u32,
+    /// Vueltas a llamar con la contraseña u otra oferta: son la misma llamada.
+    pub retries: u32,
+    /// Llamadas cuyo INVITE es anterior a la captura.
+    pub late: u32,
+}
+
 #[derive(Serialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 #[cfg_attr(test, derive(ts_rs::TS), ts(export))]
@@ -67,6 +182,10 @@ pub struct CallRow {
     pub index: u32,
     /// Lleva INVITE; si no, es un registro, un sondeo…
     pub call: bool,
+    pub kind: Kind,
+    /// Peticiones que lleva y cuántas fallaron; solo si no es una llamada.
+    pub times: u32,
+    pub failed: u32,
     pub method: String,
     pub call_id: String,
     pub from: String,
@@ -76,6 +195,9 @@ pub struct CallRow {
     pub start: f64,
     /// Segundos hablados, si se contestó y se ve el final.
     pub talk: Option<f64>,
+    pub outcome: CallOutcome,
+    /// La respuesta SIP que lo dice, si fue un error.
+    pub code: Option<u16>,
     pub state: String,
     pub verdict: Verdict,
     /// El diagnóstico principal en una línea.
@@ -92,7 +214,10 @@ pub struct TraceSummary {
     pub seconds: f64,
     pub sip_messages: u32,
     pub rtp_streams: u32,
+    pub invites: Invites,
     pub warnings: Vec<Finding>,
+    /// Lo que se repite en varias llamadas.
+    pub causes: Vec<Cause>,
     pub calls: Vec<CallRow>,
 }
 
@@ -121,7 +246,10 @@ pub struct FlowMessage {
     /// Audio que anuncia: dirección, códecs y sentido.
     pub sdp: String,
     pub kind: String,
+    /// Lo repite quien lo manda.
     pub repeated: bool,
+    /// Lo vio dos veces la captura: no salió dos veces.
+    pub copy: bool,
 }
 
 #[derive(Serialize, Debug, Clone)]
@@ -185,6 +313,7 @@ pub struct CallDetail {
     /// Mensajes que no se mandan por ser demasiados.
     pub more: u32,
     pub streams: Vec<StreamRow>,
+    pub bands: Option<Bands>,
     /// Tramos en retención, en segundos desde el primer mensaje.
     pub holds: Vec<(f64, f64)>,
     pub findings: Vec<Finding>,
