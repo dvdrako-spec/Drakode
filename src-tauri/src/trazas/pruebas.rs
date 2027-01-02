@@ -4,6 +4,7 @@ use super::{analyze_reader, captura::Reader, Fallo, Query, Trace};
 use std::io::Write;
 use std::sync::atomic::AtomicBool;
 
+mod reparto;
 mod resultado;
 
 fn read(b: Vec<u8>) -> Result<Trace, Fallo> {

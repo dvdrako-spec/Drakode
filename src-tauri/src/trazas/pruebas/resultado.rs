@@ -311,3 +311,78 @@ fn fax_is_not_a_failure() {
     is(&t, "Contestada", NoConcluyente, &["FALTA_POR_VER?"]);
     assert!(detail(&t, "x").findings[0].explanation.contains("T.38"));
 }
+
+// ---------- lo que se enseña ----------
+
+fn absent(t: &Trace, id: &str) -> (u32, String, String) {
+    let a = detail(t, id).findings[0].absent.clone().unwrap();
+    (a.after, a.src, a.label)
+}
+
+#[test]
+fn what_should_be_there() {
+    let t = run(|c| no_ack(c, T0, "x", 7, None, None));
+    assert_eq!(absent(&t, "x"), (3, PHONE.into(), "Aquí falta el ACK".into()));
+    assert!((detail(&t, "x").findings[0].at.unwrap() - 1.0).abs() < 0.01);
+    // El ACK se ve: no se dibuja como si faltara.
+    let t = run(|c| no_ack(c, T0, "x", 6, Some(1.02), None));
+    assert!(detail(&t, "x").findings[0].absent.is_none());
+    let t = run(|c| unanswered(c, T0, "x", 5));
+    assert_eq!(absent(&t, "x"), (5, PBX.into(), "Aquí falta la respuesta".into()));
+    assert_eq!(detail(&t, "x").findings[0].at, Some(0.0));
+    let t = run(|c| call(c, T0, &Talk { bye: false, ..talk("x") }));
+    assert_eq!(absent(&t, "x"), (5, String::new(), "No se ve el final de la llamada (BYE)".into()));
+}
+
+fn bands(t: &Trace) -> [Vec<(BandKind, f64, f64)>; 2] {
+    let b = detail(t, "x").bands.unwrap();
+    [b.caller, b.callee].map(|v| v.iter().map(|b| (b.kind, (b.from * 2.0).round() / 2.0, (b.to * 2.0).round() / 2.0)).collect())
+}
+
+#[test]
+fn audio_bands() {
+    use BandKind::*;
+    let t = run(|c| call(c, T0, &Talk { secs: 20.0, up: Some(Voice { burst: (250, 400), ..VOICE }), down: Some(MUTE), ..talk("x") }));
+    let [a, b] = bands(&t);
+    assert_eq!(a, [(Sonido, 1.0, 6.0), (Corte, 6.0, 9.0), (Sonido, 9.0, 21.0)]);
+    assert_eq!(b, [(Silencio, 1.0, 21.0)]);
+    // En espera no es un corte; que no llegue nada, sí.
+    let t = run(|c| {
+        call(c, T0, &Talk { secs: 16.0, hold: Some(4.0), down: Some(Voice { stop: 4.0, ..VOICE }), ..talk("x") });
+        hold(c, T0 + 11.0, "x", 3, "sendrecv", "sendrecv");
+    });
+    let [a, b] = bands(&t);
+    assert_eq!(a, [(Sonido, 1.0, 17.0)]);
+    assert_eq!(b, [(Sonido, 1.0, 5.0), (Espera, 5.0, 11.0), (Corte, 11.0, 17.0)]);
+    let t = run(|c| call(c, T0, &Talk { srtp: true, down: None, ..talk("x") }));
+    let [a, b] = bands(&t);
+    assert_eq!((a[0].0, b), (SinOir, vec![(Corte, 1.0, 9.0)]));
+    // Sin contestar o sin audio en la captura no hay nada que enseñar.
+    assert!(detail(&run(|c| failed(c, T0, "x", "486 Busy Here")), "x").bands.is_none());
+    assert!(detail(&run(|c| call(c, T0, &Talk { up: None, down: None, ..talk("x") })), "x").bands.is_none());
+}
+
+#[test]
+fn the_same_failure_is_said_once() {
+    let t = run(|c| {
+        for (i, id) in ["a", "b", "d"].into_iter().enumerate() {
+            failed(c, T0 + i as f64, id, "503 Service Unavailable");
+        }
+        failed(c, T0 + 10.0, "e", "404 Not Found");
+        register(c, T0 + 11.0, "f", "403 Forbidden");
+        register(c, T0 + 12.0, "g", "403 Forbidden");
+    });
+    let c: Vec<_> = t.summary.causes.iter().map(|c| (c.text.as_str(), c.calls.as_slice())).collect();
+    assert_eq!(c, [("3 llamadas con 503 desde 10.20.0.2", [0, 1, 2].as_slice())]);
+}
+
+#[test]
+fn copies_are_not_repetitions() {
+    let t = run(|c| {
+        failed(c, T0, "x", "486 Busy Here");
+        let copy: Vec<_> = c.frames.iter().map(|(t, f)| (t + 0.0002, f.clone())).collect();
+        c.frames.extend(copy);
+    });
+    let m = detail(&t, "x").messages;
+    assert_eq!((m.iter().filter(|m| m.copy).count(), m.iter().filter(|m| m.repeated).count()), (4, 0));
+}

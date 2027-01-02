@@ -2,12 +2,13 @@
 //! eso lo hacen las reglas, que solo miran lo que se reconstruye aquí.
 
 use super::captura::Reader;
-use super::red::{Packet, Stats, L4};
+use super::red::{Orphan, Packet, Stats, L4};
 use super::rtp::{self, Load, Stream};
 use super::sip::{self, Audio, Sip};
 use super::tcp::Tcp;
 use super::tipos::*;
 use std::collections::{HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::net::{IpAddr, SocketAddr};
 
 /// Topes de memoria: lo que pase de aquí se cuenta y se avisa.
@@ -56,6 +57,8 @@ pub struct Capture {
     pub last: f64,
     pub cut: bool,
     pub corrupt: u64,
+    /// INVITE que no se han podido leer, y en qué paquete va cada uno.
+    pub unreadable: HashMap<u64, u32>,
     pub dropped: u64,
     /// Se llegó a un tope y hay algo sin analizar.
     pub limited: bool,
@@ -131,7 +134,7 @@ impl Builder {
                     return;
                 }
                 for m in self.tcp.push(p.src, p.dst, seq, syn, &p.data, p.frame, p.ts) {
-                    self.sip(Came { ts: m.ts, frames: m.frames, src: p.src, dst: p.dst, tcp: true, whole: None, cut: false }, &m.data);
+                    self.sip(Came { ts: m.ts, frames: m.frames, src: p.src, dst: p.dst, tcp: true, whole: None, cut: m.cut }, &m.data);
                 }
                 return;
             }
@@ -216,10 +219,16 @@ impl Builder {
     fn sip(&mut self, came: Came, data: &[u8]) {
         let Some(sip) = sip::parse(data) else {
             self.cap.corrupt += 1;
+            if data.starts_with(b"INVITE ") {
+                self.unreadable(&(came.src, came.dst, data), &came);
+            }
             return;
         };
         if self.cap.msgs.len() >= MAX_MSGS || self.raw >= MAX_RAW {
             self.cap.limited = true;
+            if sip.is_request() && sip.method == "INVITE" && sip.to.tag.is_empty() {
+                self.unreadable(&(&sip.call_id, &sip.from.tag, sip.cseq), &came);
+            }
             return;
         }
         for a in sip.sdp.iter().flat_map(|s| &s.audio) {
@@ -233,7 +242,38 @@ impl Builder {
         self.cap.msgs.push(Msg { ts, frames, src, dst, tcp, whole, cut, sip, raw });
     }
 
-    pub fn finish(mut self, rd: &Reader, stats: Stats) -> Capture {
+    /// El mismo INVITE repetido cuenta una vez.
+    fn unreadable(&mut self, what: &impl Hash, came: &Came) {
+        let mut h = DefaultHasher::new();
+        what.hash(&mut h);
+        if self.cap.unreadable.len() < MAX_PAIRS {
+            self.cap.unreadable.entry(h.finish()).or_insert(came.frames.last().copied().unwrap_or(0));
+        }
+    }
+
+    /// Mensajes de los que solo llegó el principio. Sirven si no está el entero.
+    fn halves(&mut self, orphans: Vec<Orphan>) {
+        let mut all: Vec<(Came, Vec<u8>)> = Vec::new();
+        for o in orphans {
+            all.push((Came { ts: o.ts, frames: vec![o.frame], src: o.src, dst: o.dst, tcp: false, whole: None, cut: true }, o.data));
+        }
+        for (src, dst, m) in self.tcp.rest() {
+            all.push((Came { ts: m.ts, frames: m.frames, src, dst, tcp: true, whole: None, cut: true }, m.data));
+        }
+        if all.is_empty() {
+            return;
+        }
+        let key = |src: SocketAddr, dst: SocketAddr, s: &Sip| (src, dst, s.call_id.clone(), s.cseq, s.method.clone(), s.code());
+        let whole: HashSet<_> = self.cap.msgs.iter().map(|m| key(m.src, m.dst, &m.sip)).collect();
+        for (came, data) in all {
+            if !sip::parse(&data).is_some_and(|s| whole.contains(&key(came.src, came.dst, &s))) {
+                self.sip(came, &data);
+            }
+        }
+    }
+
+    pub fn finish(mut self, rd: &Reader, stats: Stats, orphans: Vec<Orphan>) -> Capture {
+        self.halves(orphans);
         self.cap.cut = rd.cut;
         self.cap.corrupt += rd.corrupt + stats.bad;
         self.cap.dropped = rd.dropped;
@@ -495,18 +535,7 @@ pub fn aside(codec: &str) -> bool {
 }
 
 pub fn calls(cap: &Capture) -> Vec<Call> {
-    let mut order: Vec<Vec<usize>> = Vec::new();
-    let mut seen: HashMap<&str, usize> = HashMap::new();
-    for (i, m) in cap.msgs.iter().enumerate() {
-        let at = *seen.entry(&m.sip.call_id).or_insert_with(|| {
-            order.push(Vec::new());
-            order.len() - 1
-        });
-        if let Some(v) = order.get_mut(at) {
-            v.push(i);
-        }
-    }
-    let mut out: Vec<Call> = order.into_iter().map(|m| build(cap, m)).collect();
+    let mut out: Vec<Call> = super::reparto::split(cap).into_iter().map(|m| build(cap, m)).collect();
     link(cap, &mut out);
     legs(cap, &mut out);
     out
@@ -992,6 +1021,39 @@ fn verdict(c: &Call, o: CallOutcome, f: &[Finding]) -> Verdict {
     }
 }
 
+fn kind(c: &Call) -> Kind {
+    match c.tx().map(|t| t.method.as_str()) {
+        _ if c.is_call => Kind::Llamada,
+        Some("REGISTER") => Kind::Register,
+        Some("OPTIONS") => Kind::Options,
+        Some("SUBSCRIBE" | "NOTIFY") => Kind::Suscripcion,
+        _ => Kind::Otros,
+    }
+}
+
+/// Cuántas peticiones lleva lo que no es una llamada, y cuántas fallaron. Pedir
+/// la contraseña es un paso de la misma petición.
+fn rounds(cap: &Capture, c: &Call) -> (u32, u32) {
+    let (mut all, mut bad) = (0, 0);
+    let mut seen: HashSet<(&str, u32)> = HashSet::new();
+    let last_cseq = c.txs.iter().map(|t| t.cseq).max().unwrap_or(0);
+    for t in &c.txs {
+        let end = last_final(cap, c, t).map(|x| x.0);
+        if (matches!(end, Some(401 | 407)) && t.cseq < last_cseq) || !seen.insert((&t.method, t.cseq)) {
+            continue;
+        }
+        all += 1;
+        let fresh = t.reqs.last().and_then(|r| c.msg(cap, *r)).is_some_and(|m| cap.last - m.ts < 1.0);
+        bad += u32::from(match end {
+            Some(408 | 500..=599) => true,
+            // Un sondeo contestado, aunque sea con un error, demuestra que hay alguien.
+            Some(x) => x >= 400 && t.method != "OPTIONS",
+            None => !fresh && !c.one_sided,
+        });
+    }
+    (all, bad)
+}
+
 pub fn row(cap: &Capture, c: &Call, f: &[Finding], index: u32) -> CallRow {
     let first = c.tx().and_then(|t| t.reqs.first().or(t.resps.first())).and_then(|i| c.msg(cap, *i));
     let (outcome, code) = outcome(cap, c);
@@ -1003,9 +1065,13 @@ pub fn row(cap: &Capture, c: &Call, f: &[Finding], index: u32) -> CallRow {
             ips.push(ip);
         }
     }
+    let (times, failed) = if c.is_call { (1, 0) } else { rounds(cap, c) };
     CallRow {
         index,
         call: c.is_call,
+        kind: kind(c),
+        times,
+        failed,
         method: c.tx().map(|t| t.method.clone()).unwrap_or_default(),
         call_id: first.map(|m| m.sip.call_id.clone()).unwrap_or_default(),
         from: first.map(|m| party_name(&m.sip.from)).unwrap_or_default(),
@@ -1106,7 +1172,8 @@ pub fn detail(cap: &Capture, calls: &[Call], c: &Call, f: &[Finding], index: u32
             label: m.sip.label(),
             sdp: sdp_line(m),
             kind: kind.into(),
-            repeated: c.copies.contains(&i) || c.again.contains(&i),
+            repeated: c.again.contains(&i),
+            copy: c.copies.contains(&i),
         });
     }
     let streams = c.streams.iter().filter_map(|(n, side)| Some((cap.streams.get(*n)?, side))).take(200).map(|(s, side)| stream_row(cap, c, s, *side)).collect();
@@ -1116,6 +1183,7 @@ pub fn detail(cap: &Capture, calls: &[Call], c: &Call, f: &[Finding], index: u32
         messages,
         more: c.msgs.len().saturating_sub(MAX_SENT) as u32,
         streams,
+        bands: super::bandas::bands(cap, c),
         holds: c.holds(cap).into_iter().take(500).map(|(a, b)| (a - t0, b - t0)).collect(),
         findings: f.to_vec(),
         checks: super::reglas::checks(cap, c, f),

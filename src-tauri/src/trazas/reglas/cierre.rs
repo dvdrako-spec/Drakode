@@ -57,6 +57,7 @@ pub fn cancelled(n: &mut New) {
     }
     let proof = [&[first][..], &trying, &[at]].concat();
     n.add(f, &proof, &frames);
+    n.absent(trying.last().copied().unwrap_or(first), Some((y, inv.src.ip())), "el aviso de que suena (180)");
 }
 
 /// Empezó a sonar y no se ve que nadie conteste, cancele ni rechace.
@@ -77,6 +78,7 @@ pub fn rings_forever(n: &mut New) {
         false,
     );
     n.add(f, &proof, &[]);
+    n.absent(proof.iter().max().copied().unwrap_or(0), None, "el final: contestar, cancelar o rechazar");
 }
 
 // ---------- el final ----------
@@ -145,6 +147,8 @@ pub fn left_open(n: &mut New) {
         // Tampoco se vio el ACK: estos mensajes pueden ir por otro camino.
         n.unsure("AUDIO_SE_CORTA", title, format!("{text} Tampoco se ve el ACK, así que el final pudo ir por otro camino."), &check, &ok, &frames);
     }
+    n.moment(end);
+    n.absent(c.msgs.len().saturating_sub(1), None, "el final de la llamada (BYE)");
 }
 
 // ---------- el audio ----------
@@ -186,6 +190,9 @@ pub fn mute(n: &mut New) {
         level == Level::Problema,
     );
     n.add(f, &[], &frames);
+    if let Some((from, _)) = c.answer {
+        n.moment(from);
+    }
 }
 
 /// Llega un códec que quien lo recibe no ha anunciado.
@@ -338,4 +345,11 @@ pub fn unproven(n: &mut New) {
     let list: Vec<String> = lacks.iter().map(|l| format!("\n· {l}")).collect();
     let text = format!("No se ve ningún fallo, pero la captura no demuestra que fuera bien. Falta por ver:{}", list.concat());
     n.unsure("FALTA_POR_VER", &title, text, &check, &at, &[]);
+    let end = c.msgs.len().saturating_sub(1);
+    match c.answer.and_then(|a| Some((a.1, c.msg(cap, a.1)?))) {
+        Some((ok, m)) if !c.acked(cap) => n.absent(ok, Some((m.dst.ip(), m.src.ip())), "el ACK"),
+        Some(_) if c.bye.is_none() => n.absent(end, None, "el final de la llamada (BYE)"),
+        None if !c.late => n.absent(end, None, "cómo acabó"),
+        _ => {}
+    }
 }
