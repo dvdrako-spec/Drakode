@@ -35,6 +35,11 @@ function showTip(target: HTMLElement) {
   left = Math.max(8, Math.min(left, window.innerWidth - tr.width - 8));
   let top = r.bottom + 6;
   if (top + tr.height > window.innerHeight - 8) top = r.top - tr.height - 6;
+  // En la barra de paneles, al lado: debajo taparía el siguiente.
+  if (target.classList.contains("act")) {
+    left = r.right + 8;
+    top = Math.max(8, Math.min(r.top + r.height / 2 - tr.height / 2, window.innerHeight - tr.height - 8));
+  }
   tipEl.style.left = `${left}px`;
   tipEl.style.top = `${top}px`;
 }

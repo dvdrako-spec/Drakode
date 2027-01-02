@@ -55,39 +55,25 @@ function naming(bar: HTMLElement, which: "full" | "short") {
 
 const over = (bar: HTMLElement) => bar.scrollWidth - bar.clientWidth;
 
-/**
- * Ajusta una barra a su sitio, midiendo siempre desde los nombres enteros. Si en
- * la de título no caben, lo primero que se quita es «usuario@ip» de la sesión
- * (sigue al pasar el ratón por su pestaña).
- */
+/** Ajusta una barra a su sitio, midiendo siempre desde los nombres enteros. */
 export function fitTabs(bar: HTMLElement) {
   if (!bar.isConnected) return;
-  const title = bar.closest(".titlebar");
-  const bars = title ? [...title.querySelectorAll<HTMLElement>(".tabbar")] : [bar];
-  const at = bars.map((b) => b.scrollLeft);
-  title?.classList.remove("crowded");
-  for (const b of bars) {
-    b.classList.remove("tight");
-    naming(b, "full");
-  }
-  if (bars.some((b) => over(b) > 1)) title?.classList.add("crowded");
-  for (const b of bars) if (over(b) > 1) naming(b, "short");
-  // Primero se miden todas y luego se recortan: comparten el sitio.
-  const caps = bars.map((b) => {
-    const extra = over(b);
-    if (extra <= 1) return null;
-    const widths = [...b.querySelectorAll<HTMLElement>(".tab:not(.active)")].map((t) => t.getBoundingClientRect().width);
-    return capFor(widths, widths.reduce((x, y) => x + y, 0) - extra);
-  });
-  bars.forEach((b, i) => {
-    if (caps[i] !== null) {
-      b.style.setProperty("--tab-cap", `${caps[i]}px`);
-      b.classList.add("tight");
+  const at = bar.scrollLeft;
+  bar.classList.remove("tight");
+  naming(bar, "full");
+  if (over(bar) > 1) naming(bar, "short");
+  const extra = over(bar);
+  if (extra > 1) {
+    const widths = [...bar.querySelectorAll<HTMLElement>(".tab:not(.active)")].map((t) => t.getBoundingClientRect().width);
+    const cap = capFor(widths, widths.reduce((x, y) => x + y, 0) - extra);
+    if (cap !== null) {
+      bar.style.setProperty("--tab-cap", `${cap}px`);
+      bar.classList.add("tight");
     }
-    if (b.scrollLeft !== at[i]) b.scrollLeft = at[i];
-    // Si ha cambiado el sitio, la activa no se puede quedar fuera.
-    const w = String(b.clientWidth);
-    if (b.dataset.w !== w) b.querySelector(".tab.active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
-    b.dataset.w = w;
-  });
+  }
+  if (bar.scrollLeft !== at) bar.scrollLeft = at;
+  // Si ha cambiado el sitio, la activa no se puede quedar fuera.
+  const w = String(bar.clientWidth);
+  if (bar.dataset.w !== w) bar.querySelector(".tab.active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  bar.dataset.w = w;
 }

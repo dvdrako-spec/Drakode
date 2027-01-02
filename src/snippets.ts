@@ -11,7 +11,7 @@ import { app } from "./app";
 import { settings, update } from "./settings";
 import { SidePanel } from "./sidebar";
 import { plainHoles } from "./termhelp";
-import { sideHead } from "./sidehead";
+import { nada, secBusca, secCabeza, secMas } from "./sidehead";
 import { confirm, contextMenu, prompt, toast } from "./ui";
 import { basename, clear, errMsg, h, joinLocal } from "./util";
 import type { TerminalTab } from "./terminal";
@@ -165,10 +165,11 @@ export class SnippetsPanel implements SidePanel {
   constructor() {
     this.filter = h("input.side-filter", { placeholder: "Buscar fragmento", "aria-label": "Buscar fragmento", style: { display: "" } }) as HTMLInputElement;
     this.filter.addEventListener("input", () => this.render());
-    this.list = h("nav.tree", { "aria-label": "Fragmentos" });
-    this.el = h("div.side-pane", null,
-      h("div.side-top", null, sideHead(this.filter, "Guardar o crear fragmentos", (x, y) => this.moreMenu(x, y))),
-      this.list);
+    this.list = h("nav.sec-lista", { "aria-label": "Fragmentos" });
+    this.el = h("section.side-pane.seccion", { "aria-label": "Fragmentos" },
+      secCabeza("Fragmentos", secMas("Guardar o crear fragmentos", "Nuevo", (x, y) => this.moreMenu(x, y))),
+      h("p.sec-frase", null, "Con un clic se escriben en la terminal que tengas delante, sin ejecutarse hasta que pulses Intro. Sin terminal, van al editor."),
+      secBusca(this.filter), this.list);
   }
 
   private moreMenu(x: number, y: number) {
@@ -232,9 +233,10 @@ export class SnippetsPanel implements SidePanel {
       groups.get(s.group)!.push(s);
     }
     for (const [g, list] of groups) {
-      if (g) this.list.appendChild(h("div.side-section", null, g));
+      if (g) this.list.appendChild(h("div.grupo", null, g));
       for (const s of list) {
-        this.list.appendChild(h("div.node.snip", {
+        this.list.appendChild(h("button.fragmento", {
+          type: "button",
           title: s.path,
           onclick: () => insertSnippet(s.path),
           oncontextmenu: (e: MouseEvent) => {
@@ -251,10 +253,10 @@ export class SnippetsPanel implements SidePanel {
               } },
             ]);
           },
-        }, h("span.label", null, s.name), s.first ? h("code", null, s.first) : null));
+        }, h("span.fragmento-nombre", null, s.name), h("span.fragmento-pon", { "aria-hidden": "true" }, "Escribir"), s.first ? h("code", null, s.first) : null));
       }
     }
-    if (!this.list.childElementCount) this.list.appendChild(h("div.side-note", null, q ? "Sin coincidencias" : "No hay fragmentos"));
+    if (!this.list.childElementCount) this.list.appendChild(q ? nada("Ningún fragmento coincide", "Prueba con otra palabra o crea uno nuevo.") : nada("No hay fragmentos", "Selecciona un comando en la terminal y guárdalo desde «Nuevo»."));
   }
 
   private openFolder() {

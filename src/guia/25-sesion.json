@@ -1,0 +1,45 @@
+{
+  "titulo": "Clientes, pestañas y sesión",
+  "intro": "Ten a mano dos clientes con un equipo SSH cada uno.",
+  "pruebas": [
+    {
+      "titulo": "Cambiar de cliente no corta ninguna sesión",
+      "pasos": ["Abre un equipo de dos clientes distintos: arriba aparece una ficha por cliente.", "Deja un comando largo corriendo en uno y pulsa la ficha del otro.", "Solo se ven las pestañas del cliente elegido. Al volver, el comando ha seguido y estás en la misma pestaña."],
+      "sifalla": "Apunta qué sesión se cortó y qué decía la barra de abajo."
+    },
+    {
+      "titulo": "Siempre se sabe en qué equipo estás",
+      "pasos": ["Cambia varias veces de cliente y de pestaña.", "El cliente de arriba, el equipo marcado en el árbol y la barra de abajo tienen que decir lo mismo."],
+      "sifalla": "Es lo más importante de esta versión: haz una captura."
+    },
+    {
+      "titulo": "Saltar entre SSH, Windows, Web y SQL del mismo equipo",
+      "pasos": ["Con un equipo de varios accesos abierto, usa los botones a la derecha de sus pestañas.", "Si ese acceso ya estaba abierto, va a su pestaña en vez de abrir otra."]
+    },
+    {
+      "titulo": "«Este PC»",
+      "pasos": ["Abre un archivo tuyo y una terminal PowerShell: van juntos en «Este PC», aparte de los clientes."]
+    },
+    {
+      "titulo": "Inicio y Ajustes sin perder el sitio",
+      "pasos": ["Pulsa la casa de arriba y vuelve al cliente: todo sigue abierto.", "Abre Ajustes y pulsa «Volver a…»: regresas a lo que tenías."]
+    },
+    {
+      "titulo": "Cerrar un cliente entero",
+      "pasos": ["Pulsa su ficha con la rueda del ratón, o con el botón derecho.", "Pregunta antes si hay sesiones conectadas. Las pestañas fijadas se quedan."]
+    },
+    {
+      "titulo": "Dos sesiones a la vez",
+      "pasos": ["Arrastra una pestaña a un lado de la sesión.", "Cada lado dice de qué cliente es. Al pulsar en uno, la cabecera y la barra de abajo cambian a ese."],
+      "sifalla": "Apunta si eran del mismo cliente o de dos."
+    },
+    {
+      "titulo": "Otra ventana y vuelta",
+      "pasos": ["Saca una sesión SSH a otra ventana con «Más acciones» y devuélvela.", "No se corta ni pide la contraseña otra vez."]
+    },
+    {
+      "titulo": "Solo la sesión",
+      "pasos": ["Pulsa F11: queda la sesión sola, con el nombre del cliente. Esc o F11 para volver."]
+    }
+  ]
+}

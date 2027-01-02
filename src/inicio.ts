@@ -5,7 +5,8 @@ import { app } from "./app";
 import { commands } from "./commands";
 import { lastUsed, whenText } from "./connstate";
 import { connKind } from "./conntype";
-import { autoColor, clientColor, inkOn, stripClient } from "./group";
+import { clientTone, inkOn } from "./clientcolor";
+import { autoColor, clientColor, stripClient } from "./group";
 import { I } from "./icons";
 import { leds } from "./leds";
 import { logoSvg } from "./logo";
@@ -66,7 +67,7 @@ export async function renderHome() {
   }
   clients.append(h("h2", null, "Clientes"), h("div.hm-clients", null, ...shown.map(([name, l]) => {
     const color = clientColor(l[0]) || autoColor(name);
-    return h("button.hm-client", { style: { "--gc": color, "--gi": inkOn(color) }, onclick: () => import("./clientpage").then((m) => m.openClientPage(name)) },
+    return h("button.hm-client", { style: { "--gc": clientTone(color), "--gi": inkOn(color) }, onclick: () => import("./clientpage").then((m) => m.openClientPage(name)) },
       h("span.hm-mono", null, initials(name)),
       h("span.hm-name", null, h("b", null, displayName(name)), leds(l.length, l.filter((c) => live.has(c.id) || app.remote.connected.has(c.id)).length, "always")));
   })));

@@ -1,4 +1,4 @@
-// 2.9: la letra de la terminal, la misma que --font-mono en styles.css. Se pide
-// al arrancar: si la primera terminal se abre sin ella, mide mal las columnas.
-export const MONO = '"Atkinson Hyperlegible Mono Variable", "Cascadia Mono", Consolas, monospace';
-document.fonts?.load(`15px ${MONO}`).catch(() => {});
+// La letra de la terminal, la misma que --letra-mono en tokens.css. Se piden los
+// dos pesos al arrancar: si la primera terminal se abre sin ella, mide mal las columnas.
+export const MONO = '"Cascadia Mono", Consolas, monospace';
+for (const w of [400, 600]) document.fonts?.load(`${w} 15px ${MONO}`).catch(() => {});

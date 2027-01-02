@@ -130,7 +130,7 @@ async function applyDemo() {
   }));
   app.ws.groups.forEach((g) => g.renderTabs());
   app.sidebar.connsChanged();
-  if (app.ws.isEmpty()) import("./inicio").then((m) => m.renderClosed());
+  if (app.ws.atHome()) import("./inicio").then((m) => m.renderClosed());
 }
 
 /** En estas pestañas lo que se ve es lo del equipo: no se puede cambiar. */

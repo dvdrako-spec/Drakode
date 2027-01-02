@@ -1,7 +1,10 @@
 // 2.7: la lista de pestañas (el número junto al «+»): buscar, ir a una, cerrar
 // una o un grupo entero, cerrar las demás y reabrir la última cerrada.
 import { app } from "./app";
-import { autoColor, clientColor, foldAll, isFolded, stripClient, toggleFold } from "./group";
+import { tirasAbiertas } from "./clientes";
+import { esCliente, nombreTira } from "./delante";
+import { stripClient } from "./group";
+import { tonoCliente } from "./ficha";
 import { norm } from "./connsearch";
 import { I } from "./icons";
 import { displayName } from "./names";
@@ -11,23 +14,15 @@ import { clear, dirname, h, svg } from "./util";
 
 interface Section { name: string; client: string; file: boolean; tabs: Tab[] }
 
+/** Un apartado por cliente, en el orden de la cabecera, y al final lo que no es de ninguno. */
 function sections(): Section[] {
-  const all = app.ws.allTabs();
-  const by = new Map<string, Tab[]>();
-  for (const t of all) {
-    const c = app.ws.clientOf(t);
-    if (c) by.set(c, [...(by.get(c) || []), t]);
-  }
-  const out: Section[] = [...by].filter(([, t]) => t.length > 1).map(([c, tabs]) => ({ name: displayName(c), client: c, file: false, tabs }));
-  const rest = all.filter((t) => !out.some((s) => s.tabs.includes(t)));
-  const live = rest.filter((t) => t.live() !== null);
-  const files = rest.filter((t) => t.live() === null);
-  if (live.length) out.push({ name: out.length ? "Otras sesiones" : "Sesiones", client: "", file: false, tabs: live });
-  if (files.length) out.push({ name: files.every((t) => t instanceof TextTab) ? "Archivos" : "Archivos y otras", client: "", file: true, tabs: files });
+  const out: Section[] = tirasAbiertas().map((x) => ({ name: nombreTira(x), client: esCliente(x) ? x : "", file: !esCliente(x), tabs: app.ws.ofLane(x) }));
+  const rest = app.ws.ofLane("");
+  if (rest.length) out.push({ name: "Drakode", client: "", file: true, tabs: rest });
   return out;
 }
 
-const nameOf = (t: Tab, client: string) => (t.tabConn() ? stripClient(displayName(t.title()), client) : t.title());
+const nameOf = (t: Tab, client: string) => (t.tabConn() ? stripClient(displayName(t.title()), displayName(client)) : t.title());
 const sideOf = (t: Tab) => (t instanceof TextTab ? (t.source.kind === "untitled" ? "sin guardar" : dirname(t.source.path)) : t.tabConn()?.host || t.subtitle() || "");
 
 export function openTabsList(anchor: HTMLElement) {
@@ -40,9 +35,7 @@ export function openTabsList(anchor: HTMLElement) {
   let picked: Tab | null = app.ws.active;
 
   const go = (t: Tab) => {
-    const c = app.ws.clientOf(t);
     closePopover();
-    if (c && isFolded(c)) toggleFold(c, app.ws, false);
     app.ws.activate(t);
   };
   /**
@@ -82,7 +75,7 @@ export function openTabsList(anchor: HTMLElement) {
       if (!tabs.length) continue;
       shown.push(...tabs);
       const can = tabs.filter((t) => !t.pinned);
-      const color = s.client ? clientColor(tabs[0].tabConn()) || autoColor(s.client) : "";
+      const color = s.client ? tonoCliente(s.client) : "";
       list.append(h("div.tl-head", null, color ? h("i", { style: { background: color } }) : null, h("b", null, s.name),
         can.length > 1 ? h("button", { type: "button", onclick: () => close(can) }, `Cerrar ${s.file ? "los" : "las"} ${can.length}`) : null));
       for (const t of tabs) {
@@ -101,14 +94,12 @@ export function openTabsList(anchor: HTMLElement) {
 
     const act = app.ws.active;
     const others = app.ws.allTabs().filter((t) => t !== act && !t.pinned);
-    const clients = sections().filter((s) => s.client);
-    const folded = clients.length > 0 && clients.every((s) => isFolded(s.client));
     const b = (label: string, on: boolean, run: () => void, key = "") => h("button.btn.small", { type: "button", disabled: !on, "data-tip": key ? label : null, "data-key": key || null, onclick: run }, label);
     clear(foot);
     foot.append(
       b("Cerrar las demás", others.length > 0, () => close(others)),
       b("Reabrir la cerrada", app.ws.closed.length > 0, () => { closePopover(); app.ws.reopenLast(); }, "Ctrl+Mayús+T"),
-      ...(clients.length ? [b(folded ? "Desplegar grupos" : "Plegar grupos", true, () => { foldAll(app.ws, !folded); draw(); }, "Ctrl+Mayús+G")] : []));
+    );
   };
 
   input.addEventListener("input", draw);

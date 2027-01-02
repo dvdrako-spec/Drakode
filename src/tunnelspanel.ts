@@ -1,6 +1,5 @@
-// 2.4: los túneles, en una página. Cada uno enseña su camino entero (este PC,
-// el equipo por el que pasa y el destino) y solo dice «Funciona» si el destino
-// contesta. El puerto de este PC lo elige Drakode: uno libre que no use nadie,
+// Panel de túneles. Cada uno enseña su camino entero (este PC, el equipo por el
+// que pasa y el destino) y solo dice «Funciona» si el destino contesta. El puerto de este PC lo elige Drakode: uno libre que no use nadie,
 // siempre el mismo para cada túnel. Se guardan en la conexión por la que pasan.
 import { api, Conn, Tunnel, TunnelState } from "./api";
 import { app } from "./app";
@@ -8,9 +7,12 @@ import { listen } from "@tauri-apps/api/event";
 import { writeClip } from "./clip";
 import { displayName } from "./names";
 import { clientName, shortName } from "./route";
-import { contextMenu, modal, toast } from "./ui";
-import { clear, errMsg, h } from "./util";
-import { CustomTab, StatusItem } from "./workspace";
+import { delante } from "./delante";
+import { fichaCliente } from "./ficha";
+import type { SidePanel } from "./sidebar";
+import { interruptor, nada, secBoton, secCabeza } from "./sidehead";
+import { contextMenu, MenuItem, modal, toast } from "./ui";
+import { clear, errMsg, h, svg } from "./util";
 import { I } from "./icons";
 
 const LOCAL = "127.0.0.1";
@@ -135,67 +137,55 @@ async function store(id: string, change: (l: Tunnel[]) => Tunnel[]): Promise<boo
   }
 }
 
-class TunnelsTab extends CustomTab {
-  type = "panel" as const;
-  el = h("div.tvpage");
-  private off: () => void;
+export class TunnelsPanel implements SidePanel {
+  el: HTMLElement;
+  private cuerpo = h("div.sec-lista");
   private timer = 0;
   private logs = new Set<string>();
+  /** Los que se están encendiendo o probando: el botón no se puede pulsar otra vez. */
+  private busy = new Map<string, string>();
   constructor() {
-    super();
-    this.off = onTunnels(() => this.render());
-  }
-  title() {
-    return "Túneles";
-  }
-  key() {
-    return "tunnels";
-  }
-  color() {
-    return "";
-  }
-  icon() {
-    return I.tunnel;
-  }
-  status(): StatusItem[] {
-    return [];
+    this.el = h("section.side-pane.seccion.tunnels-pane", { "aria-label": "Túneles" },
+      secCabeza("Túneles", secBoton(I.plus, "Nuevo túnel", "Crear un túnel", () => newTunnel())),
+      h("p.sec-frase", null, "Para abrir en este PC la web o el escritorio de un equipo al que solo se llega desde la red del cliente."),
+      this.cuerpo);
+    onTunnels(() => this.render());
+    document.addEventListener("drakode-tab", () => this.render());
+    document.addEventListener("drakode-conns", () => this.render());
   }
   onShow() {
     this.render();
     readTunnels();
     clearInterval(this.timer);
-    this.timer = window.setInterval(() => { if (!document.hidden) readTunnels(); }, 5000);
+    this.timer = window.setInterval(() => { if (!document.hidden && this.el.offsetParent) readTunnels(); }, 5000);
   }
   onHide() {
     clearInterval(this.timer);
   }
-  dispose() {
-    this.onHide();
-    this.off();
-  }
 
   render() {
     if (!this.el.isConnected) return;
-    const top = this.el.scrollTop;
+    const top = this.cuerpo.scrollTop;
     // El foco no se pierde al repintar cada pocos segundos.
     const f = (document.activeElement as HTMLElement | null)?.dataset?.k;
-    clear(this.el);
+    clear(this.cuerpo);
     const conns = app.remote.conns.filter((c) => c.tunnels?.length || states.has(c.id));
-    const clients = [...new Set(conns.map(clientName))].sort((a, b) => a.localeCompare(b, "es"));
-    this.el.append(h("header", null, h("h1", null, "Túneles"), h("button.tv-go", { onclick: () => newTunnel() }, "Nuevo túnel")));
-    if (!conns.length) this.el.append(h("p.tv-empty", null, "Un túnel abre en este PC algo que solo se ve desde la red del cliente: una web, un escritorio o un programa. Crea el primero y Drakode elige el puerto."));
+    // Los del cliente que se ve, los primeros.
+    const mio = delante().cliente;
+    const clients = [...new Set(conns.map(clientName))].sort((a, b) => Number(b === mio) - Number(a === mio) || a.localeCompare(b, "es"));
+    if (!conns.length) this.cuerpo.append(nada("No hay túneles", "Crea uno con «Nuevo túnel» y Drakode elige el puerto de este PC."));
     for (const cl of clients) {
       const mine = conns.filter((c) => clientName(c) === cl);
       const all = mine.flatMap((c) => c.tunnels || []);
       const up = mine.flatMap((c) => states.get(c.id) || []).filter((s) => s.ok).length;
-      this.el.append(h("section", null,
-        h("div.tv-client", null, h("h2", null, displayName(cl) || "Sin cliente"), h("span.grow"),
-          up < all.length ? h("button", { "data-k": `on${cl}`, onclick: () => clientTunnels(cl, true) }, "Encender todos") : null,
-          up ? h("button", { "data-k": `off${cl}`, onclick: () => clientTunnels(cl, false) }, "Apagar todos") : null),
-        ...mine.flatMap((c) => this.rows(c))));
+      const todos = (k: string, label: string, on: boolean) => h("button.enlace", { type: "button", "data-k": k + cl, onclick: () => clientTunnels(cl, on) }, label);
+      this.cuerpo.append(h("div.grupo", null, cl ? fichaCliente(cl) : null, h("span.grow", null, displayName(cl) || "Sin cliente"),
+        all.length > 1 && up < all.length ? todos("on", "Encender todos", true) : null,
+        all.length > 1 && up ? todos("off", "Apagar todos", false) : null),
+      ...mine.flatMap((c) => this.rows(c)));
     }
-    this.el.scrollTop = top;
-    if (f) [...this.el.querySelectorAll<HTMLElement>("[data-k]")].find((x) => x.dataset.k === f)?.focus({ preventScroll: true });
+    this.cuerpo.scrollTop = top;
+    if (f) [...this.cuerpo.querySelectorAll<HTMLElement>("[data-k]")].find((x) => x.dataset.k === f)?.focus({ preventScroll: true });
   }
 
   private rows(c: Conn): HTMLElement[] {
@@ -211,56 +201,68 @@ class TunnelsTab extends CustomTab {
     return [...saved.map((t) => this.row(c, t, st.find((s) => s.key === keyOf(t)), true)), ...loose.map((t) => this.row(c, t, st.find((s) => s.key === keyOf(t)), false))];
   }
 
+  private async mientras(id: string, label: string, fn: () => Promise<unknown>) {
+    if (this.busy.has(id)) return;
+    this.busy.set(id, label);
+    this.render();
+    try {
+      await fn();
+    } finally {
+      this.busy.delete(id);
+      this.render();
+    }
+  }
+
   private row(c: Conn, t: Tunnel, s: TunnelState | undefined, saved: boolean): HTMLElement {
     const id = `${c.id}|${keyOf(t)}`;
+    const name = titleOf(t, c);
     const on = !!s && (s.ok || s.health !== "port");
     const health = s ? s.health : "off";
     const bad = health === "dest" || health === "route" || health === "port";
     const port = s?.port || t.bindPort;
     const here = `${LOCAL}:${port || "automático"}`;
-    const pt = (name: string, sub: string, cls = "") => h(`div.pt${cls}`, null, h("i"), h("b", null, name), h("span", null, sub));
-    const viaBad = health === "route";
-    const dest = t.kind === "socks" ? pt("Red del cliente", "lo que pida cada programa") : pt(destName(t, c), `${t.host}:${t.port}`, health === "dest" || viaBad ? ".x" : health === "wait" ? ".w" : "");
-    const ends = t.kind === "remote"
-      ? [pt(shortName(c), `puerto ${port}`, viaBad ? ".x" : ""), pt("Este PC", "por donde pasa", ""), pt(t.host, `puerto ${t.port}`, health === "dest" ? ".x" : "")]
-      : [pt("Este PC", here), pt(shortName(c), displayName(clientName(c)) || c.host, viaBad ? ".x" : ""), dest];
-    const path = h("div.ruta", { "data-l1": viaBad ? "ko" : "ok", "data-l2": health === "ok" ? "ok" : bad ? "ko" : "wait" }, ...ends);
-    const btn = (label: string, fn: () => void, cls = "") => h(`button${cls}`, { "data-k": id + label, onclick: fn }, label);
-    const off = async () => {
+    const haciendo = this.busy.get(id);
+    const via = `${shortName(c)} (${c.host})`;
+    const busco = destName(t, c);
+    const meta = `${t.host}:${t.port}${t.kind === "local" && busco !== t.host ? ` (${busco})` : ""}`;
+    const camino: [string, string][] = t.kind === "remote"
+      ? [["Se abre en", `${via}, puerto ${port}`], ["Lleva a", `${meta}, desde este PC`]]
+      : [["En este PC", here], ["Lleva a", t.kind === "socks" ? "Toda la red del cliente (proxy SOCKS)" : meta], ["Pasa por", via]];
+    const uses = s?.active ? `, ${s.active} ${s.active === 1 ? "conexión" : "conexiones"} en uso` : "";
+    const estado = haciendo || (!s ? "Apagado" : health === "ok" ? `${STATE.ok}. Abierto ${since(s.secs)}${uses}` : STATE[health] || "");
+    const btn = (label: string, fn: () => void) => h("button.btn.small", { type: "button", "data-k": id + label, disabled: !!haciendo, onclick: fn }, label);
+    const apaga = () => this.mientras(id, "Apagando…", async () => {
       await api.tunnelStop(c.id, keyOf(t)).catch((e) => toast(errMsg(e), "error"));
       await readTunnels([c.id]);
-    };
-    const wait = async (b: HTMLElement, label: string, fn: () => Promise<unknown>) => {
-      b.setAttribute("disabled", "");
-      b.textContent = label;
-      await fn();
-      this.render();
-    };
-    const onBtn: HTMLElement = btn("Encender", () => wait(onBtn, "Encendiendo…", () => turnOn(c.id, t)));
-    const again: HTMLElement = btn("Probar otra vez", () => wait(again, "Probando…", async () => {
+    });
+    const enciende = () => this.mientras(id, "Encendiendo…", () => turnOn(c.id, t));
+    const again = () => this.mientras(id, "Probando…", async () => {
       if (health === "port" || health === "route") await turnOn(c.id, t);
       else await api.tunnelCheck(c.id, keyOf(t)).catch((e) => toast(errMsg(e), "error"));
       await readTunnels([c.id]);
-    }));
-    const uses = s?.active ? `, ${s.active} ${s.active === 1 ? "conexión" : "conexiones"} en uso` : "";
-    const text = !s ? (t.kind === "socks" ? `SOCKS en ${here}, por ${shortName(c)}` : t.kind === "remote" ? `De ${shortName(c)} a ${t.host}:${t.port}` : `${here} a ${t.host}:${t.port}, por ${shortName(c)}`)
-      : bad ? s.error || "No se llega al destino." : `Abierto ${since(s.secs)}${uses}`;
+    });
     const openIt = t.kind === "local" && health === "ok"
-      ? webPort(t.port) ? btn("Abrir web", () => openWeb(t, port)) : t.port === 3389 ? btn("Abrir escritorio", () => api.rdpOpen(LOCAL, port, "", titleOf(t, c), null, false).catch((e) => toast(errMsg(e), "error"))) : null : null;
-    const log = this.logs.has(id) && s?.log.length ? h("ol.tv-log", null, ...s.log.map((l) => h(`li${l.bad ? ".x" : ""}`, null, h("time", null, l.at), h("span", null, l.text)))) : null;
-    return h(`article.tv-row.${s ? (bad ? "bad" : health) : "off"}`, { "aria-label": titleOf(t, c) },
-      h("h3", null, titleOf(t, c)),
-      h("em", null, s ? STATE[health] || "" : "Apagado"),
-      s ? path : null,
-      h("p", null, text),
-      h("div.b", null,
-        !on ? onBtn : null, bad ? again : null, openIt,
+      ? webPort(t.port) ? btn("Abrir web", () => openWeb(t, port)) : t.port === 3389 ? btn("Abrir escritorio", () => api.rdpOpen(LOCAL, port, "", name, null, false).catch((e) => toast(errMsg(e), "error"))) : null : null;
+    const verLog = this.logs.has(id);
+    const mas: MenuItem[] = [{ title: true, label: name }];
+    if (s?.log.length) mas.push({ label: verLog ? "Ocultar registro" : "Ver registro", action: () => { verLog ? this.logs.delete(id) : this.logs.add(id); this.render(); } });
+    if (!c.shared) {
+      if (saved) mas.push({ label: "Cambiar…", action: () => newTunnel(c, t) }, { label: "Borrar", action: () => this.remove(c, t, on) });
+      else mas.push({ label: "Guardar en la conexión", action: async () => { if (await store(c.id, (l) => [...l, t])) toast("Guardado en la conexión"); this.render(); } });
+    }
+    const menu = (x: number, y: number) => { if (mas.length > 1) contextMenu(x, y, mas); };
+    const puntos: HTMLElement = h("button.icon-btn", { type: "button", "data-k": id + "mas", "aria-label": `Más de ${name}`, "aria-haspopup": "menu", onclick: () => { const r = puntos.getBoundingClientRect(); menu(r.left, r.bottom + 4); } }, svg(I.more));
+    const sw = interruptor(`Túnel ${name}`, on, on ? apaga : enciende) as HTMLButtonElement;
+    sw.disabled = !!haciendo;
+    sw.dataset.k = id + "sw";
+    const log = verLog && s?.log.length ? h("ol.tunel-log", null, ...s.log.map((l) => h(`li${l.bad ? ".x" : ""}`, null, h("time", null, l.at), h("span", null, l.text)))) : null;
+    return h(`article.tarjeta.tunel.${s ? (bad ? "bad" : health) : "off"}`, { "aria-label": name, oncontextmenu: (e: MouseEvent) => { e.preventDefault(); menu(e.clientX, e.clientY); } },
+      h("div.tarjeta-cabeza", null, h("strong", null, name), sw),
+      h("dl.camino", null, ...camino.flatMap(([a, b]) => [h("dt", null, a), h("dd", null, b)]), h("dt", null, "Estado"), h("dd.tunel-estado", null, estado)),
+      bad && !haciendo ? h("p.nota-mal", null, s?.error || "No se llega al destino.") : null,
+      h("div.tarjeta-pie", null, bad ? btn("Probar otra vez", again) : null, openIt,
         on && t.kind !== "remote" ? btn("Copiar dirección", () => writeClip(here).then((ok) => toast(ok ? `${here} copiado` : "No se pudo copiar", ok ? "info" : "error"))) : null,
-        saved && !c.shared ? btn("Cambiar", () => newTunnel(c, t)) : null,
-        !saved && !c.shared ? btn("Guardar", async () => { if (await store(c.id, (l) => [...l, t])) toast("Guardado en la conexión"); this.render(); }) : null,
-        s?.log.length ? btn(this.logs.has(id) ? "Ocultar registro" : "Ver registro", () => { this.logs.has(id) ? this.logs.delete(id) : this.logs.add(id); this.render(); }) : null,
-        on ? btn("Apagar", off) : null,
-        saved && !c.shared ? btn("Borrar", () => this.remove(c, t, on), ".del") : null),
+        h("span.grow"), mas.length > 1 ? puntos : null),
       log);
   }
 
@@ -388,11 +390,8 @@ function newTunnel(c?: Conn, old?: Tunnel) {
   setTimeout(() => (kind === "local" ? host : name).focus(), 0);
 }
 
-/** Abre la página de túneles; con una conexión que aún no tiene, además el formulario. */
-export function openTunnels(conn?: Conn) {
-  let t = app.ws.find("tunnels") as TunnelsTab | undefined;
-  if (t) app.ws.activate(t);
-  else app.ws.addTab((t = new TunnelsTab()));
-  t.render();
+/** Enseña el panel de túneles; con una conexión que aún no tiene, además el formulario. */
+export async function openTunnels(conn?: Conn) {
+  await app.sidebar.setView("tunnels");
   if (conn && !conn.shared && !(now(conn.id)?.tunnels || []).length && !states.has(conn.id)) newTunnel(conn);
 }

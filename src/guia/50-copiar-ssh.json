@@ -1,0 +1,21 @@
+{
+  "titulo": "Copiar con Claude Code por SSH",
+  "pruebas": [
+    {
+      "titulo": "Arrastrar copia el texto",
+      "pasos": [
+        "Conéctate por SSH a la máquina virtual y abre claude.",
+        "Arrastra con el ratón sobre un texto, sin Mayús. Tiene que salir «Copiado desde…» y pegarse bien en el Bloc de notas, con tildes y saltos de línea.",
+        "Haz lo mismo manteniendo Mayús: también copia, al soltar y sin aviso."
+      ],
+      "sifalla": "Apunta si sale el aviso de Drakode y qué mensaje enseña Claude Code al copiar."
+    },
+    {
+      "titulo": "Copiar sin nada seleccionado no borra lo copiado",
+      "pasos": [
+        "Copia un texto en otro programa.",
+        "Vuelve a la terminal y pulsa Ctrl+Mayús+C sin nada seleccionado. Lo que copiaste antes tiene que seguir ahí."
+      ]
+    }
+  ]
+}

@@ -59,7 +59,7 @@ const ssh = async (p) => {
   await p.waitForTimeout(150);
 };
 const menu = async (p, item) => {
-  await p.locator(".titlebar").getByRole("button", { name: "Menú", exact: true }).click();
+  await p.getByRole("button", { name: "Más acciones" }).click();
   if (item) await p.locator(".menu button", { hasText: item }).first().click();
 };
 const files = `
@@ -240,7 +240,7 @@ const tests = {
     await p.locator(".dialog").getByRole("button", { name: "Reiniciar" }).click();
     await p.locator(".toast", { hasText: "ha vuelto" }).waitFor({ timeout: 40000 });
     await p.waitForFunction(() => window.__calls.filter((x) => x[0] === "term_open").length === 2);
-    assert.equal(await p.locator(".titlebar .tab").count(), 1);
+    assert.equal(await p.locator(".tabbar .tab").count(), 1);
     await p.context().close();
   },
 
@@ -315,6 +315,42 @@ const tests = {
     await p.locator(".isl-pan button", { hasText: "Cancelar" }).click();
     await p.locator(".dialog").getByRole("button", { name: "Parar" }).click();
     await p.waitForFunction(() => window.__calls.some((x) => x[0] === "pcregen_stop"));
+    await p.context().close();
+  },
+
+  // Un fallo de PC-Regen dice en qué paso, se copia sin IP y se repite como administrador.
+  async pcregenfallo() {
+    const p = await open("pcregenfallo", `
+      if (c === "app_version") return "9.9.9";
+      if (c === "clip_write") { window.__clip = a.text; return null; }
+      if (c === "pcregen_sets") return [{ name: "7.2", files: ["data_gen.batch"] }];
+      if (c === "pcregen_look") { if (window.__raro) throw { code: "error", message: "10.129.10.10 no contesta como una MX-ONE" }; return { state: window.__run ? "done" : "none", secs: 5, files: 0, empty: 0, zip: window.__run ? 900 : 0, errors: 1, tail: window.__run ? "mdsh: Permission denied" : "", version: "" }; }
+      if (c === "pcregen_start") { window.__run = true; return null; }
+      if (c === "pcregen_fetch") { window.__run = false; return { dir: "C:/copias", path: "C:/copias/pcregenSource.zip", bytes: 900, cleaned: true }; }${files}`, { before: "window.__sudo = 1" });
+    await ssh(p);
+    const go = async () => { await p.locator(".term-host").first().hover(); await p.getByRole("button", { name: /^PC-Regen/ }).first().click(); };
+    await p.evaluate(() => { window.__raro = true; });
+    await go();
+    await has(p, ".dialog", "no se ha podido mirar cómo está la centralita");
+    await p.getByRole("button", { name: "Copiar detalles" }).click();
+    await p.waitForFunction(() => window.__clip);
+    const clip = await p.evaluate(() => window.__clip);
+    assert.match(clip, /Drakode 9\.9\.9\nPaso: mirar cómo está la centralita\nMotivo: <equipo> no contesta/);
+    assert.ok(!clip.includes("10.129.10.10"));
+    await p.evaluate(() => { window.__raro = false; });
+    await go();
+    await p.getByRole("button", { name: "Recoger", exact: true }).click();
+    await has(p, ".dialog", "no han dejado ningún dato");
+    await has(p, ".dialog", "Permission denied");
+    await p.waitForTimeout(400);
+    await p.shot("permisos");
+    await p.evaluate(() => { window.__clip = ""; });
+    await p.getByRole("button", { name: "Copiar detalles" }).click();
+    await p.waitForFunction(() => window.__clip);
+    assert.ok(!/admin|ejemplo|copias/i.test((await p.evaluate(() => window.__clip)).replace("Como administrador", "")));
+    await go();
+    await p.getByRole("button", { name: "Repetir como administrador" }).click();
+    await p.waitForFunction(() => window.__calls.some((x) => x[0] === "pcregen_look" && x[1].id === "admin-c1"));
     await p.context().close();
   },
 

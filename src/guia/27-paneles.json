@@ -1,0 +1,33 @@
+{
+  "titulo": "Paneles de la izquierda",
+  "intro": "Con dos clientes abiertos y Bitwarden desbloqueado.",
+  "pruebas": [
+    {
+      "titulo": "El árbol se queda fijo al conectar",
+      "pasos": ["Entra en un equipo: el árbol sigue a la vista.", "Si lo prefieres escondido, está en Ajustes: «Esconder el árbol al conectar». Ctrl+B lo quita y lo pone."]
+    },
+    {
+      "titulo": "Archivos: subir y bajar",
+      "pasos": ["Con un equipo SSH delante, pulsa «Archivos» en la sesión: sale su carpeta.", "Un clic elige un archivo y dos lo abren. Con uno elegido, pulsa «Bajar a este PC».", "Cambia a «Este PC», elige un archivo y pulsa «Subir a…». Si ya existe, pregunta."],
+      "sifalla": "Apunta el archivo, la carpeta y a qué lado iba."
+    },
+    {
+      "titulo": "Archivos: cambia con el cliente",
+      "pasos": ["Con el panel Archivos abierto, cambia de cliente arriba.", "Tiene que salir el servidor del cliente que ves, nunca el otro."],
+      "sifalla": "Haz una captura: no debe pasar nunca."
+    },
+    {
+      "titulo": "Claves: copiar, ver y escribir",
+      "pasos": ["Pulsa «Contraseña» en la sesión: sale el equipo abierto y los demás de su cliente.", "Copia la contraseña y pégala donde haga falta: se borra a los 30 segundos.", "Pulsa «Ver»: se tapa sola a los 15 segundos, y al cambiar de cliente, de panel o al bloquear Bitwarden."],
+      "sifalla": "Apunta qué hiciste justo antes y si se quedó a la vista."
+    },
+    {
+      "titulo": "Túneles con interruptor",
+      "pasos": ["Abre «Túneles» y enciende uno: dice dónde se abre en este PC, adónde lleva y por dónde pasa.", "Apaga el equipo de destino o usa un puerto que no exista: tiene que explicar qué falla y dejar probar otra vez.", "El punto del icono es verde si funcionan y rojo si alguno no llega."]
+    },
+    {
+      "titulo": "Fragmentos",
+      "pasos": ["Con una terminal delante, pulsa un fragmento: se escribe pero no se ejecuta hasta que pulses Intro.", "Con uno de varias líneas, pregunta antes."]
+    }
+  ]
+}

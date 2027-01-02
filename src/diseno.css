@@ -23,18 +23,18 @@
 
 /* Lo que llevaba letra blanca fija encima del azul. */
 :root.dark .btn.primary, :root.dark .btn.primary:hover { color: var(--accent-text); }
-:root.dark .menu button:hover, :root.dark .menu button.active { background: #393d44; color: var(--text); }
-:root:not(.dark) .menu button:hover, :root:not(.dark) .menu button.active { background: #e6e8eb; color: var(--text); }
+:root.dark .menu button:hover, :root.dark .menu button.active { background: var(--elegido); color: var(--text); }
+:root:not(.dark) .menu button:hover, :root:not(.dark) .menu button.active { background: var(--elegido); color: var(--text); }
 .menu button.danger:hover { color: var(--danger) !important; }
 .dnd-ghost { color: var(--accent-text); }
 .tb-bell .bell-n { background: var(--accent); color: var(--accent-text); }
-.tb-bell .bell-n.err { background: var(--danger); color: #fff; }
+.tb-bell .bell-n.err { background: var(--danger); color: var(--sobre-accion); }
 .split-zones .zone.hot { background: color-mix(in srgb, var(--c) 26%, transparent); }
 .drop-overlay { background: color-mix(in srgb, var(--c) 16%, transparent); }
-.side-main:focus-within, .main:focus-within { border-color: var(--border-strong); }
+.side-main:focus-within { border-color: var(--border-strong); }
 .cc-link, .md-preview a { text-decoration: underline; text-underline-offset: 2px; }
 .cicon.folder { color: var(--c); }
-.bar > i, .tb-tasks .tt-bar i, [data-tab] .tprog::after { background: var(--c); }
+.bar > i, [data-tab] .tprog::after { background: var(--c); }
 [data-tab] .tprog { background: color-mix(in srgb, var(--c) 24%, transparent); }
 
 /* ---------- marco de la ventana: el color del cliente ---------- */
@@ -42,34 +42,14 @@
 :root:not(.dark).has-client { --frame: color-mix(in srgb, var(--c) 40%, #f3f4f6); }
 :root.mica.has-client { --frame: color-mix(in srgb, color-mix(in srgb, var(--c) 24%, #232529) 94%, transparent); }
 :root.mica.has-client:not(.dark) { --frame: color-mix(in srgb, color-mix(in srgb, var(--c) 40%, #f3f4f6) 88%, transparent); }
-body, .titlebar, .body, .statusbar { transition: background-color 0.35s ease; }
-.body { padding-bottom: 6px; }
+body { transition: background-color 0.35s ease; }
 /* El marco ya dice de qué cliente es: el panel no necesita además un borde. */
-:root.has-client .main { border-color: transparent !important; }
-:root.has-client .tab.active { outline: 0; }
-:root.has-client .titlebar { color: var(--text); }
-:root.has-client .titlebar .tb-btn, :root.has-client .tb-where, :root.has-client .activity .act { color: var(--text-2); }
-.activity .act[aria-pressed="true"] { background: color-mix(in srgb, var(--text) 14%, transparent); color: var(--text); box-shadow: none; }
-.activity .act[aria-pressed="true"]::before { display: none; }
 
 /* ---------- cabecera y pestañas ---------- */
-.titlebar { height: 46px; }
-.tb-tabs .tab { height: 32px; font-size: 13.5px; border-radius: 3px; padding-left: 10px; }
-.tb-tabs .tab.active { background: var(--bg); color: var(--text); font-weight: 600; }
-.tab { max-width: 240px; }
-.tgbox { height: 38px; padding: 0 3px; border-radius: 4px; background: color-mix(in srgb, var(--gc) 22%, transparent); }
-.tgbox::after { display: none; }
-.tgroup { background: transparent; color: var(--text); font-size: 13px; }
-.tgroup:hover { background: color-mix(in srgb, var(--gc) 30%, transparent); }
-.tgcount { background: var(--gc); color: #111316; }
-.tb-present { display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 13px 0 10px; margin: 0 4px; border: 0; border-radius: 4px; background: var(--accent); color: var(--accent-text); font: 600 13px var(--font-ui, inherit); white-space: nowrap; flex: none; }
-.tb-present:hover { background: var(--accent-hover); }
-@media (max-width: 1100px) { .tb-present { padding: 0 9px; } .tb-present span { display: none; } }
-body.detached .tb-present { display: none; }
 
 /* ---------- letra y filas ---------- */
 .side-title, .side-section, .wsec, .cp-sec, .cc-label { text-transform: none; letter-spacing: 0; font-size: 13px; font-weight: 600; color: var(--text-2); }
-.node, .conn-tree .node { font-size: 14px; }
+.node { font-size: 14px; }
 .menu button { font-size: 13.5px; }
 .input, .btn { font-size: 13.5px; }
 
@@ -197,11 +177,10 @@ body.detached .tb-present { display: none; }
 .srow input[type="checkbox"]:checked::after, input.switch[type="checkbox"]:checked::after { transform: translateX(18px); background: var(--accent-text); }
 
 @media (prefers-reduced-motion: reduce) {
-  body, .titlebar, .body, .statusbar, .cs-wrap, .cs-draw path, .srow input[type="checkbox"], .srow input[type="checkbox"]::after { transition: none; }
+  body, .cs-wrap, .cs-draw path, .srow input[type="checkbox"], .srow input[type="checkbox"]::after { transition: none; }
 }
 
 /* ---------- árbol: cada cliente con su color ---------- */
-.conn-folder.top .foicon svg { color: var(--gc); fill: color-mix(in srgb, var(--gc) 45%, transparent); stroke: var(--gc); }
 
 /* ---------- terminal: destacar un comando ---------- */
 .term-host { position: relative; }
@@ -221,21 +200,9 @@ body.detached .tb-present { display: none; }
 .tb-act:hover { background: var(--bg-hover); color: var(--text); }
 
 /* ---------- presentar ---------- */
-body.pres .titlebar { height: 58px; padding-left: 14px; }
-body.pres .titlebar .logo { width: 32px; height: 32px; }
-body.pres .tb-where, body.pres .tb-key, body.pres .tb-tasks, body.pres .tb-plus, body.pres .tb-more { display: none !important; }
-body.pres .tb-tabs .tab { height: 40px; font-size: 16px; padding-left: 13px; max-width: 320px; }
-body.pres .tgroup { font-size: 16px; height: 34px; }
-body.pres .tgbox { height: 46px; }
-.pres .tb-present { height: 40px; font-size: 15px; font-variant-numeric: tabular-nums; white-space: pre; }
-.pres .tb-present span { display: inline !important; }
-.tb-present.live svg { display: none; }
-.tb-present.live::before { content: ""; width: 11px; height: 11px; border-radius: 50%; background: #ff5a67; }
-body.demo.pres .titlebar .tb-drag::after { display: none; }
 body.pres-notree .sidebar, body.pres-notree .body > .splitter { display: none; }
-body.pres .body { padding: 0 10px 10px; }
-body.pres .fab, body.pres .quick { opacity: 0; }
-body.pres .fab:hover, body.pres .quick:hover { opacity: 1; }
+body.pres .quick { opacity: 0; }
+body.pres .quick:hover { opacity: 1; }
 body.pres .cpage, body.pres .welcome, body.pres .settings { zoom: var(--pz, 1); }
 body.pres .frow { height: 40px; font-size: 16px; }
 body.pres-web .body { padding-bottom: 92px; }
@@ -274,9 +241,7 @@ body.pres-web .pres-bar { bottom: 10px; }
 @media (prefers-reduced-motion: reduce) { .tb-card { animation: none; } .pres-curtain, .pres-bar, .term-host .xterm { transition: none; } }
 
 /* ---------- remates ---------- */
-:root.dark .main, :root.dark .side-main, :root.has-client .main { border: 0; }
-.tab .tsub { flex-shrink: 1000; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-body.pres .tab .tsub { display: none; }
+:root.dark .side-main { border: 0; }
 /* La dirección de una web es de verdad aunque el resto sea ficticio: no se lee salvo al escribir en ella. */
 body.demo .web-addr:not(:focus) { filter: blur(6px); }
 body.pres .pres-start { display: none; }
@@ -294,4 +259,3 @@ body.pres .pres-start { display: none; }
   .srow select, .srow input:not([type=checkbox]) { max-width: 100%; }
 }
 /* 2.3.1: con un aviso arriba, los botones flotantes no tapan el suyo («Reconectar»). */
-.content:has(.term-banner:not(:empty)) > .fab.top { top: 46px; }

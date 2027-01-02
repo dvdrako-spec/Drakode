@@ -12,7 +12,8 @@ import { addressOf, editable, editInPlace, saveAddress, saveUser } from "./conne
 import { connKind, connTile, KIND_LABEL } from "./conntype";
 import { lastUsed, onConnState, whenText } from "./connstate";
 import { realConn } from "./anon";
-import { autoColor, clientColor, inkOn, stripClient } from "./group";
+import { clientTone, inkOn } from "./clientcolor";
+import { autoColor, clientColor, stripClient } from "./group";
 import { logoSvg } from "./logo";
 import { materialOf, materialSection } from "./material";
 import { clientHop, clientHopMenu, hopConn } from "./route";
@@ -100,7 +101,7 @@ export class ClientTab extends CustomTab {
     // 2.3: cabecera entera del color del cliente, con el logo de fondo.
     const via = app.remote.conns.find((x) => x.id === clientHop(this.client));
     const hopName = via ? stripClient(displayName(via.name), displayName(this.client)) : "";
-    const head: HTMLElement = h("header.cp-head", { style: { "--c": color, "--ci": inkOn(color) } },
+    const head: HTMLElement = h("header.cp-head", { style: { "--c": clientTone(color), "--ci": inkOn(color) } },
       svg(logoSvg(300)),
       h("div.cp-title", null,
         h("h1", null, displayName(this.client)),

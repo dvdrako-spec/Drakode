@@ -38,7 +38,8 @@ import { EXPIRED_RE } from "./passchange";
 import { CutStrip, cutTitle } from "./cutstrip";
 import { kindSvg } from "./conntype";
 import { islaCut, islaDrop, islaFlash, islaPut, islaUncut, islaUnsay } from "./isla";
-import { autoColor, clientColor, inkOn, stripClient } from "./group";
+import { inkOn } from "./clientcolor";
+import { autoColor, clientColor, stripClient } from "./group";
 import { displayName } from "./names";
 import { Blocks } from "./termblocks";
 import { findRegex, loosePattern } from "./termfind";
@@ -70,17 +71,20 @@ listen<TermEvent>("term", (e) => {
 /** 2.3: letra de la terminal (con el aumento de Presentar). */
 export const termFont = () => Math.round((settings.termFontSize || 15) * P.zoom);
 
+/** Los colores salen de tokens.css, que es donde se comprueba su contraste. */
 function theme() {
-  // Selección bien visible en los dos temas (en la 1.1 casi no se veía en oscuro).
-  return isDark()
-    // 1.9: colores de WebStorm (tema Islands oscuro).
-    ? { background: "#1b1c1f", foreground: "#cfd2d7", cursor: "#ced0d6", cursorAccent: "#1b1c1f", selectionBackground: "#214283", selectionForeground: "#ffffff", selectionInactiveBackground: "#2b3a55",
-      black: "#2b2d30", red: "#e8716b", green: "#7fc48a", yellow: "#d9bb70", blue: "#74abe0", magenta: "#bd96cf", cyan: "#66bcc4", white: "#cfd2d7",
-      brightBlack: "#6f737a", brightRed: "#f28b85", brightGreen: "#6aab73", brightYellow: "#e5c07b", brightBlue: "#56a8f5", brightMagenta: "#c77dbb", brightCyan: "#2fc4cf", brightWhite: "#ffffff" }
-    // 2.0: modo claro completo (texto #1E1F22, selección #D5E1FF) con los 16 colores legibles sobre blanco.
-    : { background: "#ffffff", foreground: "#1e1f22", cursor: "#1e1f22", cursorAccent: "#ffffff", selectionBackground: "#d5e1ff", selectionForeground: "#1e1f22", selectionInactiveBackground: "#e8eaee",
-      black: "#1e1f22", red: "#c42b1c", green: "#1a7f4b", yellow: "#946200", blue: "#0a5fcc", magenta: "#8a3fa8", cyan: "#0b7285", white: "#6e6e73",
-      brightBlack: "#5f6368", brightRed: "#d93a2b", brightGreen: "#13663b", brightYellow: "#7a5200", brightBlue: "#2f6fe0", brightMagenta: "#a2459c", brightCyan: "#087f8c", brightWhite: "#48484d" };
+  const css = getComputedStyle(document.documentElement);
+  const v = (n: string) => css.getPropertyValue(`--${n}`).trim();
+  const dark = isDark();
+  const [bg, fg, red, green, yellow, blue, cyan, magenta, dim, strong] =
+    ["sesion", "term-texto", "term-rojo", "term-verde", "term-amarillo", "term-azul", "term-cian", "term-violeta", "term-apagado", "term-orden"].map(v);
+  return {
+    background: bg, foreground: fg, cursor: fg, cursorAccent: bg,
+    selectionBackground: v("term-seleccion"), selectionForeground: strong, selectionInactiveBackground: v("pulsado"),
+    red, green, yellow, blue, magenta, cyan, brightRed: red, brightGreen: green, brightYellow: yellow, brightBlue: blue, brightMagenta: magenta, brightCyan: cyan,
+    // «Negro» y «blanco» se leen siempre sobre el fondo del tema, sea cual sea.
+    black: dark ? v("elegido") : strong, brightBlack: dim, white: dark ? fg : dim, brightWhite: dark ? strong : v("texto-2"),
+  };
 }
 
 function stamp(): string {
@@ -157,6 +161,7 @@ export class TerminalTab extends CustomTab {
     super();
     this.term = new Terminal({
       fontFamily: MONO,
+      fontWeightBold: 600,
       fontSize: termFont(),
       lineHeight: 1.35,
       cursorBlink: mode !== "tail",
@@ -387,9 +392,6 @@ export class TerminalTab extends CustomTab {
     if (this.mode === "ssh") out.push({ icon: I.bolt, label: "Comandos guardados", run: (b) => this.cmdsPopover(b) });
     if (this.mode === "ssh" && isMxOne(this.conn)) out.push({ icon: I.download, label: "PC-Regen: recoger los datos y bajar el zip", run: () => this.regen() });
     out.push({ icon: I.search, label: "Buscar en la terminal", key: "Ctrl+F", run: () => this.openFind() });
-    out.push({ icon: I.camera, label: "Captura (solo la sesión): copia y guarda en Documentos\\Drakode\\capturas", run: () => import("./capture").then((m) => m.captureSession(this.conn, { kind: "element", el: this.host })) });
-    out.push({ icon: I.split, label: "Dividir la sesión", key: "Ctrl+\\", pressed: app.ws.groups.length > 1, run: () => this.splitView() });
-    out.push({ icon: I.focus, label: "Pantalla completa", key: "F11", pressed: isFull(), run: () => setFull(!isFull()) });
     return out;
   }
   private regen(other = false) {
@@ -635,6 +637,7 @@ export class TerminalTab extends CustomTab {
       { label: isFull() ? "Salir de pantalla completa" : "Pantalla completa", key: "F11", action: () => setFull(!isFull()) },
       { label: "Buscar en terminal", key: "Ctrl+F", action: () => this.openFind() },
       { label: "Filtrar líneas…", action: () => this.openFind(true) },
+      { label: "Captura de la sesión (se copia y se guarda)", action: () => import("./capture").then((m) => m.captureSession(this.conn, { kind: "element", el: this.host })) },
       { label: "Destacar el último comando", action: () => { if (!this.blocks.openLast()) toast("Aún no hay ningún comando que destacar"); this.term.focus(); } },
     ];
     if (this.mode === "ssh") {
@@ -1779,13 +1782,10 @@ export class TerminalTab extends CustomTab {
 
   status(): StatusItem[] {
     const items: StatusItem[] = [];
-    if (this.mode === "local") items.push({ text: "PowerShell · este equipo" });
-    else items.push({ text: `${this.conn.name} · ${this.conn.host}:${this.conn.port}` });
-    items.push({ text: this.state === "open" ? (this.mode === "tail" ? "En directo" : "Conectada") : this.state === "connecting" ? "Conectando…" : "Desconectada · Intro para reabrir" });
+    if (this.mode === "tail") items.push({ text: "En directo" });
+    if (this.state === "closed") items.push({ text: "Intro para reconectar" });
     if (this.logFile) items.push({ text: "Registrando", tip: this.logFile, onClick: () => app.ws.openLocal(this.logFile, { asText: true }) });
     items.push({ text: `${this.term.cols} × ${this.term.rows}` });
-    if (this.guarded()) items.push({ text: "PRODUCCIÓN", tip: "Se pide confirmación antes de comandos peligrosos", strong: true });
-    items.push({ text: this.mode === "local" ? "Local" : "SSH", strong: true });
     return items;
   }
 
@@ -1830,8 +1830,7 @@ function gpuInfo() {
 
 // ----- pantalla completa (F11) -----
 
-const FULL_HINT = "Modo enfoque: acerca el ratón arriba para ver las pestañas. Esc o F11 para salir.";
-let hideTimer = 0;
+const FULL_HINT = "Solo la sesión. Esc o F11 para volver.";
 export function isFull() {
   return document.body.classList.contains("term-full");
 }
@@ -1844,16 +1843,14 @@ export function setFull(on: boolean) {
   document.body.classList.toggle("term-full", on);
   getCurrentWindow().setFullscreen(on).catch(() => {});
   if (on) {
-    document.addEventListener("mousemove", onFullMove);
     document.addEventListener("keydown", onFullKey, true);
     toast(FULL_HINT);
   } else {
-    document.removeEventListener("mousemove", onFullMove);
     document.removeEventListener("keydown", onFullKey, true);
-    document.body.classList.remove("show-tabs");
     islaUnsay(FULL_HINT);
   }
   document.dispatchEvent(new Event("drakode-view-change"));
+  app.ws.groups.forEach((g) => g.tira.pinta());
   setTimeout(() => app.ws.groups.forEach((g) => (g.active as any)?.onResize?.()), 100);
 }
 
@@ -1866,26 +1863,11 @@ export function syncFull(t: import("./tabs").Tab) {
   }
 }
 
-function showTabs() {
-  document.body.classList.add("show-tabs");
-  clearTimeout(hideTimer);
-}
-function hideTabsSoon() {
-  clearTimeout(hideTimer);
-  hideTimer = window.setTimeout(() => {
-    if (!document.querySelector(".titlebar:hover, .menu")) document.body.classList.remove("show-tabs");
-  }, 600);
-}
-/** Las pestañas aparecen al acercar el ratón al borde de arriba (6 px). */
-function onFullMove(e: MouseEvent) {
-  if (e.clientY <= 6) showTabs();
-  else if (document.body.classList.contains("show-tabs") && e.clientY > 60) hideTabsSoon();
-}
 /** Esc sale (salvo si un programa de pantalla completa como vi, less o mc está usando la terminal). */
 function onFullKey(e: KeyboardEvent) {
   if (e.key !== "Escape" || e.ctrlKey || e.altKey || e.shiftKey) return;
   const t = app.ws.active;
-  if (t instanceof TerminalTab && t.term.buffer.active.type === "alternate" && !document.body.classList.contains("show-tabs")) return;
+  if (t instanceof TerminalTab && t.term.buffer.active.type === "alternate") return;
   if (document.querySelector(".menu, .modal, .qo-scrim, .tr-view:focus, .term-find[style=''] input:focus")) return;
   e.preventDefault();
   e.stopPropagation();

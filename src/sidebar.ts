@@ -15,7 +15,10 @@ import { fileIcon, folderIcon } from "./fileicon";
 import type { FolderSearchPanel } from "./foldersearch";
 import { displayName } from "./names";
 import { clientName, shortName } from "./route";
-import { chip, sideHead } from "./sidehead";
+import { delante, esCliente } from "./delante";
+import { clienteDe } from "./dequien";
+import { migas } from "./migas";
+import { chip, secBusca, secCabeza, secMas } from "./sidehead";
 import { pieces, treeWords } from "./treefind";
 
 type Root =
@@ -24,12 +27,14 @@ type Root =
   | { kind: "remote"; connId: string; connName: string; path: string };
 
 /** «search» es Archivos buscando por contenido. */
-export type SideView = "files" | "search" | "snippets" | "conns";
+export type SideView = "files" | "search" | "snippets" | "conns" | "tunnels" | "keys";
 
 /** Un panel de la barra lateral que no es el explorador. */
 export interface SidePanel {
   el: HTMLElement;
   onShow(): void;
+  /** Se ha quitado de la vista (otro panel, o la barra plegada). */
+  onHide?(): void;
 }
 
 type Node_ = globalThis.Node;
@@ -48,7 +53,9 @@ export class Sidebar {
   private tree: HTMLElement;
   root: Root = { kind: "none" };
   private nodes: Node[] = [];
-  private selected = "";
+  private elegido: Entry | null = null;
+  private get selected() { return this.elegido?.path || ""; }
+  private pie = h("div.sec-pie");
   private compareMark: { path: string; remote: boolean; connId?: string } | null = null;
   view: SideView = "conns";
   private switcher: HTMLElement;
@@ -72,8 +79,8 @@ export class Sidebar {
   private trouble = "";
 
   constructor() {
-    this.head = h("div.side-head");
-    this.sub = h("div.side-sub");
+    this.head = h("div.segmentos", { role: "group", "aria-label": "Qué archivos se ven" });
+    this.sub = h("nav.ruta", { "aria-label": "Carpeta" });
     this.filterInput = h("input.side-filter", { placeholder: "Buscar en estos archivos", "aria-label": "Buscar en estos archivos", spellcheck: false }) as HTMLInputElement;
     this.filterInput.addEventListener("input", () => {
       this.renderChips();
@@ -88,26 +95,68 @@ export class Sidebar {
       this.filterInput.value = "";
       this.searchBy(false).catch(() => {});
     });
-    this.tree = h("nav.tree", { "aria-label": "Explorador" });
+    this.tree = h("nav.tree", { "aria-label": "Explorador", tabindex: "0" });
+    this.tree.addEventListener("keydown", (e) => this.treeKey(e));
     this.tree.addEventListener("contextmenu", (e) => {
       if (e.target === this.tree) {
         e.preventDefault();
         this.folderMenu(null, e.clientX, e.clientY);
       }
     });
-    this.explorerEl = h("div.side-pane.files-pane", null,
-      h("div.side-top", null, sideHead(this.filterInput, "Nuevo, abrir…", (x, y) => this.plusMenu(x, y)), this.chips),
-      this.head, this.sub, this.tree);
+    this.explorerEl = h("section.side-pane.seccion.files-pane", { "aria-label": "Archivos" },
+      secCabeza("Archivos", secMas("Nuevo, abrir…", "Nuevo", (x, y) => this.plusMenu(x, y))),
+      this.head, this.sub,
+      h("div.side-top", null, secBusca(this.filterInput), this.chips),
+      this.tree, this.pie);
     document.addEventListener("drakode-tab", () => this.followSession());
     // El «cd» de la terminal también se sigue, solo mientras se está viendo.
     window.setInterval(() => { if (this.own) this.followSession(); }, 2000);
     // Barra de actividad: una columna estrecha de iconos que siempre se ve.
     this.switcher = h("nav.activity", { role: "tablist", "aria-label": "Paneles", "aria-orientation": "vertical" });
     this.paneHost = h("div.side-host", null, this.explorerEl);
-    this.el = h("aside.sidebar", null, this.switcher, h("div.side-main", null, this.paneHost));
+    this.el = h("aside.sidebar", null, this.switcher, h("div.side-main", null, this.paneHost, this.grip()));
     this.bindPeek();
     this.renderSwitcher();
     this.render();
+  }
+
+  /** El borde del árbol: se arrastra entre 200 y 560 px; doble clic, el ancho de fábrica. */
+  private grip(): HTMLElement {
+    const root = document.documentElement.style;
+    const width = () => this.el.querySelector<HTMLElement>(".side-main")!.offsetWidth;
+    const put = (w: number) => {
+      const px = Math.round(Math.max(200, Math.min(560, w, innerWidth * 0.45)));
+      root.setProperty("--lado", `${px}px`);
+      return px;
+    };
+    const factory = () => { root.removeProperty("--lado"); update({ sideWidth: undefined }); };
+    if (settings.sideWidth) root.setProperty("--lado", `${Math.max(200, Math.min(560, settings.sideWidth))}px`);
+    const el: HTMLElement = h("div.side-borde", {
+      role: "separator", tabindex: "0", "aria-orientation": "vertical", "aria-label": "Ancho del panel", "data-tip": "Arrastra para cambiar el ancho. Doble clic: el de fábrica",
+      ondblclick: factory,
+      onkeydown: (e: KeyboardEvent) => {
+        const d = e.key === "ArrowLeft" ? -16 : e.key === "ArrowRight" ? 16 : 0;
+        if (!d) return;
+        e.preventDefault();
+        update({ sideWidth: put(width() + d) });
+      },
+      onpointerdown: (e: PointerEvent) => {
+        if (e.button) return;
+        e.preventDefault();
+        const from = e.clientX;
+        const was = width();
+        let now = 0;
+        el.setPointerCapture(e.pointerId);
+        el.classList.add("dragging");
+        el.onpointermove = (m) => { if (Math.abs(m.clientX - from) > 2) now = put(was + m.clientX - from); };
+        el.onpointerup = el.onpointercancel = () => {
+          el.onpointermove = el.onpointerup = el.onpointercancel = null;
+          el.classList.remove("dragging");
+          if (now) update({ sideWidth: now });
+        };
+      },
+    });
+    return el;
   }
 
   // ----- 2.4: con una sesión delante el árbol se aparta y vuelve por el borde -----
@@ -156,7 +205,7 @@ export class Sidebar {
   /** Lo llama la barra de arriba con cada cambio de pestaña. */
   sync() {
     const k = app.ws?.active?.connKindOf?.();
-    const away = settings.treeAuto !== false && (k === "ssh" || k === "rdp" || k === "web") && app.ws.active!.live() !== null;
+    const away = settings.treeAuto === true && (k === "ssh" || k === "rdp" || k === "web") && app.ws.active!.live() !== null;
     if (away !== this.away) {
       this.away = away;
       this.el.classList.remove("peek", "dock");
@@ -180,28 +229,35 @@ export class Sidebar {
 
   private renderSwitcher() {
     clear(this.switcher);
-    // 1.6 (opción A): conexiones primero; clic en el icono activo esconde el panel (Ctrl+B).
-    const views: [SideView, string, string, string][] = [
-      ["conns", I.servers, "Conexiones (clic otra vez: esconder)", "Ctrl+B"],
-      ["files", I.openFile, "Archivos y buscar en ellos", "Ctrl+Mayús+E"],
-      ["snippets", I.snippet, "Fragmentos y plantillas", "Ctrl+Mayús+I"],
-    ];
-    for (const [v, icon, label, key] of views) {
+    const { on: abiertos, bad } = this.tunnels;
+    const tip = bad ? `Túneles: ${bad} no ${bad === 1 ? "llega" : "llegan"}` : abiertos ? `Túneles: ${abiertos} ${abiertos === 1 ? "encendido" : "encendidos"}` : "Túneles";
+    type Boton = [SideView, string, string, string, string];
+    const panel = ([v, icon, name, label, key]: Boton) => {
       const on = this.view === v && (!this.hiddenNow() || this.el.classList.contains("peek"));
-      const b = iconButton(icon, label, key, () => this.activityClick(v), "act");
+      const b = iconButton(icon, label, key || null, () => this.activityClick(v), "act");
+      b.append(h("span", null, name));
       b.setAttribute("role", "tab");
       b.setAttribute("aria-selected", String(on));
       b.setAttribute("aria-pressed", String(on));
       if (this.view === v) b.classList.add("current");
-      this.switcher.appendChild(b);
-    }
-    // Abren una pestaña, no un panel: van aparte.
-    const { on, bad } = this.tunnels;
-    const tun = iconButton(I.tunnel, bad ? `Túneles: ${bad} no ${bad === 1 ? "llega" : "llegan"}` : on ? `Túneles: ${on} ${on === 1 ? "encendido" : "encendidos"}` : "Túneles", null, () => import("./tunnelspanel").then((m) => m.openTunnels()), "act");
-    if (on || bad) tun.appendChild(h(`i.act-dot${bad ? ".bad" : ""}`));
-    this.switcher.append(h("div.act-gap"), tun, iconButton(I.trace, "Analizar una traza SIP…", null, () => import("./trazas").then((m) => m.pickTrace()), "act"));
-    this.switcher.appendChild(h("div.act-spacer"));
-    this.switcher.appendChild(iconButton(I.settings, "Ajustes", "Ctrl+,", () => import("./settingsview").then((m) => m.openSettings()), "act"));
+      if (v === "tunnels" && (abiertos || bad)) b.appendChild(h(`i.act-dot${bad ? ".bad" : ""}`));
+      return b;
+    };
+    // Abren una pestaña, no un panel.
+    const pestana = (icon: string, name: string, label: string, key: string | null, run: () => void) => {
+      const b = iconButton(icon, label, key, run, "act");
+      b.append(h("span", null, name));
+      return b;
+    };
+    this.switcher.append(
+      panel(["conns", I.servers, "Conexiones", "Conexiones (clic otra vez: esconder)", "Ctrl+B"]),
+      panel(["files", I.folder, "Archivos", "Archivos y buscar en ellos", "Ctrl+Mayús+E"]),
+      panel(["tunnels", I.tunnel, "Túneles", tip, ""]),
+      panel(["snippets", I.snippet, "Fragmentos", "Fragmentos y plantillas", "Ctrl+Mayús+I"]),
+      pestana(I.trace, "Trazas", "Analizar una traza SIP…", null, () => import("./trazas").then((m) => m.pickTrace())),
+      h("div.act-spacer"),
+      panel(["keys", I.key, "Claves", "Claves: usuario y contraseña de cada equipo", ""]),
+      pestana(I.settings, "Ajustes", "Ajustes", "Ctrl+,", () => import("./settingsview").then((m) => m.openSettings())));
   }
 
   /** Clic en un icono de la barra de actividad: abre esa sección, o pliega si ya estaba abierta. */
@@ -223,7 +279,14 @@ export class Sidebar {
     this.setVisible(settings.sidebar);
   }
 
-  /** Cambia de panel (explorador, buscar, fragmentos, conexiones). */
+  /** Archivos del equipo de delante, aunque antes se hubiera elegido «Este PC». */
+  async showServer() {
+    this.pcCon = "";
+    if (!this.own) this.seen = "";
+    await this.setView("files");
+  }
+
+  /** Cambia de panel (conexiones, archivos, túneles, fragmentos, claves). */
   async setView(v: SideView, show = true) {
     if (!settings.sidebar && show) {
       update({ sidebar: true });
@@ -232,6 +295,7 @@ export class Sidebar {
     if (show && this.away) this.peek(true);
     const find = v === "search";
     if (find) v = "files";
+    if (this.view !== v) this.panels.get(this.view)?.onHide?.();
     this.view = v;
     if (settings.sideView !== v) update({ sideView: v });
     if (v === "files") {
@@ -243,6 +307,8 @@ export class Sidebar {
       let p = this.panels.get(v);
       if (!p) {
         if (v === "snippets") p = new (await import("./snippets")).SnippetsPanel();
+        else if (v === "tunnels") p = new (await import("./tunnelspanel")).TunnelsPanel();
+        else if (v === "keys") p = new (await import("./claves")).KeysPanel();
         else p = new (await import("./connections")).ConnPanel();
         // Si se pidió dos veces mientras se cargaba, vale la primera.
         p = this.panels.get(v) || p;
@@ -328,6 +394,8 @@ export class Sidebar {
       ] : []),
       { label: "Abrir archivo…", key: "Ctrl+O", action: () => commands.openFile() },
       { label: "Abrir carpeta de este PC…", key: "Ctrl+Mayús+O", action: () => this.pickFolder() },
+      { separator: true, label: "" },
+      { label: "Los dos paneles, con este PC al lado", key: "Ctrl+E", action: () => { const c = this.server(); import("./filestab").then((m) => m.openFiles(c?.id)); } },
     ]);
   }
 
@@ -344,16 +412,23 @@ export class Sidebar {
 
   private followSession() {
     if (!app.ready || this.view !== "files" || (this.hiddenNow() && !this.el.classList.contains("peek"))) return;
+    this.sueltaAjena();
     const f = this.front();
+    if (f && this.pcCon === f.conn.id) {
+      if (this.own) this.leaveSession();
+      else this.renderLados();
+      return;
+    }
     if (!f) {
       // Un archivo suyo abierto sigue siendo «estar en ese equipo».
       const t = app.ws.active;
       const id = t && "source" in t ? (t.source as { connId?: string }).connId : t?.tabConn()?.id;
       if (this.own && !(this.root.kind === "remote" && id === this.root.connId)) this.leaveSession();
+      else this.renderLados();
       return;
     }
     const key = `${f.conn.id}|${f.dir}`;
-    if (key === this.seen) return;
+    if (key === this.seen) return this.renderLados();
     // A mitad de un comando, lo que parece una ruta puede ser de lo que imprime.
     if (this.seen.startsWith(`${f.conn.id}|`) && !f.still) return;
     this.showSession(f.conn, f.dir, key).catch(() => {});
@@ -367,6 +442,7 @@ export class Sidebar {
     const r: Root = { kind: "remote", connId: c.id, connName: who ? `${shortName(c)} de ${displayName(who)}` : displayName(c.name), path: dir };
     this.root = r;
     this.nodes = [];
+    this.elegido = null;
     this.trouble = "Leyendo…";
     if (!this.byContent && !same) this.filterInput.value = "";
     const seq = ++this.loadSeq;
@@ -383,6 +459,7 @@ export class Sidebar {
       }
       if (!mine()) return;
       this.trouble = "";
+      this.carpetas.set(c.id, r.path);
       this.nodes = (list || []).map((e) => ({ entry: e, children: null, open: false, depth: 0 }));
     } catch (e) {
       if (!mine()) return;
@@ -395,6 +472,7 @@ export class Sidebar {
   private leaveSession() {
     if (!this.own) return;
     this.loadSeq++;
+    this.elegido = null;
     this.root = this.own.root;
     this.nodes = this.own.nodes;
     this.own = null;
@@ -407,12 +485,19 @@ export class Sidebar {
   /** Se abre otra cosa a mano: lo de antes ya no hace falta. */
   private take(root: Root) {
     this.own = null;
+    this.elegido = null;
+    if (root.kind === "local") {
+      this.pcCon = this.front()?.conn.id || "";
+      this.seen = "";
+    }
     this.trouble = "";
     this.root = root;
   }
 
   setVisible(v: boolean) {
     this.el.classList.toggle("collapsed", !v || this.away);
+    if (this.hiddenNow()) this.panels.get(this.view)?.onHide?.();
+    else if (this.view === "tunnels") this.panels.get("tunnels")?.onShow();
     if (!this.hiddenNow()) this.el.classList.remove("peek", "dock");
     document.documentElement.classList.toggle("rows-compact", settings.rowHeight === "compact");
     this.renderSwitcher();
@@ -466,6 +551,7 @@ export class Sidebar {
     }
     try {
       const list = await this.list(r.path);
+      if (r.kind === "remote") this.carpetas.set(r.connId, r.path);
       if (seq !== this.loadSeq || this.root !== r) return false;
       this.trouble = "";
       this.nodes = list.map((e) => ({ entry: e, children: null, open: false, depth: 0 }));
@@ -549,7 +635,7 @@ export class Sidebar {
       if (!n.open || !n.children) await this.expand(n, false);
       level = n.children || [];
     }
-    this.selected = path;
+    this.elegido = level.find((x) => x.entry.path.toLowerCase() === rest)?.entry || null;
     this.renderTree();
     this.tree.querySelector(".node.selected")?.scrollIntoView({ block: "nearest" });
   }
@@ -557,28 +643,18 @@ export class Sidebar {
   // ----- pintar -----
 
   render() {
-    clear(this.head);
     clear(this.sub);
     const r = this.root;
-    if (r.kind === "none") {
-      this.renderChips();
-      this.renderTree();
-      return;
-    }
-    const title = r.kind === "local" ? basename(r.path) || r.path : r.connName;
-    this.head.appendChild(h("div.side-title", { title: r.path }, title));
-    this.head.appendChild(iconButton(I.refresh, "Actualizar", null, () => this.refresh(), "icon-btn"));
-    // 1.5.4: cerrar la carpeta entera a la vista (antes solo en el clic derecho).
-    if (!this.own) this.head.appendChild(iconButton(I.x, "Cerrar carpeta", null, () => this.close(), "icon-btn"));
-    if (r.kind === "remote") {
-      this.sub.appendChild(h("span", { style: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }, r.path));
-      const up = iconButton(I.up(12), "Carpeta superior", null, () => {
-        if (this.root.kind === "remote") {
-          this.root.path = remoteParent(this.root.path);
-          this.load();
-        }
-      }, "icon-btn");
-      this.sub.appendChild(up);
+    this.renderLados();
+    this.sub.hidden = r.kind === "none";
+    if (r.kind !== "none") {
+      const partes = migas(r.path);
+      const atras = h("button.icon-btn", { type: "button", "aria-label": "Carpeta superior", "data-tip": "Carpeta de arriba", disabled: partes.length < 2, onclick: () => this.arriba() }, svg(I.back));
+      this.sub.append(atras, h("div.ruta-partes", { title: r.path }, ...partes.flatMap(([label, path], i) => [
+        i ? h("i", { "aria-hidden": "true" }, svg(I.chevronRight)) : null,
+        h("button", { type: "button", "aria-current": i === partes.length - 1 ? "true" : undefined, onclick: () => this.entraEn(path) }, label)])),
+        iconButton(I.refresh, "Actualizar", null, () => this.refresh(), "icon-btn"));
+      if (!this.own) this.sub.append(iconButton(I.cross, "Cerrar carpeta", null, () => this.close(), "icon-btn"));
     }
     this.renderChips();
     this.renderTree();
@@ -606,8 +682,11 @@ export class Sidebar {
   }
 
   private renderRecents() {
-    const items = recents.filter((r) => r.kind === "folder" || r.kind === "remote-folder").slice(0, 12);
-    const files = recents.filter((r) => r.kind === "file" || r.kind === "remote").slice(0, 8);
+    // Con un cliente a la vista no salen las carpetas de los servidores de otro.
+    const d = app.ready ? delante() : null;
+    const visto = (r: (typeof recents)[number]) => !r.connId || !d || !esCliente(d.tira) || clienteDe(app.remote.conns.find((c) => c.id === r.connId)) === d.cliente;
+    const items = recents.filter((r) => (r.kind === "folder" || r.kind === "remote-folder") && visto(r)).slice(0, 12);
+    const files = recents.filter((r) => (r.kind === "file" || r.kind === "remote") && visto(r)).slice(0, 8);
     // 2.1.1: acciones grandes y lugares, también sin nada reciente.
     this.tree.appendChild(h("div.ex-actions", null,
       h("button.ex-big", { onclick: () => this.pickFolder() }, svg(I.folder), h("span", null, "Abrir carpeta…")),
@@ -654,11 +733,104 @@ export class Sidebar {
     }
   }
 
-  /** Con otra cosa abierta, cómo volver a los del equipo que hay delante. */
-  private backRow() {
-    const f = this.own ? null : this.front();
-    if (!f) return;
-    this.tree.appendChild(h("button.ex-place.ex-back", { onclick: () => { this.seen = ""; this.followSession(); } }, svg(I.back), h("span", null, `Ver los de ${shortName(f.conn)}`)));
+  // ----- de un lado al otro -----
+
+  /** El equipo para el que se ha elegido ver «Este PC»: con otro delante se vuelve a seguir la sesión. */
+  private pcCon = "";
+  /** La última carpeta que se ha visto en cada servidor: ahí se sube. */
+  private carpetas = new Map<string, string>();
+
+  /** El servidor que se puede ver o usar ahora. Nunca uno de un cliente que no está a la vista. */
+  private server(): Conn | null {
+    const f = this.front();
+    if (f) return f.conn;
+    const r = this.root;
+    return r.kind === "remote" ? app.remote.conns.find((c) => c.id === r.connId) || null : null;
+  }
+  /** Una carpeta de servidor abierta a mano se quita al pasar a otro cliente. */
+  private sueltaAjena() {
+    const r = this.root;
+    if (this.own || r.kind !== "remote") return;
+    const c = app.remote.conns.find((x) => x.id === r.connId);
+    const d = delante();
+    if (!c || !d.tira || d.cliente === clienteDe(c)) return;
+    this.loadSeq++;
+    this.elegido = null;
+    this.root = { kind: "none" };
+    this.nodes = [];
+    this.render();
+  }
+
+  private renderLados() {
+    const c = this.server();
+    const enServidor = this.root.kind === "remote";
+    const seg = (on: boolean, icon: string, label: string, tip: string, run: (() => void) | null) =>
+      h("button", { type: "button", "aria-pressed": String(on), "data-tip": tip || undefined, disabled: !run, onclick: run }, svg(icon), h("span", null, label));
+    const who = c ? clientName(c) : "";
+    clear(this.head);
+    this.head.append(
+      seg(enServidor, I.servers, c ? shortName(c) : "Servidor", c ? `${shortName(c)}${who ? ` de ${displayName(who)}` : ""}` : "Abre un equipo por SSH para ver sus archivos", c ? () => { if (!enServidor) this.showServer(); } : null),
+      seg(!enServidor, I.pc, "Este PC", "", () => { if (enServidor) this.verPc(); }));
+    this.renderPie();
+  }
+  private verPc() {
+    this.pcCon = this.front()?.conn.id || "";
+    if (this.own) this.leaveSession();
+    else this.close();
+  }
+
+  private arriba() {
+    const r = this.root;
+    if (r.kind === "none") return;
+    this.entraEn(r.kind === "remote" ? remoteParent(r.path) : dirname(r.path) || r.path);
+  }
+  private entraEn(path: string) {
+    const r = this.root;
+    if (r.kind === "none" || !path || path === r.path) return;
+    r.path = path;
+    this.elegido = null;
+    if (!this.byContent) this.filterInput.value = "";
+    this.load();
+  }
+
+  /** «Bajar a este PC» o «Subir a…», con lo que hace; null si no hay otro lado. */
+  private otroLado(e: Entry | null): { texto: string; tip: string; run: () => void } | null {
+    const r = this.root;
+    const c = this.server();
+    if (!c || r.kind === "none") return null;
+    if (r.kind === "remote") {
+      const dir = this.localRoot();
+      return { texto: "Bajar a este PC", tip: `A ${dir || "Descargas"}`, run: async () => {
+        if (!e) return;
+        const to = dir || (await import("@tauri-apps/api/path").then((P) => P.downloadDir()).catch(() => ""));
+        if (!to) return toast("No encuentro la carpeta Descargas: abre antes una carpeta en «Este PC»", "error");
+        await app.remote.downloadEntries(c.id, [e], to);
+      } };
+    }
+    const f = this.front();
+    const to = this.carpetas.get(c.id) || f?.dir || "";
+    return { texto: `Subir a ${shortName(c)}`, tip: to ? `A ${to}` : "", run: async () => {
+      if (!e) return;
+      try {
+        const { home } = await api.sftpConnect(c.id);
+        const dir = !to || to === "~" || to.startsWith("~/") ? home.replace(/\/$/, "") + to.slice(1) || "/" : to;
+        await app.remote.uploadPaths(c.id, [e.path], dir);
+      } catch (x) {
+        toast(errMsg(x), "error");
+      }
+    } };
+  }
+
+  private renderPie() {
+    clear(this.pie);
+    const e = this.elegido;
+    this.pie.hidden = this.root.kind === "none" || this.byContent;
+    if (this.pie.hidden) return;
+    const b = (icon: string, texto: string, off: boolean, tip: string, run: () => void) =>
+      h("button.btn.small", { type: "button", disabled: off, "data-tip": tip || undefined, onclick: run }, svg(icon), h("span", null, texto));
+    const otro = this.otroLado(e);
+    this.pie.append(b(I.note, "Abrir", !e, "", () => e && this.abre(e)));
+    if (otro) this.pie.append(b(this.root.kind === "remote" ? I.download : I.upload, otro.texto, !e, otro.tip, otro.run));
   }
 
   private walked: { root: string; at: number; files: string[] } | null = null;
@@ -683,11 +855,12 @@ export class Sidebar {
     for (const f of hits.slice(0, 200)) {
       const path = joinLocal(root, f);
       const dir = f.split(/[\\/]/).slice(0, -1).join("\\");
-      this.tree.appendChild(h("div.node.found", { title: path, tabindex: "-1", "data-path": path,
-        onclick: async (e: MouseEvent) => {
-          const { opensWithSystem } = await import("./filekinds");
-          if (!opensWithSystem(path)) { if (e.detail < 2) app.ws.openLocal(path); }
-          else if (e.detail >= 2) openWithSystem(path);
+      const entry: Entry = { name: basename(f), path, dir: false, size: 0, modified: 0, hidden: false };
+      this.tree.appendChild(h(`div.node.found${this.selected === path ? ".selected" : ""}`, { title: path, "data-path": path,
+        onclick: (e: MouseEvent) => {
+          this.elegido = entry;
+          this.renderTree();
+          if (e.detail === 2) this.abre(entry);
         } },
         fileIcon(basename(f)),
         h("span.label", null, ...pieces(basename(f), ws).map((p) => (p.hit ? h("mark", null, p.t) : p.t))),
@@ -700,7 +873,7 @@ export class Sidebar {
     clear(this.tree);
     const raw = this.byContent ? "" : this.filterInput.value.trim();
     const q = raw.toLowerCase();
-    this.backRow();
+    this.renderPie();
     if (this.root.kind === "none") return this.renderRecents();
     if (q && this.root.kind === "local") return this.renderFound(this.root.path, raw);
     const rows: HTMLElement[] = [];
@@ -714,11 +887,6 @@ export class Sidebar {
     walk(this.nodes);
     if (!rows.length) this.tree.appendChild(h("div.side-note", null, this.trouble || (q ? "Sin coincidencias" : "Carpeta vacía")));
     rows.forEach((r) => this.tree.appendChild(r));
-    if (!this.own || q) return;
-    this.tree.appendChild(h("div.side-section", null, "En este PC"));
-    const mine = this.own.root;
-    if (mine.kind === "local") this.tree.appendChild(h("button.ex-place.ex-mine", { title: mine.path, onclick: () => this.openLocalFolder(mine.path) }, svg(I.folderOpen), h("span", null, basename(mine.path) || mine.path)));
-    this.tree.appendChild(this.renderPlaces());
   }
 
   private row(n: Node): HTMLElement {
@@ -726,7 +894,7 @@ export class Sidebar {
     const remote = this.root.kind === "remote";
     const isLog = !e.dir && remote && looksLikeLog(e.path);
     const chev = e.dir ? svg(n.open ? I.chevronDown : I.chevronRight) : null;
-    const meta = isLog || (remote && !e.dir && e.size > 1024 * 1024) ? fmtSize(e.size) : "";
+    const meta = !e.dir && (remote || isLog) ? fmtSize(e.size) : "";
     const el = h(`div.node${this.selected === e.path ? ".selected" : ""}${e.hidden || e.name.startsWith(".") ? ".dim" : ""}`, {
       style: { paddingLeft: `${8 + n.depth * 14}px` },
       title: e.path,
@@ -738,7 +906,7 @@ export class Sidebar {
       onclick: (ev: MouseEvent) => this.activateNode(n, ev.detail >= 2),
       oncontextmenu: (ev: MouseEvent) => {
         ev.preventDefault();
-        this.selected = e.path;
+        this.elegido = e;
         this.renderTree();
         e.dir ? this.folderMenu(n, ev.clientX, ev.clientY) : this.fileMenu(n, ev.clientX, ev.clientY);
       },
@@ -752,7 +920,7 @@ export class Sidebar {
   }
 
   private async activateNode(n: Node, dbl = false) {
-    this.selected = n.entry.path;
+    this.elegido = n.entry;
     if (n.entry.dir) {
       // Doble clic en carpeta: el primer clic ya la abrió; el segundo no la vuelve a cerrar.
       if (dbl) return;
@@ -761,18 +929,53 @@ export class Sidebar {
       this.renderTree();
       return;
     }
+    // Un clic elige (para subir, bajar o abrir abajo); el doble clic abre.
     this.renderTree();
-    // 1.5.4: Word, Excel, imágenes… se abren en su programa de Windows con doble clic
-    // (un clic solo los selecciona, para no lanzar Word sin querer).
+    if (dbl) await this.abre(n.entry);
+  }
+
+  /** Abre lo elegido: Word, Excel, imágenes… en su programa de Windows; lo demás, aquí. */
+  private async abre(e: Entry) {
+    if (e.dir) return this.entraEn(e.path);
     if (this.root.kind === "local") {
       const { opensWithSystem } = await import("./filekinds");
-      if (opensWithSystem(n.entry.path)) {
-        if (dbl) await openWithSystem(n.entry.path);
-        return;
-      }
+      if (opensWithSystem(e.path)) return openWithSystem(e.path);
     }
-    if (dbl) return;
-    await this.openEntry(n.entry, false);
+    await this.openEntry(e, false);
+  }
+
+  /** Flechas, Intro, atrás: todo lo del panel sin el ratón. */
+  private treeKey(e: KeyboardEvent) {
+    if (e.target !== this.tree || e.ctrlKey || e.altKey || e.metaKey) return;
+    const rows = [...this.tree.querySelectorAll<HTMLElement>(".node[data-path]")];
+    const i = rows.findIndex((r) => r.dataset.path === this.selected);
+    const busca = (ns: Node[]): Node | null => {
+      for (const n of ns) {
+        if (n.entry.path === this.selected) return n;
+        const x = n.children && busca(n.children);
+        if (x) return x;
+      }
+      return null;
+    };
+    const n = busca(this.nodes);
+    const raiz = this.root.kind !== "none" && !this.byContent;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      const r = rows[Math.max(0, Math.min(rows.length - 1, i + (e.key === "ArrowDown" ? 1 : -1)))];
+      const todos = (ns: Node[]): Entry[] => ns.flatMap((x) => [x.entry, ...(x.children ? todos(x.children) : [])]);
+      if (r) this.elegido = todos(this.nodes).find((x) => x.path === r.dataset.path) || { name: basename(r.dataset.path!), path: r.dataset.path!, dir: false, size: 0, modified: 0, hidden: false };
+      this.renderTree();
+      this.tree.querySelector(".node.selected")?.scrollIntoView({ block: "nearest" });
+    } else if (e.key === "Enter" && this.elegido) {
+      if (n?.entry.dir) this.activateNode(n);
+      else this.abre(this.elegido);
+    } else if (e.key === "ArrowRight" && n?.entry.dir && !n.open) this.activateNode(n);
+    else if (e.key === "ArrowLeft" && n?.open) this.activateNode(n);
+    else if (e.key === "Backspace" && raiz) this.arriba();
+    else if (e.key === "F2" && n) this.renameNode(n);
+    else if (e.key === "Delete" && n) this.deleteNode(n);
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
   }
 
   private async openEntry(e: Entry, asText: boolean) {
@@ -859,6 +1062,8 @@ export class Sidebar {
         await m.compareEntries({ path: e.path, remote: true, connId: r.connId }, { path: pick.path, remote: true, connId: pick.connId });
       } });
     }
+    const otro = this.otroLado(e);
+    if (otro) items.push({ label: otro.texto, action: otro.run });
     items.push({ separator: true, label: "" });
     const remote = r.kind === "remote";
     if (this.compareMark && this.compareMark.path !== e.path) {
@@ -889,14 +1094,9 @@ export class Sidebar {
     if (n) {
       items.push({ separator: true, label: "" });
       if (n.open) items.push({ label: "Plegar esta carpeta y las de dentro", action: () => this.collapseNode(n) });
-      items.push({ label: "Abrir como carpeta raíz", action: () => {
-        const r = this.root;
-        if (r.kind === "local") this.openLocalFolder(n.entry.path);
-        else if (r.kind === "remote" && this.own) {
-          r.path = n.entry.path;
-          this.load();
-        } else if (r.kind === "remote") this.openRemoteFolder(r.connId, r.connName, n.entry.path);
-      } });
+      items.push({ label: "Entrar en esta carpeta", action: () => this.entraEn(n.entry.path) });
+      const otro = this.otroLado(n.entry);
+      if (otro) items.push({ label: otro.texto, action: otro.run });
       if (extra("dirCompare")) items.push({ label: "Comparar con otra carpeta…", action: async () => {
         const r = this.root;
         (await import("./dircompare")).compareFolderWith({ conn: r.kind === "remote" ? r.connId : "", path: n.entry.path });

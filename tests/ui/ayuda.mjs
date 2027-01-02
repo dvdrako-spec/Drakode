@@ -134,9 +134,9 @@ const tests = {
     await wait(600);
     await p.shot("aviso");
     await p.locator(".isla").getByRole("button", { name: "Ver", exact: true }).click();
-    await p.locator(".tb-tabs .tab.active", { hasText: "Hospital" }).waitFor();
+    await p.locator(".cli.activo", { hasText: "Hospital" }).waitFor();
     await type(p, "sleep 2");
-    await p.locator(".tb-tabs .tab", { hasText: "Cliente" }).first().click();
+    await p.locator(".cli", { hasText: "Cliente" }).first().click();
     await say(p, 1, PROMPT);
     await wait(1100);
     assert.equal(await p.locator(".isla", { hasText: "sleep ha terminado" }).count(), 0);

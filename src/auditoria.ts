@@ -1089,17 +1089,6 @@ function medirTerminal(t: any): MedidaTerm {
   const anchoUtil = vis.right - sr.left;
   const colsCaben = Math.floor(anchoUtil / cellW);
   if (term.cols > colsCaben + 1) fallos.push(`la terminal cree tener ${term.cols} columnas pero solo se ven ${colsCaben}`);
-  // 4. Botones flotantes encima del texto.
-  const fab = (t.el as HTMLElement).closest(".group, .main, body")?.querySelector(".fab") as HTMLElement | null;
-  if (fab && visible(fab)) {
-    const fr = fab.getBoundingClientRect();
-    const filasTapadas = Math.max(0, Math.min(fr.bottom, sr.top + term.rows * cellH) - Math.max(fr.top, sr.top)) / cellH;
-    const colsTapadas = Math.max(0, Math.min(fr.right, sr.left + term.cols * cellW) - Math.max(fr.left, sr.left)) / cellW;
-    if (filasTapadas >= 0.5 && colsTapadas >= 1) {
-      const idle = getComputedStyle(fab).opacity;
-      (Number(idle) < 0.3 ? avisos : fallos).push(`los botones flotantes tapan ${Math.ceil(filasTapadas)} ${Math.ceil(filasTapadas) === 1 ? "fila" : "filas"} × ${Math.ceil(colsTapadas)} columnas abajo a la derecha`);
-    }
-  }
   // 5. Texto suelto (letras desperdigadas como en tu captura).
   const sueltas: number[] = [];
   for (let y = 0; y < term.rows; y++) {

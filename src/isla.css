@@ -7,7 +7,7 @@
 .isla{position:relative;overflow:hidden;width:120px;height:32px;border-radius:16px;background:#000;box-shadow:0 0 0 1px rgba(255,255,255,.1),0 10px 34px rgba(0,0,0,.42);transition:width .55s cubic-bezier(.3,1.32,.42,1),height .55s cubic-bezier(.3,1.32,.42,1),border-radius .45s;cursor:pointer}
 .isl.rest .isla{box-shadow:0 0 0 1px rgba(255,255,255,.1)}
 .isl.open .isla{cursor:default}
-.isl-c{position:absolute;left:0;top:0;width:max-content;max-width:min(560px,calc(100vw - 24px));animation:isl-in .38s .1s both}
+.isl-c{position:absolute;left:0;top:0;width:max-content;max-width:min(var(--isl-max,560px),calc(100vw - 24px));animation:isl-in .38s .1s both}
 .isl-c.same{animation:none}
 .isl-c.out{animation:isl-out .16s both}
 @keyframes isl-in{from{opacity:0;filter:blur(7px);transform:scale(.92)}}
@@ -80,9 +80,7 @@ button.isl-f{cursor:pointer}button.isl-f:hover{background:#1d1f22}
 .isl-f small{flex:none;max-width:45%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-left:auto;font-size:13px;color:#a7acb3}
 
 /* El sitio que se le guarda en la barra, y cuándo se aparta. */
-.isl-gap{flex:none;width:132px;align-self:stretch}
-body.term-full:not(.show-tabs) .isl.rest,body.pres .isl.rest{opacity:0;visibility:hidden}
-body.pres .isl-gap{display:none}
+body.term-full .isl.rest,body.focus-mode .isl.rest,body.pres .isl.rest{opacity:0;visibility:hidden}
 body.capturing .isl{visibility:hidden!important}
 .isl.still *,.isl.still{animation:none!important;transition:none!important}
 @media(prefers-reduced-motion:reduce){.isl *{animation:none!important;transition:none!important}}

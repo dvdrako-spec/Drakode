@@ -1,0 +1,20 @@
+{
+  "titulo": "PC-Regen en una MX-ONE",
+  "intro": "Mejor en una que no sea de un cliente. El fallo de la 2.8 sigue sin confirmar.",
+  "pruebas": [
+    {
+      "titulo": "PC-Regen termina y deja su zip",
+      "pasos": [
+        "Entra por SSH, acerca el ratón arriba a la derecha de la terminal y pulsa «PC-Regen».",
+        "La primera vez, elige la carpeta con los .batch que genera PC-Regen-compact y ponle la versión.",
+        "Sigue trabajando. Al terminar, el zip tiene que estar en la carpeta de copias del cliente y abrirse bien.",
+        "Repítelo: la segunda vez no debe preguntar nada."
+      ],
+      "sifalla": "El aviso debe decir el paso y el motivo. Pulsa «Copiar detalles» y pégalo en el hilo de PC-Regen."
+    },
+    {
+      "titulo": "PC-Regen sin permisos",
+      "pasos": ["Si dice que faltan permisos, prueba «Repetir como administrador»."]
+    }
+  ]
+}

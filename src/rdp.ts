@@ -175,7 +175,6 @@ export class RdpTab extends CustomTab {
       { icon: I.keyboard, label: "Ctrl+Alt+Supr al equipo remoto", run: () => this.cad() },
       { icon: I.refresh, label: "Reconectar", run: () => this.reconnectNow() },
       { icon: I.camera, label: "Captura (solo el escritorio remoto): copia y guarda en Documentos\\Drakode\\capturas", run: () => import("./capture").then((m) => m.captureSession(this.conn, { kind: "canvas", canvas: this.canvas })) },
-      { icon: I.focus, label: "Pantalla completa", key: "F11", run: () => this.fullscreen(false) },
     ];
   }
   sessionMenu(): MenuItem[] {
@@ -244,9 +243,7 @@ export class RdpTab extends CustomTab {
     return `rdp:${this.conn.id}`;
   }
   status(): StatusItem[] {
-    const s: StatusItem[] = [{ text: this.phase === "open" ? "Escritorio remoto conectado" : this.phase === "connecting" ? "Conectando…" : "Desconectado" }];
-    if (this.dw) s.push({ text: `${this.dw} × ${this.dh}` });
-    return s;
+    return this.dw ? [{ text: `${this.dw} × ${this.dh}` }] : [];
   }
   onShow() {
     if (this.phase === "open") {

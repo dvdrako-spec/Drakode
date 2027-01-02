@@ -66,6 +66,7 @@ const FILES = String.raw`
     if (a.path === "/var/log") return [f("/var/log/mxone", true), f("/var/log/messages")];
     throw { code: "io", message: "Permiso denegado" };
   }
+  if (c === "sftp_read_text") return { path: a.path, text: "hola", encoding: "utf-8", eol: "LF", binary: false, size: 4, modified: 1 };
   if (c === "walk_files") return ["Logs\\2026\\trunk-norte.log", "mxone-config.txt", "Capturas\\trunk.png"];
   if (c === "folder_search") return { files: [], total: 0, truncated: false, skipped: [], scanned: 12, ms: 3 };`;
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -99,12 +100,17 @@ const tests = {
     await plus(p);
     await has(p, ".menu", "✓ Dejar el árbol fijo");
   },
-  // Túneles y Trazas abren una pestaña; el punto dice cómo están los túneles.
+  // Cada botón con su nombre; el de lo que ya se ve, lo esconde.
   async botones() {
     const p = await open("botones");
-    assert.equal(await p.locator(".act[role=tab]").count(), 3);
+    assert.deepEqual(await p.locator(".act").allInnerTexts(), ["Conexiones", "Archivos", "Túneles", "Fragmentos", "Trazas", "Claves", "Ajustes"]);
+    assert.equal(await p.locator(".act[role=tab]").count(), 5);
     await act(p, "Túneles").click();
-    await has(p, ".tab.active", "Túneles");
+    await has(p, ".side-pane:visible h2", "Túneles");
+    await act(p, "Túneles").click();
+    await p.waitForFunction(() => !document.querySelector(".side-main").offsetWidth);
+    await act(p, /^Claves/).click();
+    await has(p, ".side-pane:visible", "Abre un equipo");
     assert.ok(await act(p, "Analizar una traza SIP…").isVisible());
     await p.shot("botones");
   },
@@ -117,8 +123,7 @@ const tests = {
     await act(p, /^Archivos/).click();
     await p.mouse.move(900, 500);
     await has(p, ".files-pane .node", "trunk.log");
-    await has(p, ".files-pane .side-title", "Hospital Norte");
-    await has(p, ".files-pane .side-section", "En este PC");
+    await has(p, ".files-pane .segmentos [aria-pressed=true]", "MX-ONE");
     await p.shot("equipo");
     // Navegar a mano se respeta hasta que la terminal cambia de carpeta.
     await p.getByLabel("Carpeta superior").click();
@@ -128,12 +133,30 @@ const tests = {
     await say(p, 1, "\r\nadmin@mx:~$ ");
     await has(p, ".files-pane .node", "notas.txt");
     // Lo que se abre a mano manda, y se puede volver.
+    await p.getByRole("button", { name: "Este PC", exact: true }).click();
     await p.locator(".files-pane .ex-place", { hasText: "Carpeta personal" }).click();
     await has(p, ".files-pane .node", "informe.pdf");
     await wait(2500);
     await has(p, ".files-pane .node", "informe.pdf");
-    await p.getByRole("button", { name: /^Ver los de/ }).click();
+    // Un clic elige; sin elegir nada no se puede subir.
+    const sube = p.locator(".sec-pie button", { hasText: "Subir a MX-ONE" });
+    assert.equal(await sube.isEnabled(), false);
+    await p.locator(".files-pane .node", { hasText: "informe.pdf" }).click();
+    await sube.click();
+    await p.waitForFunction(() => window.__calls.some(([c]) => c === "transfer_enqueue"));
+    const up = (await p.calls("transfer_enqueue"))[0].items[0];
+    assert.deepEqual([up.connId, up.direction, up.remote], ["c5", "up", "/home/admin"]);
+    await p.locator(".files-pane .segmentos button", { hasText: "MX-ONE" }).click();
     await has(p, ".files-pane .node", "notas.txt");
+    await p.locator(".files-pane .node", { hasText: "notas.txt" }).click();
+    await p.getByRole("button", { name: "Bajar a este PC" }).click();
+    await p.waitForFunction(() => window.__calls.filter(([c]) => c === "transfer_enqueue").length === 2);
+    const down = (await p.calls("transfer_enqueue"))[1].items[0];
+    assert.deepEqual([down.direction, down.remote], ["down", "/home/admin/notas.txt"]);
+    await p.locator(".files-pane .node", { hasText: "notas.txt" }).dblclick();
+    await has(p, ".tab.active", "notas.txt");
+    await p.locator(".tab.active").click({ button: "middle" });
+    await p.locator(".tab.active", { hasText: "MX-ONE" }).waitFor();
     // Sin permiso para esa carpeta, la de inicio.
     await say(p, 1, "\r\nadmin@mx:/root$ ");
     await wait(2600);
@@ -180,9 +203,9 @@ const tests = {
     await p.locator(".tab.active .tlive.on").waitFor();
     await wait(400);
     await act(p, "Fragmentos").click();
-    await has(p, ".node.snip code", "ss -ltnp | grep 5060");
+    await has(p, ".fragmento code", "ss -ltnp | grep 5060");
     await p.shot("lista");
-    await p.locator(".node.snip", { hasText: "puertos" }).click();
+    await p.locator(".fragmento", { hasText: "puertos" }).click();
     await p.waitForFunction(() => (window.__typed || []).join("").includes("grep 5060"));
     assert.ok(!/[\r\n]/.test(await wrote(p)), "no se ejecuta");
     await p.shot("escrito");
@@ -190,7 +213,7 @@ const tests = {
     await p.waitForFunction(() => [...document.querySelectorAll(".xterm-rows > div")].filter((r) => r.textContent.includes("mxone$")).length === 2);
     await wait(200);
     const before = await wrote(p);
-    await p.locator(".node.snip", { hasText: "reinicio" }).click();
+    await p.locator(".fragmento", { hasText: "reinicio" }).click();
     await p.locator(".scrim").getByRole("button", { name: "Cancelar" }).click();
     await wait(200);
     assert.equal(await wrote(p), before, "varias líneas: antes se pregunta");

@@ -71,9 +71,24 @@ await Promise.all(["dark", "light"].map(async (theme) => {
   };
   await pick(rows.filter({ hasText: "ERROR sin" }).last(), "10.129.10.1");
   await p.waitForSelector(".tr-hits i");
-  const seen = (await rows.allTextContents()).join("\n");
-  const whole = seen.match(/10\.129\.10\.1(?!\d)/g).length;
-  assert.equal(await p.locator(".tr-hits i").count(), whole - 1, "todas las IP enteras menos la seleccionada");
+  // Según el ancho, una IP puede quedar partida entre dos filas: entonces lleva dos marcas.
+  const marcas = () => p.evaluate(() => {
+    const rows = [...document.querySelectorAll(".term-host .xterm-rows > div")].map((r) => r.textContent);
+    const cols = Number(/(\d+) × /.exec(document.body.textContent)[1]);
+    const n = (t) => (t.match(/10\.129\.10\.1(?!\d)/g) || []).length;
+    let want = -1;
+    rows.forEach((t, i) => {
+      want += n(t);
+      const next = rows[i + 1];
+      if (next === undefined || t.length < cols) return;
+      // Solo lo que cruza el salto: diez letras de cada lado.
+      want += 2 * n(t.slice(cols - 10, cols) + next.slice(0, 10));
+    });
+    return [document.querySelectorAll(".tr-hits i").length, want];
+  });
+  let m = await marcas();
+  for (let i = 0; i < 20 && m[0] !== m[1]; i++) { await p.waitForTimeout(100); m = await marcas(); }
+  assert.equal(m[0], m[1], "todas las IP enteras menos la seleccionada");
   // El recuadro cae justo encima de su texto.
   const cover = await p.evaluate(() => {
     const i = document.querySelector(".tr-hits i").getBoundingClientRect();
